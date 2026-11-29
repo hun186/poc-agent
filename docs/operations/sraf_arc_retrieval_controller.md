@@ -124,3 +124,6 @@ SRAF_ARC_LLM_PRIORITY=shadow 時，低量別名疑慮沿用 A2、其他未解決
 
 ### 深度 A7 成效回饋 Pilot
 獨立 private `_arc_deep_feedback_enabled=True` 與 A7 opt-in + 既有 STRATEGY/DEEP_RESOURCE_METRICS shadow。只由 trusted loop 在完整 attested assessment 與 checkpoint 後將 exact request/round-bound observed delta 附於原 hint；不讀取日誌，不從模型輸出接受成效。另計算所有未滿足 facet 的 evidence+source deficit 合計差，避免全域 distinct count 不變但同證據支持其他面向的進步被判為零。僅上一輪實際 A2/A5/A6、round>=2、五項增益全零且已知 deficit 無改善時，避免立即重複同一種候選策略，保留普通 planner 與其他合法策略；不強制停止、永久封鎖、降低必要條件或提高預算。旗標關閉、scope 不符、不完整/未知缺口時不判定零效益。無新增 LLM/ES 呼叫、env 或公開欄位。實際 private A/B 與生產 enable 尚未完成。
+
+### 深度多輪正向語意驗證重用 Pilot
+獨立 private `_arc_deep_semantic_reuse_enabled=True`，既有 STRATEGY shadow 且非 requirement acceptance 才重用。每輪仍完整 PIT、canonical 日期/主題/來源解析及原有 all-pair cap；僅精確 prior completed/checkpointed round 的 True verdict，在同一 request、相同 canonical evidence+source digest、固定 target index 及全部 assessor input 欄位 digest 一致時重用。False/異常/不同來源或內容一律不重用。所有 pair 前後原有 live owner/index/branch/deadline checks 不變；撤銷時清除 cache，若命中期間撤銷則 fail closed。4096 positive key 上限、request exit 清除、無跨 Job/持久化/新增 provider 呼叫或公開資料。既有 DEEP_RESOURCE_METRICS shadow 下獨立 SRAF_ARC_DEEP_SEMANTIC_REUSE 記錄每完整輪實際重用次數與 callback attempts（非 provider token/GPU 實測）。不改 admission cap，不等於負向結果可永久拒絕或實機品質/成本驗收；default off 且未新增環境變數。
