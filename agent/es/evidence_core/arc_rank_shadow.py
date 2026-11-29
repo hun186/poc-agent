@@ -30,9 +30,18 @@ def observe_rank_shadow(evidence: list[EvidenceSnippet], groups: list[set[str]],
     return _compare_rank(evidence, groups, frequency)
 
 
+def _observe_rank_for_deep_order(evidence, groups, frequency, order):
+    """Private same-builder projection; require the entire bounded sample."""
+    if (type(order) is not list or order or type(frequency) is not dict
+            or frequency.get("sample_limited") is not False
+            or len(evidence) > MAX_ROWS):
+        return observe_rank_shadow(evidence, groups, frequency)
+    return _compare_rank(evidence, groups, frequency, _offline_order=order)
+
+
 def _compare_rank(evidence, groups, frequency, *, _offline_order=None):
-    # Only the offline evaluator passes a local order collector; production
-    # observe_rank_shadow always returns aggregate counters, never row ranks.
+    # Private deep pilot and offline evaluator can receive an in-memory
+    # permutation; ordinary shadow still emits aggregate counters only.
     result = {
         "schema": "sraf_arc_rank_shadow_v1",
         "scope": "same_parser_slice_ordered_sample_strict_prefix",

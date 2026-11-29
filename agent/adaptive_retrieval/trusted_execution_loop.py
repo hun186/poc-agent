@@ -332,6 +332,8 @@ def run_trusted_nround(
                     complete=True,
                     assessor=guarded_semantic_assessor,
                     max_semantic_checks=max_semantic_checks_per_round,
+                    **({"_arc_semantic_rank_enabled": True}
+                       if coordinator._arc_deep_semantic_rank_enabled is True else {}),
                     **({"_pair_assessor": guarded_semantic_assessor}
                        if coordinator._arc_deep_semantic_reuse_enabled is True else {}),
                     **({"deep_rank_frequency": deep_rank_frequency} if deep_rank_frequency is not None else {}),

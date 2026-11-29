@@ -22,7 +22,8 @@ from .topic_shadow import observe_topic_shadow
 from .question_anchor import derive_explicit_question_anchor
 from .topic_adaptive import consider_low_count, log_adaptive
 from .group_frequency import log_group_frequency, observe_group_frequency
-from .arc_rank_shadow import observe_rank_shadow, log_rank_shadow
+from .arc_rank_shadow import (observe_rank_shadow, log_rank_shadow,
+                              _observe_rank_for_deep_order, MAX_ROWS as ARC_RANK_MAX_ROWS)
 from ..arc_native_rank_receipt import NativeRankFrequency, DeepNativeRankFrequency
 from .arc_tighten_shadow import CandidatePressure, observe_tightening, log_tightening
 from .arc_relax_shadow import StrictSliceCounts, observe_low_volume, log_low_volume, prepare_low_volume_pilot
@@ -120,6 +121,7 @@ def build_hits_and_evidence(
     arc_candidate_pressure: CandidatePressure | None = None,
     arc_strategy_diagnostics: dict | None = None,
     _arc_deep_local_diagnostics: dict | None = None,
+    _arc_deep_rank_order: list | None = None,
     _offline_a6_pilot: bool = False,
     _offline_a6_status: dict | None = None,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], int]:
@@ -214,6 +216,7 @@ def build_hits_and_evidence(
             log_low_volume({"schema": "sraf_arc_relax_shadow_v1", "status": "unavailable"})
     # ARC A3: observation only, no ES/LLM calls or Evidence changes.
     observation = native_observation = None
+    rank_order, rank_basis = [], ()
     if arc_shadow_enabled("SRAF_ARC_GROUP_FREQUENCY"):
         observation = observe_group_frequency(
             out_hits, term_groups, date_from=date_from, date_to=date_to,
@@ -224,7 +227,20 @@ def build_hits_and_evidence(
             _arc_deep_local_diagnostics["frequency"] = observation
         if arc_shadow_enabled("SRAF_ARC_RANK"):
             try:
-                local_rank = observe_rank_shadow(evidence, term_groups, observation)
+                if (type(_arc_deep_rank_order) is list and not _arc_deep_rank_order
+                        and include_source_hit_ordinal is True
+                        and not pilot and len(evidence) <= ARC_RANK_MAX_ROWS):
+                    local_rank = _observe_rank_for_deep_order(
+                        evidence, term_groups, observation, rank_order)
+                    if (local_rank.get("status") == "observed_rank"
+                            and local_rank.get("prefix_limited") is False
+                            and local_rank.get("frequency_sample_limited") is False
+                            and len(rank_order) == len(evidence)):
+                        rank_basis = tuple(
+                            (e, e.text, e.match_policy, e.group_hits,
+                             e.weak_evidence, e.source_hit_ordinal) for e in evidence)
+                else:
+                    local_rank = observe_rank_shadow(evidence, term_groups, observation)
                 log_rank_shadow(local_rank)
                 if type(_arc_deep_local_diagnostics) is dict:
                     _arc_deep_local_diagnostics["rank"] = local_rank
@@ -597,6 +613,19 @@ def build_hits_and_evidence(
         }
         for h in filtered
     ]
+
+    # The rank was computed on the strict parser prefix, before downstream
+    # rescue/selection. Export a permutation only if the final sequence and
+    # rank inputs are still EXACTLY the same; never alter builder output.
+    if (type(_arc_deep_rank_order) is list and not _arc_deep_rank_order
+            and rank_basis and len(rank_basis) == len(evidence)
+            and sorted(rank_order) == list(range(len(evidence)))
+            and arc_shadow_enabled("SRAF_ARC_GROUP_FREQUENCY")
+            and arc_shadow_enabled("SRAF_ARC_RANK")
+            and all(basis[0] is e and basis[1:] == (
+                e.text, e.match_policy, e.group_hits, e.weak_evidence,
+                e.source_hit_ordinal) for basis, e in zip(rank_basis, evidence))):
+        _arc_deep_rank_order.extend(rank_order)
 
     evidence_dict = [
         {

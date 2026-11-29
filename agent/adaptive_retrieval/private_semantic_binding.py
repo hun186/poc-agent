@@ -15,6 +15,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Callable
 
+from agent.arc_mode import arc_shadow_enabled
+from .arc_deep_planner_hint import hint_scope_enabled
 from .contracts import QueryConstraints
 from .coverage_evaluator import (
     CoverageTarget, EvidenceFacetWitness, RequestWideCoverageEvaluator,
@@ -62,6 +64,28 @@ class CanonicalSemanticGrant:
         }
 
 
+def semantic_rank_scope_enabled():
+    return (hint_scope_enabled() and arc_shadow_enabled("SRAF_ARC_RANK")
+            and arc_shadow_enabled("SRAF_ARC_GROUP_FREQUENCY"))
+
+
+def _ordered_semantic_pairs(captured, rank_order):
+    # Revocation switches the remaining work to original digest order.
+    # A ranked permutation cannot authorize or omit any canonical pair.
+    baseline = sorted(captured)
+    if (not rank_order or len(rank_order) != len(baseline)
+            or set(rank_order) != set(baseline) or not semantic_rank_scope_enabled()):
+        yield from baseline
+        return
+    pending = set(baseline)
+    for pair in rank_order:
+        if not semantic_rank_scope_enabled():
+            break
+        pending.remove(pair)
+        yield pair
+    yield from sorted(pending)
+
+
 def prepare_private_semantic_grant(
     *,
     constraints: QueryConstraints,
@@ -75,6 +99,7 @@ def prepare_private_semantic_grant(
     max_semantic_checks: int = 512,
     deep_rank_frequency=None,
     _pair_assessor=None,
+    _arc_semantic_rank_enabled: bool = False,
 ) -> CanonicalSemanticGrant:
     """Produce witnesses bound to canonical source+text, not arbitrary ES hits.
 
@@ -91,6 +116,7 @@ def prepare_private_semantic_grant(
             or evaluator._constraints is not constraints
             or not callable(assessor)
             or (_pair_assessor is not None and not callable(_pair_assessor))
+            or type(_arc_semantic_rank_enabled) is not bool
             or type(complete) is not bool or not complete
             or type(max_semantic_checks) is not int
             or not 1 <= max_semantic_checks <= 2048):
@@ -98,6 +124,7 @@ def prepare_private_semantic_grant(
     # This temporary lookup never leaves the trusted function or persists.
     captured: dict[tuple[str, str], PrivateCanonicalEvidence] = {}
     report_rows: dict[tuple[str, str], CanonicalReportEvidence] = {}
+    rank_order = [] if _arc_semantic_rank_enabled is True and semantic_rank_scope_enabled() else None
     try:
         obs = observe_canonical_round(
             es_hits,
@@ -109,6 +136,7 @@ def prepare_private_semantic_grant(
             original_question=constraints.question,
             complete=True,
             private_evidence=captured, private_report_rows=report_rows,
+            **({"_private_rank_order": rank_order} if rank_order is not None else {}),
             **({"deep_rank_frequency": deep_rank_frequency} if deep_rank_frequency is not None else {}),
         )
         if set(captured) != obs.evidence_source_pairs:
@@ -117,7 +145,8 @@ def prepare_private_semantic_grant(
         if len(captured) * len(targets) > max_semantic_checks:
             raise ValueError("semantic_checks_over_budget")
         accepted: set[tuple[int, str, str]] = set()
-        for (ev, src), private in sorted(captured.items()):
+        for ev, src in _ordered_semantic_pairs(captured, rank_order):
+            private = captured[(ev, src)]
             for index, target in enumerate(targets):
                 # Private trusted-loop hook receives ONLY a freshly canonical
                 # source/evidence pair and the exact current target/passage.
