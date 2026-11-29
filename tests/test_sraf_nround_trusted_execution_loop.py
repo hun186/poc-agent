@@ -623,3 +623,63 @@ def test_arc_deep_round_outcome_uses_actual_cumulative_gain_and_callback_deltas(
         assert row["provider_llm_calls"] is row["prompt_tokens"] is row["completion_tokens"] is None
         assert "PRIVATE" not in json.dumps(row)
     assert "applied_strategy" not in json.dumps(result.safe_audit())
+
+
+@pytest.mark.parametrize("case", ["pilot", "default", "metrics_off", "revoked"])
+def test_arc_feedback_avoids_immediate_repeat_of_actual_zero_gain_a2(monkeypatch, caplog, case):
+    monkeypatch.setenv("SRAF_ARC_MODE", "shadow")
+    monkeypatch.setenv("SRAF_ARC_STRATEGY", "shadow")
+    monkeypatch.setenv("SRAF_ARC_BILINGUAL", "shadow")
+    monkeypatch.setenv("SRAF_ARC_DEEP_RESOURCE_METRICS", "off" if case == "metrics_off" else "shadow")
+    for flag in ("DEEP_FREQUENCY", "REVIEW_DEEP"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "off")
+    c, scope, ev, budget, _, _ = _setup()
+    prompts = []
+    terms = ["United Nations statement", "diplomatic response"]
+    def planner(prompt, *, system_prompt):
+        prompts.append(json.loads(prompt.split("\n", 1)[1]))
+        if case == "revoked" and len(prompts) == 1:
+            monkeypatch.setenv("SRAF_ARC_BILINGUAL", "off")
+        return json.dumps({"action": "search", "reason_code": "COVERAGE_GAP",
+                           "optional_terms": [terms[len(prompts)-1]], "target_aspects": ["外交回應"]})
+    c._planner = AdaptiveRetrievalPlanner(planner, _arc_deep_hint_enabled=True,
+        _arc_deep_candidate_expansion_enabled=True, _arc_deep_feedback_enabled=case != "default")
+    second = _page([])
+    third = _page(_verified_page("A")["hits"]["hits"] + _verified_page("B")["hits"]["hits"])
+    es = FakeES(_page([]), second, third)
+    result = _run(c, scope, ev, es)
+    assert result.progress["termination"] == "SUFFICIENT"
+    assert len(prompts) == 2 and len(es.searches) == 3
+    second_advice = prompts[1]["arc_advisory_read_only"]
+    if case in ("pilot", "revoked"):
+        outcome = second_advice["previous_round_outcome"]
+        assert outcome["applied_strategy"] == ("a2_expand" if case == "pilot" else "baseline")
+        assert outcome["target_deficit_reduction"] == 0
+        assert outcome["avoid_immediate_repeat"] is (case == "pilot")
+    else:
+        assert "previous_round_outcome" not in second_advice
+    assert ("candidate_expansion_guidance" in second_advice) == (case in ("default", "metrics_off"))
+    if case != "metrics_off":
+        assert [r["applied_strategy"] for r in _round_outcomes(caplog)] == [
+            "baseline", "baseline" if case == "revoked" else "a2_expand",
+            "a2_expand" if case == "default" else "baseline"]
+    assert budget.snapshot().remaining_es_calls == 18
+    assert "previous_round_outcome" not in json.dumps(result.safe_audit())
+
+
+@pytest.mark.parametrize("mode", ["a2_expand", "a5_focus", "a6_expand", "baseline"])
+@pytest.mark.parametrize("reduction", [0, 1, None])
+def test_arc_feedback_zero_global_gain_does_not_hide_partial_facet_progress(monkeypatch, mode, reduction):
+    from dataclasses import replace
+    from agent.adaptive_retrieval.arc_deep_planner_hint import DeepRoundFeedback
+    from test_sraf_adaptive_planner_contract import make_scope, round1
+    monkeypatch.setenv("SRAF_ARC_MODE", "shadow")
+    monkeypatch.setenv("SRAF_ARC_STRATEGY", "shadow")
+    monkeypatch.setenv("SRAF_ARC_DEEP_RESOURCE_METRICS", "shadow")
+    scope = make_scope()
+    latest = replace(round1(new=0), number=2)
+    feedback = DeepRoundFeedback(scope, latest, mode, (0, 0, 0, 0, 0), reduction)
+    data = feedback.payload_for(scope, latest)
+    assert data["avoid_immediate_repeat"] is (mode != "baseline" and reduction == 0)
+    assert feedback.payload_for(replace(scope), latest) is None
+    assert feedback.payload_for(scope, replace(latest)) is None
