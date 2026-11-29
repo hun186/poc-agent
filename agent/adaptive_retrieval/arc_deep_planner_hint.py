@@ -28,6 +28,46 @@ def hint_scope_enabled():
 
 
 @dataclass(frozen=True)
+class DeepRoundFeedback:
+    """Exact request/round-bound, count-only observed outcome; not causal."""
+    constraints: QueryConstraints = field(repr=False)
+    record: RoundEvidenceSummary = field(repr=False)
+    mode: str
+    gains: tuple[int, ...]
+    deficit_reduction: int | None
+
+    def payload_for(self, constraints, latest):
+        if (not hint_scope_enabled()
+                or not arc_shadow_enabled("SRAF_ARC_DEEP_RESOURCE_METRICS")
+                or self.constraints is not constraints or self.record is not latest
+                or type(latest) is not RoundEvidenceSummary
+                or not latest.request_wide or latest.result_incomplete
+                or type(self.mode) is not str
+                or self.mode not in ("baseline", "a2_expand", "a5_focus", "a6_expand")
+                or type(self.gains) is not tuple or len(self.gains) != 5
+                or any(type(n) is not int or not 0 <= n <= 16384 for n in self.gains)
+                or self.gains[0] != latest.newly_verified_evidence
+                or self.gains[1] > latest.known_sources
+                or self.gains[2] > latest.verified_evidence
+                or self.gains[3] > latest.known_sources or self.gains[4] > 8
+                or (self.deficit_reduction is not None and
+                    (type(self.deficit_reduction) is not int
+                     or not 0 <= self.deficit_reduction <= 240))):
+            return None
+        stalled = (latest.number >= 2 and self.mode != "baseline"
+                   and not any(self.gains) and self.deficit_reduction == 0)
+        return {"scope": "observed_previous_round_not_causal",
+                "applied_strategy": self.mode,
+                "new_canonical_evidence": self.gains[0],
+                "new_canonical_sources": self.gains[1],
+                "new_semantic_evidence": self.gains[2],
+                "new_semantic_sources": self.gains[3],
+                "newly_covered_targets": self.gains[4],
+                "target_deficit_reduction": self.deficit_reduction,
+                "avoid_immediate_repeat": stalled}
+
+
+@dataclass(frozen=True)
 class DeepPlannerHint:
     _constraints: QueryConstraints = field(repr=False)
     _record: RoundEvidenceSummary = field(repr=False)
@@ -39,6 +79,7 @@ class DeepPlannerHint:
     missing_target_deficits: tuple[tuple[int, int], ...] = field(default=(), repr=False)
     local_advisory: LocalGroupAdvisory | None = field(default=None, repr=False)
     pressure_advisory: LocalPressureAdvisory | None = field(default=None, repr=False)
+    feedback: DeepRoundFeedback | None = field(default=None, repr=False)
 
     def payload_for(self, constraints, latest):
         if (type(constraints) is not QueryConstraints
@@ -113,6 +154,10 @@ class DeepPlannerHint:
             result.update(self.pressure_advisory.payload(
                 candidate_sources=self.candidate_sources,
                 canonical_count=self.canonical_evidence_this_round))
+        if type(self.feedback) is DeepRoundFeedback:
+            feedback = self.feedback.payload_for(constraints, latest)
+            if feedback is not None:
+                result["previous_round_outcome"] = feedback
         return result
 
 
@@ -128,7 +173,8 @@ def candidate_expansion_advised(hint, constraints, latest):
         return False
     payload = hint.payload_for(constraints, latest)
     return (payload is not None and payload["candidate_sources"] == 0
-            and payload["advice"] == "inspect_empty_candidate_scope")
+            and payload["advice"] == "inspect_empty_candidate_scope"
+            and not _avoid_repeat(payload, "a2_expand"))
 
 
 PRESSURE_QUERY_MODES = ("none", "focus", "expand")
@@ -141,6 +187,12 @@ def pressure_query_scope_enabled(mode):
         "SRAF_ARC_TIGHTEN" if mode == "focus" else "SRAF_ARC_RELAX"))
 
 
+def _avoid_repeat(payload, mode):
+    outcome = payload.get("previous_round_outcome", {})
+    return (outcome.get("applied_strategy") == mode
+            and outcome.get("avoid_immediate_repeat") is True)
+
+
 def pressure_query_mode(hint, constraints, latest):
     """Choose one bounded candidate strategy from the exact prior assessment."""
     if type(hint) is not DeepPlannerHint or not hint_scope_enabled():
@@ -149,9 +201,11 @@ def pressure_query_mode(hint, constraints, latest):
     if not data or not latest.missing_aspects:
         return "none"
     if ("local_tightening_counterfactual" in data
-            and pressure_query_scope_enabled("focus")):
+            and pressure_query_scope_enabled("focus")
+            and not _avoid_repeat(data, "a5_focus")):
         return "focus"
     if ("local_relaxation_counterfactual" in data
-            and pressure_query_scope_enabled("expand")):
+            and pressure_query_scope_enabled("expand")
+            and not _avoid_repeat(data, "a6_expand")):
         return "expand"
     return "none"

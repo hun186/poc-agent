@@ -337,8 +337,10 @@ def run_trusted_nround(
                 report_rows[row.pair] = row
             completed.append(fetched)
             _persist_checkpoint()
-            observe_completed_round(measurement, coordinator=coordinator,
+            feedback = observe_completed_round(measurement, coordinator=coordinator,
                                     fetched=fetched, record=record, evaluator=evaluator)
+            if feedback is not None:
+                coordinator._attach_round_feedback(feedback)
             progress = coordinator.safe_progress()
             if progress["phase"] == "TERMINAL":
                 break

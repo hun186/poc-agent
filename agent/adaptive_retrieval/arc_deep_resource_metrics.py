@@ -7,6 +7,7 @@ claim, LLM inference, public API changes, or report synthesis measurement.
 from __future__ import annotations
 
 from agent.arc_mode import arc_shadow_enabled
+from .arc_deep_planner_hint import DeepRoundFeedback
 
 from contextvars import ContextVar
 import json
@@ -25,6 +26,7 @@ class DeepRetrievalMeasurement:
         self.attempts = dict.fromkeys(_KINDS, 0)
         self._last_round = 0
         self._last_counts = (0, 0, 0, 0, 0)
+        self._last_deficit_total = None
         self._last_attempts = dict.fromkeys(_KINDS, 0)
         self._last_callbacks = (0, 0)
         self._last_round_ns = self.started
@@ -188,6 +190,12 @@ def observe_completed_round(measurement, *, coordinator, fetched, record, evalua
             "elapsed_ms_including_prior_planner": max(0, now - measurement._last_round_ns) // 1000000,
             "provider_llm_calls": None, "prompt_tokens": None, "completion_tokens": None,
         }
+        deficit_total = evaluator._deficit_total_for_round(number)
+        prior_deficit = measurement._last_deficit_total
+        reduction = (prior_deficit - deficit_total
+                     if type(prior_deficit) is int and type(deficit_total) is int
+                     and 0 <= deficit_total <= prior_deficit else None)
+        measurement._last_deficit_total = deficit_total
         measurement._last_round = number
         measurement._last_counts = counts
         measurement._last_attempts = dict(measurement.attempts)
@@ -195,6 +203,7 @@ def observe_completed_round(measurement, *, coordinator, fetched, record, evalua
         measurement._last_round_ns = now
         _LOG.warning("SRAF_ARC_DEEP_ROUND_OUTCOME=%s", json.dumps(
             result, sort_keys=True, separators=(",", ":")))
+        return DeepRoundFeedback(coordinator._constraints, record, mode, delta, reduction)
     except Exception:
         # Diagnostics may abstain; never replace a real result or failure.
         return
