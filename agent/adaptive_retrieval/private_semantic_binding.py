@@ -74,6 +74,7 @@ def prepare_private_semantic_grant(
     assessor: Callable[[CoverageTarget, PrivateCanonicalEvidence], bool] | None,
     max_semantic_checks: int = 512,
     deep_rank_frequency=None,
+    _pair_assessor=None,
 ) -> CanonicalSemanticGrant:
     """Produce witnesses bound to canonical source+text, not arbitrary ES hits.
 
@@ -89,6 +90,7 @@ def prepare_private_semantic_grant(
             or type(evaluator) is not RequestWideCoverageEvaluator
             or evaluator._constraints is not constraints
             or not callable(assessor)
+            or (_pair_assessor is not None and not callable(_pair_assessor))
             or type(complete) is not bool or not complete
             or type(max_semantic_checks) is not int
             or not 1 <= max_semantic_checks <= 2048):
@@ -117,7 +119,11 @@ def prepare_private_semantic_grant(
         accepted: set[tuple[int, str, str]] = set()
         for (ev, src), private in sorted(captured.items()):
             for index, target in enumerate(targets):
-                approved = assessor(target, private)
+                # Private trusted-loop hook receives ONLY a freshly canonical
+                # source/evidence pair and the exact current target/passage.
+                # The original all-pair cap applies even to reused verdicts.
+                approved = (assessor(target, private) if _pair_assessor is None
+                            else _pair_assessor(target, private, (ev, src)))
                 if type(approved) is not bool:
                     raise ValueError("untrusted_semantic_verdict")
                 if approved:

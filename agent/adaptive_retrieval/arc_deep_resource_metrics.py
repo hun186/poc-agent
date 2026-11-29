@@ -29,6 +29,8 @@ class DeepRetrievalMeasurement:
         self._last_deficit_total = None
         self._last_attempts = dict.fromkeys(_KINDS, 0)
         self._last_callbacks = (0, 0)
+        self._semantic_reused = 0
+        self._last_semantic_reused = 0
         self._last_round_ns = self.started
         self.callback_counts = {
             kind: {"attempted": 0, "returned": 0, "raised": 0,
@@ -130,6 +132,12 @@ def measured_semantic_callback(coordinator, assessor, target, evidence):
         assessor, target, evidence)
 
 
+def note_semantic_reuse(coordinator):
+    measurement = _SCOPE.get()
+    if measurement is not None and measurement.coordinator is coordinator:
+        measurement._semantic_reused += 1
+
+
 def observe_completed_round(measurement, *, coordinator, fetched, record, evaluator):
     """Count-only observed gains, after attested assessment and checkpoint.
 
@@ -201,8 +209,18 @@ def observe_completed_round(measurement, *, coordinator, fetched, record, evalua
         measurement._last_attempts = dict(measurement.attempts)
         measurement._last_callbacks = callbacks
         measurement._last_round_ns = now
+        reused = measurement._semantic_reused - measurement._last_semantic_reused
+        measurement._last_semantic_reused = measurement._semantic_reused
         _LOG.warning("SRAF_ARC_DEEP_ROUND_OUTCOME=%s", json.dumps(
             result, sort_keys=True, separators=(",", ":")))
+        if coordinator._arc_deep_semantic_reuse_enabled is True:
+            _LOG.warning("SRAF_ARC_DEEP_SEMANTIC_REUSE=%s", json.dumps({
+                "schema": "sraf_arc_deep_semantic_reuse_v1",
+                "round": number, "positive_verdicts_reused": reused,
+                "semantic_callback_attempts": call_delta[1],
+                "scope": "exact_same_request_completed_prior_round",
+                "provider_llm_calls": None, "prompt_tokens": None,
+            }, sort_keys=True, separators=(",", ":")))
         return DeepRoundFeedback(coordinator._constraints, record, mode, delta, reduction)
     except Exception:
         # Diagnostics may abstain; never replace a real result or failure.

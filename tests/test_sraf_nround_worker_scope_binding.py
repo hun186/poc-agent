@@ -984,3 +984,35 @@ def test_arc_deep_actual_review_uses_parent_deadline(monkeypatch, caplog, timing
     assert current_arc_budget() is None
     assert not planner_calls
     assert "PRIVATE" not in caplog.text
+
+
+@pytest.mark.parametrize("case", ["allowed", "revoked", "deadline"])
+def test_arc_semantic_reuse_rechecks_owner_and_deadline_even_for_cached_positive(monkeypatch, case):
+    from test_sraf_nround_es_pit_adapter import _page
+    monkeypatch.setenv("SRAF_ARC_MODE", "shadow")
+    monkeypatch.setenv("SRAF_ARC_STRATEGY", "shadow")
+    for flag in ("DEEP_FREQUENCY", "REVIEW_DEEP"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "off")
+    c, scope, ev, _, _, clock = _setup()
+    c._arc_deep_semantic_reuse_enabled = True
+    checks = []
+    def policy(*_):
+        checks.append(1)
+        # 10 first-round checks, then second-round preflight and attest;
+        # the first witness reauthorization must still be performed.
+        if len(checks) == 13 and case == "deadline":
+            clock[0] = 1800
+        return not (len(checks) == 13 and case == "revoked")
+    binding = _binding(c, scope, index_policy=policy)
+    es = FakeES(_verified_page("A"), _page(_verified_page("A")["hits"]["hits"]
+                                          + _verified_page("B")["hits"]["hits"]))
+    if case == "allowed":
+        result = _run(c, scope, ev, es, binding)
+        assert result.progress["termination"] == "SUFFICIENT"
+        assert len(checks) == 28  # 4 PIT checks + 12 witness pairs x 2
+    else:
+        with pytest.raises(TrustedNroundExecutionError):
+            _run(c, scope, ev, es, binding)
+        assert len(checks) == 13
+        assert len(c.history) == 1
+        assert c.safe_progress()["ready_for_external_report_generation"] is False

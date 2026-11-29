@@ -683,3 +683,68 @@ def test_arc_feedback_zero_global_gain_does_not_hide_partial_facet_progress(monk
     assert data["avoid_immediate_repeat"] is (mode != "baseline" and reduction == 0)
     assert feedback.payload_for(replace(scope), latest) is None
     assert feedback.payload_for(scope, replace(latest)) is None
+
+
+def _reuse_records(caplog):
+    return [json.loads(row.getMessage().split("SRAF_ARC_DEEP_SEMANTIC_REUSE=", 1)[1])
+            for row in caplog.records
+            if row.getMessage().startswith("SRAF_ARC_DEEP_SEMANTIC_REUSE=")]
+
+
+@pytest.mark.parametrize("case", ["pilot", "default", "strategy_off", "revoked", "modified", "negative"])
+def test_arc_semantic_reuse_preserves_current_canonical_and_facet_checks(monkeypatch, caplog, case):
+    monkeypatch.setenv("SRAF_ARC_MODE", "shadow")
+    monkeypatch.setenv("SRAF_ARC_STRATEGY", "off" if case == "strategy_off" else "shadow")
+    monkeypatch.setenv("SRAF_ARC_DEEP_RESOURCE_METRICS", "shadow")
+    for flag in ("DEEP_FREQUENCY", "REVIEW_DEEP"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "off")
+    c, scope, ev, budget, planner_calls, _ = _setup()
+    c._arc_deep_semantic_reuse_enabled = case != "default"
+    repeated = _verified_page("A")["hits"]["hits"][0]
+    if case == "modified":
+        repeated["_source"]["multidim_event_json"][0]["evidence_snippets"][0]["text"] += "新增資訊"
+    es = FakeES(_verified_page("A"), _page([repeated, *_verified_page("B")["hits"]["hits"]]))
+    semantic_calls = []
+    def assessor(target, evidence):
+        semantic_calls.append((target.kind, evidence.text))
+        return not (case == "negative" and c.safe_progress()["round"] == 1
+                    and target.kind == "aspect")
+    def attestor(plan, result):
+        if case == "revoked" and plan.round_number == 2:
+            monkeypatch.setenv("SRAF_ARC_STRATEGY", "off")
+        return True
+    result = _run(c, scope, ev, es, assessor=assessor, attestor=attestor)
+    assert result.progress["termination"] == "SUFFICIENT"
+    assert len(planner_calls) == 1 and len(es.searches) == 2
+    expected_reuse = {"pilot": 4, "modified": 2, "negative": 2}.get(case, 0)
+    assert len(semantic_calls) == 12 - expected_reuse
+    assert budget.snapshot().remaining_es_calls == 20
+    assert len(result._report_rows) == (5 if case == "modified" else 4)
+    assert ev.safe_audit()["missing_targets"] == 0
+    assert _round_outcomes(caplog)[1]["semantic_callback_attempts"] == 8 - expected_reuse
+    if case == "default":
+        assert _reuse_records(caplog) == []
+    else:
+        first, second = _reuse_records(caplog)
+        assert first["positive_verdicts_reused"] == 0
+        assert second["positive_verdicts_reused"] == expected_reuse
+        assert second["semantic_callback_attempts"] == 8 - expected_reuse
+        assert second["provider_llm_calls"] is None and second["prompt_tokens"] is None
+        assert "PRIVATE" not in json.dumps(second)
+    assert "semantic_reuse" not in json.dumps(result.safe_audit())
+
+
+def test_arc_semantic_reuse_is_request_local(monkeypatch):
+    monkeypatch.setenv("SRAF_ARC_MODE", "shadow")
+    monkeypatch.setenv("SRAF_ARC_STRATEGY", "shadow")
+    for flag in ("DEEP_FREQUENCY", "REVIEW_DEEP"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "off")
+    calls = []
+    for _ in range(2):
+        c, scope, ev, *_ = _setup()
+        c._arc_deep_semantic_reuse_enabled = True
+        es = FakeES(_verified_page("A"), _page(_verified_page("A")["hits"]["hits"]
+                                              + _verified_page("B")["hits"]["hits"]))
+        result = _run(c, scope, ev, es, assessor=lambda *a: calls.append(1) or True)
+        assert result.progress["termination"] == "SUFFICIENT"
+    assert len(calls) == 16

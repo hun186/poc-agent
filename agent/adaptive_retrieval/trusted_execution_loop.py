@@ -26,13 +26,14 @@ from typing import Any, Callable
 from .contracts import QueryConstraints
 from .coordinator import AdaptiveRequestCoordinator
 from .coverage_evaluator import CoverageTarget, RequestWideCoverageEvaluator
-from .evidence_ledger import CanonicalReportEvidence, PrivateCanonicalEvidence
+from .evidence_ledger import CanonicalReportEvidence, PrivateCanonicalEvidence, _digest
+from .arc_deep_planner_hint import hint_scope_enabled
 from .planner import BoundNextRoundPlan
 from .private_semantic_binding import prepare_private_semantic_grant
 from .worker_scope_binding import WorkerScopeBinding
 from .arc_deep_resource_metrics import (begin_measurement, finish_measurement,
                                         measured_semantic_callback,
-                                        observe_completed_round)
+                                        observe_completed_round, note_semantic_reuse)
 from .round_query_execution import (
     CompletedSingleQueryRound, FrozenSingleQueryPlan,
     execute_single_frozen_query,
@@ -122,6 +123,15 @@ def run_trusted_nround(
     completed: list[CompletedSingleQueryRound] = []
     report_rows: dict[tuple[str, str], CanonicalReportEvidence] = {}
     report_chars = 0
+    # One request only: no raw passage, target text or persistent/global cache.
+    # Store positive exact verdicts from completed prior rounds only.
+    positive_semantic_keys: set[tuple[str, str, int, str]] = set()
+    reuse_capacity = 4096
+
+    def reuse_enabled():
+        return (coordinator._arc_deep_semantic_reuse_enabled is True
+                and hint_scope_enabled())
+
     next_plan: BoundNextRoundPlan | None = None
     frozen = None
     # Separate optional shadow accounting; original ES/planner admission,
@@ -234,8 +244,10 @@ def run_trusted_nround(
             # Same original immutable scope and canonical Event/Timeline date
             # validity. The grant cannot invent passage/source pairs; it only
             # accepts a separate trusted semantic assessor's boolean verdict.
+            staged_semantic_keys: set[tuple[str, str, int, str]] = set()
             def guarded_semantic_assessor(
                 target: CoverageTarget, evidence: PrivateCanonicalEvidence,
+                pair=None,
             ) -> bool:
                 # Check BEFORE EVERY provider callback, not merely after
                 # all witnesses: a cancelled/expired request must never
@@ -265,8 +277,20 @@ def run_trusted_nround(
                                budget.generation_reserve_seconds):
                         raise TrustedNroundExecutionError(
                             "semantic_authorization_expired")
-                verdict = measured_semantic_callback(
-                    coordinator, semantic_assessor, target, evidence)
+                key = None
+                if pair is not None and reuse_enabled():
+                    # Include all exact private assessor input fields, not only
+                    # the canonical digest (which normalizes temporal ordering).
+                    index = next(i for i, item in enumerate(evaluator.targets) if item is target)
+                    key = (*pair, index, _digest((
+                        target.kind, target.label, evidence.text, evidence.date_iso,
+                        evidence.matched_event_times, evidence.event_ids)))
+                elif pair is not None:
+                    positive_semantic_keys.clear()
+                    staged_semantic_keys.clear()
+                reused = key is not None and key in positive_semantic_keys
+                verdict = (True if reused else measured_semantic_callback(
+                    coordinator, semantic_assessor, target, evidence))
                 if job_scope_binding is not None:
                     # Revocation during a provider call cannot undo that IO,
                     # but must prevent the remaining witnesses and handoff.
@@ -282,6 +306,19 @@ def run_trusted_nround(
                            budget.generation_reserve_seconds):
                     raise TrustedNroundExecutionError(
                         "semantic_callback_expired")
+                if key is not None:
+                    if not reuse_enabled():
+                        positive_semantic_keys.clear()
+                        staged_semantic_keys.clear()
+                        # Do not accept a cached result if its permission
+                        # vanished during authorization checks. Fail closed
+                        # rather than buy a second unplanned callback.
+                        if reused:
+                            raise TrustedNroundExecutionError("semantic_reuse_scope_revoked")
+                    elif reused:
+                        note_semantic_reuse(coordinator)
+                    elif verdict is True and len(staged_semantic_keys) < reuse_capacity:
+                        staged_semantic_keys.add(key)
                 return verdict
 
             with bind_arc_budget((arc_budget, frozen.round_number) if arc_budget is not None else None):
@@ -295,6 +332,8 @@ def run_trusted_nround(
                     complete=True,
                     assessor=guarded_semantic_assessor,
                     max_semantic_checks=max_semantic_checks_per_round,
+                    **({"_pair_assessor": guarded_semantic_assessor}
+                       if coordinator._arc_deep_semantic_reuse_enabled is True else {}),
                     **({"deep_rank_frequency": deep_rank_frequency} if deep_rank_frequency is not None else {}),
                 )
             try:
@@ -337,6 +376,15 @@ def run_trusted_nround(
                 report_rows[row.pair] = row
             completed.append(fetched)
             _persist_checkpoint()
+            if reuse_enabled():
+                # Publish only after full round verification and required
+                # checkpoint. Bound memory independently of number of rounds.
+                room = reuse_capacity - len(positive_semantic_keys)
+                positive_semantic_keys.update(
+                    sorted(staged_semantic_keys - positive_semantic_keys)[:room])
+            else:
+                positive_semantic_keys.clear()
+            staged_semantic_keys.clear()
             feedback = observe_completed_round(measurement, coordinator=coordinator,
                                     fetched=fetched, record=record, evaluator=evaluator)
             if feedback is not None:
@@ -382,6 +430,7 @@ def run_trusted_nround(
         coordinator.cancel()
         raise TrustedNroundExecutionError("trusted_nround_execution_failed") from None
     finally:
+        positive_semantic_keys.clear()
         try:
             if job_scope_binding is not None and frozen is not None:
                 job_scope_binding.clear_optional_review_sources(frozen)
