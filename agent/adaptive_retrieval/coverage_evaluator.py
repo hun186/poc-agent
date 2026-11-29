@@ -218,6 +218,16 @@ class RequestWideCoverageEvaluator:
             self._rounds += 1
             return assessment
 
+    def _deficit_total_for_round(self, number):
+        """Private bounded count, including partial facet progress."""
+        with self._lock:
+            last = self._last
+            if (self._failed or last is None or last.round_number != number
+                    or not last.request_wide_attested or last.result_incomplete
+                    or len(last.missing_target_deficits) != len(last.missing_aspects)):
+                return None
+            return sum(a + b for a, b in last.missing_target_deficits)
+
     def safe_audit(self) -> dict[str, int | bool | str]:
         with self._lock:
             if self._last is None:

@@ -121,3 +121,6 @@ SRAF_ARC_LLM_PRIORITY=shadow 時，低量別名疑慮沿用 A2、其他未解決
 
 ### 深度 ARC 每輪策略結果量測
 既有 `SRAF_ARC_DEEP_RESOURCE_METRICS=shadow` 下新增獨立 `SRAF_ARC_DEEP_ROUND_OUTCOME` / `sraf_arc_deep_round_outcome_v1` 計數紀錄。PIT adapter 在成功完整查詢的 private receipt 標記實際編譯策略 baseline/a2_expand/a5_focus/a6_expand，不使用 planner 原始意圖推測（撤銷時為 baseline）。trusted loop 在 canonical/semantic assessment 與 checkpoint 成功後，以累積 distinct counts 差值量測新 canonical/semantic evidence、獨立來源與新增滿足面向，分輪 ES method/callback attempt 與時間（含前一輪結束後的 planner）。未完成、checkpoint 拒絕不產生完成輪紀錄；既有 resource/callback schema 與 public progress 不變。無額外 IO、provider、raw text/identity、token 假估計；這是 observed delta 而非策略因果改善或 A/B 品質驗證。尚不將結果回饋為 planner 決策。
+
+### 深度 A7 成效回饋 Pilot
+獨立 private `_arc_deep_feedback_enabled=True` 與 A7 opt-in + 既有 STRATEGY/DEEP_RESOURCE_METRICS shadow。只由 trusted loop 在完整 attested assessment 與 checkpoint 後將 exact request/round-bound observed delta 附於原 hint；不讀取日誌，不從模型輸出接受成效。另計算所有未滿足 facet 的 evidence+source deficit 合計差，避免全域 distinct count 不變但同證據支持其他面向的進步被判為零。僅上一輪實際 A2/A5/A6、round>=2、五項增益全零且已知 deficit 無改善時，避免立即重複同一種候選策略，保留普通 planner 與其他合法策略；不強制停止、永久封鎖、降低必要條件或提高預算。旗標關閉、scope 不符、不完整/未知缺口時不判定零效益。無新增 LLM/ES 呼叫、env 或公開欄位。實際 private A/B 與生產 enable 尚未完成。

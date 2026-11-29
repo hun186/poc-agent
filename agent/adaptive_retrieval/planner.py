@@ -188,7 +188,8 @@ class AdaptiveRetrievalPlanner:
     def __init__(self, llm_call: Callable[..., str], *, max_rounds: int = 8,
                  _arc_deep_hint_enabled: bool = False,
                  _arc_deep_candidate_expansion_enabled: bool = False,
-                 _arc_deep_pressure_query_enabled: bool = False):
+                 _arc_deep_pressure_query_enabled: bool = False,
+                 _arc_deep_feedback_enabled: bool = False):
         if not callable(llm_call):
             raise ValueError("invalid_adaptive_llm")
         if type(max_rounds) is not int or not 2 <= max_rounds <= 32:
@@ -206,6 +207,10 @@ class AdaptiveRetrievalPlanner:
                 or (_arc_deep_pressure_query_enabled and not _arc_deep_hint_enabled)):
             raise ValueError("invalid_arc_pressure_query_pilot")
         self._arc_deep_pressure_query_enabled = _arc_deep_pressure_query_enabled
+        if (type(_arc_deep_feedback_enabled) is not bool
+                or (_arc_deep_feedback_enabled and not _arc_deep_hint_enabled)):
+            raise ValueError("invalid_arc_feedback_pilot")
+        self._arc_deep_feedback_enabled = _arc_deep_feedback_enabled
 
     def propose_next(
         self,
@@ -246,6 +251,8 @@ class AdaptiveRetrievalPlanner:
                 and type(_arc_hint) is DeepPlannerHint and hint_scope_enabled()
                 else None)
         try:
+            if hint is not None and self._arc_deep_feedback_enabled is not True:
+                hint = replace(hint, feedback=None)
             expand = (self._arc_deep_candidate_expansion_enabled is True
                       and candidate_expansion_advised(hint, constraints, latest))
             pressure = (pressure_query_mode(hint, constraints, latest)

@@ -12,6 +12,7 @@ ReportJobWorker imports this coordinator. Its audit exposes counts only.
 from __future__ import annotations
 
 from threading import Lock
+from dataclasses import replace
 from typing import Any, Callable
 
 from .contracts import QueryConstraints, RoundEvidenceSummary, _bounded_text
@@ -25,7 +26,7 @@ from .planner import BoundNextRoundPlan
 from .planner import AdaptiveRetrievalPlanner
 from .request_budget import RequestAdmissionBudget
 from .arc_deep_strategy_shadow import observe_deep_strategy, capture_deep_planner_hint
-from .arc_deep_planner_hint import hint_scope_enabled
+from .arc_deep_planner_hint import hint_scope_enabled, DeepRoundFeedback, DeepPlannerHint
 
 
 _PHASES = frozenset((
@@ -348,6 +349,19 @@ class AdaptiveRequestCoordinator:
                 if self._phase == "ASSESSING":
                     self._terminate_locked("EVIDENCE_VALIDATION_FAILED")
             raise ValueError("round_assessment_failed") from None
+
+    def _attach_round_feedback(self, feedback):
+        """Only the trusted loop calls this after the required checkpoint."""
+        with self._lock:
+            if (self._phase != "ASSESSED"
+                    or self._planner._arc_deep_feedback_enabled is not True
+                    or type(self._arc_hint) is not DeepPlannerHint
+                    or type(feedback) is not DeepRoundFeedback
+                    or self._arc_hint.feedback is not None
+                    or not self._ledger.history
+                    or feedback.payload_for(self._constraints, self._ledger.history[-1]) is None):
+                return
+            self._arc_hint = replace(self._arc_hint, feedback=feedback)
 
     def plan_next_round(self) -> NextRoundAdmission:
         """Return a guarded strategy, not an ES query or executable job."""
