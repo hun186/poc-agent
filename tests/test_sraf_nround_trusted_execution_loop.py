@@ -418,9 +418,10 @@ def test_arc_deep_callback_resource_distinguishes_returns_from_raised(monkeypatc
 
 
 @pytest.mark.parametrize("case", ["default", "flag_off", "pilot", "revoked", "nonempty"])
-def test_arc_deep_a2_candidate_expansion_requires_empty_attested_round(monkeypatch, case):
+def test_arc_deep_a2_candidate_expansion_requires_empty_attested_round(monkeypatch, caplog, case):
     from agent.adaptive_retrieval.es_pit_adapter import _query
     monkeypatch.setenv("SRAF_ARC_MODE", "shadow")
+    monkeypatch.setenv("SRAF_ARC_DEEP_RESOURCE_METRICS", "shadow")
     monkeypatch.setenv("SRAF_ARC_STRATEGY", "shadow")
     monkeypatch.setenv("SRAF_ARC_BILINGUAL", "off" if case == "flag_off" else "shadow")
     for flag in ("DEEP_FREQUENCY", "REVIEW_DEEP"):
@@ -469,13 +470,21 @@ def test_arc_deep_a2_candidate_expansion_requires_empty_attested_round(monkeypat
     else:
         assert actual == baseline
     assert "candidate_expansion_guidance" not in json.dumps(result.safe_audit())
+    first, second = _round_outcomes(caplog)
+    assert first["applied_strategy"] == "baseline"
+    assert second["applied_strategy"] == ("a2_expand" if case == "pilot" else "baseline")
+    assert second["new_semantically_supported_evidence"] == 4
+    assert second["newly_covered_targets"] == 2
+    assert second["planner_callback_attempts"] == 1
+    assert second["semantic_callback_attempts"] == 8
 
 
 @pytest.mark.parametrize("case", ["focus", "expand", "default", "revoked", "off"])
-def test_arc_deep_pressure_query_pilot_changes_only_optional_candidate_strategy(monkeypatch, case):
+def test_arc_deep_pressure_query_pilot_changes_only_optional_candidate_strategy(monkeypatch, caplog, case):
     from dataclasses import replace
     from agent.adaptive_retrieval.es_pit_adapter import _query, _required_entity_filter
     monkeypatch.setenv("SRAF_ARC_MODE", "shadow")
+    monkeypatch.setenv("SRAF_ARC_DEEP_RESOURCE_METRICS", "shadow")
     monkeypatch.setenv("SRAF_ARC_STRATEGY", "shadow")
     monkeypatch.setenv("SRAF_ARC_GROUP_FREQUENCY", "off")
     monkeypatch.setenv("SRAF_ARC_TIGHTEN", "shadow")
@@ -541,6 +550,12 @@ def test_arc_deep_pressure_query_pilot_changes_only_optional_candidate_strategy(
         assert actual == expected
     assert budget.snapshot().remaining_es_calls == 20
     assert "pressure_query_guidance" not in json.dumps(result.safe_audit())
+    first, second = _round_outcomes(caplog)
+    assert first["applied_strategy"] == "baseline"
+    assert second["applied_strategy"] == ({"focus": "a5_focus", "expand": "a6_expand"}.get(case, "baseline"))
+    assert second["new_semantically_supported_evidence"] == 4
+    assert second["newly_covered_targets"] == 2
+    assert second["planner_callback_attempts"] == 1
 
 
 @pytest.mark.parametrize("invalid", ["true", None, "force_relax", 1])
@@ -553,3 +568,58 @@ def test_arc_pressure_query_is_not_a_model_or_unvalidated_constructor_option(inv
 def test_arc_pressure_query_requires_explicit_a7_opt_in():
     with pytest.raises(ValueError, match="invalid_arc_pressure_query_pilot"):
         AdaptiveRetrievalPlanner(lambda *a, **k: "", _arc_deep_pressure_query_enabled=True)
+
+
+def _round_outcomes(caplog):
+    return [json.loads(row.getMessage().split("SRAF_ARC_DEEP_ROUND_OUTCOME=", 1)[1])
+            for row in caplog.records
+            if row.getMessage().startswith("SRAF_ARC_DEEP_ROUND_OUTCOME=")]
+
+
+@pytest.mark.parametrize("case", ["gain", "repeat", "disabled", "checkpoint_denied"])
+def test_arc_deep_round_outcome_uses_actual_cumulative_gain_and_callback_deltas(monkeypatch, caplog, case):
+    monkeypatch.setenv("SRAF_ARC_MODE", "shadow")
+    monkeypatch.setenv("SRAF_ARC_DEEP_RESOURCE_METRICS", "off" if case == "disabled" else "shadow")
+    monkeypatch.setenv("SRAF_ARC_DEEP_FREQUENCY", "off")
+    monkeypatch.setenv("SRAF_ARC_REVIEW_DEEP", "off")
+    c, scope, ev, _, _, _ = _setup()
+    if case == "repeat":
+        # A repeated exact passage/source is not a new verified gain.
+        calls = [0]
+        def planner(prompt, *, system_prompt):
+            calls[0] += 1
+            return json.dumps({"action": "search", "reason_code": "COVERAGE_GAP",
+                    "optional_terms": ["聯合國聲明"], "target_aspects": ["外交回應"]} if calls[0] == 1 else
+                    {"action": "stop", "reason_code": "NO_EXPECTED_GAIN",
+                     "optional_terms": [], "target_aspects": []})
+        c._planner.llm_call = planner
+    es = FakeES(_verified_page("A"), _verified_page("A" if case == "repeat" else "B"))
+    if case == "checkpoint_denied":
+        with pytest.raises(TrustedNroundExecutionError):
+            _run(c, scope, ev, es, checkpoint_sink=lambda state: state["completed_rounds"] == 0)
+        assert _round_outcomes(caplog) == []
+        return
+    result = _run(c, scope, ev, es)
+    if case == "disabled":
+        assert _round_outcomes(caplog) == []
+        return
+    first, second = _round_outcomes(caplog)
+    assert first["round"] == 1 and second["round"] == 2
+    assert first["new_canonical_evidence"] == 2 and first["new_canonical_sources"] == 1
+    assert first["new_semantically_supported_evidence"] == 2
+    assert first["newly_covered_targets"] == 0 and first["remaining_targets"] == 2
+    assert first["planner_callback_attempts"] == 0
+    assert second["new_canonical_evidence"] == (0 if case == "repeat" else 2)
+    assert second["new_canonical_sources"] == (0 if case == "repeat" else 1)
+    assert second["new_semantically_supported_evidence"] == (0 if case == "repeat" else 2)
+    assert second["new_semantically_supported_sources"] == (0 if case == "repeat" else 1)
+    assert second["newly_covered_targets"] == (0 if case == "repeat" else 2)
+    assert second["remaining_targets"] == (2 if case == "repeat" else 0)
+    assert second["planner_callback_attempts"] == 1
+    for row in (first, second):
+        assert row["semantic_callback_attempts"] == 4
+        assert row["es_attempts_by_kind"] == {
+            "pit_open": 1, "canonical_page": 1, "pit_close": 1, "optional_frequency": 0}
+        assert row["provider_llm_calls"] is row["prompt_tokens"] is row["completion_tokens"] is None
+        assert "PRIVATE" not in json.dumps(row)
+    assert "applied_strategy" not in json.dumps(result.safe_audit())

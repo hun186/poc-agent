@@ -23,6 +23,11 @@ class DeepRetrievalMeasurement:
         self.coordinator = coordinator
         self.started = time.monotonic_ns()
         self.attempts = dict.fromkeys(_KINDS, 0)
+        self._last_round = 0
+        self._last_counts = (0, 0, 0, 0, 0)
+        self._last_attempts = dict.fromkeys(_KINDS, 0)
+        self._last_callbacks = (0, 0)
+        self._last_round_ns = self.started
         self.callback_counts = {
             kind: {"attempted": 0, "returned": 0, "raised": 0,
                    "elapsed_ms": 0, "input_chars": 0, "output_chars": 0}
@@ -121,3 +126,75 @@ def measured_semantic_callback(coordinator, assessor, target, evidence):
     return _measure_callback(measurement, "semantic_witness",
         _text_chars(target.label) + _text_chars(evidence.text),
         assessor, target, evidence)
+
+
+def observe_completed_round(measurement, *, coordinator, fetched, record, evaluator):
+    """Count-only observed gains, after attested assessment and checkpoint.
+
+    Attribution is to the executed strategy, not a causal A/B estimate.
+    Round resource deltas include the preceding planner callback, if any.
+    Failed/unpersisted rounds never emit a completed-round record.
+    """
+    if (measurement is None or _SCOPE.get() is not measurement
+            or measurement.coordinator is not coordinator):
+        return
+    try:
+        audit = evaluator.safe_audit()
+        number = record.number
+        mode = fetched._arc_applied_strategy
+        if (type(number) is not int or number != measurement._last_round + 1
+                or number != fetched.round_number or not 1 <= number <= 8
+                or fetched.query_plan_complete is not True
+                or type(mode) is not str
+                or mode not in ("baseline", "a2_expand", "a5_focus", "a6_expand")
+                or not record.request_wide or record.result_incomplete
+                or audit["round"] != number or audit["failed_closed"] is not False
+                or audit["request_wide_attested"] is not True
+                or audit["result_incomplete"] is not False
+                or audit["coverage_sufficient"] is not record.coverage_sufficient):
+            return
+        counts = (record.verified_evidence, record.known_sources,
+                  audit["verified_evidence"], audit["verified_sources"],
+                  audit["required_targets"] - audit["missing_targets"])
+        previous = measurement._last_counts
+        if (any(type(n) is not int or n < before for n, before in zip(counts, previous))
+                or counts[2] > counts[0] or counts[3] > counts[1]
+                or counts[4] > audit["required_targets"]
+                or record.newly_verified_evidence != counts[0] - previous[0]):
+            return
+        callbacks = tuple(measurement.callback_counts[k]["attempted"]
+                          for k in ("planner", "semantic_witness"))
+        attempts = {k: measurement.attempts[k] - measurement._last_attempts[k] for k in _KINDS}
+        call_delta = tuple(n - old for n, old in zip(callbacks, measurement._last_callbacks))
+        if min((*attempts.values(), *call_delta)) < 0:
+            return
+        now = time.monotonic_ns()
+        delta = tuple(n - old for n, old in zip(counts, previous))
+        result = {
+            "schema": "sraf_arc_deep_round_outcome_v1",
+            "scope": "observed_round_delta_not_causal_quality_comparison",
+            "round": number, "applied_strategy": mode,
+            "candidate_sources": fetched.unique_sources,
+            "new_canonical_evidence": delta[0],
+            "new_canonical_sources": delta[1],
+            "new_semantically_supported_evidence": delta[2],
+            "new_semantically_supported_sources": delta[3],
+            "newly_covered_targets": delta[4],
+            "remaining_targets": audit["missing_targets"],
+            "coverage_sufficient": record.coverage_sufficient,
+            "es_attempts_by_kind": attempts,
+            "planner_callback_attempts": call_delta[0],
+            "semantic_callback_attempts": call_delta[1],
+            "elapsed_ms_including_prior_planner": max(0, now - measurement._last_round_ns) // 1000000,
+            "provider_llm_calls": None, "prompt_tokens": None, "completion_tokens": None,
+        }
+        measurement._last_round = number
+        measurement._last_counts = counts
+        measurement._last_attempts = dict(measurement.attempts)
+        measurement._last_callbacks = callbacks
+        measurement._last_round_ns = now
+        _LOG.warning("SRAF_ARC_DEEP_ROUND_OUTCOME=%s", json.dumps(
+            result, sort_keys=True, separators=(",", ":")))
+    except Exception:
+        # Diagnostics may abstain; never replace a real result or failure.
+        return
