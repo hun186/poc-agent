@@ -31,7 +31,8 @@ from .planner import BoundNextRoundPlan
 from .private_semantic_binding import prepare_private_semantic_grant
 from .worker_scope_binding import WorkerScopeBinding
 from .arc_deep_resource_metrics import (begin_measurement, finish_measurement,
-                                        measured_semantic_callback)
+                                        measured_semantic_callback,
+                                        observe_completed_round)
 from .round_query_execution import (
     CompletedSingleQueryRound, FrozenSingleQueryPlan,
     execute_single_frozen_query,
@@ -313,7 +314,7 @@ def run_trusted_nround(
             if remaining.remaining_seconds <= remaining.generation_reserve_seconds:
                 raise TrustedNroundExecutionError("semantic_assessment_over_deadline")
             with bind_arc_budget((arc_budget, frozen.round_number) if arc_budget is not None else None):
-                coordinator.complete_round(
+                record = coordinator.complete_round(
                     list(fetched.hits),
                     query_for_snippet=query_for_snippet,
                     complete=True,
@@ -336,6 +337,8 @@ def run_trusted_nround(
                 report_rows[row.pair] = row
             completed.append(fetched)
             _persist_checkpoint()
+            observe_completed_round(measurement, coordinator=coordinator,
+                                    fetched=fetched, record=record, evaluator=evaluator)
             progress = coordinator.safe_progress()
             if progress["phase"] == "TERMINAL":
                 break

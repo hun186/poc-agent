@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from agent.arc_mode import arc_shadow_enabled
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from agent.es.query_body import build_main_query_body
@@ -36,6 +36,8 @@ class FencedESRound:
 
     hits: list[dict[str, Any]]
     audit: dict[str, object]
+    # Actual frozen query compilation, not the requested planner mode.
+    _arc_applied_strategy: str = field(default="baseline", repr=False, compare=False)
 
     @property
     def request_wide_attested(self) -> bool:
@@ -333,7 +335,10 @@ def search_fenced_es_round(
                 pit_id = _pit(next_id)
             if fence.submit_page(ticket, response):
                 result = FencedESRound(
-                    hits=fence.take_complete_hits(), audit=fence.safe_audit())
+                    hits=fence.take_complete_hits(), audit=fence.safe_audit(),
+                    _arc_applied_strategy=("a2_expand" if expand else
+                        "a5_focus" if pressure == "focus" else
+                        "a6_expand" if pressure == "expand" else "baseline"))
                 if frequency_binding is not None:
                     frequency_groups = tuple(frozenset(g) for g in coordinator._groups)
                     pit_id, frequency_record = observe_same_pit_frequency(

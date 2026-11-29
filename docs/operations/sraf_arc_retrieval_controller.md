@@ -118,3 +118,6 @@ SRAF_ARC_LLM_PRIORITY=shadow 時，低量別名疑慮沿用 A2、其他未解決
 
 ### 深度 A5/A6 查詢層執行 Pilot
 獨立 private `_arc_deep_pressure_query_enabled=True` + A7 opt-in，僅在已驗證同輪非截斷 A5/A6 counterfactual 與缺少面向存在時選擇互斥 focus/expand。既有 planner JSON 契約不變，server-only mode 隨 approved plan 傳遞，prompt cap、旗標失效、default-off 回原查詢；A2 空候選策略與此互斥。A5 focus 只在既有 function_score 加一個固定 2.0 bonus，對已驗證格式的 optional_terms 做已存在 mapping-aware OR phrase 匹配；無 mandatory filter、候選集合或歷史 Evidence 刪除。A6 expand 重用既有 synonym OR candidate query，不變 canonical group/date/semantic 門檻。無額外 ES/LLM 呼叫、新 env 或 startup 授權。此為查詢排序/候選擴充實際 Pilot，不等於完成 A5 證據減量或 A6 3→2 門檻調整；品質、延遲與成本須實機 A/B。
+
+### 深度 ARC 每輪策略結果量測
+既有 `SRAF_ARC_DEEP_RESOURCE_METRICS=shadow` 下新增獨立 `SRAF_ARC_DEEP_ROUND_OUTCOME` / `sraf_arc_deep_round_outcome_v1` 計數紀錄。PIT adapter 在成功完整查詢的 private receipt 標記實際編譯策略 baseline/a2_expand/a5_focus/a6_expand，不使用 planner 原始意圖推測（撤銷時為 baseline）。trusted loop 在 canonical/semantic assessment 與 checkpoint 成功後，以累積 distinct counts 差值量測新 canonical/semantic evidence、獨立來源與新增滿足面向，分輪 ES method/callback attempt 與時間（含前一輪結束後的 planner）。未完成、checkpoint 拒絕不產生完成輪紀錄；既有 resource/callback schema 與 public progress 不變。無額外 IO、provider、raw text/identity、token 假估計；這是 observed delta 而非策略因果改善或 A/B 品質驗證。尚不將結果回饋為 planner 決策。
