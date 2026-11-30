@@ -1016,3 +1016,64 @@ def test_arc_semantic_reuse_rechecks_owner_and_deadline_even_for_cached_positive
         assert len(checks) == 13
         assert len(c.history) == 1
         assert c.safe_progress()["ready_for_external_report_generation"] is False
+
+
+@pytest.mark.parametrize("case", ["ok", "owner_deadline", "owner_flag_revoked", "replay_deadline"])
+def test_deep_a6_final_owner_and_replay_fence_preserves_generation_reserve(monkeypatch, case):
+    from agent.adaptive_retrieval import coordinator as coordinator_module
+    from agent.adaptive_retrieval.coordinator import AdaptiveRequestCoordinator
+    from agent.adaptive_retrieval.coverage_evaluator import RequestWideCoverageEvaluator
+    from agent.adaptive_retrieval.planner import AdaptiveRetrievalPlanner
+    from test_sraf_nround_es_pit_adapter import _page
+    monkeypatch.setenv("SRAF_ARC_MODE", "shadow")
+    monkeypatch.setenv("SRAF_ARC_STRATEGY", "shadow")
+    monkeypatch.setenv("SRAF_ARC_RELAX", "shadow")
+    for flag in ("GROUP_FREQUENCY", "TIGHTEN", "BILINGUAL", "DEEP_FREQUENCY", "REVIEW_DEEP"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "off")
+    monkeypatch.setenv("SRAF_EVIDENCE_RESCUE", "0")
+    monkeypatch.setenv("SRAF_TOPIC_MATCH_ADAPTIVE", "off")
+    monkeypatch.setenv("SRAF_EVIDENCE_SHARED_SOURCE_BUDGET", "0")
+    _, old, _, budget, planners, clock = _setup()
+    scope = replace(old, question="主題：甲軸\n" + old.question)
+    def plan(*args, **kwargs):
+        planners.append(1)
+        raise AssertionError("no planner needed")
+    c = AdaptiveRequestCoordinator(constraints=scope,
+        term_groups=(("甲軸",), ("乙軸",), ("丙軸",)),
+        effective_terms=("甲軸", "乙軸", "丙軸"),
+        budget=budget, planner=AdaptiveRetrievalPlanner(plan),
+        _arc_deep_evidence_relax_enabled=True)
+    ev = RequestWideCoverageEvaluator(constraints=scope, target_aspects=("外交回應",))
+    strict = _verified_page("FIRST", count=1)["hits"]["hits"][0]
+    candidate = _verified_page("CANDIDATE", count=1)["hits"]["hits"][0]
+    candidate["_source"]["multidim_event_json"][0]["evidence_snippets"][0]["text"] = "甲軸乙軸補充資訊"
+    es = FakeES(_page([strict, candidate]))
+    checks = []
+    def index_policy(*args):
+        checks.append(1)
+        # 2 PIT pre/post, 4 semantic callbacks * 2, then final A6 recheck.
+        if len(checks) == 11:
+            if case == "owner_deadline":
+                clock[0] = 1900
+            elif case == "owner_flag_revoked":
+                monkeypatch.setenv("SRAF_ARC_RELAX", "off")
+        return True
+    binding = _binding(c, scope, index_policy=index_policy)
+    if case == "replay_deadline":
+        original = coordinator_module.observe_canonical_round
+        def replay(*args, **kwargs):
+            observation = original(*args, **kwargs)
+            clock[0] = 1900
+            return observation
+        monkeypatch.setattr(coordinator_module, "observe_canonical_round", replay)
+    if case == "ok":
+        result = _run(c, scope, ev, es, binding)
+        assert result.progress["termination"] == "SUFFICIENT"
+        assert len(result._report_rows) == 2
+    else:
+        with pytest.raises(TrustedNroundExecutionError):
+            _run(c, scope, ev, es, binding)
+        assert not c.history
+        assert not c.safe_progress()["ready_for_external_report_generation"]
+        assert ev.safe_audit()["round"] == 0
+    assert len(checks) == 11 and len(es.searches) == 1 and not planners

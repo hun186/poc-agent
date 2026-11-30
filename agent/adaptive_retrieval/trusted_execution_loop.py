@@ -389,6 +389,13 @@ def run_trusted_nround(
                     raise TrustedNroundExecutionError("a6_scope_revoked")
                 if job_scope_binding is not None:
                     job_scope_binding.recheck_semantic_authorization(frozen)
+                # Live policy callbacks can block or revoke the pilot.
+                status = coordinator.safe_progress()
+                remaining = coordinator._budget.snapshot()
+                if (not a6_enabled() or status["phase"] != "SEARCHING"
+                        or status["round"] != frozen.round_number
+                        or remaining.remaining_seconds <= remaining.generation_reserve_seconds):
+                    raise TrustedNroundExecutionError("a6_final_authorization_expired")
             with bind_arc_budget((arc_budget, frozen.round_number) if arc_budget is not None else None):
                 record = coordinator.complete_round(
                     list(fetched.hits),

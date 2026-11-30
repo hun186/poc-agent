@@ -15,6 +15,7 @@ from threading import Lock
 from dataclasses import replace
 from typing import Any, Callable
 
+from agent.arc_mode import arc_shadow_enabled
 from .contracts import QueryConstraints, RoundEvidenceSummary, _bounded_text
 from .coverage_evaluator import (CoverageTarget, EvidenceFacetWitness,
                                  RequestWideCoverageEvaluator)
@@ -316,10 +317,17 @@ class AdaptiveRequestCoordinator:
                    and self._constraints.keyword_policy == "flexible"
                    and hint_scope_enabled() else {}),
             )
+            def check_a6_commit_window():
+                if _arc_deep_a6_scope is not None:
+                    remaining = self._budget.snapshot()
+                    if (not hint_scope_enabled() or not arc_shadow_enabled("SRAF_ARC_RELAX")
+                            or remaining.remaining_seconds <= remaining.generation_reserve_seconds):
+                        raise ValueError("a6_replay_window_expired")
             if _arc_deep_a6_scope is not None and (
                     observation != _arc_deep_expected_observation
                     or a6_pairs != _arc_deep_expected_a6_pairs):
                 raise ValueError("a6_replay_mismatch")
+            check_a6_commit_window()
             if coverage_evaluator is not None:
                 if (type(coverage_evaluator) is not RequestWideCoverageEvaluator
                         or coverage_evaluator._constraints is not self._constraints):
@@ -345,6 +353,7 @@ class AdaptiveRequestCoordinator:
             with self._lock:
                 if self._phase != "ASSESSING":
                     raise ValueError("round_was_cancelled")
+                check_a6_commit_window()
                 record = self._ledger.append(
                     observation, search_terms=round_terms,
                     missing_aspects=missing_aspects,
