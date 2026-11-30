@@ -21,6 +21,7 @@ from .models import EvidenceSnippet
 _LOG = logging.getLogger("sraf.arc.relax_shadow")
 TARGET_STRICT = 3
 MAX_ADD = 2
+MAX_FACET_ADD = 8
 MAX_HITS = 128
 MAX_ROWS = 128
 MAX_ROWS_PER_HIT = 8
@@ -28,6 +29,76 @@ MAX_CHARS = 131072
 MAX_ROW_CHARS = 4096
 _DATE_REASONS = frozenset({"date_unmatched", "date_unknown", "date_before",
                            "date_after", "year_unmatched"})
+
+
+@dataclass(frozen=True)
+class FacetRelaxTarget:
+    axis: int
+    target_index: int
+    evidence_gap: int
+    source_gap: int
+    preferred_ordinals: frozenset[int]
+
+    def __post_init__(self):
+        if (type(self.axis) is not int or not 0 <= self.axis < 16
+                or type(self.target_index) is not int or not 0 <= self.target_index < 8
+                or type(self.evidence_gap) is not int or not 0 <= self.evidence_gap <= 20
+                or type(self.source_gap) is not int or not 0 <= self.source_gap <= 10
+                or not (self.evidence_gap or self.source_gap)
+                or type(self.preferred_ordinals) is not frozenset
+                or len(self.preferred_ordinals) > 1000
+                or any(type(i) is not int or not 0 <= i < 1000
+                       for i in self.preferred_ordinals)):
+            raise ValueError("invalid_facet_relax_target")
+
+
+@dataclass(frozen=True)
+class FacetRelaxPlan:
+    """Private frozen prior-round deficit allocation, not a semantic verdict."""
+    targets: tuple[FacetRelaxTarget, ...]
+    row_capacity: int
+
+    def __post_init__(self):
+        if (type(self.targets) is not tuple or not 1 <= len(self.targets) <= 7
+                or any(type(t) is not FacetRelaxTarget for t in self.targets)
+                or len({t.axis for t in self.targets}) != len(self.targets)
+                or len({t.target_index for t in self.targets}) != len(self.targets)
+                or type(self.row_capacity) is not int or not 1 <= self.row_capacity <= 2048):
+            raise ValueError("invalid_facet_relax_plan")
+
+
+def _select_facet_rows(candidates, plan, strict_count):
+    """Round-robin facets, prefer new distinct sources for each actual gap."""
+    cap = min(MAX_FACET_ADD, max(0, plan.row_capacity - strict_count))
+    queues = {t.axis: [row for axis, row in candidates if axis == t.axis]
+              for t in plan.targets}
+    used = {t.axis: set() for t in plan.targets}
+    counts = {t.axis: 0 for t in plan.targets}
+    result = []
+    while len(result) < cap:
+        progress = False
+        for t in plan.targets:
+            if len(result) >= cap:
+                break
+            axis = t.axis
+            queue = queues[axis]
+            if counts[axis] >= max(t.evidence_gap, t.source_gap) or not queue:
+                continue
+            new = next((i for i, row in enumerate(queue)
+                        if row.source_hit_ordinal in t.preferred_ordinals
+                        and row.source_hit_ordinal not in used[axis]), None)
+            # A previously supported source or repeated new source cannot
+            # repair a source-only deficit. It may repair an evidence gap.
+            if new is None and counts[axis] >= t.evidence_gap:
+                continue
+            row = queue.pop(0 if new is None else new)
+            used[axis].add(row.source_hit_ordinal)
+            counts[axis] += 1
+            result.append(row)
+            progress = True
+        if not progress:
+            break
+    return tuple(result)
 
 
 @dataclass
@@ -60,7 +131,8 @@ def observe_low_volume(hits, strict, groups, *, counts, pressure,
 
 def _compare_low_volume(hits, strict, groups, *, counts, pressure,
                         original_question, date_from, date_to, allowed_years,
-                        _offline_candidates=None, _private_candidate_rows=None):
+                        _offline_candidates=None, _private_candidate_rows=None,
+                        _facet_plan=None):
     # The public observer remains aggregate-only. Offline replay may collect
     # the first hypothetical cap of distinct eligible identities in scan
     # order; this is a declared counterfactual, not production selection.
@@ -83,7 +155,8 @@ def _compare_low_volume(hits, strict, groups, *, counts, pressure,
                   other_rejected=counts.other_rejected,
                   topic_rejected=counts.topic_rejected,
                   strict_count=len(strict))
-    if len(strict) >= TARGET_STRICT:
+    dynamic = type(_facet_plan) is FacetRelaxPlan
+    if not dynamic and len(strict) >= TARGET_STRICT:
         result["status"] = "strict_not_low"
         return result
     if pressure.returned == 0:
@@ -112,6 +185,10 @@ def _compare_low_volume(hits, strict, groups, *, counts, pressure,
     if anchor is None:
         result["status"] = "no_trusted_anchor"
         return result
+    if dynamic and any(t.axis == anchor.axis_index or t.axis >= len(groups)
+                       for t in _facet_plan.targets):
+        result["status"] = "invalid_facet_plan"
+        return result
     # A normalized term shared by multiple axes is not independent evidence.
     owners = {}
     for i, group in enumerate(groups):
@@ -136,6 +213,8 @@ def _compare_low_volume(hits, strict, groups, *, counts, pressure,
     seen = set(strict_ids)
     source_hits = set()
     proposed = 0
+    facet_candidates = []
+    allowed_axes = {t.axis for t in _facet_plan.targets} if dynamic else set()
     for hit in hits[:MAX_HITS]:
         if inspected >= MAX_ROWS or chars >= MAX_CHARS:
             limited = True
@@ -158,6 +237,9 @@ def _compare_low_volume(hits, strict, groups, *, counts, pressure,
             matched = {i for i, g in enumerate(groups) if any(alias_matches(t, text) for t in g)}
             if len(matched) != 2 or anchor.axis_index not in matched:
                 continue
+            facet_axis = next(iter(matched - {anchor.axis_index}))
+            if dynamic and facet_axis not in allowed_axes:
+                continue
             e = build_evidence_snippet(hit, citation, date_from=date_from,
                                        date_to=date_to, allowed_years=allowed_years)
             if e is None:
@@ -168,10 +250,16 @@ def _compare_low_volume(hits, strict, groups, *, counts, pressure,
                 continue
             seen.add(key)
             proposed += 1
-            if (type(_offline_candidates) is list
+            if dynamic and e.structured_time_context is True and e.matched_event_time_candidates and e.event_ids:
+                facet_candidates.append((facet_axis, replace(
+                    e, match_policy="adaptive_two_axis", match_scope="text",
+                    group_hits=2, weak_evidence=True,
+                    synonym_hits=sorted({t for i in matched for t in groups[i]
+                                         if alias_matches(t, text)}))))
+            if (not dynamic and type(_offline_candidates) is list
                     and len(_offline_candidates) < min(MAX_ADD, TARGET_STRICT - len(strict))):
                 _offline_candidates.append(key)
-            if (type(_private_candidate_rows) is list
+            if (not dynamic and type(_private_candidate_rows) is list
                     and len(_private_candidate_rows) < min(MAX_ADD, TARGET_STRICT - len(strict))):
                 _private_candidate_rows.append(replace(
                     e, match_policy="adaptive_two_axis", match_scope="text",
@@ -179,17 +267,24 @@ def _compare_low_volume(hits, strict, groups, *, counts, pressure,
                     synonym_hits=sorted({t for i in matched for t in groups[i]
                                          if alias_matches(t, text)})))
             source_hits.add(e.source_hit_ordinal)
+    if dynamic:
+        selected = _select_facet_rows(facet_candidates, _facet_plan, len(strict))
+        _offline_candidates.extend(_identity(e) for e in selected)
+        _private_candidate_rows.extend(selected)
+        cap = len(selected)
+    else:
+        cap = min(proposed, MAX_ADD, TARGET_STRICT - len(strict))
     result.update(status="observed_relaxation", inspected_rows=inspected,
                   text_chars=chars, sample_limited=limited,
                   eligible_direct_two_axis=eligible, new_candidate_rows=proposed,
                   candidate_source_hits=len(source_hits),
-                  hypothetical_add_cap=min(proposed, MAX_ADD, TARGET_STRICT - len(strict)))
+                  hypothetical_add_cap=cap)
     return result
 
 
 def prepare_low_volume_pilot(hits, strict, groups, *, counts, pressure,
                              original_question, date_from, date_to, allowed_years,
-                             _complete_pit_batch: bool = False):
+                             _complete_pit_batch: bool = False, _facet_plan=None):
     """Private candidate preparation, not authorization or a live selection.
 
     Return the existing counterfactual counts and identities plus a narrower
@@ -201,14 +296,22 @@ def prepare_low_volume_pilot(hits, strict, groups, *, counts, pressure,
     permission.
     """
     identities, rows = [], []
+    if _facet_plan is not None and (_complete_pit_batch is not True
+                                    or type(_facet_plan) is not FacetRelaxPlan):
+        raise ValueError("invalid_deep_facet_relax_plan")
+    # The zero-strict path retains the existing legacy fallback. The new
+    # allocation is only for a nonzero strict set and a prior attested gap.
+    if _facet_plan is not None and not strict:
+        return {"schema": "sraf_arc_relax_shadow_v1", "status": "legacy_zero_baseline"}, [], (), "legacy_zero_or_non_low_baseline"
     observation = _compare_low_volume(
         hits, strict, groups, counts=counts, pressure=pressure,
         original_question=original_question, date_from=date_from,
         date_to=date_to, allowed_years=allowed_years,
-        _offline_candidates=identities, _private_candidate_rows=rows)
+        _offline_candidates=identities, _private_candidate_rows=rows,
+        _facet_plan=_facet_plan)
     if observation["status"] != "observed_relaxation":
         return observation, identities, (), "no_observation"
-    if not 0 < len(strict) < TARGET_STRICT:
+    if not strict or (_facet_plan is None and len(strict) >= TARGET_STRICT):
         return observation, identities, (), "legacy_zero_or_non_low_baseline"
     # A trusted complete PIT page chain proves the returned batch, not an
     # exact ES corpus total. Keep that scope separate from ordinary replay.

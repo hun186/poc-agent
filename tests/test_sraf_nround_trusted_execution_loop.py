@@ -958,3 +958,72 @@ def test_arc_deep_a6_actual_weak_evidence_needs_entity_and_facet_witness(monkeyp
         assert data["canonical_added_candidates"] == 1
         assert data["semantically_approved_candidates"] == int(case == "pilot")
         assert "甲軸" not in logs[0] and "PRIVATE" not in logs[0]
+
+
+@pytest.mark.parametrize("case", ["pilot", "capacity", "wrong_facet", "unmapped", "default"])
+def test_arc_deep_a6_prior_deficits_allocate_multiple_facets_without_low_count_cliff(monkeypatch, caplog, case):
+    from dataclasses import replace
+    monkeypatch.setenv("SRAF_ARC_MODE", "shadow")
+    monkeypatch.setenv("SRAF_ARC_STRATEGY", "shadow")
+    monkeypatch.setenv("SRAF_ARC_RELAX", "shadow")
+    for flag in ("GROUP_FREQUENCY", "TIGHTEN", "BILINGUAL", "DEEP_FREQUENCY", "REVIEW_DEEP"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "off")
+    monkeypatch.setenv("SRAF_EVIDENCE_RESCUE", "0")
+    monkeypatch.setenv("SRAF_TOPIC_MATCH_ADAPTIVE", "off")
+    monkeypatch.setenv("SRAF_EVIDENCE_SHARED_SOURCE_BUDGET", "0")
+    _, old, _, budget, planners, _ = _setup()
+    scope = replace(old, question="主題：甲軸\n" + old.question)
+    facets = ("外交回應", "人道援助") if case == "unmapped" else ("乙軸", "丙軸")
+    def planner(*args, **kwargs):
+        planners.append(1)
+        return json.dumps({"action": "search", "reason_code": "COVERAGE_GAP",
+                           "optional_terms": ["補查詞" + str(len(planners))],
+                           "target_aspects": list(facets)})
+    c = AdaptiveRequestCoordinator(constraints=scope,
+        term_groups=(("甲軸",), ("乙軸",), ("丙軸",)),
+        effective_terms=("甲軸", "乙軸", "丙軸"), budget=budget,
+        planner=AdaptiveRetrievalPlanner(planner),
+        _arc_deep_evidence_relax_enabled=case != "default")
+    ev = RequestWideCoverageEvaluator(constraints=scope, target_aspects=facets,
+                                       min_evidence_per_target=4, min_sources_per_target=3)
+    first = _verified_page("A", count=1)["hits"]["hits"]
+    repeated = _verified_page("A", count=6)["hits"]["hits"][0]
+    repeated_rows = repeated["_source"]["multidim_event_json"][0]["evidence_snippets"]
+    for i, row in enumerate(repeated_rows[4:]):
+        row["text"] = "甲軸" + ("乙軸" if i == 0 else "丙軸") + "舊來源候選"
+    second = [repeated]
+    for axis, names in (("乙軸", ("B", "C", "D")), ("丙軸", ("E", "F", "G"))):
+        for name in names:
+            hit = _verified_page(name, count=1)["hits"]["hits"][0]
+            hit["_source"]["multidim_event_json"][0]["evidence_snippets"][0]["text"] = "甲軸" + axis + "新來源候選" + name
+            second.append(hit)
+    third = [_verified_page(name, count=2)["hits"]["hits"][0] for name in ("H", "I", "J")]
+    es = FakeES(_page(first), _page(second), _page(third))
+    def assessor(target, passage):
+        if c.safe_progress()["round"] != 2 or target.kind == "entity":
+            return True
+        if "候選" not in passage.text:
+            return False
+        intended = target.label in passage.text
+        return not intended if case == "wrong_facet" else intended
+    result = _run(c, scope, ev, es, assessor=assessor,
+                  max_semantic_checks_per_round=18 if case == "capacity" else 512)
+    assert result.progress["termination"] == "SUFFICIENT"
+    assert len(es.searches) == (2 if case == "pilot" else 3)
+    assert len(planners) == len(es.searches) - 1
+    rows = [row for row in result._report_rows if row.match_policy == "adaptive_two_axis"]
+    expected = 6 if case == "pilot" else 2 if case == "capacity" else 0
+    assert len(rows) == expected
+    assert all("新來源候選" in row.passage.text for row in rows)
+    if rows:
+        assert len({row.pair[1] for row in rows}) == expected
+        assert sum("乙軸" in row.passage.text for row in rows) == expected // 2
+        assert sum("丙軸" in row.passage.text for row in rows) == expected // 2
+    logs = [json.loads(rec.message.split("=", 1)[1]) for rec in caplog.records
+            if rec.message.startswith("SRAF_ARC_DEEP_A6_ADMISSION=")]
+    assert len(logs) == int(case in ("pilot", "capacity", "wrong_facet"))
+    if logs:
+        assert logs[0]["allocation"] == "prior_facet_deficits"
+        assert logs[0]["planned_facet_count"] == 2
+        assert logs[0]["canonical_added_candidates"] == (2 if case == "capacity" else 6)
+        assert logs[0]["semantically_approved_candidates"] == expected

@@ -16,6 +16,8 @@ from dataclasses import dataclass, field
 from threading import Lock
 from typing import Callable
 
+from agent.es.evidence_core.arc_relax_shadow import FacetRelaxPlan, FacetRelaxTarget
+from agent.es.evidence_core.text_norm import normalize_for_match
 from .contracts import QueryConstraints, _bounded_text
 from .evidence_ledger import CanonicalReportEvidence, RoundObservation, MAX_EVIDENCE, MAX_ROUNDS
 
@@ -217,6 +219,46 @@ class RequestWideCoverageEvaluator:
             self._last = assessment
             self._rounds += 1
             return assessment
+
+    def _a6_facet_plan(self, *, previous_round, groups, source_keys, row_capacity):
+        """Allocate only from the previous complete attested semantic ledger."""
+        with self._lock:
+            last = self._last
+            if (self._failed or last is None or last.coverage_sufficient
+                    or not last.request_wide_attested or last.result_incomplete
+                    or last.round_number != previous_round or self._rounds != previous_round
+                    or type(groups) is not list or not 3 <= len(groups) <= 16
+                    or type(source_keys) is not tuple or len(source_keys) > 1000
+                    or type(row_capacity) is not int or not 1 <= row_capacity <= 2048
+                    or len(self._constraints.required_entities) != 1):
+                return None
+            axes = [{normalize_for_match(term) for term in group} for group in groups]
+            anchor = normalize_for_match(self._constraints.required_entities[0])
+            anchor_axes = [i for i, group in enumerate(axes) if anchor in group]
+            if len(anchor_axes) != 1:
+                return None
+            targets = []
+            for index, target in enumerate(self._targets):
+                if target.kind != "aspect":
+                    continue
+                label = normalize_for_match(target.label)
+                mapped = [i for i, group in enumerate(axes) if label and label in group]
+                if len(mapped) != 1 or mapped[0] == anchor_axes[0]:
+                    continue
+                pairs = self._support[index]
+                evidence_gap = max(0, self._min_evidence - len({ev for ev, _ in pairs}))
+                known_sources = {src for _, src in pairs}
+                source_gap = max(0, self._min_sources - len(known_sources))
+                if evidence_gap or source_gap:
+                    targets.append(FacetRelaxTarget(
+                        mapped[0], index, evidence_gap, source_gap,
+                        frozenset(i for i, key in enumerate(source_keys) if key not in known_sources)))
+            # Ambiguous many-to-one mappings do not establish a facet axis.
+            unique = tuple(t for t in targets if sum(x.axis == t.axis for x in targets) == 1)
+            if not unique:
+                return None
+            ordered = tuple(sorted(unique, key=lambda t: (-t.source_gap, -t.evidence_gap, t.axis)))
+            return FacetRelaxPlan(ordered, row_capacity)
 
     def _select_report_rows(self, rows, *, completed_rounds):
         """Private A5 bounded reduction, never modify the witness ledger.

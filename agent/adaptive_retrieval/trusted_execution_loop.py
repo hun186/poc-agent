@@ -31,7 +31,7 @@ from typing import Any, Callable
 from .contracts import QueryConstraints
 from .coordinator import AdaptiveRequestCoordinator
 from .coverage_evaluator import CoverageTarget, RequestWideCoverageEvaluator
-from .evidence_ledger import CanonicalReportEvidence, PrivateCanonicalEvidence, _digest
+from .evidence_ledger import CanonicalReportEvidence, PrivateCanonicalEvidence, _digest, _es_source_keys
 from .arc_deep_planner_hint import hint_scope_enabled
 from .planner import BoundNextRoundPlan
 from .private_semantic_binding import prepare_private_semantic_grant
@@ -350,6 +350,14 @@ def run_trusted_nround(
                     if arc_budget.reserve(frozen.round_number, units):
                         a6_child = ArcRequestBudget(request_limit=units, round_limit=units)
                         a6_scope = (a6_child, frozen.round_number)
+                        if frozen.round_number > 1:
+                            facet_plan = evaluator._a6_facet_plan(
+                                previous_round=frozen.round_number - 1,
+                                groups=[set(g) for g in coordinator._groups],
+                                source_keys=_es_source_keys(list(fetched.hits)),
+                                row_capacity=max_semantic_checks_per_round // len(evaluator.targets))
+                            if facet_plan is not None:
+                                a6_scope += (facet_plan,)
             with bind_arc_budget((arc_budget, frozen.round_number) if arc_budget is not None else None):
                 grant = prepare_private_semantic_grant(
                     constraints=constraints,
@@ -433,6 +441,8 @@ def run_trusted_nround(
                         "schema": "sraf_arc_deep_a6_admission_v1",
                         "scope": "completed_attested_round_not_causal",
                         "round": record.number,
+                        "allocation": "prior_facet_deficits" if len(a6_scope) == 3 else "low_count",
+                        "planned_facet_count": len(a6_scope[2].targets) if len(a6_scope) == 3 else 0,
                         "canonical_added_candidates": len(grant._arc_a6_pairs),
                         "semantically_approved_candidates": sum(
                             row.pair in grant._arc_a6_pairs for row in grant._report_rows),
