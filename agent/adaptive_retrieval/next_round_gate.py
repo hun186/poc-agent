@@ -16,7 +16,8 @@ from .planner import (
     bind_next_round_plan,
 )
 from .request_budget import RequestAdmissionBudget
-from .arc_deep_planner_hint import candidate_expansion_advised, pressure_query_mode
+from .arc_deep_planner_hint import (candidate_expansion_advised, pressure_query_mode,
+                                    pressure_query_targets_missing)
 
 
 _REASONS = frozenset((
@@ -139,6 +140,7 @@ def propose_budgeted_next_round(
             decision = replace(decision, _arc_candidate_expansion=False)
         if (decision._arc_pressure_query in ("focus", "expand")
                 and (planner._arc_deep_pressure_query_enabled is not True
+                     or not pressure_query_targets_missing(decision.target_aspects, history[-1])
                      or pressure_query_mode(_arc_hint, constraints, history[-1]) != decision._arc_pressure_query)):
             decision = replace(decision, _arc_pressure_query="none")
         bound = bind_next_round_plan(

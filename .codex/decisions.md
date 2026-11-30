@@ -98,3 +98,5 @@
 
 
 - 2026-11-30 ARC direction: legacy zero-only relaxation is compatibility fallback, not target architecture. Avoid count-cliff by separating necessary entities from independent analysis facets, measure per-facet source/evidence and date coverage, allow simultaneous bounded tightening/expansion across facets, use actual marginal gain and shared time/cost budgets, preserve canonical scope and verified evidence. Initial A6 1–2 / max2 is safety pilot not final spec; no blanket threshold change, no automatic production enable until fixed-input replay and live quality/cost gates. Raw current-turn provenance for shadow must never be reconstructed from history or model rewrites.
+
+- Candidate query expansion must not depend solely on the number of strict snippets: use attested semantic facet deficits for existing private A6 query Pilot; local counterfactuals and explicit hard constraints remain distinct. Model-proposed target labels must exactly match current missing labels before applying pressure strategy; no extra queries, no automatic evidence admission. Baseline remains default.

@@ -13,7 +13,7 @@ import re
 from typing import Callable
 
 from .arc_deep_planner_hint import (DeepPlannerHint, hint_scope_enabled,
-                                    candidate_expansion_advised, pressure_query_mode,
+                                    candidate_expansion_advised, pressure_query_mode, pressure_query_targets_missing,
                                     PRESSURE_QUERY_MODES)
 from .arc_deep_resource_metrics import measured_planner_callback
 from .contracts import (
@@ -167,7 +167,9 @@ def _build_prompt(
                     "mode": _arc_pressure_query,
                     "goal": ("以缺漏面向的具體詞優先排序候選，不排除其他資料或已驗證證據。"
                              if _arc_pressure_query == "focus" else
-                             "以與原主題相符的替代寫法補查候選，不降低證據驗證門檻。")}
+                             "以與原主題及缺漏面向相符的替代寫法補查候選；"
+                             "優先填補各面向的證據／獨立來源缺口，不降低證據驗證門檻。")}
+                advisory["pressure_query_guidance"]["target_rule"] = "target_aspects 僅選目前 missing_aspects 的原始標籤"
             payload["arc_advisory_read_only"] = advisory
             expanded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
             # Never lose an otherwise admissible baseline prompt just to
@@ -278,6 +280,7 @@ class AdaptiveRetrievalPlanner:
                     and candidate_expansion_advised(hint, constraints, latest)):
                 decision = replace(decision, _arc_candidate_expansion=True)
             if (pressure != "none" and decision.should_search
+                    and pressure_query_targets_missing(decision.target_aspects, latest)
                     and pressure_query_mode(hint, constraints, latest) == pressure):
                 decision = replace(decision, _arc_pressure_query=pressure)
             return decision

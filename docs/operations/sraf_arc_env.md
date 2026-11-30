@@ -113,3 +113,8 @@ requires_runtime_scope 表示仍需實際來源／索引／模型／Worker 授�
 ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不從包含歷史的組裝提詞或模型改寫中擷取主體。仍要求首行明確標記、唯一群組、原有否定/歧義檢查。原有正式選取、舊版放寬、報告提詞及 A8 授權不變。
 
 既有 RELAX shadow 新增 `SRAF_ARC_EVIDENCE_DECISION`（WARNING，固定 JSON 計數）：原始群組門檻、strict 數量、legacy 依序嘗試的門檻、成功門檻（未採用為 null）、預算前 relaxed 數量、builder 最終 evidence/relaxed/weak/source hits。限定首次 primary parser slice，不是後續 refill、完整報告 LLM 或召回率。無額外 ES/LLM、無新增 env、無正文或識別碼。實機重新部署驗證後方可確認修正。
+
+
+## 10. 深度報告缺漏面向候選擴充（私有 Pilot）
+
+既有 `_arc_deep_pressure_query_enabled`（預設 False、需可信 runtime opt-in）新增 A6 分支：完整已驗證輪次有候選來源且有實際面向缺口，當本輪 canonical 為零或累積語意支持非零，即使本地低量樣本未成立，也可在既有下一輪規劃中補充缺漏面向的可選搜尋詞。既有有效 A5/A6 局部反事實優先，空候選仍由 A2 處理；保留 A7 無增益避免立即重複、預算及撤銷檢查。Pilot 僅採用模型指定的目前缺漏面向精確標籤，否則回到基準查詢。實際 ES 候選 OR 擴充不改日期、必要實體、核心詞、canonical 及語意驗證。不是正式放寬 Evidence 選取，也不是額外查詢或品質保證；無新增 env。私人同快照 A/B 待驗收。

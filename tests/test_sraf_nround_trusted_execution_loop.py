@@ -814,3 +814,79 @@ def test_deep_a4_semantic_order_does_not_bypass_all_pair_cap(monkeypatch):
         _run(c, scope, ev, FakeES(_verified_page("A")),
              assessor=lambda *a: calls.append(1) or True, max_semantic_checks_per_round=3)
     assert not calls and not c.history
+
+
+@pytest.mark.parametrize("count,case", [(0, "pilot"), (1, "pilot"), (2, "pilot"),
+                                        (8, "pilot"), (8, "default"), (8, "off"),
+                                        (8, "revoked"), (8, "wrong_target")])
+def test_arc_deep_facet_deficit_drives_real_candidate_expansion(monkeypatch, caplog, count, case):
+    from agent.adaptive_retrieval.es_pit_adapter import _query
+    monkeypatch.setenv("SRAF_ARC_MODE", "shadow")
+    monkeypatch.setenv("SRAF_ARC_STRATEGY", "shadow")
+    monkeypatch.setenv("SRAF_ARC_DEEP_RESOURCE_METRICS", "shadow")
+    monkeypatch.setenv("SRAF_ARC_RELAX", "off" if case == "off" else "shadow")
+    for flag in ("GROUP_FREQUENCY", "TIGHTEN", "BILINGUAL", "DEEP_FREQUENCY", "REVIEW_DEEP"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "off")
+    monkeypatch.setenv("SRAF_TOPIC_MATCH_ADAPTIVE", "off")
+    monkeypatch.setenv("SRAF_EVIDENCE_RESCUE", "0")
+    _, scope, _, budget, _, _ = _setup()
+    prompts = []
+    term = "外交斡旋"
+    def planner(prompt, *, system_prompt):
+        prompts.append(json.loads(prompt.split("\n", 1)[1]))
+        if case == "revoked":
+            monkeypatch.setenv("SRAF_ARC_RELAX", "off")
+        return json.dumps({"action": "search", "reason_code": "COVERAGE_GAP",
+                           "optional_terms": [term],
+                           "target_aspects": ["甲軸" if case == "wrong_target" else "外交回應"]})
+    c = AdaptiveRequestCoordinator(constraints=scope,
+        term_groups=(("甲軸",), ("乙軸",), ("丙軸",)),
+        effective_terms=("甲軸", "乙軸", "丙軸"),
+        budget=budget, planner=AdaptiveRetrievalPlanner(planner,
+            _arc_deep_hint_enabled=True, _arc_deep_pressure_query_enabled=case != "default"))
+    ev = RequestWideCoverageEvaluator(constraints=scope, target_aspects=("外交回應",))
+    # No explicit anchor and no local two-axis counterfactual. For eight
+    # rows, the entity is already supported by two distinct sources while
+    # the diplomatic aspect is missing; global volume must not prevent repair.
+    first = (_verified_page("FIRST", count=max(1, count))["hits"]["hits"]
+             if count < 8 else
+             _verified_page("FIRST1", count=4)["hits"]["hits"]
+             + _verified_page("FIRST2", count=4)["hits"]["hits"])
+    if not count:
+        first[0]["_source"]["multidim_event_json"][0]["evidence_snippets"][0]["text"] = "無關記錄"
+    second = _verified_page("A")["hits"]["hits"] + _verified_page("B")["hits"]["hits"]
+    es = FakeES(_page(first), _page(second))
+    def assessor(target, private):
+        return target.kind == "entity" or c.safe_progress()["round"] == 2
+    result = _run(c, scope, ev, es, assessor=assessor)
+    assert result.progress["termination"] == "SUFFICIENT"
+    assert len(prompts) == 1 and len(es.searches) == 2
+    advisory = prompts[0]["arc_advisory_read_only"]
+    assert advisory["canonical_evidence_this_round"] == count
+    assert "local_relaxation_counterfactual" not in advisory
+    assert advisory["missing_aspect_deficits"]
+    if count == 8:
+        assert prompts[0]["prior_rounds"][-1]["missing_aspects"] == ["外交回應"]
+    should_apply = case == "pilot"
+    if case in ("pilot", "revoked", "wrong_target"):
+        assert advisory["pressure_query_guidance"]["mode"] == "expand"
+    else:
+        assert "pressure_query_guidance" not in advisory
+    base = _query(scope, optional_terms=(term,), page_size=50)
+    actual = es.searches[1]["body"]["query"]["function_score"]
+    expected = base["query"]["function_score"]
+    assert actual["query"]["bool"]["filter"] == expected["query"]["bool"]["filter"]
+    assert actual["query"]["bool"]["minimum_should_match"] == expected["query"]["bool"]["minimum_should_match"]
+    if should_apply:
+        assert actual == _query(scope, optional_terms=(term,), page_size=50,
+                                _arc_candidate_expansion=True)["query"]["function_score"]
+        assert actual != expected
+    else:
+        assert actual == expected
+    assert budget.snapshot().remaining_es_calls == 20
+    first_record, second_record = _round_outcomes(caplog)
+    assert first_record["applied_strategy"] == "baseline"
+    assert second_record["applied_strategy"] == ("a6_expand" if should_apply else "baseline")
+    assert second_record["planner_callback_attempts"] == 1
+    assert second_record["new_semantically_supported_evidence"] == 4
+    assert "pressure_query_guidance" not in json.dumps(result.safe_audit())

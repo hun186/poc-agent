@@ -107,3 +107,5 @@
 
 
 - ARC ordinary live anchor repair candidate: routed user_msg is independent of context-enriched/refined report input; separate request-local bounded ARC diagnostic question is captured on per-Agent ES tool instances and restored/reset in worker threads. Existing legacy and A8 contexts stay unchanged. A5/A6 shadow only; first-primary builder decision summary records actual legacy threshold and post-budget builder counts separately from final report. No new network/public field.
+
+- Deep ARC candidate expansion candidate: after real attested semantic coverage evaluation, existing trusted planner pressure pilot may choose A6 candidate expansion on a verified facet deficit even when bounded local relaxation does not apply. Zero canonical or nonzero cumulative semantic support, nonempty candidates, original flag/repeat/budget gates, exact current missing label at planner and next-round admission; actual optional OR query only. No new provider call or canonical policy change.
