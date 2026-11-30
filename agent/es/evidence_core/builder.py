@@ -27,7 +27,8 @@ from .arc_rank_shadow import (observe_rank_shadow, log_rank_shadow,
                               _observe_rank_for_deep_order, MAX_ROWS as ARC_RANK_MAX_ROWS)
 from ..arc_native_rank_receipt import NativeRankFrequency, DeepNativeRankFrequency
 from .arc_tighten_shadow import CandidatePressure, observe_tightening, log_tightening
-from .arc_relax_shadow import StrictSliceCounts, observe_low_volume, log_low_volume, prepare_low_volume_pilot
+from .arc_relax_shadow import (StrictSliceCounts, observe_low_volume, log_low_volume,
+                               prepare_low_volume_pilot, FacetRelaxPlan)
 from ..arc_request_budget import ArcRequestBudget, bind_arc_budget, current_arc_budget
 from .prose_anchor import propose_prose_shadow_anchor
 from .topic_audit import record as record_topic_audit
@@ -166,7 +167,8 @@ def build_hits_and_evidence(
     # comparator is the existing legacy builder, not a different rescue policy.
     pilot = False
     deep_pilot = (_offline_a6_pilot is False
-                  and type(_arc_deep_a6_scope) is tuple and len(_arc_deep_a6_scope) == 2
+                  and type(_arc_deep_a6_scope) is tuple and len(_arc_deep_a6_scope) in (2, 3)
+                  and (len(_arc_deep_a6_scope) == 2 or type(_arc_deep_a6_scope[2]) is FacetRelaxPlan)
                   and type(_arc_deep_a6_scope[0]) is ArcRequestBudget
                   and type(_arc_deep_a6_scope[1]) is int
                   and arc_shadow_enabled("SRAF_ARC_RELAX")
@@ -208,15 +210,19 @@ def build_hits_and_evidence(
             if pilot:
                 # Both deep passes spend from a pre-reserved request-local
                 # child scope; unrelated diagnostics cannot starve replay.
-                with bind_arc_budget(_arc_deep_a6_scope if deep_pilot else current_arc_budget()):
+                with bind_arc_budget(_arc_deep_a6_scope[:2] if deep_pilot else current_arc_budget()):
                     low_observation, _, pilot_candidates, pilot_status = prepare_low_volume_pilot(
                         out_hits, evidence, term_groups, counts=arc_counts,
                         pressure=arc_candidate_pressure, original_question=original_question,
                         date_from=date_from, date_to=date_to, allowed_years=allowed_years,
                         **({"_complete_pit_batch": True} if deep_pilot else {}),
+                        **({"_facet_plan": _arc_deep_a6_scope[2]}
+                           if deep_pilot and len(_arc_deep_a6_scope) == 3 else {}),
                     )
                 if deep_pilot:
-                    low_observation["scope"] = "complete_pit_round_parser_slice"
+                    low_observation["scope"] = ("prior_facet_deficits_complete_pit_round"
+                                                if len(_arc_deep_a6_scope) == 3
+                                                else "complete_pit_round_parser_slice")
                 if type(_offline_a6_status) is dict:
                     _offline_a6_status["status"] = pilot_status
             else:
@@ -226,7 +232,8 @@ def build_hits_and_evidence(
                     date_from=date_from, date_to=date_to, allowed_years=allowed_years,
                 )
             log_low_volume(low_observation)
-            if type(arc_strategy_diagnostics) is dict:
+            if (type(arc_strategy_diagnostics) is dict
+                    and not (deep_pilot and len(_arc_deep_a6_scope) == 3)):
                 arc_strategy_diagnostics["low"] = low_observation
         except Exception:
             pilot_candidates = ()

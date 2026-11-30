@@ -21,6 +21,7 @@ from .coverage_evaluator import (CoverageTarget, EvidenceFacetWitness,
                                  RequestWideCoverageEvaluator)
 from .evidence_ledger import (
     MAX_ROUNDS, RequestWideEvidenceLedger, RoundObservation, observe_canonical_round,
+    _es_source_keys,
 )
 from .next_round_gate import NextRoundAdmission, propose_budgeted_next_round
 from .planner import BoundNextRoundPlan
@@ -298,6 +299,14 @@ class AdaptiveRequestCoordinator:
                     or type(_arc_deep_expected_observation) is not RoundObservation
                     or type(_arc_deep_expected_a6_pairs) is not frozenset):
                 raise ValueError("untrusted_a6_replay")
+            if _arc_deep_a6_scope is not None and len(_arc_deep_a6_scope) == 3:
+                plan = _arc_deep_a6_scope[2]
+                if coverage_evaluator._a6_facet_plan(
+                        previous_round=self._round - 1,
+                        groups=[set(group) for group in self._groups],
+                        source_keys=_es_source_keys(es_hits),
+                        row_capacity=plan.row_capacity) != plan:
+                    raise ValueError("a6_prior_deficit_plan_mismatch")
             observation = observe_canonical_round(
                 es_hits,
                 date_from=event_window.start,

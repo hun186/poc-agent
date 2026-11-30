@@ -16,6 +16,8 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from agent.arc_mode import arc_shadow_enabled
+from agent.es.evidence_core.arc_relax_shadow import FacetRelaxPlan, MAX_FACET_ADD
+from agent.es.evidence_core.cross_language_alias import alias_matches
 from .arc_deep_planner_hint import hint_scope_enabled
 from .contracts import QueryConstraints
 from .coverage_evaluator import (
@@ -168,11 +170,21 @@ def prepare_private_semantic_grant(
         if a6_pairs:
             entities = {i for i, target in enumerate(targets) if target.kind == "entity"}
             facets = {i for i, target in enumerate(targets) if target.kind == "aspect"}
-            if len(entities) != 1 or not facets or len(a6_pairs) > 2:
+            plan = (_arc_deep_a6_scope[2] if len(_arc_deep_a6_scope) == 3 else None)
+            if (len(entities) != 1 or not facets
+                    or (plan is not None and type(plan) is not FacetRelaxPlan)
+                    or len(a6_pairs) > (MAX_FACET_ADD if plan is not None else 2)):
                 raise ValueError("invalid_private_a6_targets")
             for ev, src in a6_pairs:
                 approved_indices = {i for i, e, s in accepted if (e, s) == (ev, src)}
-                if not entities.issubset(approved_indices) or not facets.intersection(approved_indices):
+                intended = facets
+                if plan is not None:
+                    text = captured[(ev, src)].text
+                    intended = {t.target_index for t in plan.targets
+                                if any(alias_matches(term, text) for term in term_groups[t.axis])}
+                    if len(intended) != 1 or not intended.issubset(facets):
+                        raise ValueError("invalid_private_a6_facet_candidate")
+                if not entities.issubset(approved_indices) or not intended.intersection(approved_indices):
                     accepted.difference_update({(i, ev, src) for i in approved_indices})
         # A report may consume only a passage actually approved for at least
         # one target. Do not reconstruct it later from raw ES hits.
