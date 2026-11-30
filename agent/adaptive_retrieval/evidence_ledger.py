@@ -164,6 +164,7 @@ def observe_canonical_round(
     deep_rank_frequency=None,
     _arc_deep_local_diagnostics=None,
     _arc_deep_pressure_observation=False,
+    _private_rank_order: list | None = None,
 ) -> RoundObservation:
     """Validate a *single* page/round with the current canonical parser.
 
@@ -179,6 +180,11 @@ def observe_canonical_round(
     if private_report_rows is not None and (
             type(private_report_rows) is not dict or private_report_rows):
         raise ValueError("invalid_private_report_collector")
+    if _private_rank_order is not None and (
+            type(_private_rank_order) is not list or _private_rank_order
+            or private_evidence is None or private_report_rows is None):
+        raise ValueError("invalid_private_rank_collector")
+    builder_order = [] if _private_rank_order is not None and complete is True else None
     source_keys = _es_source_keys(es_hits)
     if (type(complete) is not bool or type(term_groups) is not list
             or not 1 <= len(term_groups) <= 32
@@ -201,6 +207,7 @@ def observe_canonical_round(
         original_question=original_question,
         include_source_hit_ordinal=True,
         **({"deep_rank_frequency": deep_rank_frequency} if deep_rank_frequency is not None else {}),
+        **({"_arc_deep_rank_order": builder_order} if builder_order is not None else {}),
         **({"_arc_deep_local_diagnostics": _arc_deep_local_diagnostics}
            if type(_arc_deep_local_diagnostics) is dict else {}),
         # Full returned PIT hit count is not a corpus total or a first-page
@@ -219,6 +226,7 @@ def observe_canonical_round(
     staged_report: dict[tuple[str, str], CanonicalReportEvidence] = {}
     fallback_rows = 0
     validated_rows = 0
+    ordered_pairs = []
     for row in evidence:
         ordinal = row.get("__sraf_source_hit_ordinal")
         if type(ordinal) is not int or not 0 <= ordinal < len(source_keys):
@@ -332,6 +340,8 @@ def observe_canonical_round(
         verified_sources.add(source_keys[ordinal])
         pair = (key, source_keys[ordinal])
         evidence_sources.add(pair)
+        if builder_order:
+            ordered_pairs.append(pair)
         if private_evidence is not None or private_report_rows is not None:
             item = PrivateCanonicalEvidence(
                 text=contents, date_iso=when,
@@ -381,6 +391,13 @@ def observe_canonical_round(
         if set(staged_report) != observation.evidence_source_pairs:
             raise ValueError("private_report_provenance_incomplete")
         private_report_rows.update(staged_report)
+    if (builder_order and complete is True and not fallback_rows
+            and len(ordered_pairs) == len(evidence) == len(evidence_sources)
+            and set(ordered_pairs) == evidence_sources
+            and len(builder_order) == len(ordered_pairs)
+            and all(type(i) is int for i in builder_order)
+            and sorted(builder_order) == list(range(len(ordered_pairs)))):
+        _private_rank_order.extend(ordered_pairs[i] for i in builder_order)
     return observation
 
 

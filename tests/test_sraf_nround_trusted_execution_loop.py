@@ -748,3 +748,69 @@ def test_arc_semantic_reuse_is_request_local(monkeypatch):
         result = _run(c, scope, ev, es, assessor=lambda *a: calls.append(1) or True)
         assert result.progress["termination"] == "SUFFICIENT"
     assert len(calls) == 16
+
+
+@pytest.mark.parametrize("case", ["pilot", "rank_off", "strategy_off", "limited", "revoked"])
+def test_deep_a4_actual_semantic_order_keeps_all_canonical_pairs_and_report_rows(monkeypatch, case):
+    from dataclasses import replace
+    monkeypatch.setenv("SRAF_ARC_MODE", "shadow")
+    monkeypatch.setenv("SRAF_ARC_STRATEGY", "off" if case == "strategy_off" else "shadow")
+    monkeypatch.setenv("SRAF_ARC_RANK", "off" if case == "rank_off" else "shadow")
+    monkeypatch.setenv("SRAF_ARC_GROUP_FREQUENCY", "shadow")
+    monkeypatch.setenv("SRAF_ARC_GROUP_FREQUENCY_MAX_HITS", "16" if case == "limited" else "128")
+    for flag in ("DEEP_FREQUENCY", "REVIEW_DEEP", "TIGHTEN", "RELAX"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "off")
+    monkeypatch.setenv("SRAF_EVIDENCE_RESCUE", "0")
+    monkeypatch.setenv("SRAF_TOPIC_MATCH_ADAPTIVE", "off")
+    def execute(enabled):
+        _, old, _, budget, _, _ = _setup()
+        scope = replace(old, original_core_terms=("甲軸", "乙軸", "丙軸", "丁軸"))
+        c = AdaptiveRequestCoordinator(
+            constraints=scope, term_groups=(("甲軸",), ("乙軸",), ("丙軸",), ("丁軸",)),
+            effective_terms=("甲軸", "乙軸", "丙軸", "丁軸"),
+            budget=budget, planner=AdaptiveRetrievalPlanner(lambda *a, **k: ""),
+            _arc_deep_semantic_rank_enabled=enabled)
+        ev = RequestWideCoverageEvaluator(constraints=scope, target_aspects=("外交回應",))
+        hits = []
+        for i in range(24):
+            hit = _verified_page(f"A{i:02}", count=1)["hits"]["hits"][0]
+            hit["_source"]["multidim_event_json"][0]["evidence_snippets"][0]["text"] = (
+                ("甲軸乙軸丙軸" if i < 12 else "甲軸乙軸丙軸丁軸") + f"資訊{i:02}")
+            hits.append(hit)
+        calls = []
+        def assess(target, passage):
+            calls.append((target.kind, passage.text))
+            if enabled and case == "revoked" and len(calls) == 2:
+                monkeypatch.setenv("SRAF_ARC_RANK", "off")
+            return True
+        es = FakeES(_page(hits))
+        result = _run(c, scope, ev, es, assessor=assess)
+        assert result.progress["termination"] == "SUFFICIENT"
+        assert len(es.searches) == 1 and len(calls) == 48
+        assert len(result._report_rows) == 24
+        return calls, result._report_rows, c.history
+    baseline, baseline_rows, baseline_history = execute(False)
+    actual, rows, history = execute(True)
+    assert sorted(actual) == sorted(baseline)
+    assert rows == baseline_rows and history == baseline_history
+    if case == "pilot":
+        assert all("丁軸" in text for _, text in actual[:24])
+        assert all("丁軸" not in text for _, text in actual[24:])
+    elif case == "revoked":
+        assert all("丁軸" in text for _, text in actual[:2])
+        assert actual[2:] == [x for x in baseline if x not in actual[:2]]
+    else:
+        assert actual == baseline
+
+
+def test_deep_a4_semantic_order_does_not_bypass_all_pair_cap(monkeypatch):
+    monkeypatch.setenv("SRAF_ARC_MODE", "shadow")
+    monkeypatch.setenv("SRAF_ARC_STRATEGY", "shadow")
+    monkeypatch.setenv("SRAF_ARC_RANK", "shadow")
+    c, scope, ev, *_ = _setup()
+    c._arc_deep_semantic_rank_enabled = True
+    calls = []
+    with pytest.raises(TrustedNroundExecutionError):
+        _run(c, scope, ev, FakeES(_verified_page("A")),
+             assessor=lambda *a: calls.append(1) or True, max_semantic_checks_per_round=3)
+    assert not calls and not c.history
