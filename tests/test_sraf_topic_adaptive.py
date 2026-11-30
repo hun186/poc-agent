@@ -155,6 +155,7 @@ def test_only_one_slice_scan_is_bounded(monkeypatch):
 
 def test_arc_decision_reports_actual_zero_only_relaxation_without_changing_output(monkeypatch, caplog):
     from agent.es.evidence_core.arc_tighten_shadow import CandidatePressure
+    from agent.es.arc_request_budget import data_agent_arc_budget
     _clean(monkeypatch)
     hit = _hit()
     hit["_source"]["multidim_event_json"][0]["evidence_snippets"].pop(0)
@@ -168,7 +169,14 @@ def test_arc_decision_reports_actual_zero_only_relaxation_without_changing_outpu
     assert not any("SRAF_ARC_EVIDENCE_DECISION=" in r.message for r in caplog.records)
     caplog.clear()
     monkeypatch.setenv("SRAF_ARC_MODE", "shadow")
-    observed = build_hits_and_evidence([hit], **kwargs)
+    with data_agent_arc_budget(enabled=True):
+        # A deep worker may also supply pressure and a budget; without the
+        # actual ordinary tool opt-in it must never emit this record.
+        assert build_hits_and_evidence([hit], **kwargs) == baseline
+    assert not any("SRAF_ARC_EVIDENCE_DECISION=" in r.message for r in caplog.records)
+    caplog.clear()
+    with data_agent_arc_budget(enabled=True):
+        observed = build_hits_and_evidence([hit], _arc_ordinary_decision_audit=True, **kwargs)
     assert observed == baseline
     records = [r.message for r in caplog.records if r.message.startswith("SRAF_ARC_EVIDENCE_DECISION=")]
     assert len(records) == 1

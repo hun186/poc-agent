@@ -123,6 +123,7 @@ def build_hits_and_evidence(
     arc_candidate_pressure: CandidatePressure | None = None,
     arc_strategy_diagnostics: dict | None = None,
     _arc_shadow_question=_ARC_QUESTION_UNSET,
+    _arc_ordinary_decision_audit: bool = False,
     _arc_deep_local_diagnostics: dict | None = None,
     _arc_deep_rank_order: list | None = None,
     _offline_a6_pilot: bool = False,
@@ -594,7 +595,8 @@ def build_hits_and_evidence(
     # Count the actual legacy decision, not the counterfactual proposal.
     # Only the primary ARC parser slice has pressure/strict counters; a
     # downstream refill or report LLM may produce different final counts.
-    if arc_counts is not None and not pilot and arc_shadow_enabled("SRAF_ARC_RELAX"):
+    if (_arc_ordinary_decision_audit is True and arc_counts is not None
+            and not pilot and arc_shadow_enabled("SRAF_ARC_RELAX")):
         try:
             logger.warning("SRAF_ARC_EVIDENCE_DECISION=%s", json.dumps({
                 "schema": "sraf_arc_evidence_decision_v1",

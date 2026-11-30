@@ -314,7 +314,8 @@ class ESSearchNews(Tool):
                     original_question=get_original_report_question(),
                     **({"native_rank_frequency": native_receipt} if native_receipt is not None else {}),
                     **({"arc_candidate_pressure": initial_pressure,
-                        "_arc_shadow_question": get_arc_user_question()}
+                        "_arc_shadow_question": get_arc_user_question(),
+                        "_arc_ordinary_decision_audit": True}
                        if initial_pressure is not None else {}),
                     **({"arc_strategy_diagnostics": strategy_diagnostics}
                        if initial_pressure is not None and strategy_pressure is not None else {}),
