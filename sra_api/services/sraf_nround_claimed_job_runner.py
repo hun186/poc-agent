@@ -20,6 +20,9 @@ from caller-provided callbacks.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import json
+import logging
+import os
 from time import perf_counter
 from pathlib import Path
 from typing import Any, Callable
@@ -28,6 +31,8 @@ from api.services.report_job_store import ReportJob, ReportJobStore
 from api.services.sraf_nround_claimed_job_scope import (
     PersistedClaimedNroundJobScope,
 )
+from agent.arc_mode import arc_shadow_enabled
+from agent.adaptive_retrieval.arc_deep_planner_hint import hint_scope_enabled
 from agent.adaptive_retrieval.contracts import QueryConstraints
 from agent.adaptive_retrieval.coordinator import AdaptiveRequestCoordinator
 from agent.adaptive_retrieval.coverage_evaluator import (
@@ -38,6 +43,9 @@ from agent.adaptive_retrieval.job_checkpoint import NroundCheckpointStore
 from agent.adaptive_retrieval.trusted_execution_loop import (
     TrustedNroundExecutionResult, run_trusted_nround,
 )
+
+
+_LOG = logging.getLogger("sraf.arc.deep_report_selection")
 
 
 class ClaimedNroundJobExecutionError(ValueError):
@@ -253,14 +261,37 @@ def execute_claimed_nround_job(
             try:
                 verify_generation()
                 sources: dict[str, str] = {}
-                snippets = []
+                # Validate the complete original receipt BEFORE optional
+                # selection, so reduction cannot hide ambiguous source IDs.
                 for row in result._report_rows:
                     if (not row.doc_id or not row.passage.text.strip()
                             or (row.doc_id in sources
                                 and sources[row.doc_id] != row.pair[1])):
                         raise ClaimedNroundJobExecutionError("nround_report_source_unverified")
                     sources[row.doc_id] = row.pair[1]
-                    snippets.append(row.report_snippet())
+
+                def tighten_enabled():
+                    return (coordinator._arc_deep_report_tighten_enabled is True
+                            and constraints.keyword_policy == "flexible"
+                            and hint_scope_enabled()
+                            and arc_shadow_enabled("SRAF_ARC_TIGHTEN"))
+
+                rows = result._report_rows
+                selected = rows
+                if tighten_enabled():
+                    try:
+                        # Do not claim coverage preservation across the
+                        # downstream existing hard row cap. If it cannot
+                        # accommodate the full original set, keep baseline.
+                        cap = min(120, int(os.getenv("REPORT_MAX_EVIDENCE_SNIPS", "120")))
+                        if len(rows) <= cap:
+                            selected = evaluator._select_report_rows(
+                                rows, completed_rounds=completed_rounds)
+                    except Exception:
+                        selected = rows
+                if not tighten_enabled():
+                    selected = rows
+                snippets = [row.report_snippet() for row in selected]
                 if not snippets:
                     raise ClaimedNroundJobExecutionError("nround_report_no_evidence")
 
@@ -295,6 +326,19 @@ def execute_claimed_nround_job(
                 if (not output.get("citations")
                         or not output.get("evidence_usage", {}).get("llm_input")):
                     raise ClaimedNroundJobExecutionError("nround_report_no_evidence")
+                if len(selected) < len(rows):
+                    try:
+                        _LOG.warning("SRAF_ARC_DEEP_REPORT_SELECTION=%s", json.dumps({
+                            "schema": "sraf_arc_deep_report_selection_v1",
+                            "scope": "verified_report_input_selection_not_semantic_equivalence",
+                            "original_rows": len(rows), "selected_rows": len(selected),
+                            "original_text_chars": sum(len(row.passage.text) for row in rows),
+                            "selected_text_chars": sum(len(row.passage.text) for row in selected),
+                            "selected_sources": len({row.pair[1] for row in selected}),
+                            "llm_input_rows": output["evidence_usage"]["llm_input"],
+                        }, sort_keys=True, separators=(",", ":")))
+                    except Exception:
+                        pass
                 return output
             except Exception:
                 raise ClaimedNroundJobExecutionError("nround_report_generation_failed") from None

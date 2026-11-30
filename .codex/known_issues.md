@@ -159,3 +159,5 @@
 
 
 - 2026-11-30 live ordinary ARC: explicit subject in current message hidden by chat wrapper first line; diagnosed at agent routing/report/Data Agent boundary. Candidate fix does not relax anchor grammar. Large candidate set with zero strict falls back to legacy two-axis, no INFO-level final count; new warning count-only summary candidate. Current real selection remains legacy; private same-input A/B and post-deploy verification pending. Connector cannot run private host pytest.
+
+- A5 private candidate only guarantees its selected input preserves bounded support signatures and minima; existing downstream compression/field selection/char caps can still alter actual LLM input, and target-support identity does not guarantee semantic equivalence or absence of lost nuances. Actual report token/quality comparison and private host verification pending; no local pytest capability in connector.

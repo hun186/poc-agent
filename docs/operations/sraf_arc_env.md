@@ -118,3 +118,8 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 ## 10. 深度報告缺漏面向候選擴充（私有 Pilot）
 
 既有 `_arc_deep_pressure_query_enabled`（預設 False、需可信 runtime opt-in）新增 A6 分支：完整已驗證輪次有候選來源且有實際面向缺口，當本輪 canonical 為零或累積語意支持非零，即使本地低量樣本未成立，也可在既有下一輪規劃中補充缺漏面向的可選搜尋詞。既有有效 A5/A6 局部反事實優先，空候選仍由 A2 處理；保留 A7 無增益避免立即重複、預算及撤銷檢查。Pilot 僅採用模型指定的目前缺漏面向精確標籤，否則回到基準查詢。實際 ES 候選 OR 擴充不改日期、必要實體、核心詞、canonical 及語意驗證。不是正式放寬 Evidence 選取，也不是額外查詢或品質保證；無新增 env。私人同快照 A/B 待驗收。
+
+
+## 11. 深度報告 A5 覆蓋保留減量（私有 Pilot）
+
+可信 runtime 新增 `_arc_deep_report_tighten_enabled`（預設 False；既有 STRATEGY/TIGHTEN shadow、flexible scope 仍須有效）。僅在實際 claimed Job SUFFICIENT、完整 attested assessment、通過 terminal owner/index/revision fence、完整原始來源身份已驗證時，對 40–120 段且至少 8 個來源的完整語意批准集合做有界減量。保留每一相同來源／Event 日期及 ID／面向支持集合／強弱及 match quality signature 的代表、每面向完整來源集合與最少證據數，最多減少 25%，至少 20 段；超過原有下游 row cap、任何不一致或撤銷時保持原集合。完整 ledger/receipt 不改，不增 ES/LLM 呼叫。實際報告完成後 `SRAF_ARC_DEEP_REPORT_SELECTION` 僅記原始/選取數量、正文字符、來源數及實際模型輸入行數。不是語意等價、最終 prompt 完整覆蓋或 token/品質保證；不同正文可能有額外資訊，需私人品質 A/B，預設不啟用。

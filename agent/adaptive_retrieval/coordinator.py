@@ -67,12 +67,14 @@ class AdaptiveRequestCoordinator:
         planner: AdaptiveRetrievalPlanner,
         _arc_deep_semantic_reuse_enabled: bool = False,
         _arc_deep_semantic_rank_enabled: bool = False,
+        _arc_deep_report_tighten_enabled: bool = False,
     ) -> None:
         if (type(constraints) is not QueryConstraints
                 or type(budget) is not RequestAdmissionBudget
                 or type(planner) is not AdaptiveRetrievalPlanner
                 or type(_arc_deep_semantic_reuse_enabled) is not bool
                 or type(_arc_deep_semantic_rank_enabled) is not bool
+                or type(_arc_deep_report_tighten_enabled) is not bool
                 or type(term_groups) is not tuple
                 or not 1 <= len(term_groups) <= 32
                 or type(effective_terms) is not tuple
@@ -95,6 +97,7 @@ class AdaptiveRequestCoordinator:
         self._planner = planner
         self._arc_deep_semantic_reuse_enabled = _arc_deep_semantic_reuse_enabled
         self._arc_deep_semantic_rank_enabled = _arc_deep_semantic_rank_enabled
+        self._arc_deep_report_tighten_enabled = _arc_deep_report_tighten_enabled
         self._ledger = RequestWideEvidenceLedger()
         self._arc_hint = None
         self._lock = Lock()

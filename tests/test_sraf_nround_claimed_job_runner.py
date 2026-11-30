@@ -652,3 +652,67 @@ def test_arc_active_retrieval_lease_rejects_wrong_token_round_and_revoked_job(tm
     assert not verify(reports,claimed,token,round_number=True)
     reports.fail(J,"Revoked","PRIVATE_REASON")
     assert not verify(reports,claimed,token,round_number=1)
+
+
+@pytest.mark.parametrize("case", ["pilot", "default", "off", "revoked", "cap", "unique_time", "unique_facet"])
+def test_arc_deep_report_tightening_preserves_verified_source_facet_coverage(tmp_path, monkeypatch, caplog, case):
+    from agent import report_agent
+    from test_sraf_nround_es_pit_adapter import _page
+    monkeypatch.setenv("SRAF_ARC_MODE", "shadow")
+    monkeypatch.setenv("SRAF_ARC_STRATEGY", "shadow")
+    monkeypatch.setenv("SRAF_ARC_TIGHTEN", "off" if case == "off" else "shadow")
+    monkeypatch.setenv("REPORT_MAX_EVIDENCE_SNIPS", "30" if case == "cap" else "120")
+    monkeypatch.setenv("SRAF_EVIDENCE_RESCUE", "0")
+    monkeypatch.setenv("SRAF_TOPIC_MATCH_ADAPTIVE", "off")
+    c, scope, ev, planners, reports, checkpoint, claimed = _case(tmp_path)
+    c._arc_deep_report_tighten_enabled = case != "default"
+    hits = []
+    for i in range(8):
+        hit = _verified_page("A" + str(i), count=6)["hits"]["hits"][0]
+        block = hit["_source"]["multidim_event_json"][0]
+        for n, row in enumerate(block["evidence_snippets"]):
+            row["text"] += f"獨立記錄{i}"
+            if case == "unique_time":
+                eid = "U" + str(n)
+                block["Event"].append({"event_id": eid, "time_iso": scope.event_date.start,
+                                       "time_precision": "day"})
+                row["event_ids"] = [eid]
+        hits.append(hit)
+    def semantic(target, evidence):
+        # One unique diplomatic witness per source (different membership
+        # from all other entity-only witnesses).
+        return (case != "unique_facet" or target.kind == "entity"
+                or "第0筆" in evidence.text)
+    es = FakeES(_page(hits))
+    prompts = []
+    def model(prompt, **kwargs):
+        prompts.append(json.loads(prompt))
+        return "來源1顯示需要持續觀察。"
+    outcome = _run(c, scope, ev, reports, checkpoint, claimed, es,
+                   semantic=semantic, report_call=model)
+    full = outcome.private_result._report_rows
+    assert len(full) == 48 and len(es.searches) == 1 and planners == []
+    before = ev.safe_audit()
+    if case == "revoked":
+        monkeypatch.setenv("SRAF_ARC_TIGHTEN", "off")
+    result = outcome.generate_report()
+    assert len(prompts) == 1
+    applied = case in ("pilot", "unique_facet")
+    expected = 36 if applied else 30 if case == "cap" else 48
+    assert len(prompts[0]["ev"]) == expected
+    assert result["evidence_usage"]["llm_input"] == expected
+    assert ev.safe_audit() == before and outcome.private_result._report_rows == full
+    if applied:
+        assert {row["source_id"] for row in result["citations"]} == {
+            row.doc_id for row in full}
+        if case == "unique_facet":
+            # Each source retains the uniquely supported diplomatic passage.
+            assert sum("第0筆" in row.get("note", "") for row in prompts[0]["ev"]) == 8
+    logs = [r.message for r in caplog.records if r.message.startswith("SRAF_ARC_DEEP_REPORT_SELECTION=")]
+    assert len(logs) == int(applied)
+    if applied:
+        data = json.loads(logs[0].split("=", 1)[1])
+        assert data["original_rows"] == 48 and data["selected_rows"] == 36
+        assert data["selected_sources"] == 8 and data["llm_input_rows"] == 36
+        assert data["selected_text_chars"] < data["original_text_chars"]
+        assert "PRIVATE" not in logs[0] and "甲軸" not in logs[0]
