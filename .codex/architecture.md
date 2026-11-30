@@ -115,3 +115,5 @@
 - Deep A6 candidate admission: private trusted loop reserves two bounded scans in parent budget, child scope for existing low-count preparation and independent canonical replay. Complete PIT scope != exact corpus total. Exact replay of observation and candidate identities; candidate entity+facet positive required for semantic support/report, full original owner/time/checkpoint gates retained. No public config or new transport.
 
 - Dynamic deep A6 candidate: evaluator derives immutable private facet allocation from prior attested semantic ledger, bound to exact returned ES source ordinals and existing all-pair capacity. Existing child two-scan scope carries allocation; canonical replay rederives same plan. No new external API or env; private target/source indices not logged.
+
+- Dynamic A6 current-round candidate suppression uses prior immutable semantic support and locally staged positive baseline/candidate verdicts. Only optional candidate callbacks can be skipped; all baseline pairs checked, complete canonical replay unchanged, skipped pair never produces witness or report row. No new env/API/IO.
