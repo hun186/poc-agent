@@ -167,3 +167,5 @@
 - Dynamic A6 uses prior-round gaps (not post-strict current-round semantic deficits), only exact uniquely mapped facet labels, complete bounded parser sample and nonzero strict. Candidate checks can still cost resources with no actual gain; max8 is provisional. Natural-question mapping, zero-case replacement, current-round budget recalculation and private A/B remain open.
 
 - Current-round A6 suppression only avoids checks when a prepared candidate cannot improve current intended facet/entity minima; it does not establish semantic equivalence, may omit additional nuance/support to other targets, and does not refill unused quota with other candidates. Prior allocation still limits candidate pool and existing all-pair cap. Private same-input A/B remains required.
+
+- Dynamic A6 reserve pool can increase canonical candidate counts even when callback allowance is unchanged; only semantically approved rows reach report. Reallocation still limited to previously mapped facets, bounded scan and nonzero strict, and may exhaust quota with negative verdicts. Private quality/cost A/B and zero-strict replacement remain pending.

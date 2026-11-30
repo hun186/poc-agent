@@ -98,6 +98,30 @@ def _select_facet_rows(candidates, plan, strict_count):
             progress = True
         if not progress:
             break
+    # Retain alternatives in the SAME bounded canonical pool. A failed
+    # semantic proposal does not prove that its facet has no other useful
+    # passages. Extra pool rows do NOT increase the paid-check allowance.
+    # Keep source-only gaps restricted to previously unsupported sources.
+    while len(result) < cap:
+        progress = False
+        for t in plan.targets:
+            if len(result) >= cap:
+                break
+            queue = queues[t.axis]
+            new = next((i for i, row in enumerate(queue)
+                        if row.source_hit_ordinal in t.preferred_ordinals
+                        and row.source_hit_ordinal not in used[t.axis]), None)
+            if new is None:
+                new = next((i for i, row in enumerate(queue)
+                            if row.source_hit_ordinal in t.preferred_ordinals), None)
+            if new is None and (not t.evidence_gap or not queue):
+                continue
+            row = queue.pop(0 if new is None else new)
+            used[t.axis].add(row.source_hit_ordinal)
+            result.append(row)
+            progress = True
+        if not progress:
+            break
     return tuple(result)
 
 
