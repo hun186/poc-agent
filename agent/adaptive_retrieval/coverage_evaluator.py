@@ -17,7 +17,7 @@ from threading import Lock
 from typing import Callable
 
 from .contracts import QueryConstraints, _bounded_text
-from .evidence_ledger import RoundObservation, MAX_EVIDENCE, MAX_ROUNDS
+from .evidence_ledger import CanonicalReportEvidence, RoundObservation, MAX_EVIDENCE, MAX_ROUNDS
 
 
 @dataclass(frozen=True)
@@ -217,6 +217,63 @@ class RequestWideCoverageEvaluator:
             self._last = assessment
             self._rounds += 1
             return assessment
+
+    def _select_report_rows(self, rows, *, completed_rounds):
+        """Private A5 bounded reduction, never modify the witness ledger.
+
+        Only consider a complete, sufficient assessment and the entire exact
+        approved pair set. Keep each target/source/temporal/quality signature,
+        all source identities and each target's distinct evidence/source
+        minima. Distinct prose may still carry distinct nuance; this is a
+        conservative coverage pilot, not semantic equivalence or truth proof.
+        """
+        with self._lock:
+            last = self._last
+            if (self._failed or last is None or not last.coverage_sufficient
+                    or not last.request_wide_attested or last.result_incomplete
+                    or last.missing_aspects or type(completed_rounds) is not int
+                    or last.round_number != completed_rounds
+                    or type(rows) is not tuple or not 40 <= len(rows) <= 120
+                    or any(type(row) is not CanonicalReportEvidence for row in rows)):
+                return rows
+            support = self._support
+            by_pair = {}
+            for index, pairs in support.items():
+                for pair in pairs:
+                    by_pair.setdefault(pair, set()).add(index)
+            if len(by_pair) != len(rows) or set(by_pair) != {row.pair for row in rows}:
+                return rows
+            if len({row.pair[1] for row in rows}) < 8:
+                return rows
+            # Keep at least one exact signature, in the established row
+            # order. Do not merge time buckets, Event IDs, source identities,
+            # or differently supported targets, and never replace a strong
+            # witness with a weak or differently matched one.
+            seen = set()
+            keep = []
+            removed = 0
+            limit = min(len(rows) // 4, len(rows) - 20)
+            for row in rows:
+                p = row.passage
+                signature = (row.pair[1], row.doc_id, row.title, row.subject,
+                             p.date_iso, p.matched_event_times, p.event_ids,
+                             row.structured, row.weak, row.scope, row.group_hits,
+                             row.match_policy, tuple(sorted(by_pair[row.pair])))
+                if signature in seen and removed < limit:
+                    removed += 1
+                    continue
+                seen.add(signature)
+                keep.append(row)
+            if not removed:
+                return rows
+            retained = {row.pair for row in keep}
+            for pairs in support.values():
+                selected = pairs & retained
+                if (len({ev for ev, _ in selected}) < self._min_evidence
+                        or {src for _, src in selected} != {src for _, src in pairs}
+                        or len({src for _, src in selected}) < self._min_sources):
+                    return rows
+            return tuple(keep)
 
     def _deficit_total_for_round(self, number):
         """Private bounded count, including partial facet progress."""
