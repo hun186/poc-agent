@@ -208,4 +208,23 @@ def pressure_query_mode(hint, constraints, latest):
             and pressure_query_scope_enabled("expand")
             and not _avoid_repeat(data, "a6_expand")):
         return "expand"
+    # A completed semantic assessment can show a real coverage gap even
+    # when a local two-axis sample is absent, capped or not low-volume.
+    # This is candidate search only, NOT a two-axis admission or a claim
+    # that more matching passages exist. Empty ES scopes remain A2's case.
+    if (data["candidate_sources"] > 0
+            and data.get("missing_aspect_deficits")
+            and (data["canonical_evidence_this_round"] == 0
+                 or data["cumulative_semantically_supported_evidence"] > 0)
+            and pressure_query_scope_enabled("expand")
+            and not _avoid_repeat(data, "a6_expand")):
+        return "expand"
     return "none"
+
+
+def pressure_query_targets_missing(target_aspects, latest):
+    """Only exact currently missing target labels may steer a pilot query."""
+    return (type(latest) is RoundEvidenceSummary
+            and type(target_aspects) is tuple and 1 <= len(target_aspects) <= 5
+            and all(type(label) is str and label in latest.missing_aspects
+                    for label in target_aspects))
