@@ -17,7 +17,12 @@ from __future__ import annotations
 
 from agent.arc_mode import arc_shadow_enabled
 
-from agent.es.arc_request_budget import ArcRequestBudget, bind_arc_budget
+from agent.es.arc_request_budget import ArcRequestBudget, ArcUnits, bind_arc_budget
+from agent.es.evidence_core.question_anchor import derive_explicit_question_anchor
+from agent.es.evidence_core.text_norm import normalize_for_match
+from agent.es.evidence_core.arc_relax_shadow import MAX_HITS as A6_MAX_HITS, MAX_ROWS as A6_MAX_ROWS, MAX_CHARS as A6_MAX_CHARS
+import json
+import logging
 
 from dataclasses import dataclass, field
 from copy import deepcopy
@@ -38,6 +43,9 @@ from .round_query_execution import (
     CompletedSingleQueryRound, FrozenSingleQueryPlan,
     execute_single_frozen_query,
 )
+
+
+_LOG = logging.getLogger("sraf.arc.deep_a6")
 
 
 class TrustedNroundExecutionError(ValueError):
@@ -132,6 +140,12 @@ def run_trusted_nround(
         return (coordinator._arc_deep_semantic_reuse_enabled is True
                 and hint_scope_enabled())
 
+    def a6_enabled():
+        return (coordinator._arc_deep_evidence_relax_enabled is True
+                and constraints.keyword_policy == "flexible"
+                and hint_scope_enabled() and arc_shadow_enabled("SRAF_ARC_RELAX"))
+
+    a6_child = None
     next_plan: BoundNextRoundPlan | None = None
     frozen = None
     # Separate optional shadow accounting; original ES/planner admission,
@@ -153,7 +167,7 @@ def run_trusted_nround(
         model_window_guard=coordinator._budget.optional_model_window_open,
     ) if (
         arc_shadow_enabled("SRAF_ARC_GROUP_FREQUENCY") or frequency_binding is not None
-        or review_binding is not None
+        or review_binding is not None or a6_enabled()
         or (coordinator._planner._arc_deep_hint_enabled is True
             and arc_shadow_enabled("SRAF_ARC_STRATEGY")
             and (arc_shadow_enabled("SRAF_ARC_TIGHTEN") or arc_shadow_enabled("SRAF_ARC_RELAX")))
@@ -321,6 +335,21 @@ def run_trusted_nround(
                         staged_semantic_keys.add(key)
                 return verdict
 
+            # Reserve BOTH bounded scans atomically before semantic work.
+            # Revalidation must not compete with unrelated ARC diagnostics.
+            a6_scope = None
+            if a6_enabled() and arc_budget is not None and len(constraints.required_entities) == 1:
+                anchor = derive_explicit_question_anchor(constraints.question,
+                                                         [set(g) for g in coordinator._groups])
+                if (anchor is not None and normalize_for_match(anchor.literal) ==
+                        normalize_for_match(constraints.required_entities[0])
+                        and any(target.kind == "aspect" for target in evaluator.targets)
+                        and max_semantic_checks_per_round >= 3 * len(evaluator.targets)):
+                    units = ArcUnits(slices=2, hits=2 * A6_MAX_HITS,
+                                     rows=2 * A6_MAX_ROWS, chars=2 * A6_MAX_CHARS)
+                    if arc_budget.reserve(frozen.round_number, units):
+                        a6_child = ArcRequestBudget(request_limit=units, round_limit=units)
+                        a6_scope = (a6_child, frozen.round_number)
             with bind_arc_budget((arc_budget, frozen.round_number) if arc_budget is not None else None):
                 grant = prepare_private_semantic_grant(
                     constraints=constraints,
@@ -332,6 +361,7 @@ def run_trusted_nround(
                     complete=True,
                     assessor=guarded_semantic_assessor,
                     max_semantic_checks=max_semantic_checks_per_round,
+                    **({"_arc_deep_a6_scope": a6_scope} if a6_scope is not None else {}),
                     **({"_arc_semantic_rank_enabled": True}
                        if coordinator._arc_deep_semantic_rank_enabled is True else {}),
                     **({"_pair_assessor": guarded_semantic_assessor}
@@ -354,6 +384,11 @@ def run_trusted_nround(
             remaining = coordinator._budget.snapshot()
             if remaining.remaining_seconds <= remaining.generation_reserve_seconds:
                 raise TrustedNroundExecutionError("semantic_assessment_over_deadline")
+            if a6_scope is not None:
+                if not a6_enabled():
+                    raise TrustedNroundExecutionError("a6_scope_revoked")
+                if job_scope_binding is not None:
+                    job_scope_binding.recheck_semantic_authorization(frozen)
             with bind_arc_budget((arc_budget, frozen.round_number) if arc_budget is not None else None):
                 record = coordinator.complete_round(
                     list(fetched.hits),
@@ -365,6 +400,10 @@ def run_trusted_nround(
                     coverage_evaluator=evaluator,
                     coverage_witnesses=grant.witnesses,
                     semantic_verifier=grant.semantic_verifier,
+                    **({"_arc_deep_a6_scope": a6_scope,
+                        "_arc_deep_expected_observation": grant.observation,
+                        "_arc_deep_expected_a6_pairs": grant._arc_a6_pairs}
+                       if a6_scope is not None else {}),
                 )
             for row in grant._report_rows:
                 previous = report_rows.get(row.pair)
@@ -378,6 +417,21 @@ def run_trusted_nround(
                 report_rows[row.pair] = row
             completed.append(fetched)
             _persist_checkpoint()
+            if a6_child is not None:
+                a6_child.seal()
+                a6_child = None
+            if grant._arc_a6_pairs:
+                try:
+                    _LOG.warning("SRAF_ARC_DEEP_A6_ADMISSION=%s", json.dumps({
+                        "schema": "sraf_arc_deep_a6_admission_v1",
+                        "scope": "completed_attested_round_not_causal",
+                        "round": record.number,
+                        "canonical_added_candidates": len(grant._arc_a6_pairs),
+                        "semantically_approved_candidates": sum(
+                            row.pair in grant._arc_a6_pairs for row in grant._report_rows),
+                    }, sort_keys=True, separators=(",", ":")))
+                except Exception:
+                    pass
             if reuse_enabled():
                 # Publish only after full round verification and required
                 # checkpoint. Bound memory independently of number of rounds.
@@ -433,6 +487,8 @@ def run_trusted_nround(
         raise TrustedNroundExecutionError("trusted_nround_execution_failed") from None
     finally:
         positive_semantic_keys.clear()
+        if a6_child is not None:
+            a6_child.seal()
         try:
             if job_scope_binding is not None and frozen is not None:
                 job_scope_binding.clear_optional_review_sources(frozen)

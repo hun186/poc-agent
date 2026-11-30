@@ -129,6 +129,7 @@ class AdaptiveJobRuntime:
     _arc_deep_semantic_reuse_enabled: bool = False
     _arc_deep_semantic_rank_enabled: bool = False
     _arc_deep_report_tighten_enabled: bool = False
+    _arc_deep_evidence_relax_enabled: bool = False
 
     def __post_init__(self):
         if (type(self._arc_deep_hint_enabled) is not bool
@@ -138,6 +139,7 @@ class AdaptiveJobRuntime:
                 or type(self._arc_deep_semantic_reuse_enabled) is not bool
                 or type(self._arc_deep_semantic_rank_enabled) is not bool
                 or type(self._arc_deep_report_tighten_enabled) is not bool
+                or type(self._arc_deep_evidence_relax_enabled) is not bool
                 or ((self._arc_deep_candidate_expansion_enabled or self._arc_deep_pressure_query_enabled
                      or self._arc_deep_feedback_enabled) and not self._arc_deep_hint_enabled)):
             raise ValueError("adaptive_runtime_arc_pilot_invalid")
@@ -199,6 +201,7 @@ class AdaptiveJobRuntime:
             budget=budget, _arc_deep_semantic_reuse_enabled=self._arc_deep_semantic_reuse_enabled,
             _arc_deep_semantic_rank_enabled=self._arc_deep_semantic_rank_enabled,
             _arc_deep_report_tighten_enabled=self._arc_deep_report_tighten_enabled,
+            _arc_deep_evidence_relax_enabled=self._arc_deep_evidence_relax_enabled,
             planner=AdaptiveRetrievalPlanner(
                 guarded_planner, _arc_deep_hint_enabled=self._arc_deep_hint_enabled,
                 _arc_deep_candidate_expansion_enabled=self._arc_deep_candidate_expansion_enabled,

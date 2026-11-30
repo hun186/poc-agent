@@ -165,6 +165,8 @@ def observe_canonical_round(
     _arc_deep_local_diagnostics=None,
     _arc_deep_pressure_observation=False,
     _private_rank_order: list | None = None,
+    _arc_deep_a6_scope=None,
+    _private_a6_pairs: set | None = None,
 ) -> RoundObservation:
     """Validate a *single* page/round with the current canonical parser.
 
@@ -184,6 +186,11 @@ def observe_canonical_round(
             type(_private_rank_order) is not list or _private_rank_order
             or private_evidence is None or private_report_rows is None):
         raise ValueError("invalid_private_rank_collector")
+    if (_private_a6_pairs is not None and (type(_private_a6_pairs) is not set
+            or _private_a6_pairs or _arc_deep_a6_scope is None or complete is not True)):
+        raise ValueError("invalid_private_a6_collector")
+    if _arc_deep_a6_scope is not None and (complete is not True or _private_a6_pairs is None):
+        raise ValueError("invalid_private_a6_scope")
     builder_order = [] if _private_rank_order is not None and complete is True else None
     source_keys = _es_source_keys(es_hits)
     if (type(complete) is not bool or type(term_groups) is not list
@@ -212,10 +219,14 @@ def observe_canonical_round(
            if type(_arc_deep_local_diagnostics) is dict else {}),
         # Full returned PIT hit count is not a corpus total or a first-page
         # exact-total receipt. Reuse only bounded local counterfactuals.
-        **({"arc_candidate_pressure": CandidatePressure(returned=len(es_hits)),
-            "arc_strategy_diagnostics": _arc_deep_local_diagnostics}
+        **({"arc_candidate_pressure": CandidatePressure(returned=len(es_hits))}
+           if _arc_deep_a6_scope is not None or
+           (_arc_deep_pressure_observation is True and complete is True
+            and type(_arc_deep_local_diagnostics) is dict) else {}),
+        **({"arc_strategy_diagnostics": _arc_deep_local_diagnostics}
            if _arc_deep_pressure_observation is True and complete is True
            and type(_arc_deep_local_diagnostics) is dict else {}),
+        **({"_arc_deep_a6_scope": _arc_deep_a6_scope} if _arc_deep_a6_scope is not None else {}),
     )
     if len(evidence) > MAX_EVIDENCE:
         raise ValueError("round_evidence_over_cap")
@@ -227,6 +238,7 @@ def observe_canonical_round(
     fallback_rows = 0
     validated_rows = 0
     ordered_pairs = []
+    a6_pairs = set()
     for row in evidence:
         ordinal = row.get("__sraf_source_hit_ordinal")
         if type(ordinal) is not int or not 0 <= ordinal < len(source_keys):
@@ -340,6 +352,10 @@ def observe_canonical_round(
         verified_sources.add(source_keys[ordinal])
         pair = (key, source_keys[ordinal])
         evidence_sources.add(pair)
+        if _private_a6_pairs is not None and policy == "adaptive_two_axis":
+            if groups != 2 or scope != "text" or row.get("weak_evidence") is not True:
+                raise ValueError("invalid_private_a6_candidate")
+            a6_pairs.add(pair)
         if builder_order:
             ordered_pairs.append(pair)
         if private_evidence is not None or private_report_rows is not None:
@@ -398,6 +414,8 @@ def observe_canonical_round(
             and all(type(i) is int for i in builder_order)
             and sorted(builder_order) == list(range(len(ordered_pairs)))):
         _private_rank_order.extend(ordered_pairs[i] for i in builder_order)
+    if _private_a6_pairs is not None:
+        _private_a6_pairs.update(a6_pairs)
     return observation
 
 
