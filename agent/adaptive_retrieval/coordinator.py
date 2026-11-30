@@ -15,11 +15,12 @@ from threading import Lock
 from dataclasses import replace
 from typing import Any, Callable
 
+from agent.arc_mode import arc_shadow_enabled
 from .contracts import QueryConstraints, RoundEvidenceSummary, _bounded_text
 from .coverage_evaluator import (CoverageTarget, EvidenceFacetWitness,
                                  RequestWideCoverageEvaluator)
 from .evidence_ledger import (
-    MAX_ROUNDS, RequestWideEvidenceLedger, observe_canonical_round,
+    MAX_ROUNDS, RequestWideEvidenceLedger, RoundObservation, observe_canonical_round,
 )
 from .next_round_gate import NextRoundAdmission, propose_budgeted_next_round
 from .planner import BoundNextRoundPlan
@@ -68,6 +69,7 @@ class AdaptiveRequestCoordinator:
         _arc_deep_semantic_reuse_enabled: bool = False,
         _arc_deep_semantic_rank_enabled: bool = False,
         _arc_deep_report_tighten_enabled: bool = False,
+        _arc_deep_evidence_relax_enabled: bool = False,
     ) -> None:
         if (type(constraints) is not QueryConstraints
                 or type(budget) is not RequestAdmissionBudget
@@ -75,6 +77,7 @@ class AdaptiveRequestCoordinator:
                 or type(_arc_deep_semantic_reuse_enabled) is not bool
                 or type(_arc_deep_semantic_rank_enabled) is not bool
                 or type(_arc_deep_report_tighten_enabled) is not bool
+                or type(_arc_deep_evidence_relax_enabled) is not bool
                 or type(term_groups) is not tuple
                 or not 1 <= len(term_groups) <= 32
                 or type(effective_terms) is not tuple
@@ -98,6 +101,7 @@ class AdaptiveRequestCoordinator:
         self._arc_deep_semantic_reuse_enabled = _arc_deep_semantic_reuse_enabled
         self._arc_deep_semantic_rank_enabled = _arc_deep_semantic_rank_enabled
         self._arc_deep_report_tighten_enabled = _arc_deep_report_tighten_enabled
+        self._arc_deep_evidence_relax_enabled = _arc_deep_evidence_relax_enabled
         self._ledger = RequestWideEvidenceLedger()
         self._arc_hint = None
         self._lock = Lock()
@@ -255,6 +259,9 @@ class AdaptiveRequestCoordinator:
         coverage_evaluator: RequestWideCoverageEvaluator | None = None,
         coverage_witnesses: tuple[EvidenceFacetWitness, ...] = (),
         semantic_verifier: Callable[[CoverageTarget, EvidenceFacetWitness], bool] | None = None,
+        _arc_deep_a6_scope=None,
+        _arc_deep_expected_observation: RoundObservation | None = None,
+        _arc_deep_expected_a6_pairs: frozenset | None = None,
     ) -> RoundEvidenceSummary:
         """Consume external ES results with canonical date/topic checks.
 
@@ -282,6 +289,15 @@ class AdaptiveRequestCoordinator:
             event_window = self._constraints.event_date
             local_diagnostics = ({} if coverage_evaluator is not None
                                  and self._planner._arc_deep_hint_enabled is True else None)
+            a6_pairs = set()
+            if _arc_deep_a6_scope is not None and (
+                    self._arc_deep_evidence_relax_enabled is not True
+                    or coverage_evaluator is None or not hint_scope_enabled()
+                    or not complete or not request_wide_attested
+                    or self._constraints.keyword_policy != "flexible"
+                    or type(_arc_deep_expected_observation) is not RoundObservation
+                    or type(_arc_deep_expected_a6_pairs) is not frozenset):
+                raise ValueError("untrusted_a6_replay")
             observation = observe_canonical_round(
                 es_hits,
                 date_from=event_window.start,
@@ -293,12 +309,25 @@ class AdaptiveRequestCoordinator:
                 complete=complete,
                 **({"_arc_deep_local_diagnostics": local_diagnostics}
                    if local_diagnostics is not None else {}),
+                **({"_arc_deep_a6_scope": _arc_deep_a6_scope, "_private_a6_pairs": a6_pairs}
+                   if _arc_deep_a6_scope is not None else {}),
                 **({"_arc_deep_pressure_observation": True}
                    if local_diagnostics is not None and complete is True
                    and request_wide_attested is True
                    and self._constraints.keyword_policy == "flexible"
                    and hint_scope_enabled() else {}),
             )
+            def check_a6_commit_window():
+                if _arc_deep_a6_scope is not None:
+                    remaining = self._budget.snapshot()
+                    if (not hint_scope_enabled() or not arc_shadow_enabled("SRAF_ARC_RELAX")
+                            or remaining.remaining_seconds <= remaining.generation_reserve_seconds):
+                        raise ValueError("a6_replay_window_expired")
+            if _arc_deep_a6_scope is not None and (
+                    observation != _arc_deep_expected_observation
+                    or a6_pairs != _arc_deep_expected_a6_pairs):
+                raise ValueError("a6_replay_mismatch")
+            check_a6_commit_window()
             if coverage_evaluator is not None:
                 if (type(coverage_evaluator) is not RequestWideCoverageEvaluator
                         or coverage_evaluator._constraints is not self._constraints):
@@ -324,6 +353,7 @@ class AdaptiveRequestCoordinator:
             with self._lock:
                 if self._phase != "ASSESSING":
                     raise ValueError("round_was_cancelled")
+                check_a6_commit_window()
                 record = self._ledger.append(
                     observation, search_terms=round_terms,
                     missing_aspects=missing_aspects,

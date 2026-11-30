@@ -39,6 +39,7 @@ class CanonicalSemanticGrant:
     targets: tuple[CoverageTarget, ...] = field(repr=False)
     _approved: frozenset[tuple[int, str, str]] = field(repr=False)
     _report_rows: tuple[CanonicalReportEvidence, ...] = field(default=(), repr=False)
+    _arc_a6_pairs: frozenset = field(default=frozenset(), repr=False)
 
     def semantic_verifier(
         self, target: CoverageTarget, witness: EvidenceFacetWitness,
@@ -100,6 +101,7 @@ def prepare_private_semantic_grant(
     deep_rank_frequency=None,
     _pair_assessor=None,
     _arc_semantic_rank_enabled: bool = False,
+    _arc_deep_a6_scope=None,
 ) -> CanonicalSemanticGrant:
     """Produce witnesses bound to canonical source+text, not arbitrary ES hits.
 
@@ -125,6 +127,7 @@ def prepare_private_semantic_grant(
     captured: dict[tuple[str, str], PrivateCanonicalEvidence] = {}
     report_rows: dict[tuple[str, str], CanonicalReportEvidence] = {}
     rank_order = [] if _arc_semantic_rank_enabled is True and semantic_rank_scope_enabled() else None
+    a6_pairs = set()
     try:
         obs = observe_canonical_round(
             es_hits,
@@ -137,6 +140,8 @@ def prepare_private_semantic_grant(
             complete=True,
             private_evidence=captured, private_report_rows=report_rows,
             **({"_private_rank_order": rank_order} if rank_order is not None else {}),
+            **({"_arc_deep_a6_scope": _arc_deep_a6_scope, "_private_a6_pairs": a6_pairs}
+               if _arc_deep_a6_scope is not None else {}),
             **({"deep_rank_frequency": deep_rank_frequency} if deep_rank_frequency is not None else {}),
         )
         if set(captured) != obs.evidence_source_pairs:
@@ -157,6 +162,18 @@ def prepare_private_semantic_grant(
                     raise ValueError("untrusted_semantic_verdict")
                 if approved:
                     accepted.add((index, ev, src))
+        # An added two-axis candidate must independently support the single
+        # required entity AND at least one analysis facet. A bare entity
+        # mention or facet-only positive cannot contribute any witness.
+        if a6_pairs:
+            entities = {i for i, target in enumerate(targets) if target.kind == "entity"}
+            facets = {i for i, target in enumerate(targets) if target.kind == "aspect"}
+            if len(entities) != 1 or not facets or len(a6_pairs) > 2:
+                raise ValueError("invalid_private_a6_targets")
+            for ev, src in a6_pairs:
+                approved_indices = {i for i, e, s in accepted if (e, s) == (ev, src)}
+                if not entities.issubset(approved_indices) or not facets.intersection(approved_indices):
+                    accepted.difference_update({(i, ev, src) for i in approved_indices})
         # A report may consume only a passage actually approved for at least
         # one target. Do not reconstruct it later from raw ES hits.
         selected = tuple(report_rows[pair] for pair in
@@ -175,4 +192,5 @@ def prepare_private_semantic_grant(
     return CanonicalSemanticGrant(
         observation=obs, witnesses=witnesses, targets=targets,
         _approved=frozenset(accepted), _report_rows=selected,
+        _arc_a6_pairs=frozenset(a6_pairs),
     )

@@ -123,3 +123,8 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 ## 11. 深度報告 A5 覆蓋保留減量（私有 Pilot）
 
 可信 runtime 新增 `_arc_deep_report_tighten_enabled`（預設 False；既有 STRATEGY/TIGHTEN shadow、flexible scope 仍須有效）。僅在實際 claimed Job SUFFICIENT、完整 attested assessment、通過 terminal owner/index/revision fence、完整原始來源身份已驗證時，對 40–120 段且至少 8 個來源的完整語意批准集合做有界減量。保留每一相同來源／Event 日期及 ID／面向支持集合／強弱及 match quality signature 的代表、每面向完整來源集合與最少證據數，最多減少 25%，至少 20 段；超過原有下游 row cap、任何不一致或撤銷時保持原集合。完整 ledger/receipt 不改，不增 ES/LLM 呼叫。實際報告完成後 `SRAF_ARC_DEEP_REPORT_SELECTION` 僅記原始/選取數量、正文字符、來源數及實際模型輸入行數。不是語意等價、最終 prompt 完整覆蓋或 token/品質保證；不同正文可能有額外資訊，需私人品質 A/B，預設不啟用。
+
+
+## 12. 深度 A6 真正增補證據（私有 Pilot）
+
+新增可信 runtime `_arc_deep_evidence_relax_enabled`（預設 False，STRATEGY/RELAX shadow、flexible、單一已驗證必要實體及明確首行錨點一致、至少一面向、完整已授權 PIT 輪次）。先在原有共享預算原子保留兩次有界掃描，子預算供語意候選準備及 canonical 重驗，不虛構 ES 精確總量。沿用 1–2 strict、最多補2、完整樣本、日期與 Event 連結、正文雙軸、保留原 strict、不與 rescue/legacy adaptive 疊加。新增候選須經原本 trusted assessor 同時批准必要實體及至少一面向才產生語意 witness/報告輸入；未批准僅屬 canonical 候選，不得計為語意支持。完整重驗 observation 及候選 pair 集合一致，撤銷或不一致 fail closed。沿用原有全 pair 語意上限、owner/index/branch/time fence、checkpoint，不新增 ES 或 planner 呼叫；候選會增加有界語意 callback，並可能減少後續輪次，但實際品質/資源未驗證。`SRAF_ARC_DEEP_A6_ADMISSION` 為完成持久化輪次計數，非因果效益。無新 env，正式策略未啟用。

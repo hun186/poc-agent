@@ -28,7 +28,7 @@ from .arc_rank_shadow import (observe_rank_shadow, log_rank_shadow,
 from ..arc_native_rank_receipt import NativeRankFrequency, DeepNativeRankFrequency
 from .arc_tighten_shadow import CandidatePressure, observe_tightening, log_tightening
 from .arc_relax_shadow import StrictSliceCounts, observe_low_volume, log_low_volume, prepare_low_volume_pilot
-from ..arc_request_budget import current_arc_budget
+from ..arc_request_budget import ArcRequestBudget, bind_arc_budget, current_arc_budget
 from .prose_anchor import propose_prose_shadow_anchor
 from .topic_audit import record as record_topic_audit
 
@@ -127,6 +127,7 @@ def build_hits_and_evidence(
     _arc_deep_local_diagnostics: dict | None = None,
     _arc_deep_rank_order: list | None = None,
     _offline_a6_pilot: bool = False,
+    _arc_deep_a6_scope=None,
     _offline_a6_status: dict | None = None,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], int]:
     config = config or EvidenceBuildConfig()
@@ -164,7 +165,13 @@ def build_hits_and_evidence(
     # grant this parameter. Refuse overlapping selection features so the
     # comparator is the existing legacy builder, not a different rescue policy.
     pilot = False
-    if _offline_a6_pilot is True:
+    deep_pilot = (_offline_a6_pilot is False
+                  and type(_arc_deep_a6_scope) is tuple and len(_arc_deep_a6_scope) == 2
+                  and type(_arc_deep_a6_scope[0]) is ArcRequestBudget
+                  and type(_arc_deep_a6_scope[1]) is int
+                  and arc_shadow_enabled("SRAF_ARC_RELAX")
+                  and arc_shadow_enabled("SRAF_ARC_STRATEGY"))
+    if _offline_a6_pilot is True or deep_pilot:
         from agent.external_capabilities import requirement_acceptance_active
         from ..ordinary_scope_receipt import current_ordinary_scope_capture
         pilot = (
@@ -199,11 +206,17 @@ def build_hits_and_evidence(
     if arc_counts is not None:
         try:
             if pilot:
-                low_observation, _, pilot_candidates, pilot_status = prepare_low_volume_pilot(
-                    out_hits, evidence, term_groups, counts=arc_counts,
-                    pressure=arc_candidate_pressure, original_question=original_question,
-                    date_from=date_from, date_to=date_to, allowed_years=allowed_years,
-                )
+                # Both deep passes spend from a pre-reserved request-local
+                # child scope; unrelated diagnostics cannot starve replay.
+                with bind_arc_budget(_arc_deep_a6_scope if deep_pilot else current_arc_budget()):
+                    low_observation, _, pilot_candidates, pilot_status = prepare_low_volume_pilot(
+                        out_hits, evidence, term_groups, counts=arc_counts,
+                        pressure=arc_candidate_pressure, original_question=original_question,
+                        date_from=date_from, date_to=date_to, allowed_years=allowed_years,
+                        **({"_complete_pit_batch": True} if deep_pilot else {}),
+                    )
+                if deep_pilot:
+                    low_observation["scope"] = "complete_pit_round_parser_slice"
                 if type(_offline_a6_status) is dict:
                     _offline_a6_status["status"] = pilot_status
             else:
@@ -457,7 +470,9 @@ def build_hits_and_evidence(
     # Only the explicit offline caller can exercise the real serialization
     # and downstream selection of these prepared rows. Normal production
     # calls retain the existing fallback/rescue sequence unchanged.
-    if pilot and pilot_candidates:
+    if (pilot and pilot_candidates
+            and (not deep_pilot or (arc_shadow_enabled("SRAF_ARC_RELAX")
+                                   and arc_shadow_enabled("SRAF_ARC_STRATEGY")))):
         evidence.extend(pilot_candidates)
 
     legacy_relax_attempts = []

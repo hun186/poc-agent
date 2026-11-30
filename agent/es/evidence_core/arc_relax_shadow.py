@@ -188,7 +188,8 @@ def _compare_low_volume(hits, strict, groups, *, counts, pressure,
 
 
 def prepare_low_volume_pilot(hits, strict, groups, *, counts, pressure,
-                             original_question, date_from, date_to, allowed_years):
+                             original_question, date_from, date_to, allowed_years,
+                             _complete_pit_batch: bool = False):
     """Private candidate preparation, not authorization or a live selection.
 
     Return the existing counterfactual counts and identities plus a narrower
@@ -209,8 +210,15 @@ def prepare_low_volume_pilot(hits, strict, groups, *, counts, pressure,
         return observation, identities, (), "no_observation"
     if not 0 < len(strict) < TARGET_STRICT:
         return observation, identities, (), "legacy_zero_or_non_low_baseline"
-    if (pressure.relation != "eq" or type(pressure.total) is not int
-            or pressure.total != pressure.returned or pressure.returned != len(hits)
+    # A trusted complete PIT page chain proves the returned batch, not an
+    # exact ES corpus total. Keep that scope separate from ordinary replay.
+    exhausted = (
+        pressure.relation == "unknown" and pressure.total is None
+        if _complete_pit_batch is True else
+        pressure.relation == "eq" and type(pressure.total) is int
+        and pressure.total == pressure.returned
+    )
+    if (not exhausted or pressure.returned != len(hits)
             or observation["sample_limited"] is not False):
         return observation, identities, (), "primary_or_scan_not_exhausted"
     try:

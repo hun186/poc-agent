@@ -890,3 +890,71 @@ def test_arc_deep_facet_deficit_drives_real_candidate_expansion(monkeypatch, cap
     assert second_record["planner_callback_attempts"] == 1
     assert second_record["new_semantically_supported_evidence"] == 4
     assert "pressure_query_guidance" not in json.dumps(result.safe_audit())
+
+
+@pytest.mark.parametrize("case", ["pilot", "default", "off", "rejected_entity",
+                                  "rejected_aspect", "wrong_date", "no_anchor",
+                                  "revoked", "limited"])
+def test_arc_deep_a6_actual_weak_evidence_needs_entity_and_facet_witness(monkeypatch, caplog, case):
+    from dataclasses import replace
+    monkeypatch.setenv("SRAF_ARC_MODE", "shadow")
+    monkeypatch.setenv("SRAF_ARC_STRATEGY", "shadow")
+    monkeypatch.setenv("SRAF_ARC_RELAX", "off" if case == "off" else "shadow")
+    for flag in ("GROUP_FREQUENCY", "TIGHTEN", "BILINGUAL", "DEEP_FREQUENCY", "REVIEW_DEEP"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "off")
+    monkeypatch.setenv("SRAF_EVIDENCE_RESCUE", "0")
+    monkeypatch.setenv("SRAF_TOPIC_MATCH_ADAPTIVE", "off")
+    monkeypatch.setenv("SRAF_EVIDENCE_SHARED_SOURCE_BUDGET", "0")
+    _, old, _, budget, planners, _ = _setup()
+    scope = old if case == "no_anchor" else replace(old, question="主題：甲軸\n" + old.question)
+    def plan(*args, **kwargs):
+        planners.append(1)
+        return json.dumps({"action": "search", "reason_code": "COVERAGE_GAP",
+                           "optional_terms": ["外交斡旋"], "target_aspects": ["外交回應"]})
+    c = AdaptiveRequestCoordinator(constraints=scope,
+        term_groups=(("甲軸",), ("乙軸",), ("丙軸",)),
+        effective_terms=("甲軸", "乙軸", "丙軸"),
+        budget=budget, planner=AdaptiveRetrievalPlanner(plan),
+        _arc_deep_evidence_relax_enabled=case != "default")
+    ev = RequestWideCoverageEvaluator(constraints=scope, target_aspects=("外交回應",))
+    strict = _verified_page("FIRST", count=1)["hits"]["hits"][0]
+    candidate = _verified_page("CANDIDATE", count=9 if case == "limited" else 1)["hits"]["hits"][0]
+    for i, row in enumerate(candidate["_source"]["multidim_event_json"][0]["evidence_snippets"]):
+        row["text"] = "甲軸乙軸補充資訊" + str(i)
+        if case == "wrong_date":
+            row["event_ids"] = ["E2"]
+    second = _verified_page("NEXT")["hits"]["hits"]
+    es = FakeES(_page([strict, candidate]), _page(second))
+    seen = []
+    def assessor(target, passage):
+        seen.append((target.kind, passage.text))
+        if "補充資訊" in passage.text:
+            if case == "revoked":
+                monkeypatch.setenv("SRAF_ARC_RELAX", "off")
+            if case == "rejected_entity":
+                return target.kind != "entity"
+            if case == "rejected_aspect":
+                return target.kind != "aspect"
+        return True
+    if case == "revoked":
+        with pytest.raises(TrustedNroundExecutionError):
+            _run(c, scope, ev, es, assessor=assessor)
+        assert not c.history and len(es.searches) == 1
+        return
+    result = _run(c, scope, ev, es, assessor=assessor)
+    assert result.progress["termination"] == "SUFFICIENT"
+    assert len(es.searches) == (1 if case == "pilot" else 2)
+    assert len(planners) == (0 if case == "pilot" else 1)
+    added = [row for row in result._report_rows if "補充資訊" in row.passage.text]
+    assert len(added) == int(case == "pilot")
+    if added:
+        assert added[0].weak and added[0].match_policy == "adaptive_two_axis"
+    attempted = any("補充資訊" in text for _, text in seen)
+    assert attempted == (case in ("pilot", "rejected_entity", "rejected_aspect"))
+    logs = [rec.message for rec in caplog.records if rec.message.startswith("SRAF_ARC_DEEP_A6_ADMISSION=")]
+    assert len(logs) == int(attempted)
+    if logs:
+        data = json.loads(logs[0].split("=", 1)[1])
+        assert data["canonical_added_candidates"] == 1
+        assert data["semantically_approved_candidates"] == int(case == "pilot")
+        assert "甲軸" not in logs[0] and "PRIVATE" not in logs[0]
