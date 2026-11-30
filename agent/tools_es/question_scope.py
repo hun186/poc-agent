@@ -39,3 +39,25 @@ def bind_original_report_question(value: Optional[str]) -> Iterator[None]:
         yield
     finally:
         _original_report_question.reset(token)
+
+
+# Raw current-turn input is separate from the context-enriched report prompt.
+# Only ARC counterfactuals consume this additional provenance for now.
+_arc_user_question: ContextVar[Optional[str]] = ContextVar(
+    "sraf_arc_user_question", default=None,
+)
+
+
+def get_arc_user_question() -> Optional[str]:
+    return _arc_user_question.get()
+
+
+@contextmanager
+def bind_arc_user_question(value: Optional[str]) -> Iterator[None]:
+    original = (value if isinstance(value, str) and
+                0 < len(value) <= _MAX_ORIGINAL_QUESTION_CHARS else None)
+    token = _arc_user_question.set(original)
+    try:
+        yield
+    finally:
+        _arc_user_question.reset(token)

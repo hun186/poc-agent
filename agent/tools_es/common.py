@@ -15,6 +15,7 @@ from agent.es.evidence_core.topic_audit import current_sink, bind_sink
 from agent.es.ordinary_scope_receipt import current_ordinary_scope_capture, bind_ordinary_scope_capture
 from .question_scope import (
     bind_original_report_question, get_original_report_question,
+    bind_arc_user_question, get_arc_user_question,
 )
 
 
@@ -24,6 +25,7 @@ _REQUIREMENT_E2E_TOOL_PLAN_ATTR = "_requirement_e2e_admitted_plan"
 # bounded caller-supplied ORIGINAL question to each object so tool worker
 # threads can restore provenance without passing it as an LLM tool argument.
 _REPORT_QUESTION_TOOL_ATTR = "_sraf_original_report_question_for_tool"
+_ARC_USER_QUESTION_TOOL_ATTR = "_sraf_arc_user_question_for_tool"
 _REPORT_AUDIT_TOOL_ATTR = "_sraf_topic_audit_sink_for_tool"
 _ARC_BUDGET_TOOL_ATTR = "_sraf_arc_budget_for_tool"
 _ARC_REVIEW_TOOL_ATTR = "_sraf_arc_review_execution_for_tool"
@@ -45,6 +47,7 @@ def bind_requirement_acceptance(tool: Any) -> Any:
 
     active = bool(requirement_acceptance_active())
     setattr(tool, _REPORT_QUESTION_TOOL_ATTR, get_original_report_question())
+    setattr(tool, _ARC_USER_QUESTION_TOOL_ATTR, get_arc_user_question())
     setattr(tool, _REPORT_AUDIT_TOOL_ATTR, current_sink())
     setattr(tool, _ARC_BUDGET_TOOL_ATTR, current_arc_budget())
     setattr(tool, _ARC_REVIEW_TOOL_ATTR, current_review_execution())
@@ -77,7 +80,7 @@ def propagate_requirement_acceptance(func):
         with requirement_acceptance_tool_scope(self):
             with bind_original_report_question(
                 getattr(self, _REPORT_QUESTION_TOOL_ATTR, None)
-            ):
+            ), bind_arc_user_question(getattr(self, _ARC_USER_QUESTION_TOOL_ATTR, None)):
                 with bind_arc_budget(getattr(self, _ARC_BUDGET_TOOL_ATTR, None)), bind_sink(getattr(self, _REPORT_AUDIT_TOOL_ATTR, None)), bind_measurement(getattr(self, _RESOURCE_TOOL_ATTR, None)):
                     capture = getattr(self, _ORDINARY_SCOPE_TOOL_ATTR, None)
                     with bind_ordinary_scope_capture(capture), bind_review_execution(

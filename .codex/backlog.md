@@ -235,3 +235,6 @@
 - [ ] Design trusted OpenWebUI backend identity exchange with stable subject mapping, credential rotation, bounded replay/audience, revocation and browser status authentication; no persistent per-user token and no user-controlled header trust. [ ] Verify cross-host/subnet deployment and explicit transport policy with no automatic downgrade. [ ] Actual PIT/LLM/Word and OpenWebUI version-specific acceptance separate.
 
 - [ ] ARC A8b: bind final date-qualified Evidence and source-hit ordinals to actual authorized index in ordinary report scope, reserve scan budget before private batch preparation, exclude incomplete/multi-page/manual/E2E scopes, and verify approved model/data-egress policy and deadline before enabling. Integrate A2/A7/A8 priority allocation and private A/B; no production rollout or real data transmission yet.
+
+
+- [ ] ARC live-driven priorities: verify raw current-turn anchor and final builder decision audit on private host; then fixed-input per-facet 0/1/2/many strict evidence cases with independent-source/date coverage, bounded incremental candidate admission and semantic review, simultaneous facet-specific focus/expansion, adaptive budget and marginal gain; preserve legacy fallback until reviewed same-snapshot A/B quality/cost and authorization gates. No count-only promotion.

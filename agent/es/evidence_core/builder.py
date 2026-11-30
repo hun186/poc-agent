@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from agent.arc_mode import arc_shadow_enabled
 
+import json
 import logging
 import os
 from dataclasses import replace
@@ -33,6 +34,7 @@ from .topic_audit import record as record_topic_audit
 
 
 logger = logging.getLogger(__name__)
+_ARC_QUESTION_UNSET = object()
 
 
 def collect_snippets(
@@ -120,6 +122,7 @@ def build_hits_and_evidence(
     deep_rank_frequency: DeepNativeRankFrequency | None = None,
     arc_candidate_pressure: CandidatePressure | None = None,
     arc_strategy_diagnostics: dict | None = None,
+    _arc_shadow_question=_ARC_QUESTION_UNSET,
     _arc_deep_local_diagnostics: dict | None = None,
     _arc_deep_rank_order: list | None = None,
     _offline_a6_pilot: bool = False,
@@ -138,6 +141,8 @@ def build_hits_and_evidence(
             config = replace(config, shared_citation_budget=1024)
     term_groups = term_groups or []
     effective_terms = effective_terms or []
+    shadow_question = (original_question if _arc_shadow_question is _ARC_QUESTION_UNSET
+                       else _arc_shadow_question)
 
     evidence_trace = EvidenceTrace.from_env()
     out_hits, stats = parse_es_hits(
@@ -203,7 +208,7 @@ def build_hits_and_evidence(
             else:
                 low_observation = observe_low_volume(
                     out_hits, evidence, term_groups, counts=arc_counts,
-                    pressure=arc_candidate_pressure, original_question=original_question,
+                    pressure=arc_candidate_pressure, original_question=shadow_question,
                     date_from=date_from, date_to=date_to, allowed_years=allowed_years,
                 )
             log_low_volume(low_observation)
@@ -271,7 +276,7 @@ def build_hits_and_evidence(
     if arc_shadow_enabled("SRAF_ARC_TIGHTEN") and type(arc_candidate_pressure) is CandidatePressure:
         try:
             high_observation = observe_tightening(
-                evidence, term_groups, original_question=original_question,
+                evidence, term_groups, original_question=shadow_question,
                 pressure=arc_candidate_pressure, local_frequency=observation,
                 native_frequency=native_observation,
             )
@@ -454,11 +459,15 @@ def build_hits_and_evidence(
     if pilot and pilot_candidates:
         evidence.extend(pilot_candidates)
 
+    legacy_relax_attempts = []
+    legacy_relax_threshold = None
+    legacy_relax_count = 0
     # 2) relax
     if not evidence and out_hits and term_groups:
         n = len(term_groups)
         strict_req = 1 if n <= 1 else (2 if n == 2 else 3)  # n>=3 -> 3
         for req in range(strict_req - 1, 0, -1):
+            legacy_relax_attempts.append(req)
             logger.warning(
                 "build_hits_and_evidence: strict evidence=0 -> relax try (groups=%d strict_req=%d try_req=%d)",
                 n, strict_req, req
@@ -473,6 +482,8 @@ def build_hits_and_evidence(
             )
             logger.info("build_hits_and_evidence: evidence relaxed(req=%d)=%d", req, len(tmp))
             if tmp:
+                legacy_relax_threshold = req
+                legacy_relax_count = len(tmp)
                 evidence = tmp
                 break
 
@@ -579,6 +590,28 @@ def build_hits_and_evidence(
         "build_hits_and_evidence: filtered_hits=%d evidence=%d syn_snippets=%d weak=%d",
         len(filtered), len(evidence), syn_snippets, weak_cnt
     )
+
+    # Count the actual legacy decision, not the counterfactual proposal.
+    # Only the primary ARC parser slice has pressure/strict counters; a
+    # downstream refill or report LLM may produce different final counts.
+    if arc_counts is not None and not pilot and arc_shadow_enabled("SRAF_ARC_RELAX"):
+        try:
+            logger.warning("SRAF_ARC_EVIDENCE_DECISION=%s", json.dumps({
+                "schema": "sraf_arc_evidence_decision_v1",
+                "scope": "first_primary_builder_slice_not_final_report",
+                "group_count": len(term_groups),
+                "initial_required_groups": min(3, len(term_groups)),
+                "strict_count": strict_evidence_count,
+                "legacy_relax_attempted_thresholds": legacy_relax_attempts,
+                "legacy_relax_selected_threshold": legacy_relax_threshold,
+                "legacy_relaxed_count_before_budget": legacy_relax_count,
+                "final_builder_evidence_count": len(evidence),
+                "final_builder_relaxed_count": sum(e.match_policy == "relaxed" for e in evidence),
+                "final_builder_weak_count": weak_cnt,
+                "final_builder_source_hits": len(filtered),
+            }, sort_keys=True, separators=(",", ":")))
+        except Exception:
+            pass  # Optional diagnostics must never break Evidence serialization.
 
     # ---- 轉回 dict（維持舊回傳格式） ----
     filtered_hits_dict = [

@@ -156,3 +156,6 @@
 
 ## #413 — listener candidate limitations
 - Private integration only under single-process api.run_api launcher; direct uvicorn/serverless does not start it. Graceful drain waits for synchronous Agent work; no guaranteed bounded cancellation. RUNNING is socket readiness only; actual cross-host TLS, OpenWebUI version, LLM/Word and independent security acceptance remain unverified.
+
+
+- 2026-11-30 live ordinary ARC: explicit subject in current message hidden by chat wrapper first line; diagnosed at agent routing/report/Data Agent boundary. Candidate fix does not relax anchor grammar. Large candidate set with zero strict falls back to legacy two-axis, no INFO-level final count; new warning count-only summary candidate. Current real selection remains legacy; private same-input A/B and post-deploy verification pending. Connector cannot run private host pytest.

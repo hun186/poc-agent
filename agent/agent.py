@@ -412,7 +412,8 @@ def answer_with_routing(
                 q_for_agent,
                 # 之後如果你有改 ask_with_report 支援 trace，再把 session_id / request_id / trace 傳進去
                 index_hint=index_hint,   # ★ 新增：用參數下傳
-                trace=trace
+                trace=trace,
+                _arc_user_question=user_msg,
             )
 
         # === SRA_STYLE：用既有語料模仿風格 ===

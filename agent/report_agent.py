@@ -91,6 +91,7 @@ def ask_with_report(
     trace: Optional[Dict[str, Any]] = None,
     index_hint: str | None = None,
     *,
+    _arc_user_question: Optional[str] = None,
     _arc_review_policy=None,
     _arc_review_deadline_monotonic: float | None = None,
 ) -> Dict[str, Any]:
@@ -118,6 +119,8 @@ def ask_with_report(
             refined_question=refined_question,
             index_hint=index_hint,   # ✅ 補上
             route=trace.get("route"),  # 或你當下的 route 變數
+            **({"_arc_user_question": _arc_user_question}
+               if _arc_user_question is not None else {}),
             **({"_arc_review_policy": _arc_review_policy,
                 "_arc_review_deadline_monotonic": _arc_review_deadline_monotonic}
                if _arc_review_policy is not None or _arc_review_deadline_monotonic is not None else {}),

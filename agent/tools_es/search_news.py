@@ -25,7 +25,7 @@ from agent.es.query_terms import compute_effective_terms
 from agent.es.evidence import build_hits_and_evidence
 from agent.es.query_body import build_main_query_body, build_fallback_query_body
 from .date_refill import refill_date_filtered_evidence
-from .question_scope import get_original_report_question
+from .question_scope import get_original_report_question, get_arc_user_question
 from agent.utils.profiler import log_duration, log_total
 
 from .common import (
@@ -252,7 +252,7 @@ class ESSearchNews(Tool):
                 try:
                     log_low_volume(observe_low_volume(
                         [], [], term_groups, counts=StrictSliceCounts(), pressure=pressure,
-                        original_question=get_original_report_question(),
+                        original_question=get_arc_user_question(),
                         date_from=date_from, date_to=date_to, allowed_years=allowed_years,
                     ))
                 except Exception:
@@ -313,7 +313,9 @@ class ESSearchNews(Tool):
                     # None; the LLM-rewritten raw_query is never substituted.
                     original_question=get_original_report_question(),
                     **({"native_rank_frequency": native_receipt} if native_receipt is not None else {}),
-                    **({"arc_candidate_pressure": initial_pressure} if initial_pressure is not None else {}),
+                    **({"arc_candidate_pressure": initial_pressure,
+                        "_arc_shadow_question": get_arc_user_question()}
+                       if initial_pressure is not None else {}),
                     **({"arc_strategy_diagnostics": strategy_diagnostics}
                        if initial_pressure is not None and strategy_pressure is not None else {}),
                 )

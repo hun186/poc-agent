@@ -102,3 +102,53 @@ def test_data_agent_exception_resets_scoped_original(monkeypatch):
             question_raw="只能作用於本次請求", trace={},
         )
     assert get_original_report_question() is None
+
+
+def test_routed_report_arc_anchor_uses_current_user_not_wrapped_prompt(monkeypatch):
+    from agent import agent as actual
+    from agent import report_agent
+    from agent.es.evidence_core.question_anchor import derive_explicit_question_anchor
+    from agent.tools_es.question_scope import get_arc_user_question
+    from agent.tools_es.common import bind_requirement_acceptance, propagate_requirement_acceptance
+
+    seen = []
+    class ToolProbe:
+        @propagate_requirement_acceptance
+        def forward(self):
+            raw = get_arc_user_question()
+            anchor = derive_explicit_question_anchor(raw, [{"加沙"}, {"停火"}, {"援助"}])
+            return raw, get_original_report_question(), anchor is not None
+
+    class Observer:
+        def run(self, query):
+            tool = bind_requirement_acceptance(ToolProbe())
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                seen.append(pool.submit(tool.forward).result())
+            return {"payload": {"query_meta": {}, "evidence_snippets": []}}
+
+    monkeypatch.setattr(actual, "SESSION_STORE_ENABLED", False)
+    monkeypatch.setattr(actual, "route_task_mode", lambda *a, **k: {"mode": "SRA_REPORT", "topic": "none"})
+    monkeypatch.setattr(actual, "log_event", lambda *a, **k: None)
+    monkeypatch.setattr(report_agent, "refine_question_for_data_agent", lambda *a, **k: "rewritten")
+    monkeypatch.setattr(runtime, "build_agent", lambda mode: Observer())
+    monkeypatch.setattr(report_agent, "_generate_report_from_payload", lambda *a, **k: {"answer": "synthetic"})
+    current = "主題：加沙\n分析停火及援助"
+    wrapped = "【對話歷史】\n主題：其他\n\n【目前問題】\n" + current + "\n\n【要求】延續上文"
+    result = actual.answer_with_routing(current, query_for_agent=wrapped)
+    assert result["mode"] == "SRA_REPORT"
+    assert seen == [(current, wrapped, True)]
+    assert get_arc_user_question() is None
+    # Never infer current-turn authority from a label in a history wrapper.
+    actual.answer_with_routing("分析停火及援助", query_for_agent=wrapped)
+    assert seen[-1] == ("分析停火及援助", wrapped, False)
+    assert get_arc_user_question() is None
+
+
+@pytest.mark.parametrize("raw", [None, "", "X" * 8193, 42])
+def test_arc_current_question_scope_does_not_truncate_or_leak(raw):
+    from agent.tools_es.question_scope import bind_arc_user_question, get_arc_user_question
+    with bind_arc_user_question("outer"):
+        with bind_arc_user_question(raw):
+            assert get_arc_user_question() is None
+        assert get_arc_user_question() == "outer"
+    assert get_arc_user_question() is None
