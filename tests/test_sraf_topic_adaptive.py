@@ -151,3 +151,40 @@ def test_only_one_slice_scan_is_bounded(monkeypatch):
     assert result.inspected == MAX_SCAN
     assert result.uninspected_by_cap == 16
     assert result.selected <= 2
+
+
+def test_arc_decision_reports_actual_zero_only_relaxation_without_changing_output(monkeypatch, caplog):
+    from agent.es.evidence_core.arc_tighten_shadow import CandidatePressure
+    from agent.es.arc_request_budget import data_agent_arc_budget
+    _clean(monkeypatch)
+    hit = _hit()
+    hit["_source"]["multidim_event_json"][0]["evidence_snippets"].pop(0)
+    kwargs = dict(date_from="2023-08-24", date_to="2023-08-24",
+                  effective_terms=["加薩", "停火", "人道援助"], term_groups=GROUPS,
+                  query_for_snippet="PRIVATE-QUERY", original_question=QUESTION,
+                  arc_candidate_pressure=CandidatePressure("eq", 1, 1))
+    monkeypatch.setenv("SRAF_ARC_MODE", "off")
+    baseline = build_hits_and_evidence([hit], **kwargs)
+    assert baseline[1] and all(e["match_policy"] == "relaxed" for e in baseline[1])
+    assert not any("SRAF_ARC_EVIDENCE_DECISION=" in r.message for r in caplog.records)
+    caplog.clear()
+    monkeypatch.setenv("SRAF_ARC_MODE", "shadow")
+    with data_agent_arc_budget(enabled=True):
+        # A deep worker may also supply pressure and a budget; without the
+        # actual ordinary tool opt-in it must never emit this record.
+        assert build_hits_and_evidence([hit], **kwargs) == baseline
+    assert not any("SRAF_ARC_EVIDENCE_DECISION=" in r.message for r in caplog.records)
+    caplog.clear()
+    with data_agent_arc_budget(enabled=True):
+        observed = build_hits_and_evidence([hit], _arc_ordinary_decision_audit=True, **kwargs)
+    assert observed == baseline
+    records = [r.message for r in caplog.records if r.message.startswith("SRAF_ARC_EVIDENCE_DECISION=")]
+    assert len(records) == 1
+    assert "PRIVATE" not in records[0] and "加薩" not in records[0]
+    decision = json.loads(records[0].split("=", 1)[1])
+    assert decision["strict_count"] == 0
+    assert decision["legacy_relax_attempted_thresholds"] == [2]
+    assert decision["legacy_relax_selected_threshold"] == 2
+    assert decision["legacy_relaxed_count_before_budget"] == len(observed[1])
+    assert decision["final_builder_evidence_count"] == len(observed[1])
+    assert decision["final_builder_relaxed_count"] == len(observed[1])

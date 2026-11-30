@@ -16,7 +16,7 @@ from agent.es.arc_ordinary_review_execution import ordinary_review_execution
 from agent.es.arc_frequency_shadow import native_frequency_enabled
 from agent.es.arc_bilingual_shadow import bilingual_shadow_enabled
 from agent.es.evidence_core.topic_audit import bind_sink, summary as topic_audit_summary
-from agent.tools_es.question_scope import bind_original_report_question
+from agent.tools_es.question_scope import bind_original_report_question, bind_arc_user_question
 
 logger = logging.getLogger(__name__)
 
@@ -245,6 +245,7 @@ def run_data_agent(
     refined_question: Optional[str] = None,
     index_hint: Optional[str] = None,
     route: Optional[Dict[str, Any]] = None,
+    _arc_user_question: Optional[str] = None,
     _arc_review_policy=None,
     _arc_review_deadline_monotonic: float | None = None,
 ) -> Dict[str, Any]:
@@ -279,7 +280,10 @@ def run_data_agent(
         or arc_shadow_enabled("SRAF_ARC_REVIEW_SCOPE")
         or arc_shadow_enabled("SRAF_ARC_LLM_PRIORITY")
     ), model_deadline_monotonic=_arc_review_deadline_monotonic if report_mode else None), bind_sink(topic_audit_sink):
-        with bind_original_report_question(question_raw if report_mode else None), ordinary_review_execution(
+        with bind_original_report_question(question_raw if report_mode else None), bind_arc_user_question(
+            (_arc_user_question if _arc_user_question is not None else question_raw)
+            if report_mode else None,
+        ), ordinary_review_execution(
             question=question_raw if report_mode else None,
             policy=_arc_review_policy if report_mode else None,
             deadline=_arc_review_deadline_monotonic if report_mode else None,

@@ -106,3 +106,10 @@ requires_runtime_scope 表示仍需實際來源／索引／模型／Worker 授�
 深度報告的 trusted N-round 執行器沿用既有 RequestAdmissionBudget 的原始 clock 與 retrieval cutoff，將同一時間 fence 綁給 request-shared ARC budget；每輪不重設時間。25 秒額外模型准入與逾期拒絕同時適用於深度 A8，正式 planner／semantic witness／報告生成仍使用原有主預算。無新增環境變數、硬取消或正式 A8 資料授權。
 
 深度檢索既有 SRAF_ARC_DEEP_RESOURCE_METRICS=shadow 另記 `SRAF_ARC_DEEP_CALLBACK_RESOURCE`：已實際進入 planner 與 semantic witness callback 的次數、返回/拋錯次數、累計耗時及輸入字元（planner prompt+system；witness 原有標籤+文本）與字串輸出字元。不是傳輸層 LLM 次數、有效模型結果、token 或 GPU 時間；callback 內的 policy denial 仍可能計為 attempted。原 ES resource v1 schema 不變，provider_llm_calls/tokens 保持 null，不包含 A8 額外呼叫或正式報告生成，不新增旗標或 IO。只輸出固定計數，不保存原文、模型回應、識別碼或例外。
+
+
+## 9. 普通報告實機診斷
+
+ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不從包含歷史的組裝提詞或模型改寫中擷取主體。仍要求首行明確標記、唯一群組、原有否定/歧義檢查。原有正式選取、舊版放寬、報告提詞及 A8 授權不變。
+
+既有 RELAX shadow 新增 `SRAF_ARC_EVIDENCE_DECISION`（WARNING，固定 JSON 計數）：原始群組門檻、strict 數量、legacy 依序嘗試的門檻、成功門檻（未採用為 null）、預算前 relaxed 數量、builder 最終 evidence/relaxed/weak/source hits。限定首次 primary parser slice，不是後續 refill、完整報告 LLM 或召回率。無額外 ES/LLM、無新增 env、無正文或識別碼。實機重新部署驗證後方可確認修正。
