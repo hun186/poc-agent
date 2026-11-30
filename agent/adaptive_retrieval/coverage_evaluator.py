@@ -220,6 +220,18 @@ class RequestWideCoverageEvaluator:
             self._rounds += 1
             return assessment
 
+    def _a6_support_snapshot(self, *, previous_round):
+        """Private immutable prior semantic support; no provisional mutation."""
+        with self._lock:
+            last = self._last
+            if (self._failed or last is None or last.coverage_sufficient
+                    or not last.request_wide_attested or last.result_incomplete
+                    or type(previous_round) is not int
+                    or last.round_number != previous_round or self._rounds != previous_round):
+                return None
+            return (tuple(frozenset(self._support[i]) for i in range(len(self._targets))),
+                    self._min_evidence, self._min_sources)
+
     def _a6_facet_plan(self, *, previous_round, groups, source_keys, row_capacity):
         """Allocate only from the previous complete attested semantic ledger."""
         with self._lock:

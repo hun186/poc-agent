@@ -42,6 +42,7 @@ class CanonicalSemanticGrant:
     _approved: frozenset[tuple[int, str, str]] = field(repr=False)
     _report_rows: tuple[CanonicalReportEvidence, ...] = field(default=(), repr=False)
     _arc_a6_pairs: frozenset = field(default=frozenset(), repr=False)
+    _arc_a6_tested_count: int = field(default=0, repr=False)
 
     def semantic_verifier(
         self, target: CoverageTarget, witness: EvidenceFacetWitness,
@@ -130,6 +131,7 @@ def prepare_private_semantic_grant(
     report_rows: dict[tuple[str, str], CanonicalReportEvidence] = {}
     rank_order = [] if _arc_semantic_rank_enabled is True and semantic_rank_scope_enabled() else None
     a6_pairs = set()
+    a6_tested = 0
     try:
         obs = observe_canonical_round(
             es_hits,
@@ -152,40 +154,94 @@ def prepare_private_semantic_grant(
         if len(captured) * len(targets) > max_semantic_checks:
             raise ValueError("semantic_checks_over_budget")
         accepted: set[tuple[int, str, str]] = set()
-        for ev, src in _ordered_semantic_pairs(captured, rank_order):
-            private = captured[(ev, src)]
+        entities = {i for i, target in enumerate(targets) if target.kind == "entity"}
+        facets = {i for i, target in enumerate(targets) if target.kind == "aspect"}
+        plan = (_arc_deep_a6_scope[2] if a6_pairs and len(_arc_deep_a6_scope) == 3 else None)
+        if a6_pairs and (len(entities) != 1 or not facets
+                or (plan is not None and type(plan) is not FacetRelaxPlan)
+                or len(a6_pairs) > (MAX_FACET_ADD if plan is not None else 2)):
+            raise ValueError("invalid_private_a6_targets")
+
+        def check_pair(pair):
+            private = captured[pair]
+            approved_indices = set()
             for index, target in enumerate(targets):
                 # Private trusted-loop hook receives ONLY a freshly canonical
-                # source/evidence pair and the exact current target/passage.
-                # The original all-pair cap applies even to reused verdicts.
+                # source/evidence pair and exact current target/passage.
                 approved = (assessor(target, private) if _pair_assessor is None
-                            else _pair_assessor(target, private, (ev, src)))
+                            else _pair_assessor(target, private, pair))
                 if type(approved) is not bool:
                     raise ValueError("untrusted_semantic_verdict")
                 if approved:
-                    accepted.add((index, ev, src))
-        # An added two-axis candidate must independently support the single
-        # required entity AND at least one analysis facet. A bare entity
-        # mention or facet-only positive cannot contribute any witness.
-        if a6_pairs:
-            entities = {i for i, target in enumerate(targets) if target.kind == "entity"}
-            facets = {i for i, target in enumerate(targets) if target.kind == "aspect"}
-            plan = (_arc_deep_a6_scope[2] if len(_arc_deep_a6_scope) == 3 else None)
-            if (len(entities) != 1 or not facets
-                    or (plan is not None and type(plan) is not FacetRelaxPlan)
-                    or len(a6_pairs) > (MAX_FACET_ADD if plan is not None else 2)):
-                raise ValueError("invalid_private_a6_targets")
-            for ev, src in a6_pairs:
-                approved_indices = {i for i, e, s in accepted if (e, s) == (ev, src)}
-                intended = facets
-                if plan is not None:
-                    text = captured[(ev, src)].text
-                    intended = {t.target_index for t in plan.targets
-                                if any(alias_matches(term, text) for term in term_groups[t.axis])}
-                    if len(intended) != 1 or not intended.issubset(facets):
-                        raise ValueError("invalid_private_a6_facet_candidate")
-                if not entities.issubset(approved_indices) or not intended.intersection(approved_indices):
-                    accepted.difference_update({(i, ev, src) for i in approved_indices})
+                    approved_indices.add(index)
+            return approved_indices
+
+        def accept_pair(pair, indices):
+            accepted.update((i, *pair) for i in indices)
+
+        def a6_scope_live():
+            return hint_scope_enabled() and arc_shadow_enabled("SRAF_ARC_RELAX")
+
+        if plan is None:
+            # Keep the legacy and low-count pilot ordering/behavior unchanged.
+            for pair in _ordered_semantic_pairs(captured, rank_order):
+                indices = check_pair(pair)
+                if pair in a6_pairs:
+                    a6_tested += 1
+                    if not entities.issubset(indices) or not facets.intersection(indices):
+                        continue
+                accept_pair(pair, indices)
+        else:
+            # Recalculate *provisional* support from real prior witnesses plus
+            # the current baseline's positive verdicts. Never change the
+            # evaluator before the independent canonical replay commits.
+            snapshot = evaluator._a6_support_snapshot(previous_round=_arc_deep_a6_scope[1] - 1)
+            if snapshot is None or not a6_scope_live():
+                raise ValueError("a6_current_support_unavailable")
+            prior, min_evidence, min_sources = snapshot
+            seen_evidence = [{ev for ev, _ in pairs} for pairs in prior]
+            seen_sources = [{src for _, src in pairs} for pairs in prior]
+
+            def record_pair(pair, indices):
+                accept_pair(pair, indices)
+                for i in indices:
+                    seen_evidence[i].add(pair[0])
+                    seen_sources[i].add(pair[1])
+
+            def could_help(pair, index):
+                return ((len(seen_evidence[index]) < min_evidence
+                         and pair[0] not in seen_evidence[index])
+                        or (len(seen_sources[index]) < min_sources
+                            and pair[1] not in seen_sources[index]))
+
+            # All original canonical passages are assessed, even when
+            # coverage is sufficient. Only optional A6 rows can be skipped.
+            # Do not truncate the original rank iterator early.
+            for pair in _ordered_semantic_pairs(captured, rank_order):
+                if pair not in a6_pairs:
+                    record_pair(pair, check_pair(pair))
+
+            # Preserve the full canonical observation for replay. Skipped
+            # candidates never receive a positive witness or report row.
+            for pair in sorted(a6_pairs):
+                if not a6_scope_live():
+                    raise ValueError("a6_current_support_revoked")
+                text = captured[pair].text
+                intended = {t.target_index for t in plan.targets
+                            if any(alias_matches(term, text) for term in term_groups[t.axis])}
+                if len(intended) != 1 or not intended.issubset(facets):
+                    raise ValueError("invalid_private_a6_facet_candidate")
+                # A targeted candidate is optional if its intended facet
+                # AND the required entity cannot gain evidence or sources.
+                if not any(could_help(pair, i) for i in entities | intended):
+                    continue
+                indices = check_pair(pair)
+                a6_tested += 1
+                if not a6_scope_live():
+                    raise ValueError("a6_current_support_revoked")
+                if entities.issubset(indices) and intended.intersection(indices):
+                    record_pair(pair, indices)
+
         # A report may consume only a passage actually approved for at least
         # one target. Do not reconstruct it later from raw ES hits.
         selected = tuple(report_rows[pair] for pair in
@@ -204,5 +260,5 @@ def prepare_private_semantic_grant(
     return CanonicalSemanticGrant(
         observation=obs, witnesses=witnesses, targets=targets,
         _approved=frozenset(accepted), _report_rows=selected,
-        _arc_a6_pairs=frozenset(a6_pairs),
+        _arc_a6_pairs=frozenset(a6_pairs), _arc_a6_tested_count=a6_tested,
     )

@@ -444,6 +444,8 @@ def run_trusted_nround(
                         "allocation": "prior_facet_deficits" if len(a6_scope) == 3 else "low_count",
                         "planned_facet_count": len(a6_scope[2].targets) if len(a6_scope) == 3 else 0,
                         "canonical_added_candidates": len(grant._arc_a6_pairs),
+                        "semantically_tested_candidates": grant._arc_a6_tested_count,
+                        "skipped_no_current_target_gain": len(grant._arc_a6_pairs) - grant._arc_a6_tested_count,
                         "semantically_approved_candidates": sum(
                             row.pair in grant._arc_a6_pairs for row in grant._report_rows),
                     }, sort_keys=True, separators=(",", ":")))

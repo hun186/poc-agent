@@ -1027,3 +1027,78 @@ def test_arc_deep_a6_prior_deficits_allocate_multiple_facets_without_low_count_c
         assert logs[0]["planned_facet_count"] == 2
         assert logs[0]["canonical_added_candidates"] == (2 if case == "capacity" else 6)
         assert logs[0]["semantically_approved_candidates"] == expected
+
+
+@pytest.mark.parametrize("case", ["all_filled", "partial_filled", "neither_filled", "rejected", "revoked"])
+def test_arc_deep_a6_current_round_support_avoids_unneeded_optional_checks(monkeypatch, caplog, case):
+    from dataclasses import replace
+    monkeypatch.setenv("SRAF_ARC_MODE", "shadow")
+    monkeypatch.setenv("SRAF_ARC_STRATEGY", "shadow")
+    monkeypatch.setenv("SRAF_ARC_RELAX", "shadow")
+    for flag in ("GROUP_FREQUENCY", "TIGHTEN", "BILINGUAL", "DEEP_FREQUENCY", "REVIEW_DEEP"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "off")
+    monkeypatch.setenv("SRAF_EVIDENCE_RESCUE", "0")
+    monkeypatch.setenv("SRAF_TOPIC_MATCH_ADAPTIVE", "off")
+    monkeypatch.setenv("SRAF_EVIDENCE_SHARED_SOURCE_BUDGET", "0")
+    _, old, _, budget, planners, _ = _setup()
+    scope = replace(old, question="主題：甲軸\n" + old.question)
+    facets = ("乙軸", "丙軸")
+    def planner(*args, **kwargs):
+        planners.append(1)
+        return json.dumps({"action": "search", "reason_code": "COVERAGE_GAP",
+                           "optional_terms": ["補查詞" + str(len(planners))],
+                           "target_aspects": list(facets)})
+    c = AdaptiveRequestCoordinator(constraints=scope,
+        term_groups=(("甲軸",), ("乙軸",), ("丙軸",)),
+        effective_terms=("甲軸", "乙軸", "丙軸"), budget=budget,
+        planner=AdaptiveRetrievalPlanner(planner),
+        _arc_deep_evidence_relax_enabled=True)
+    ev = RequestWideCoverageEvaluator(constraints=scope, target_aspects=facets)
+    first = _verified_page("A", count=1)["hits"]["hits"]
+    second = [_verified_page(name, count=1)["hits"]["hits"][0] for name in ("B", "C", "D")]
+    for name, axis in (("E", "乙軸"), ("F", "丙軸")):
+        hit = _verified_page(name, count=1)["hits"]["hits"][0]
+        hit["_source"]["multidim_event_json"][0]["evidence_snippets"][0]["text"] = "甲軸" + axis + "增補候選"
+        second.append(hit)
+    third = _verified_page("G", count=2)["hits"]["hits"]
+    es = FakeES(_page(first), _page(second), _page(third))
+    calls = []
+    def assessor(target, passage):
+        number = c.safe_progress()["round"]
+        calls.append((number, target.label, passage.text))
+        if number != 2:
+            return True
+        if "增補候選" in passage.text:
+            return target.kind == "entity" or (case != "rejected" and target.label in passage.text)
+        # Baseline checks must all run before any optional candidate.
+        if case == "revoked":
+            monkeypatch.setenv("SRAF_ARC_RELAX", "off")
+        return (target.kind == "entity" or case == "all_filled"
+                or (case in ("partial_filled", "rejected") and target.label == "乙軸"))
+    if case == "revoked":
+        with pytest.raises(TrustedNroundExecutionError):
+            _run(c, scope, ev, es, assessor=assessor)
+        assert len(c.history) == 1
+        assert not any("增補候選" in txt for _, _, txt in calls)
+        return
+    result = _run(c, scope, ev, es, assessor=assessor)
+    assert result.progress["termination"] == "SUFFICIENT"
+    assert len(es.searches) == (3 if case == "rejected" else 2)
+    baseline = [i for i, (n, _, txt) in enumerate(calls) if n == 2 and "增補候選" not in txt]
+    optional = [i for i, (n, _, txt) in enumerate(calls) if n == 2 and "增補候選" in txt]
+    tested = {"all_filled": 0, "partial_filled": 1, "neither_filled": 2, "rejected": 1}[case]
+    assert len(baseline) == 9 and len(optional) == tested * 3
+    if optional:
+        assert max(baseline) < min(optional)
+    if case in ("partial_filled", "rejected"):
+        assert all("丙軸" in calls[i][2] for i in optional)
+    added = [row for row in result._report_rows if row.match_policy == "adaptive_two_axis"]
+    assert len(added) == (0 if case == "rejected" else tested)
+    logs = [json.loads(rec.message.split("=", 1)[1]) for rec in caplog.records
+            if rec.message.startswith("SRAF_ARC_DEEP_A6_ADMISSION=")]
+    assert len(logs) == 1
+    assert logs[0]["canonical_added_candidates"] == 2
+    assert logs[0]["semantically_tested_candidates"] == tested
+    assert logs[0]["skipped_no_current_target_gain"] == 2 - tested
+    assert logs[0]["semantically_approved_candidates"] == len(added)
+    assert len(planners) == len(es.searches) - 1
