@@ -1552,11 +1552,11 @@ def _facet_annotation_arms():
     resources = fixture["cases"][0]["resources"]
     return {"policy": fixture["policy"], "cases": [{
         "facet_count": 2, "min_evidence": 1, "min_sources": 1,
-        "baseline": [{"source_key": "PRIVATE_A", "evidence_key": "p1"},
-                     {"source_key": "PRIVATE_A", "evidence_key": "p2"}],
-        "candidate": [{"source_key": "PRIVATE_A", "evidence_key": "p2"},
-                      {"source_key": "PRIVATE_B", "evidence_key": "p1"},
-                      {"source_key": "PRIVATE_A", "evidence_key": "p1"}],
+        "baseline": [{"source_key": "PRIVATE_SOURCE_ALPHA_731", "evidence_key": "p1"},
+                     {"source_key": "PRIVATE_SOURCE_ALPHA_731", "evidence_key": "p2"}],
+        "candidate": [{"source_key": "PRIVATE_SOURCE_ALPHA_731", "evidence_key": "p2"},
+                      {"source_key": "PRIVATE_SOURCE_BETA_892", "evidence_key": "p1"},
+                      {"source_key": "PRIVATE_SOURCE_ALPHA_731", "evidence_key": "p1"}],
         "resources": resources,
     }]}
 
@@ -1614,7 +1614,7 @@ def test_arc_facet_annotation_rejects_conflicting_source_map():
     for row in case["facets"]["rows"]:
         row.update(gold="relevant", direct_anchor=True, strong=True,
                    facet_gold=["supports", "supports"])
-    case["references"][2]["source_key"] = "PRIVATE_A"
+    case["references"][2]["source_key"] = "PRIVATE_SOURCE_ALPHA_731"
     case["references"][2]["evidence_key"] = "p3"
     assert evaluate_annotation(prepared) is None
 
@@ -1625,13 +1625,13 @@ def test_arc_facet_annotation_cli_private_output_and_no_overwrite(tmp_path, caps
     source, target = tmp_path / "arms.json", tmp_path / "annotation.json"
     source.write_text(json.dumps(_facet_annotation_arms()))
     assert main(["prepare", str(source), str(target)]) == 0
-    assert "PRIVATE_A" not in capsys.readouterr().out
+    assert "PRIVATE_SOURCE_ALPHA_731" not in capsys.readouterr().out
     original = target.read_bytes()
     assert main(["prepare", str(source), str(target)]) == 2
     assert target.read_bytes() == original
     capsys.readouterr()
     assert main(["evaluate", str(target)]) == 2
-    assert "PRIVATE_A" not in capsys.readouterr().err
+    assert "PRIVATE_SOURCE_ALPHA_731" not in capsys.readouterr().err
     prepared = json.loads(original)
     for row in prepared["cases"][0]["facets"]["rows"]:
         row.update(gold="relevant", direct_anchor=True, strong=True,
@@ -1639,5 +1639,5 @@ def test_arc_facet_annotation_cli_private_output_and_no_overwrite(tmp_path, caps
     target.write_text(json.dumps(prepared))
     assert main(["evaluate", str(target)]) == 0
     raw = capsys.readouterr().out
-    assert "PRIVATE_A" not in raw and "references" not in raw
+    assert "PRIVATE_SOURCE_ALPHA_731" not in raw and "references" not in raw
     assert json.loads(raw)["result"]["status"] == "MEETS_OFFLINE_THRESHOLDS"
