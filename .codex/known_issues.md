@@ -175,3 +175,5 @@
 - Initial zero-strict Pilot cannot guarantee same-round legacy recall; narrow mapping/complete-sample/two-source/all-facet pool requirement can cause abstention, and semantic rejection may exhaust normal round budget. Ordinary zero path remains untouched. Real private A/B and controlled runtime activation remain open; connector cannot run local/private host tests.
 
 - A9 facet-selection uses operator-supplied labeled evidence union, not full corpus or verified snapshot identity. No production authority; cannot infer provider costs, final report factuality, or source independence beyond paired ordinals. Private-host measurements and human judgment still required; connector cannot run private host tests.
+
+- A9 saved Chat JSON adapter requires format=json nonstream SRA_REPORT, equal original/current agent question and model label, valid inner citation counts. Outer Chat usage is hardcoded zero, not observed resources; adapter accepts explicit measurement or null only. No private host or same-snapshot/actual provider verification; no automatic live export/paired execution.

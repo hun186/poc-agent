@@ -1730,3 +1730,97 @@ def test_arc_report_projection_zero_baseline_and_cli_privacy(tmp_path, capsys):
     assert "LOCAL_NOTE" not in raw
     rows = json.loads(raw)["cases"][0]["facets"]["rows"]
     assert all(r["baseline_rank"] is None for r in rows)
+
+
+def _a9_chat_response(report, *, model="sraf"):
+    import json
+    report = {**report, "mode": "SRA_REPORT",
+              "query_meta": {"user_question": report["question"], "query_for_agent": report["question"]}}
+    return {"object": "chat.completion", "model": model,
+            "choices": [{"index": 0, "finish_reason": "stop", "message": {
+                "role": "assistant", "content": json.dumps(report),
+                "context": {"citations": [{"text": "LOSSY_OUTER_CONTEXT"}],
+                            "word_export": {"url": "PRIVATE_SIGNED_URL_SENTINEL_916"}}}}],
+            "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}}
+
+
+def _a9_chat_manifest(tmp_path):
+    import json
+    fixture = _a9_report_pair()
+    case = fixture["cases"][0]
+    for arm in ("baseline", "candidate"):
+        path = tmp_path / (arm + ".json")
+        path.write_text(json.dumps(_a9_chat_response(case[arm])))
+        case[arm] = path.name
+    return fixture
+
+
+def test_arc_chat_projection_extracts_inner_actual_contract(tmp_path):
+    from agent.es.evidence_core.arc_chat_response_projection import project_chat_manifest
+    from agent.es.evidence_core.arc_facet_annotation_cli import prepare_annotation
+    fixture = _a9_chat_manifest(tmp_path)
+    # Outer placeholder usage is NOT evidence of zero provider tokens.
+    fixture["cases"][0]["resources"]["baseline"]["prompt_tokens"] = None
+    projected = project_chat_manifest(fixture, tmp_path)
+    prepared = prepare_annotation(projected)
+    assert prepared["cases"][0]["resources"]["baseline"]["prompt_tokens"] is None
+    rows = prepared["cases"][0]["facets"]["rows"]
+    assert [(r["baseline_rank"], r["candidate_rank"]) for r in rows] == [(1, 2), (2, 1)]
+
+
+@pytest.mark.parametrize("kind", ["markdown", "mode", "model", "user_question", "agent_query",
+                                  "multiple_choices", "finish", "duplicate_json", "outer_only"])
+def test_arc_chat_projection_rejects_unsupported_response(tmp_path, kind):
+    import json
+    from agent.es.evidence_core.arc_chat_response_projection import project_chat_manifest
+    fixture = _a9_chat_manifest(tmp_path)
+    path = tmp_path / "candidate.json"
+    response = json.loads(path.read_text())
+    choice = response["choices"][0]
+    message = choice["message"]
+    report = json.loads(message["content"])
+    if kind == "markdown":
+        message["content"] = "# Report"
+    elif kind == "mode":
+        report["mode"] = "PURE_LLM"
+    elif kind == "model":
+        response["model"] = "different"
+    elif kind == "user_question":
+        report["query_meta"]["user_question"] = "different"
+    elif kind == "agent_query":
+        report["query_meta"]["query_for_agent"] = "different"
+    elif kind == "multiple_choices":
+        response["choices"].append(choice)
+    elif kind == "finish":
+        choice["finish_reason"] = "length"
+    elif kind == "duplicate_json":
+        message["content"] = '{"mode":"SRA_REPORT","mode":"PURE_LLM"}'
+    else:
+        report.pop("citations")
+    if kind in ("mode", "user_question", "agent_query", "outer_only"):
+        message["content"] = json.dumps(report)
+    path.write_text(json.dumps(response))
+    assert project_chat_manifest(fixture, tmp_path) is None
+
+
+@pytest.mark.parametrize("name", ["../candidate.json", "/tmp/a.json", "https://host/a", "baseline.json"])
+def test_arc_chat_projection_refuses_nonlocal_or_reused_arm(tmp_path, name):
+    from agent.es.evidence_core.arc_chat_response_projection import project_chat_manifest
+    fixture = _a9_chat_manifest(tmp_path)
+    fixture["cases"][0]["candidate"] = name
+    assert project_chat_manifest(fixture, tmp_path) is None
+
+
+def test_arc_chat_projection_cli_private_output(tmp_path, capsys):
+    import json
+    from agent.es.evidence_core.arc_facet_annotation_cli import main
+    fixture = _a9_chat_manifest(tmp_path)
+    source, target = tmp_path / "manifest.json", tmp_path / "annotation.json"
+    source.write_text(json.dumps(fixture))
+    assert main(["prepare-chat-files", str(source), str(target)]) == 0
+    stdout = capsys.readouterr().out
+    raw = target.read_text()
+    for sentinel in ("LOCAL_NOTE", "PRIVATE_SIGNED_URL_SENTINEL_916", "LOSSY_OUTER_CONTEXT"):
+        assert sentinel not in stdout and sentinel not in raw
+    assert "LOCAL_DOC_ALPHA_291" not in stdout
+    assert main(["prepare-chat-files", str(source), str(target)]) == 2
