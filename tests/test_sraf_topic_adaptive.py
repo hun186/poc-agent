@@ -287,3 +287,61 @@ def test_ordinary_a6_same_round_fail_closed():
         assert result is baseline, kind
         if kind in ("denied", "deadline", "budget", "zero", "incomplete"):
             assert "assess" not in calls, kind
+
+
+def test_ordinary_a6_retained_source_filter_precedes_candidate_cap():
+    import time
+    from agent.es.arc_request_budget import ArcRequestBudget, bind_arc_budget
+    from agent.es.evidence_core.arc_relax_shadow import StrictSliceCounts, prepare_low_volume_pilot
+    from agent.es.evidence_core.arc_tighten_shadow import CandidatePressure
+    from agent.es.evidence_core.builder import collect_snippets
+    from agent.es.evidence_core.models import EvidenceBuildConfig
+    from agent.es.evidence_core.parser import parse_es_hits
+    from agent.es.evidence_core.arc_ordinary_a6_selection import select_same_round_a6
+
+    excluded = _hit()
+    excluded["_id"] = "EXCLUDED-SOURCE"
+    excluded["_source"]["uuid"] = "EXCLUDED-UUID"
+    excluded["_source"]["multidim_event_json"][0]["evidence_snippets"] = [
+        {"text": "加薩 醫療 EXCLUDED-FIRST", "event_ids": ["E1"]},
+        {"text": "加薩 醫療 EXCLUDED-SECOND", "event_ids": ["E1"]},
+    ]
+    hits, _ = parse_es_hits([excluded, _hit()], query_for_snippet="PRIVATE-QUERY",
+                            config=EvidenceBuildConfig())
+    counts = StrictSliceCounts()
+    baseline = collect_snippets(hits, date_from="2023-08-24", date_to="2023-08-24",
+                                term_groups=GROUPS, min_groups_required=None,
+                                arc_counts=counts)
+    assert len(baseline) == 1 and baseline[0].source_hit_ordinal == 1
+    pressure = CandidatePressure("eq", 2, 2)
+    with bind_arc_budget((ArcRequestBudget(), 1)):
+        # The existing unfiltered pilot must keep its original selection.
+        observation, _, candidates, status = prepare_low_volume_pilot(
+            hits, baseline, GROUPS, counts=counts, pressure=pressure,
+            original_question=QUESTION, date_from="2023-08-24",
+            date_to="2023-08-24", allowed_years=None)
+    assert status == "pilot_candidate_prepared"
+    assert len(candidates) == 2
+    assert all(row.source_hit_ordinal == 0 for row in candidates)
+    calls = []
+
+    def assess(batch):
+        calls.append(batch)
+        assert len(batch.passages) == 1
+        assert batch.passages[0].source_id == "PRIVATE-ES-ID"
+        assert "RELEVANT-SECRET" in batch.passages[0].text
+        return ((1, True, True),)
+
+    budget = ArcRequestBudget()
+    with bind_arc_budget((budget, 1)):
+        result = select_same_round_a6(
+            hits=hits, baseline=baseline, groups=GROUPS, counts=counts,
+            pressure=pressure, question=QUESTION, date_from="2023-08-24",
+            date_to="2023-08-24", index="news_test",
+            source_ids=("EXCLUDED-SOURCE", "PRIVATE-ES-ID"),
+            deadline=time.monotonic()+120, authorize=lambda batch: True,
+            assess=assess)
+    assert len(calls) == 1 and len(result) == 2
+    assert result[:1] == baseline
+    assert result[1].source_hit_ordinal == 1
+    assert budget.snapshot()[0].llm_calls == 1
