@@ -131,3 +131,5 @@
 - A9 ordinary resource observation comparison consumes the existing sealed count-only collector record offline, pairs by operator-supplied annotation case order, reuses paired resource arithmetic under explicit adapter metric names. Full-resource acceptance receives the original annotation unchanged; partial observations never fill its metrics. No service, logging or runtime changes.
 
 - A9 paired Chat observation bundle prepares the existing private annotation + sealed ordinary sidecar schema from explicit per-arm local filenames; reuses Chat projection, annotation preparation and ordinary observation validation, preserving separate full-resource metrics and null labels. No live execution or automatic capture.
+
+- A9 isolated offline A6 replay reuses the existing extracted builder/refill arm and parity verifier; launches fixed baseline/candidate subprocesses from one frozen case, bounded per-arm timeout, private IPC, count-only public CLI. Startup/validation/IPC timing is distinct from live/full report resources; no service/env mutation or deep pilot authority.
