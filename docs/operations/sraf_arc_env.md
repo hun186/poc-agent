@@ -170,3 +170,8 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 ## 20. A9 本機成對標註準備
 
 `python -m agent.es.evidence_core.arc_facet_annotation_cli prepare PRIVATE_ARMS.json PRIVATE_ANNOTATION.json` 接受既有 acceptance policy，cases 每項含 facet_count/min_evidence/min_sources、baseline/candidate 依最終報告選取順序排列的 {"source_key":"本機穩定來源鍵","evidence_key":"該來源內穩定段落鍵"} 陣列與 resources 實測 pair。僅精確配對鍵，禁止重複同臂鍵；來源與 evidence ordinal、兩臂排名自動生成，未選為 null。輸出本機 references 對照表與未填 gold/direct_anchor/strong/facet_gold，人工僅填標籤；不得擅改 ranks、references、資源與 policy。完成後 `python -m agent.es.evidence_core.arc_facet_annotation_cli evaluate PRIVATE_ANNOTATION.json` 直接輸出既有聯合驗收 aggregate，不輸出私有鍵。空 baseline 不冒充 precision PASS。檔案不得置於 Git/CI/共享目錄；拒絕覆寫，POSIX 新檔 0600、Windows 依私有目錄 ACL。不是防竄改收據，人工需確保同一快照、問題、資料邊界和鍵身份；尚未串接報告匯出或真實雙策略執行，無 provider IO 或正式啟用權限。
+
+
+## 21. A9 既有報告結果轉換（本機）
+
+`python -m agent.es.evidence_core.arc_facet_annotation_cli prepare-reports PRIVATE_REPORTS.json PRIVATE_ANNOTATION.json` 使用第20節相同 policy/case 欄位，但 baseline/candidate 改為原始 SRAF report_agent result dict（含 question、citations、evidence_usage）。自動核對相同原始問題、非 incomplete、llm_input 數量與 citations 對齊、ref_no 遞增（允許 review 後缺號）、一致來源 ID；無證據須有既有明確 skipped-no-evidence 記錄。依完整引用文字與事件日期來源等欄位建立本機 SHA-256 精確配對鍵，保留時間差異；不使用 rank 當身份，不做模糊配對。產物仍是本機私有 references/待人工標籤，不含引用正文；摘要不輸出 ID 或 digest。這是實際報告所選 citations 的比較，不是截短後 LLM prompt 的逐字重建，也不是證明同 ES 快照或實測資源。輸入仍須操作員從既有授權路徑取得原始 result、確認同快照/模型/查詢/邊界；尚無自動執行兩策略或正式服務匯出。不得將檔案/鍵提交 Git/CI 或共享；不新增 runtime/env/外傳。
