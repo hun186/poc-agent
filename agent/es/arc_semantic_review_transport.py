@@ -7,6 +7,7 @@ egress; they are not a substitute for owner or document authorization.
 from __future__ import annotations
 
 from agent.arc_mode import arc_shadow_enabled
+from agent.arc_ordinary_resource_metrics import current_measurement
 
 import json
 import logging
@@ -91,7 +92,8 @@ def _provider_count(value):
     return value if type(value) is int and 0 <= value <= 10**12 else None
 
 
-def _request_review_content(approved, *, system_prompt, user_payload, metrics=None):
+def _request_review_content(approved, *, system_prompt, user_payload, metrics=None,
+                            adapter_kind="a8_semantic_https"):
     payload = {
         "model": approved.model, "stream": False,
         "messages": [{"role": "system", "content": system_prompt},
@@ -102,11 +104,15 @@ def _request_review_content(approved, *, system_prompt, user_payload, metrics=No
     # proxies/netrc, and redirects. No retry, no alternate provider.
     started = time.monotonic()
     body = bytearray()
+    measurement = current_measurement()
+    counted = False
     try:
         with requests.Session() as session:
             session.trust_env = False
             if metrics is not None:
                 metrics["llm_calls"] = 1
+            if measurement is not None:
+                counted = measurement.attempt(adapter_kind)
             with session.post(
                 approved.url, json=payload, timeout=(3, REQUEST_TIMEOUT_SECONDS),
                 allow_redirects=False, verify=approved.verify, stream=True,
@@ -136,6 +142,10 @@ def _request_review_content(approved, *, system_prompt, user_payload, metrics=No
         return None
     if type(envelope) is not dict or envelope.get("done") is not True:
         return None
+    # Actual provider-reported usage belongs to the attempted POST even
+    # when the subsequent assistant/verdict contract is rejected.
+    if counted:
+        measurement.usage(envelope)
     message = envelope.get("message")
     if type(message) is not dict or message.get("role") != "assistant" or message.get("tool_calls"):
         return None
