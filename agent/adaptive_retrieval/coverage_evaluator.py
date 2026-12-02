@@ -270,7 +270,9 @@ class RequestWideCoverageEvaluator:
             if not unique:
                 return None
             ordered = tuple(sorted(unique, key=lambda t: (-t.source_gap, -t.evidence_gap, t.axis)))
-            return FacetRelaxPlan(ordered, row_capacity)
+            return FacetRelaxPlan(
+                ordered, row_capacity,
+                prior_entity_supported=bool(self._support[0]))
 
     def _select_report_rows(self, rows, *, completed_rounds):
         """Private A5 bounded reduction, never modify the witness ledger.

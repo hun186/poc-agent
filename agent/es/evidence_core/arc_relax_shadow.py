@@ -57,13 +57,16 @@ class FacetRelaxPlan:
     """Private frozen prior-round deficit allocation, not a semantic verdict."""
     targets: tuple[FacetRelaxTarget, ...]
     row_capacity: int
+    # Derived from the same previous attested evaluator, not the model.
+    prior_entity_supported: bool = False
 
     def __post_init__(self):
         if (type(self.targets) is not tuple or not 1 <= len(self.targets) <= 7
                 or any(type(t) is not FacetRelaxTarget for t in self.targets)
                 or len({t.axis for t in self.targets}) != len(self.targets)
                 or len({t.target_index for t in self.targets}) != len(self.targets)
-                or type(self.row_capacity) is not int or not 1 <= self.row_capacity <= 2048):
+                or type(self.row_capacity) is not int or not 1 <= self.row_capacity <= 2048
+                or type(self.prior_entity_supported) is not bool):
             raise ValueError("invalid_facet_relax_plan")
 
 
@@ -312,20 +315,21 @@ def prepare_low_volume_pilot(hits, strict, groups, *, counts, pressure,
     """Private candidate preparation, not authorization or a live selection.
 
     Return the existing counterfactual counts and identities plus a narrower
-    candidate tuple suitable for pilot evaluation. The pilot never replaces
-    the legacy zero-strict fallback, ignores other rescue modes only in the
-    offline baseline, and requires an exhausted primary result and linked
-    event dates. Reject the entire proposed set rather than silently change
-    the counterfactual candidate order. No caller may treat this as rollout
-    permission.
+    candidate tuple suitable for pilot evaluation. Only a private deep
+    facet plan with prior attested entity support can replace the legacy
+    zero-strict fallback in a complete PIT batch. Ordinary/offline zero
+    behavior is unchanged. Linked event dates remain mandatory.
+    Reject inconsistent proposals rather than change the candidate order.
+    No caller may treat this as rollout permission.
     """
     identities, rows = [], []
     if _facet_plan is not None and (_complete_pit_batch is not True
                                     or type(_facet_plan) is not FacetRelaxPlan):
         raise ValueError("invalid_deep_facet_relax_plan")
-    # The zero-strict path retains the existing legacy fallback. The new
-    # allocation is only for a nonzero strict set and a prior attested gap.
-    if _facet_plan is not None and not strict:
+    zero_takeover = (not strict and _complete_pit_batch is True
+                     and type(_facet_plan) is FacetRelaxPlan
+                     and _facet_plan.prior_entity_supported is True)
+    if not strict and _facet_plan is not None and not zero_takeover:
         return {"schema": "sraf_arc_relax_shadow_v1", "status": "legacy_zero_baseline"}, [], (), "legacy_zero_or_non_low_baseline"
     observation = _compare_low_volume(
         hits, strict, groups, counts=counts, pressure=pressure,
@@ -335,7 +339,7 @@ def prepare_low_volume_pilot(hits, strict, groups, *, counts, pressure,
         _facet_plan=_facet_plan)
     if observation["status"] != "observed_relaxation":
         return observation, identities, (), "no_observation"
-    if not strict or (_facet_plan is None and len(strict) >= TARGET_STRICT):
+    if (not strict and not zero_takeover) or (_facet_plan is None and len(strict) >= TARGET_STRICT):
         return observation, identities, (), "legacy_zero_or_non_low_baseline"
     # A trusted complete PIT page chain proves the returned batch, not an
     # exact ES corpus total. Keep that scope separate from ordinary replay.
@@ -361,9 +365,10 @@ def prepare_low_volume_pilot(hits, strict, groups, *, counts, pressure,
     def linked(e):
         return (type(e) is EvidenceSnippet and e.structured_time_context is True
                 and bool(e.matched_event_time_candidates) and bool(e.event_ids))
-    if (anchor is None or not any(linked(e) and e.match_policy == "strict"
+    if (anchor is None or (not zero_takeover and not any(
+            linked(e) and e.match_policy == "strict"
             and e.weak_evidence is False and e.match_scope in ("text", "mixed")
-            and alias_matches(anchor.literal, e.text) for e in strict)):
+            and alias_matches(anchor.literal, e.text) for e in strict))):
         return observation, identities, (), "no_strict_linked_subject"
     if not rows:
         return observation, identities, (), "no_additions"
@@ -371,7 +376,8 @@ def prepare_low_volume_pilot(hits, strict, groups, *, counts, pressure,
             or [_identity(e) for e in rows] != identities
             or any(not linked(e) for e in rows)):
         return observation, identities, (), "candidate_linkage_or_identity_unverified"
-    return observation, identities, tuple(rows), "pilot_candidate_prepared"
+    return observation, identities, tuple(rows), (
+        "zero_strict_pilot_candidate_prepared" if zero_takeover else "pilot_candidate_prepared")
 
 
 def log_low_volume(result):

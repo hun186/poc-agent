@@ -119,3 +119,5 @@
 - Dynamic A6 current-round candidate suppression uses prior immutable semantic support and locally staged positive baseline/candidate verdicts. Only optional candidate callbacks can be skipped; all baseline pairs checked, complete canonical replay unchanged, skipped pair never produces witness or report row. No new env/API/IO.
 
 - A6 dynamic reallocation candidate separates bounded canonical alternative pool from paid candidate-check allowance. Prior gap sum caps actual attempts; current staged support drives balanced candidate choice. Canonical replay remains exact full pool, untested candidates no witnesses. No new public config or IO.
+
+- Deep zero-strict takeover candidate extends prior-attested dynamic facet plan only with existing entity semantic support. Builder marks actual zero replacement in private canonical observation, requires all selected rows to be verified A6 pairs without fallback and exact independent replay. Request-local next-round baseline recovery if no semantic approval, only via existing planner/budget. No new public configuration or transport.
