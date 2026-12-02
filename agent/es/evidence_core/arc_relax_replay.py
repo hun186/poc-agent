@@ -57,8 +57,7 @@ def _date_window(start, end):
         return False
 
 
-def _run_pipeline_arm(case, groups, pressure, pilot):
-    from agent.es.date_refill import refill_date_filtered_evidence
+def _run_pipeline_arm(case, groups, pressure, pilot, *, refill):
 
     response = case["response"]
     raw_hits = response["hits"]["hits"]
@@ -80,7 +79,7 @@ def _run_pipeline_arm(case, groups, pressure, pilot):
         raise ValueError("unexpected_refill")
     try:
         with bind_arc_budget((budget, 1)):
-            final_hits, final_rows, _, meta = refill_date_filtered_evidence(
+            final_hits, final_rows, _, meta = refill(
                 body={"size": len(raw_hits)}, first_response=response,
                 requested_size=len(raw_hits), search_next=no_next,
                 build_evidence=build)
@@ -103,6 +102,11 @@ def _pipeline_check(case, groups, pressure, baseline, added, *, measurements=Non
     The sample is exhausted, so use its returned source count as the
     declared result limit, not a guessed original production request size.
     """
+    if arm_runner is None:
+        # Preserve the original lazy initialization boundary: dependency
+        # errors are not optional pipeline parity failures.
+        from agent.es.date_refill import refill_date_filtered_evidence
+
     origin = "__sraf_source_hit_ordinal"
     block = "__sraf_block_index"
     expected = [key for key, _ in sorted(baseline.items(), key=lambda item: item[1])]
@@ -111,7 +115,8 @@ def _pipeline_check(case, groups, pressure, baseline, added, *, measurements=Non
     def run(pilot):
         if arm_runner is not None:
             return arm_runner(case, pilot)
-        return _run_pipeline_arm(case, groups, pressure, pilot)
+        return _run_pipeline_arm(case, groups, pressure, pilot,
+                                 refill=refill_date_filtered_evidence)
 
     def identities(evidence):
         return [(row[origin], row.get(block), row["text"], tuple(row.get("event_ids", [])))
