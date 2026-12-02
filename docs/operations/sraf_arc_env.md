@@ -185,3 +185,7 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 ## A9 普通報告資源觀測（離線）
 
 `python -m agent.es.evidence_core.arc_eval_cli ordinary-observations PRIVATE_PAIRED.json` 接受 {annotation: 已填人工標籤的既有 A9 annotation, observations: 按相同 case 順序排列的 [{baseline: sealed_record_or_null, candidate: sealed_record_or_null}]}。sealed_record 為既有 SRAF_ARC_ORDINARY_RESOURCE 日誌中單次 JSON 紀錄，不是整行日誌。操作員須自行確定每筆對應同次執行、同快照和量測邊界；沒有紀錄用 null。原 annotation 的 status 仍由操作員獨立確認，returned 不代表完成，raised 不可標 completed。輸出 aggregate adapter attempts、wrapper elapsed、token coverage；只有所有已計數 LLM adapter attempts 均有該 token 欄位才比較其總數，否則保持 null。這些均非全 transport totals，不補入既有 full resource gate，原 A9 acceptance 獨立保留。不可用於正式啟用或推定 provider 帳單；無新 env、無 provider IO、無自動執行或日誌擷取。私有輸入勿提交 Git/CI。
+
+## A9 私有成對 Chat／資源觀測封裝
+
+`python -m agent.es.evidence_core.arc_facet_annotation_cli prepare-chat-observations PRIVATE_MANIFEST.json PRIVATE_BUNDLE.json` 使用既有 Chat manifest 的 policy/cases/resources，僅將各 baseline/candidate 改成 {"response":"saved.json","observation":"sealed.json"}；缺少資源側檔則 observation=null。檔案須與 manifest 同目錄且為不同的明確簡單檔名（跨 case 亦不可重用，不接受 symlink）。每個非 null 觀測必須符合既有 sealed ordinary record 與獨立 status 契約。輸出為既有 ordinary-observations 評估器直接可讀的 {annotation, observations}；人工只編輯 annotation 中的標籤，再用既有 arc_eval_cli ordinary-observations 評估。不輸出原始回應、簽名網址或檔名到摘要；輸出僅建立新本機私有檔，不覆寫。配對仍是操作員提供，非執行身分、快照證明或全成本量測；不執行 HTTP／雙策略或改動 runtime。私有檔勿提交 Git/CI。
