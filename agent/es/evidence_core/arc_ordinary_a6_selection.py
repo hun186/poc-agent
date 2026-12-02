@@ -86,7 +86,7 @@ def select_same_round_a6(*, hits, baseline, groups, counts, pressure,
         _, identities, candidates, status = prepare_low_volume_pilot(
             hits, baseline, groups, counts=counts, pressure=pressure,
             original_question=question, date_from=date_from, date_to=date_to,
-            allowed_years=None,
+            allowed_years=None, _retained_source_ordinals=frozenset(retained),
         )
         if (status != "pilot_candidate_prepared" or not 1 <= len(candidates) <= MAX_ADD
                 or list(map(_identity, candidates)) != identities):
@@ -95,7 +95,7 @@ def select_same_round_a6(*, hits, baseline, groups, counts, pressure,
         passages = []
         for row in candidates:
             if row.source_hit_ordinal not in retained:
-                continue
+                return baseline
             axes = {i for i, group in enumerate(groups)
                     if any(alias_matches(term, row.text) for term in group)}
             if len(axes) != 2 or anchor.axis_index not in axes:
