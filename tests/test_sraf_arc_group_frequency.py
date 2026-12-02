@@ -1373,3 +1373,93 @@ def test_arc_topic_model_observers_share_deadline(monkeypatch, caplog, task, tim
     assert ("model_deadline_or_scope_closed" in caplog.text) == (timing != "on_time")
     assert ("observed_candidates" in caplog.text or "observed_advice" in caplog.text) == (timing == "on_time")
     assert "PRIVATE_" not in caplog.text
+
+
+def _facet_eval_row(ordinal, source, labels, baseline, candidate, gold="relevant"):
+    return {"ordinal": ordinal, "source": source, "gold": gold,
+            "direct_anchor": True, "strong": True,
+            "baseline_rank": baseline, "candidate_rank": candidate,
+            "facet_gold": labels}
+
+
+def _facet_eval_case(rows, n=2, ev=1, src=1):
+    return {"facet_count": n, "min_evidence": ev, "min_sources": src, "rows": rows}
+
+
+def test_arc_facet_eval_total_gain_cannot_hide_facet_regression():
+    from agent.es.evidence_core.arc_facet_eval import evaluate_facet_cases
+    rows = [_facet_eval_row(1, 0, ["supports", "not_support"], 1, None),
+            _facet_eval_row(2, 1, ["not_support", "supports"], None, 1),
+            _facet_eval_row(3, 2, ["not_support", "supports"], None, 2)]
+    result = evaluate_facet_cases([_facet_eval_case(rows)])
+    m = result["full_selection"]
+    assert result["selection"]["full_selection"]["net_relevant_change"] == 1
+    assert m["zero_to_supported_facets"] == m["supported_to_zero_facets"] == 1
+    assert m["newly_sufficient_facets"] == m["lost_sufficient_facets"] == 1
+    assert m["cases_with_deficit_regression"] == 1
+    assert result["production_authorized"] is False
+
+
+def test_arc_facet_eval_zero_baseline_and_multi_facet_support():
+    from agent.es.evidence_core.arc_facet_eval import evaluate_facet_cases
+    rows = [_facet_eval_row(1, 0, ["supports", "supports"], None, 1),
+            _facet_eval_row(2, 1, ["supports", "supports"], None, 2)]
+    m = evaluate_facet_cases([_facet_eval_case(rows, ev=2, src=2)])["full_selection"]
+    assert m["zero_to_supported_facets"] == m["newly_sufficient_facets"] == 2
+    assert m["baseline_support_rows"] == 0
+    assert m["candidate_support_rows"] == 4
+    assert m["candidate_support_sources"] == 4
+
+
+def test_arc_facet_eval_distinct_sources_and_uncertainty():
+    from agent.es.evidence_core.arc_facet_eval import evaluate_facet_cases
+    rows = [_facet_eval_row(1, 0, ["supports", "uncertain"], 1, 1),
+            _facet_eval_row(2, 0, ["supports", "not_support"], None, 2),
+            _facet_eval_row(3, 1, ["uncertain", "uncertain"], None, 3, gold="uncertain")]
+    m = evaluate_facet_cases([_facet_eval_case(rows, ev=2, src=2)])["full_selection"]
+    assert m["candidate_sufficient_facets"] == 0
+    assert m["candidate_support_sources"] == 1
+    assert m["facets_without_labeled_support"] == 1
+    assert m["facets_with_changed_uncertainty"] == 2
+
+
+def test_arc_facet_eval_top20_detects_displacement():
+    from agent.es.evidence_core.arc_facet_eval import evaluate_facet_cases
+    rows = [_facet_eval_row(1, 0, ["supports"], 1, 21)]
+    rows += [_facet_eval_row(i, i, ["not_support"], i, i-1)
+             for i in range(2, 22)]
+    result = evaluate_facet_cases([_facet_eval_case(rows, n=1)])
+    assert result["full_selection"]["lost_sufficient_facets"] == 0
+    assert result["top_20"]["lost_sufficient_facets"] == 1
+
+
+@pytest.mark.parametrize("mutation", ["short", "unknown", "contradiction", "rank", "bool", "extra"])
+def test_arc_facet_eval_rejects_invalid_labels_and_contract(mutation):
+    from agent.es.evidence_core.arc_facet_eval import evaluate_facet_cases
+    row = _facet_eval_row(1, 0, ["supports", "not_support"], 1, 1)
+    case = _facet_eval_case([row])
+    if mutation == "short":
+        row["facet_gold"] = ["supports"]
+    elif mutation == "unknown":
+        row["facet_gold"][0] = None
+    elif mutation == "contradiction":
+        row["gold"] = "unrelated"
+    elif mutation == "rank":
+        row["candidate_rank"] = 2
+    elif mutation == "bool":
+        case["min_sources"] = True
+    else:
+        row["text"] = "PRIVATE"
+    assert evaluate_facet_cases([case]) is None
+
+
+def test_arc_facet_eval_cli(tmp_path, capsys):
+    import json
+    from agent.es.evidence_core.arc_eval_cli import main
+    path = tmp_path / "facet.json"
+    path.write_text(json.dumps([_facet_eval_case([
+        _facet_eval_row(1, 987654321, ["supports", "not_support"], None, 1)])]))
+    assert main(["facet-selection", str(path)]) == 0
+    raw = capsys.readouterr().out
+    assert "987654321" not in raw and "facet_gold" not in raw
+    assert json.loads(raw)["result"]["full_selection"]["zero_to_supported_facets"] == 1

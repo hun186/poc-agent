@@ -123,3 +123,5 @@
 - Deep zero-strict takeover candidate extends prior-attested dynamic facet plan only with existing entity semantic support. Builder marks actual zero replacement in private canonical observation, requires all selected rows to be verified A6 pairs without fallback and exact independent replay. Request-local next-round baseline recovery if no semantic approval, only via existing planner/budget. No new public configuration or transport.
 
 - Initial zero-strict A6 candidate uses pristine evaluator round-zero deficits, all aspect axes mapped and at least two candidate source identities plus all mapped facets in bounded pool. Plan is zero-only; first-round nonzero uses existing low-count pilot. Exact replay derives same initial plan; semantic support starts empty, no fabricated prior witness. Original report readiness unchanged.
+
+- A9 private offline facet-selection CLI shares existing selection rank/ordinal contract; additional complete local facet labels and operator floors, aggregate-only results. No runtime integration or external API changes.

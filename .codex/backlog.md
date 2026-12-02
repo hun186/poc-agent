@@ -238,3 +238,5 @@
 
 
 - [ ] ARC live-driven priorities: verify raw current-turn anchor and final builder decision audit on private host; then fixed-input per-facet 0/1/2/many strict evidence cases with independent-source/date coverage, bounded incremental candidate admission and semantic review, simultaneous facet-specific focus/expansion, adaptive budget and marginal gain; preserve legacy fallback until reviewed same-snapshot A/B quality/cost and authorization gates. No count-only promotion.
+
+- [ ] A9: run paired facet-selection and observed resources for real fixed-input ordinary/deep 0/1/2/many strict cases; independently label all union rows, compare report factuality and per-facet regressions. Verify exact-head CI/Codex for offline evaluator first. Ordinary A6 requires same-round safe fallback and live policy before any promotion; no automatic enable.
