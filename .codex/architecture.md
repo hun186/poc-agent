@@ -129,3 +129,5 @@
 - A9 offline annotation uses selected citation identity from the existing report result (not exact prompt bytes). Saved authorized Chat JSON manifest adapter reads only explicit local filenames, extracts inner content and reuses existing projection/acceptance; no service call, session-store access, runtime or API change.
 
 - A9 ordinary resource observation comparison consumes the existing sealed count-only collector record offline, pairs by operator-supplied annotation case order, reuses paired resource arithmetic under explicit adapter metric names. Full-resource acceptance receives the original annotation unchanged; partial observations never fill its metrics. No service, logging or runtime changes.
+
+- A9 paired Chat observation bundle prepares the existing private annotation + sealed ordinary sidecar schema from explicit per-arm local filenames; reuses Chat projection, annotation preparation and ordinary observation validation, preserving separate full-resource metrics and null labels. No live execution or automatic capture.
