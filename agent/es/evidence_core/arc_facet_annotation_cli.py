@@ -22,7 +22,8 @@ _USAGE = (
     "python -m agent.es.evidence_core.arc_facet_annotation_cli "
     "prepare PRIVATE_ARMS.json PRIVATE_ANNOTATION.json | "
     "prepare-reports PRIVATE_REPORTS.json PRIVATE_ANNOTATION.json | "
-    "prepare-chat-files PRIVATE_MANIFEST.json PRIVATE_ANNOTATION.json | evaluate PRIVATE_ANNOTATION.json"
+    "prepare-chat-files PRIVATE_MANIFEST.json PRIVATE_ANNOTATION.json | "
+    "prepare-chat-observations PRIVATE_MANIFEST.json PRIVATE_BUNDLE.json | evaluate PRIVATE_ANNOTATION.json"
 )
 _CASE_KEYS = {"facet_count", "min_evidence", "min_sources", "baseline", "candidate", "resources"}
 
@@ -141,10 +142,14 @@ def main(argv=None):
     if args in (["--help"], ["-h"]):
         print(_USAGE)
         return 0
-    if not ((len(args) == 3 and args[0] in ("prepare", "prepare-reports", "prepare-chat-files"))
+    if not ((len(args) == 3 and args[0] in ("prepare", "prepare-reports", "prepare-chat-files", "prepare-chat-observations"))
             or (len(args) == 2 and args[0] == "evaluate")):
         _emit({"status": "INVALID_ARGUMENTS", "usage": _USAGE}, sys.stderr)
         return 2
+    if args[0] == "prepare-chat-observations":
+        # Deferred to avoid a circular dependency; import failures must not
+        # be mistaken for malformed operator input.
+        from .arc_ordinary_resource_projection import prepare_chat_observation_bundle
     try:
         data = _load(Path(args[1]))
         if args[0] == "evaluate":
@@ -157,7 +162,10 @@ def main(argv=None):
             data = project_report_fixture(data)
         elif args[0] == "prepare-chat-files":
             data = project_chat_manifest(data, Path(args[1]).parent)
-        prepared = prepare_annotation(data)
+        if args[0] == "prepare-chat-observations":
+            prepared = prepare_chat_observation_bundle(data, Path(args[1]).parent)
+        else:
+            prepared = prepare_annotation(data)
         if prepared is None:
             raise ValueError("invalid_arms")
         raw = (json.dumps(prepared, ensure_ascii=True, indent=2, allow_nan=False)
@@ -180,8 +188,11 @@ def main(argv=None):
     except OSError:
         _emit({"status": "OUTPUT_WRITE_FAILED_MAY_BE_PARTIAL"}, sys.stderr)
         return 2
-    _emit({"status": "PRIVATE_ANNOTATION_CREATED", "cases": len(prepared["cases"]),
-           "rows_to_label": sum(len(c["references"]) for c in prepared["cases"])}, sys.stdout)
+    bundled = args[0] == "prepare-chat-observations"
+    annotation = prepared["annotation"] if bundled else prepared
+    _emit({"status": "PRIVATE_OBSERVATION_BUNDLE_CREATED" if bundled else "PRIVATE_ANNOTATION_CREATED",
+           "cases": len(annotation["cases"]),
+           "rows_to_label": sum(len(c["references"]) for c in annotation["cases"])}, sys.stdout)
     return 0
 
 

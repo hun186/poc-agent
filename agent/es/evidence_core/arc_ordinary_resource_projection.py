@@ -1,7 +1,9 @@
 """Offline A9 paired ordinary adapter observations, never full transport costs."""
 from __future__ import annotations
 
-from .arc_facet_annotation_cli import evaluate_annotation
+from .arc_facet_annotation_cli import evaluate_annotation, prepare_annotation
+from .arc_chat_response_projection import _filename, project_chat_manifest
+from .arc_relax_annotation_cli import _load
 from .arc_resource_eval import METRICS, evaluate_resource_cases
 from .arc_semantic_eval import MAX_CASES
 
@@ -119,3 +121,68 @@ def evaluate_ordinary_observations(fixture):
             "production_authorized": False, "complete_transport_totals": False,
             "acceptance": acceptance, "adapter_comparison": comparison,
             "coverage": coverage}
+
+
+def prepare_chat_observation_bundle(manifest, directory, *, load=_load):
+    """Prepare one local annotation + count-only observation bundle.
+
+    Each arm explicitly names its saved Chat response and optional sealed
+    observation. This reduces positional copying mistakes; file association
+    remains operator-attested, not a capture identity or snapshot proof.
+    """
+    if (type(manifest) is not dict or set(manifest) != {"policy", "cases"}
+            or type(manifest["cases"]) is not list
+            or not 1 <= len(manifest["cases"]) <= MAX_CASES):
+        return None
+    cases = []
+    observations = []
+    filenames = set()
+
+    def local_file(name):
+        if not _filename(name) or name.casefold() in filenames:
+            return None
+        path = directory / name
+        if path.is_symlink():
+            return None
+        filenames.add(name.casefold())
+        return path
+
+    for case in manifest["cases"]:
+        if (type(case) is not dict
+                or set(case) != {"facet_count", "min_evidence", "min_sources",
+                                 "baseline", "candidate", "resources"}):
+            return None
+        projected = dict(case)
+        records = {}
+        for arm in ("baseline", "candidate"):
+            spec = case[arm]
+            if type(spec) is not dict or set(spec) != {"response", "observation"}:
+                return None
+            response = local_file(spec["response"])
+            if response is None:
+                return None
+            projected[arm] = spec["response"]
+            name = spec["observation"]
+            if name is None:
+                records[arm] = None
+            else:
+                path = local_file(name)
+                if path is None:
+                    return None
+                record = load(path)
+                # An explicitly supplied sidecar must contain a sealed record.
+                if type(record) is not dict:
+                    return None
+                records[arm] = record
+        cases.append(projected)
+        observations.append(records)
+    paired = project_chat_manifest({"policy": manifest["policy"], "cases": cases},
+                                   directory, load=load)
+    annotation = prepare_annotation(paired)
+    if annotation is None:
+        return None
+    for case, records in zip(annotation["cases"], observations):
+        for arm in ("baseline", "candidate"):
+            if _project(records[arm], case["resources"][arm]["status"]) is None:
+                return None
+    return {"annotation": annotation, "observations": observations}

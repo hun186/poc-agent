@@ -1919,3 +1919,99 @@ def test_arc_a9_ordinary_observations_cli_no_identifiers(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "PRIVATE_SOURCE_ALPHA_731" not in out and "references" not in out
     assert json.loads(out)["result"]["complete_transport_totals"] is False
+
+
+def _a9_capture_bundle_manifest(tmp_path):
+    import json
+    from agent.arc_ordinary_resource_metrics import OrdinaryResourceMeasurement
+    manifest = _a9_chat_manifest(tmp_path)
+    case = manifest["cases"][0]
+    measure = OrdinaryResourceMeasurement()
+    measure.attempt("ollama_chat")
+    record = measure.seal("returned")
+    (tmp_path / "baseline-observation.json").write_text(json.dumps(record))
+    for arm in ("baseline", "candidate"):
+        case[arm] = {"response": case[arm], "observation":
+                     "baseline-observation.json" if arm == "baseline" else None}
+    return manifest
+
+
+def test_arc_a9_capture_bundle_cli_and_existing_evaluation(tmp_path, capsys):
+    import json
+    from agent.es.evidence_core.arc_facet_annotation_cli import main
+    from agent.es.evidence_core.arc_ordinary_resource_projection import evaluate_ordinary_observations
+    manifest = _a9_capture_bundle_manifest(tmp_path)
+    source, target = tmp_path / "manifest.json", tmp_path / "bundle.json"
+    source.write_text(json.dumps(manifest))
+    assert main(["prepare-chat-observations", str(source), str(target)]) == 0
+    out = capsys.readouterr().out
+    assert json.loads(out)["status"] == "PRIVATE_OBSERVATION_BUNDLE_CREATED"
+    raw = target.read_text()
+    for sentinel in ("PRIVATE_SIGNED_URL_SENTINEL_916", "LOSSY_OUTER_CONTEXT",
+                     "LOCAL_NOTE", "baseline-observation.json"):
+        assert sentinel not in out and sentinel not in raw
+    bundle = json.loads(raw)
+    assert bundle["observations"][0]["candidate"] is None
+    assert bundle["observations"][0]["baseline"]["adapter_attempts"]["ollama_chat"] == 1
+    rows = bundle["annotation"]["cases"][0]["facets"]["rows"]
+    assert all(row["gold"] is None for row in rows)
+    for row in rows:
+        row.update(gold="relevant", direct_anchor=True, strong=True,
+                   facet_gold=["supports"] * len(row["facet_gold"]))
+    result = evaluate_ordinary_observations(bundle)
+    assert result["complete_transport_totals"] is False
+    assert result["coverage"]["candidate"]["missing_records"] == 1
+    assert main(["prepare-chat-observations", str(source), str(target)]) == 2
+
+
+@pytest.mark.parametrize("kind", ["duplicate_response", "duplicate_observation",
+                                  "case_alias", "traversal", "response_as_observation",
+                                  "invalid_record", "null_file", "extra", "raised"])
+def test_arc_a9_capture_bundle_rejects_ambiguous_inputs(tmp_path, kind):
+    import json
+    from agent.es.evidence_core.arc_ordinary_resource_projection import prepare_chat_observation_bundle
+    manifest = _a9_capture_bundle_manifest(tmp_path)
+    case = manifest["cases"][0]
+    if kind == "duplicate_response":
+        case["candidate"]["response"] = case["baseline"]["response"]
+    elif kind == "duplicate_observation":
+        case["candidate"]["observation"] = case["baseline"]["observation"]
+    elif kind == "case_alias":
+        case["candidate"]["response"] = case["baseline"]["response"].upper()
+    elif kind == "traversal":
+        case["candidate"]["observation"] = "../outside.json"
+    elif kind == "response_as_observation":
+        case["baseline"]["observation"] = case["candidate"]["response"]
+    elif kind == "extra":
+        case["candidate"]["question"] = "private"
+    else:
+        path = tmp_path / case["baseline"]["observation"]
+        record = json.loads(path.read_text())
+        if kind == "invalid_record":
+            record["complete_transport_totals"] = True
+        elif kind == "null_file":
+            record = None
+        else:
+            record["outcome"] = "raised"
+            case["resources"]["baseline"]["status"] = "completed"
+        path.write_text(json.dumps(record))
+    assert prepare_chat_observation_bundle(manifest, tmp_path) is None
+
+
+def test_arc_a9_capture_bundle_import_failure_not_fixture_error(tmp_path, capsys, monkeypatch):
+    import builtins
+    from agent.es.evidence_core.arc_facet_annotation_cli import main
+    original_import = builtins.__import__
+
+    def broken_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if name == "arc_ordinary_resource_projection" and level == 1:
+            raise ValueError("synthetic module initialization failure")
+        return original_import(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", broken_import)
+    target = tmp_path / "bundle.json"
+    with pytest.raises(ValueError, match="synthetic module initialization failure"):
+        main(["prepare-chat-observations", str(tmp_path / "missing.json"), str(target)])
+    captured = capsys.readouterr()
+    assert "INVALID_OR_UNREADABLE_FIXTURE" not in captured.err
+    assert not target.exists()
