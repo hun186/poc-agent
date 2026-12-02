@@ -180,3 +180,8 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 ## 22. A9 已授權 Chat JSON 回應本機批次轉換
 
 既有 `/v1/chat/completions` 非串流 `format=json` 的完整回應，內層 choices[0].message.content 才保留原始報告引用與 evidence_usage；外層 context.citations 不含完整事件時間欄位，usage 固定零值不是實測資源。本機 `python -m agent.es.evidence_core.arc_facet_annotation_cli prepare-chat-files PRIVATE_MANIFEST.json PRIVATE_ANNOTATION.json` 接受第20節 policy/cases，每個 baseline/candidate 改成同目錄已保存 JSON 回應檔名（簡單檔名，不讀 session store、不發 HTTP）；resources 仍須實測或 null。只接受單一完成的 SRA_REPORT JSON 回應，核對 model 標籤、原始 user_question、query_for_agent 與 report question 完全一致，重用第21節完整性/引用/事件日期驗證。不把外層零 token、簽名連結、正文或 query 輸出到 annotation/摘要；原始檔和配對鍵均須私有保存。無網路、登入、策略設定、正式服務匯出、同快照證明或報告事實性保證。
+
+
+## A9 普通報告資源觀測（離線）
+
+`python -m agent.es.evidence_core.arc_eval_cli ordinary-observations PRIVATE_PAIRED.json` 接受 {annotation: 已填人工標籤的既有 A9 annotation, observations: 按相同 case 順序排列的 [{baseline: sealed_record_or_null, candidate: sealed_record_or_null}]}。sealed_record 為既有 SRAF_ARC_ORDINARY_RESOURCE 日誌中單次 JSON 紀錄，不是整行日誌。操作員須自行確定每筆對應同次執行、同快照和量測邊界；沒有紀錄用 null。原 annotation 的 status 仍由操作員獨立確認，returned 不代表完成，raised 不可標 completed。輸出 aggregate adapter attempts、wrapper elapsed、token coverage；只有所有已計數 LLM adapter attempts 均有該 token 欄位才比較其總數，否則保持 null。這些均非全 transport totals，不補入既有 full resource gate，原 A9 acceptance 獨立保留。不可用於正式啟用或推定 provider 帳單；無新 env、無 provider IO、無自動執行或日誌擷取。私有輸入勿提交 Git/CI。

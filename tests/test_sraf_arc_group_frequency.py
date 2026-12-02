@@ -1824,3 +1824,98 @@ def test_arc_chat_projection_cli_private_output(tmp_path, capsys):
         assert sentinel not in stdout and sentinel not in raw
     assert "LOCAL_DOC_ALPHA_291" not in stdout
     assert main(["prepare-chat-files", str(source), str(target)]) == 2
+
+
+def _a9_ordinary_observations_fixture():
+    from agent.arc_ordinary_resource_metrics import OrdinaryResourceMeasurement
+    from agent.es.evidence_core.arc_facet_annotation_cli import prepare_annotation
+    prepared = prepare_annotation(_facet_annotation_arms())
+    case = prepared["cases"][0]
+    for row in case["facets"]["rows"]:
+        row.update(gold="relevant", direct_anchor=True, strong=True,
+                   facet_gold=["supports", "supports"])
+    for arm in ("baseline", "candidate"):
+        case["resources"][arm] = {"status": "completed", "elapsed_ms": None,
+                                 "es_calls": None, "llm_calls": None,
+                                 "prompt_tokens": None, "completion_tokens": None}
+    records = {}
+    for arm in ("baseline", "candidate"):
+        measure = OrdinaryResourceMeasurement()
+        measure.attempt("es_search")
+        measure.attempt("ollama_chat")
+        measure.usage({"done": True, "prompt_eval_count": 12, "eval_count": 3})
+        if arm == "candidate":
+            measure.attempt("ollama_generate")
+        records[arm] = measure.seal("returned")
+    return {"annotation": prepared, "observations": [records]}
+
+
+def test_arc_a9_ordinary_observations_real_collector_scope():
+    from agent.es.evidence_core.arc_ordinary_resource_projection import evaluate_ordinary_observations
+    fixture = _a9_ordinary_observations_fixture()
+    result = evaluate_ordinary_observations(fixture)
+    assert result["complete_transport_totals"] is False
+    assert result["production_authorized"] is False
+    assert result["acceptance"]["status"] == "INCOMPLETE"
+    comp = result["adapter_comparison"]["all_attempts"]
+    assert comp["llm_adapter_attempts"]["baseline_total"] == 1
+    assert comp["llm_adapter_attempts"]["candidate_total"] == 2
+    assert comp["observed_prompt_tokens"]["paired_cases"] == 0
+    assert result["coverage"]["candidate"]["prompt_partial_records"] == 1
+    assert fixture["annotation"]["cases"][0]["resources"]["baseline"]["es_calls"] is None
+
+
+def test_arc_a9_ordinary_observations_missing_and_zero():
+    from agent.arc_ordinary_resource_metrics import OrdinaryResourceMeasurement
+    from agent.es.evidence_core.arc_ordinary_resource_projection import evaluate_ordinary_observations
+    fixture = _a9_ordinary_observations_fixture()
+    fixture["observations"][0] = {"baseline": None,
+                                  "candidate": OrdinaryResourceMeasurement().seal("returned")}
+    result = evaluate_ordinary_observations(fixture)
+    comp = result["adapter_comparison"]["all_attempts"]
+    assert comp["es_adapter_attempts"]["missing_baseline"] == 1
+    assert comp["es_adapter_attempts"]["missing_candidate"] == 0
+    assert comp["observed_prompt_tokens"]["missing_candidate"] == 1
+    assert result["coverage"]["baseline"]["missing_records"] == 1
+
+
+@pytest.mark.parametrize("kind", ["scope", "full", "bool", "known", "sum", "raised",
+                                  "extra", "pair_count", "arm", "schema"])
+def test_arc_a9_ordinary_observations_rejects_ambiguous(kind):
+    from agent.es.evidence_core.arc_ordinary_resource_projection import evaluate_ordinary_observations
+    fixture = _a9_ordinary_observations_fixture()
+    record = fixture["observations"][0]["baseline"]
+    usage = record["ollama_reported_usage"]["prompt_eval_count"]
+    if kind == "scope":
+        record["scope"] = "full"
+    elif kind == "full":
+        record["complete_transport_totals"] = True
+    elif kind == "bool":
+        record["adapter_attempts"]["es_search"] = True
+    elif kind == "known":
+        usage["known_attempts"] = 2
+    elif kind == "sum":
+        usage["known_attempts"] = 0
+    elif kind == "raised":
+        record["outcome"] = "raised"
+    elif kind == "extra":
+        record["question"] = "private"
+    elif kind == "pair_count":
+        fixture["observations"].append(fixture["observations"][0])
+    elif kind == "arm":
+        del fixture["observations"][0]["baseline"]
+    else:
+        record["schema"] = "unknown"
+    assert evaluate_ordinary_observations(fixture) is None
+
+
+def test_arc_a9_ordinary_observations_cli_no_identifiers(tmp_path, capsys):
+    import json
+    from agent.es.evidence_core.arc_eval_cli import main
+    fixture = _a9_ordinary_observations_fixture()
+    path = tmp_path / "private.json"
+    path.write_text(json.dumps(fixture))
+    assert main(["ordinary-observations", str(path)]) == 0
+    out = capsys.readouterr().out
+    assert "PRIVATE_SOURCE_ALPHA_731" not in out and "references" not in out
+    assert json.loads(out)["result"]["complete_transport_totals"] is False
