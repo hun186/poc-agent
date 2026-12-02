@@ -247,6 +247,7 @@ def run_data_agent(
     route: Optional[Dict[str, Any]] = None,
     _arc_user_question: Optional[str] = None,
     _arc_review_policy=None,
+    _arc_a6_policy=None,
     _arc_review_deadline_monotonic: float | None = None,
 ) -> Dict[str, Any]:
     """
@@ -286,6 +287,7 @@ def run_data_agent(
         ), ordinary_review_execution(
             question=question_raw if report_mode else None,
             policy=_arc_review_policy if report_mode else None,
+            a6_policy=_arc_a6_policy if report_mode else None,
             deadline=_arc_review_deadline_monotonic if report_mode else None,
         ):
             code_agent = build_agent(mode=mode)
