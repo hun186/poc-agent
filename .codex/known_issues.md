@@ -177,3 +177,5 @@
 - A9 facet-selection uses operator-supplied labeled evidence union, not full corpus or verified snapshot identity. No production authority; cannot infer provider costs, final report factuality, or source independence beyond paired ordinals. Private-host measurements and human judgment still required; connector cannot run private host tests.
 
 - A9 saved Chat JSON adapter requires format=json nonstream SRA_REPORT, equal original/current agent question and model label, valid inner citation counts. Outer Chat usage is hardcoded zero, not observed resources; adapter accepts explicit measurement or null only. No private host or same-snapshot/actual provider verification; no automatic live export/paired execution.
+
+- A9 ordinary observation pairing is operator-attested, not request-ID/snapshot proof. Returned is not completed; annotation status is independent. Adapter attempt sums are not unique provider calls, token comparisons omit partial coverage, and no observation can certify full transport resources. Deep resource capture and actual paired private runs remain open.

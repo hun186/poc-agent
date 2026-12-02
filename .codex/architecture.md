@@ -127,3 +127,5 @@
 - A9 private offline facet-selection CLI shares existing selection rank/ordinal contract; additional complete local facet labels and operator floors, aggregate-only results. No runtime integration or external API changes.
 
 - A9 offline annotation uses selected citation identity from the existing report result (not exact prompt bytes). Saved authorized Chat JSON manifest adapter reads only explicit local filenames, extracts inner content and reuses existing projection/acceptance; no service call, session-store access, runtime or API change.
+
+- A9 ordinary resource observation comparison consumes the existing sealed count-only collector record offline, pairs by operator-supplied annotation case order, reuses paired resource arithmetic under explicit adapter metric names. Full-resource acceptance receives the original annotation unchanged; partial observations never fill its metrics. No service, logging or runtime changes.
