@@ -242,8 +242,10 @@ def prepare_private_semantic_grant(
                     raise ValueError("invalid_private_a6_facet_candidate")
                 pending[pair] = next(iter(intended))
 
-            def source_gain(pair, i):
-                return len(seen_sources[i]) < min_sources and pair[1] not in seen_sources[i]
+            def novel_source(pair, i):
+                # Source diversity remains valuable after the minimum is
+                # reached, provided the candidate still repairs a deficit.
+                return pair[1] not in seen_sources[i]
 
             while pending:
                 if not a6_scope_live():
@@ -261,7 +263,7 @@ def prepare_private_semantic_grant(
                 pair, index = min(useful, key=lambda item: (
                     not could_help(item[0], item[1]),
                     tested_per_target[item[1]],
-                    not source_gain(item[0], item[1]),
+                    not novel_source(item[0], item[1]),
                     item[1], item[0]))
                 del pending[pair]
                 indices = check_pair(pair)
