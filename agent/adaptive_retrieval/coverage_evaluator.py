@@ -224,21 +224,31 @@ class RequestWideCoverageEvaluator:
         """Private immutable prior semantic support; no provisional mutation."""
         with self._lock:
             last = self._last
-            if (self._failed or last is None or last.coverage_sufficient
-                    or not last.request_wide_attested or last.result_incomplete
-                    or type(previous_round) is not int
-                    or last.round_number != previous_round or self._rounds != previous_round):
+            pristine = (type(previous_round) is int and previous_round == 0
+                        and self._rounds == 0 and last is None
+                        and not any(self._support.values()))
+            if (self._failed or not (pristine or (
+                    last is not None and not last.coverage_sufficient
+                    and last.request_wide_attested and not last.result_incomplete
+                    and type(previous_round) is int
+                    and last.round_number == previous_round and self._rounds == previous_round))):
                 return None
             return (tuple(frozenset(self._support[i]) for i in range(len(self._targets))),
                     self._min_evidence, self._min_sources)
 
     def _a6_facet_plan(self, *, previous_round, groups, source_keys, row_capacity):
-        """Allocate only from the previous complete attested semantic ledger."""
+        """Allocate from attested prior support, or pristine round-zero deficits."""
         with self._lock:
             last = self._last
-            if (self._failed or last is None or last.coverage_sufficient
-                    or not last.request_wide_attested or last.result_incomplete
-                    or last.round_number != previous_round or self._rounds != previous_round
+            initial = (type(previous_round) is int and previous_round == 0
+                       and self._rounds == 0 and last is None
+                       and not any(self._support.values()))
+            prior_valid = (type(previous_round) is int and previous_round > 0
+                           and last is not None and not last.coverage_sufficient
+                           and last.request_wide_attested and not last.result_incomplete
+                           and last.round_number == previous_round
+                           and self._rounds == previous_round)
+            if (self._failed or not (initial or prior_valid)
                     or type(groups) is not list or not 3 <= len(groups) <= 16
                     or type(source_keys) is not tuple or len(source_keys) > 1000
                     or type(row_capacity) is not int or not 1 <= row_capacity <= 2048
@@ -269,10 +279,13 @@ class RequestWideCoverageEvaluator:
             unique = tuple(t for t in targets if sum(x.axis == t.axis for x in targets) == 1)
             if not unique:
                 return None
+            if initial and len(unique) != sum(t.kind == "aspect" for t in self._targets):
+                return None
             ordered = tuple(sorted(unique, key=lambda t: (-t.source_gap, -t.evidence_gap, t.axis)))
             return FacetRelaxPlan(
                 ordered, row_capacity,
-                prior_entity_supported=bool(self._support[0]))
+                prior_entity_supported=bool(self._support[0]),
+                initial_zero_only=initial)
 
     def _select_report_rows(self, rows, *, completed_rounds):
         """Private A5 bounded reduction, never modify the witness ledger.

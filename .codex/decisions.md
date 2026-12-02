@@ -114,3 +114,5 @@
 - A6 candidate ranking retains novel-source preference even after the source minimum is satisfied while an evidence deficit remains. This is a tie-break among useful candidates, not permission to buy checks solely for diversity or exceed budget.
 
 - Zero-strict A6 pilot: distinguish first-round zero from later verified-subject zero. Only replace legacy in a later complete bounded batch with prior entity support, exact mapped deficits and eligible direct subject/facet linked candidates; otherwise legacy unchanged. Reject candidates without entity+intended semantic support, try baseline next normally admitted round if none approved. Never force another round or claim legacy recall equivalence; require private A/B.
+
+- First-round zero-strict pilot requires stronger candidate-pool eligibility than later-round takeover: pristine support, complete unique aspect mapping, direct subject+facet linked candidates for each mapped facet and at least two source identities. Candidate eligibility never implies semantic sufficiency; retain full semantic gates, exact replay and normal next-round recovery; no forced ES/LLM spend or live rollout.

@@ -221,9 +221,13 @@ def build_hits_and_evidence(
                            if deep_pilot and len(_arc_deep_a6_scope) == 3 else {}),
                     )
                 if deep_pilot:
-                    low_observation["scope"] = ("prior_facet_deficits_complete_pit_round"
-                                                if len(_arc_deep_a6_scope) == 3
-                                                else "complete_pit_round_parser_slice")
+                    facet_plan = _arc_deep_a6_scope[2] if len(_arc_deep_a6_scope) == 3 else None
+                    low_observation["scope"] = (
+                        "initial_zero_complete_pit_round"
+                        if facet_plan is not None and facet_plan.initial_zero_only and not strict_evidence_count
+                        else "prior_facet_deficits_complete_pit_round"
+                        if facet_plan is not None and not facet_plan.initial_zero_only
+                        else "complete_pit_round_parser_slice")
                 if type(_offline_a6_status) is dict:
                     _offline_a6_status["status"] = pilot_status
             else:
@@ -234,7 +238,9 @@ def build_hits_and_evidence(
                 )
             log_low_volume(low_observation)
             if (type(arc_strategy_diagnostics) is dict
-                    and not (deep_pilot and len(_arc_deep_a6_scope) == 3)):
+                    and not (deep_pilot and len(_arc_deep_a6_scope) == 3
+                             and (not _arc_deep_a6_scope[2].initial_zero_only
+                                  or not strict_evidence_count))):
                 arc_strategy_diagnostics["low"] = low_observation
         except Exception:
             pilot_candidates = ()

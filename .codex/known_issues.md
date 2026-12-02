@@ -171,3 +171,5 @@
 - Dynamic A6 reserve pool can increase canonical candidate counts even when callback allowance is unchanged; only semantically approved rows reach report. Reallocation still limited to previously mapped facets, bounded scan and nonzero strict, and may exhaust quota with negative verdicts. Private quality/cost A/B and zero-strict replacement remain pending.
 
 - Zero-strict takeover candidate limited to later deep rounds with prior positive entity support and mapped facet deficits. First-round zero and ordinary report legacy unchanged. Smaller candidate pool may omit useful legacy passages; baseline recovery is only possible if another round is admitted and is not same-round fallback. No real private data recall/quality/cost evidence yet.
+
+- Initial zero-strict Pilot cannot guarantee same-round legacy recall; narrow mapping/complete-sample/two-source/all-facet pool requirement can cause abstention, and semantic rejection may exhaust normal round budget. Ordinary zero path remains untouched. Real private A/B and controlled runtime activation remain open; connector cannot run local/private host tests.
