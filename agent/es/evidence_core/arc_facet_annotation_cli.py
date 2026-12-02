@@ -146,6 +146,10 @@ def main(argv=None):
             or (len(args) == 2 and args[0] == "evaluate")):
         _emit({"status": "INVALID_ARGUMENTS", "usage": _USAGE}, sys.stderr)
         return 2
+    if args[0] == "prepare-chat-observations":
+        # Deferred to avoid a circular dependency; import failures must not
+        # be mistaken for malformed operator input.
+        from .arc_ordinary_resource_projection import prepare_chat_observation_bundle
     try:
         data = _load(Path(args[1]))
         if args[0] == "evaluate":
@@ -159,9 +163,6 @@ def main(argv=None):
         elif args[0] == "prepare-chat-files":
             data = project_chat_manifest(data, Path(args[1]).parent)
         if args[0] == "prepare-chat-observations":
-            # Deferred import: ordinary projection also reuses this module's
-            # annotation preparation and evaluation.
-            from .arc_ordinary_resource_projection import prepare_chat_observation_bundle
             prepared = prepare_chat_observation_bundle(data, Path(args[1]).parent)
         else:
             prepared = prepare_annotation(data)
