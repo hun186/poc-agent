@@ -162,7 +162,7 @@ def observe_low_volume(hits, strict, groups, *, counts, pressure,
 def _compare_low_volume(hits, strict, groups, *, counts, pressure,
                         original_question, date_from, date_to, allowed_years,
                         _offline_candidates=None, _private_candidate_rows=None,
-                        _facet_plan=None):
+                        _facet_plan=None, _retained_source_ordinals=None):
     # The public observer remains aggregate-only. Offline replay may collect
     # the first hypothetical cap of distinct eligible identities in scan
     # order; this is a declared counterfactual, not production selection.
@@ -275,6 +275,11 @@ def _compare_low_volume(hits, strict, groups, *, counts, pressure,
             if e is None:
                 continue
             eligible += 1
+            # Ordinary append-only scope restricts proposals before spending
+            # the selection cap, while still accounting for the full scan.
+            if (_retained_source_ordinals is not None
+                    and e.source_hit_ordinal not in _retained_source_ordinals):
+                continue
             key = _identity(e)
             if key in seen:
                 continue
@@ -314,7 +319,8 @@ def _compare_low_volume(hits, strict, groups, *, counts, pressure,
 
 def prepare_low_volume_pilot(hits, strict, groups, *, counts, pressure,
                              original_question, date_from, date_to, allowed_years,
-                             _complete_pit_batch: bool = False, _facet_plan=None):
+                             _complete_pit_batch: bool = False, _facet_plan=None,
+                             _retained_source_ordinals=None):
     """Private candidate preparation, not authorization or a live selection.
 
     Return the existing counterfactual counts and identities plus a narrower
@@ -327,6 +333,14 @@ def prepare_low_volume_pilot(hits, strict, groups, *, counts, pressure,
     No caller may treat this as rollout permission.
     """
     identities, rows = [], []
+    if _retained_source_ordinals is not None and (
+            _complete_pit_batch is not False or _facet_plan is not None
+            or type(_retained_source_ordinals) is not frozenset
+            or not _retained_source_ordinals
+            or any(type(i) is not int or not 0 <= i < len(hits)
+                   for i in _retained_source_ordinals)
+            or _retained_source_ordinals != frozenset(e.source_hit_ordinal for e in strict)):
+        raise ValueError("invalid_retained_source_scope")
     if _facet_plan is not None and (_complete_pit_batch is not True
                                     or type(_facet_plan) is not FacetRelaxPlan):
         raise ValueError("invalid_deep_facet_relax_plan")
@@ -344,7 +358,7 @@ def prepare_low_volume_pilot(hits, strict, groups, *, counts, pressure,
         original_question=original_question, date_from=date_from,
         date_to=date_to, allowed_years=allowed_years,
         _offline_candidates=identities, _private_candidate_rows=rows,
-        _facet_plan=_facet_plan)
+        _facet_plan=_facet_plan, _retained_source_ordinals=_retained_source_ordinals)
     if observation["status"] != "observed_relaxation":
         return observation, identities, (), "no_observation"
     if (not strict and not zero_takeover) or (_facet_plan is None and len(strict) >= TARGET_STRICT):
