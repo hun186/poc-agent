@@ -138,3 +138,10 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 ## 14. 深度 A6 當輪邊際增益抑制（私有 Pilot）
 
 在既有第二輪起前輪缺口分配分支，先完整語意驗證非 A6 的 canonical 片段（原有排序迭代器完整走完），暫存前一 attested ledger 與本輪正向見證的 union。每一預先準備的 A6 候選若對指定缺漏面向及必要實體皆不可能增加尚不足的 evidence/source 下限，跳過其語意 callback；否則執行原有全 target 驗證，僅 entity+指定面向批准後才更新暫存集合，再判斷下一候選。未驗證者不產生 witness 或報告 row，完整 canonical observation/候選 pair 保留供獨立重驗；正式 evaluator 不提前寫入。原始全 pair 上限與撤銷/owner/deadline/重驗不變，非動態低量及預設路徑不變。實際完成輪次 `SRAF_ARC_DEEP_A6_ADMISSION` 增加 semantically_tested_candidates 及 skipped_no_current_target_gain（候選數，不是 provider/Token 數）；不保證未驗證候選無其他語意價值，不重新分配新候選，正式品質成本 A/B 仍待驗收。
+
+
+## 15. 深度 A6 同輪額度再分配（私有 Pilot）
+
+第二輪起動態 A6 在相同完整 bounded parser 掃描中保留候選替代池，原優先配置之後可補入尚未選取的同面向替代片段（僅來源缺口時限前輪未支持來源）。池仍最多8且受原 strict+all-pair 語意容量限制；實際候選驗證額度另取 min(池大小, 前輪各面向 max(證據缺口,來源缺口) 之和)。原 canonical 片段皆先完整驗證；根據暫存當輪見證逐次挑選仍能填補目標或實體缺口的候選，優先缺漏面向、較少嘗試面向及新來源，候選失敗或其他面向已充分可將尚未使用的額度轉給仍缺漏面向。每段仍須 entity+指定面向驗證，不增加硬上限或 ES/Planner 呼叫，完整候選池供既有 canonical replay，未測者沒有 witness/report row。實際完成輪次日誌增加 semantic_candidate_test_budget / skipped_candidate_budget，與 no-current-target-gain 分開。原低量/off/零 strict 路徑不改；候選池可能比前版大，canonical 數量不等於語意支持，不能保證實際品質或成本改善，需私人 A/B。
+
+動態 A6 在仍有證據缺口的情況下，即使已達獨立來源最低門檻，也保留新來源的排序優先權；不為增加來源數而突破既有缺口與驗證預算。

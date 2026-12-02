@@ -43,6 +43,8 @@ class CanonicalSemanticGrant:
     _report_rows: tuple[CanonicalReportEvidence, ...] = field(default=(), repr=False)
     _arc_a6_pairs: frozenset = field(default=frozenset(), repr=False)
     _arc_a6_tested_count: int = field(default=0, repr=False)
+    _arc_a6_budget_skipped: int = field(default=0, repr=False)
+    _arc_a6_test_budget: int = field(default=0, repr=False)
 
     def semantic_verifier(
         self, target: CoverageTarget, witness: EvidenceFacetWitness,
@@ -132,6 +134,8 @@ def prepare_private_semantic_grant(
     rank_order = [] if _arc_semantic_rank_enabled is True and semantic_rank_scope_enabled() else None
     a6_pairs = set()
     a6_tested = 0
+    a6_budget_skipped = 0
+    a6_test_budget = 0
     try:
         obs = observe_canonical_round(
             es_hits,
@@ -183,6 +187,7 @@ def prepare_private_semantic_grant(
             return hint_scope_enabled() and arc_shadow_enabled("SRAF_ARC_RELAX")
 
         if plan is None:
+            a6_test_budget = len(a6_pairs)
             # Keep the legacy and low-count pilot ordering/behavior unchanged.
             for pair in _ordered_semantic_pairs(captured, rank_order):
                 indices = check_pair(pair)
@@ -221,25 +226,52 @@ def prepare_private_semantic_grant(
                 if pair not in a6_pairs:
                     record_pair(pair, check_pair(pair))
 
-            # Preserve the full canonical observation for replay. Skipped
-            # candidates never receive a positive witness or report row.
+            # Preserve the full canonical pool for replay. Its size is
+            # still bounded by the original all-pair admission cap. The
+            # verification allowance is separately capped by the ORIGINAL
+            # prior deficit quotas; extra alternatives do not buy more calls.
+            a6_test_budget = min(len(a6_pairs), sum(
+                max(t.evidence_gap, t.source_gap) for t in plan.targets))
+            pending = {}
+            tested_per_target = {t.target_index: 0 for t in plan.targets}
             for pair in sorted(a6_pairs):
-                if not a6_scope_live():
-                    raise ValueError("a6_current_support_revoked")
                 text = captured[pair].text
                 intended = {t.target_index for t in plan.targets
                             if any(alias_matches(term, text) for term in term_groups[t.axis])}
                 if len(intended) != 1 or not intended.issubset(facets):
                     raise ValueError("invalid_private_a6_facet_candidate")
-                # A targeted candidate is optional if its intended facet
-                # AND the required entity cannot gain evidence or sources.
-                if not any(could_help(pair, i) for i in entities | intended):
-                    continue
-                indices = check_pair(pair)
-                a6_tested += 1
+                pending[pair] = next(iter(intended))
+
+            def novel_source(pair, i):
+                # Source diversity remains valuable after the minimum is
+                # reached, provided the candidate still repairs a deficit.
+                return pair[1] not in seen_sources[i]
+
+            while pending:
                 if not a6_scope_live():
                     raise ValueError("a6_current_support_revoked")
-                if entities.issubset(indices) and intended.intersection(indices):
+                useful = [(pair, i) for pair, i in pending.items()
+                          if any(could_help(pair, target) for target in entities | {i})]
+                if not useful:
+                    break
+                if a6_tested >= a6_test_budget:
+                    a6_budget_skipped = len(useful)
+                    break
+                # Reallocate unused quota to remaining gaps, balancing
+                # attempts by facet and preferring currently novel sources.
+                # No per-facet paid quota survives a rejected witness.
+                pair, index = min(useful, key=lambda item: (
+                    not could_help(item[0], item[1]),
+                    tested_per_target[item[1]],
+                    not novel_source(item[0], item[1]),
+                    item[1], item[0]))
+                del pending[pair]
+                indices = check_pair(pair)
+                a6_tested += 1
+                tested_per_target[index] += 1
+                if not a6_scope_live():
+                    raise ValueError("a6_current_support_revoked")
+                if entities.issubset(indices) and index in indices:
                     record_pair(pair, indices)
 
         # A report may consume only a passage actually approved for at least
@@ -261,4 +293,5 @@ def prepare_private_semantic_grant(
         observation=obs, witnesses=witnesses, targets=targets,
         _approved=frozenset(accepted), _report_rows=selected,
         _arc_a6_pairs=frozenset(a6_pairs), _arc_a6_tested_count=a6_tested,
+        _arc_a6_budget_skipped=a6_budget_skipped, _arc_a6_test_budget=a6_test_budget,
     )

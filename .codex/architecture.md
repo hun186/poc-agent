@@ -117,3 +117,5 @@
 - Dynamic deep A6 candidate: evaluator derives immutable private facet allocation from prior attested semantic ledger, bound to exact returned ES source ordinals and existing all-pair capacity. Existing child two-scan scope carries allocation; canonical replay rederives same plan. No new external API or env; private target/source indices not logged.
 
 - Dynamic A6 current-round candidate suppression uses prior immutable semantic support and locally staged positive baseline/candidate verdicts. Only optional candidate callbacks can be skipped; all baseline pairs checked, complete canonical replay unchanged, skipped pair never produces witness or report row. No new env/API/IO.
+
+- A6 dynamic reallocation candidate separates bounded canonical alternative pool from paid candidate-check allowance. Prior gap sum caps actual attempts; current staged support drives balanced candidate choice. Canonical replay remains exact full pool, untested candidates no witnesses. No new public config or IO.

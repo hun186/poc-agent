@@ -108,3 +108,7 @@
 - A6 prior-round deficit pilot uses bounded max8 total, round-robin uniquely mapped missing facets, new-source preference and per-facet max(evidence,source gap). Actual semantic entity + intended target required. Do not infer a facet axis from arbitrary model synonyms or claim prior deficits equal current gaps. Baseline remains default; zero fallback and real quality gates unchanged.
 
 - A6 dynamic allocation should not buy semantic checks solely from stale prior gaps. Test all original pairs first, then check each prepared optional candidate only if it could repair a still-missing intended-facet or entity evidence/source threshold, stage accepted support locally; independent replay and evaluator remain sole commitment. Preserve conservative all-pair admission cap and count skipped vs tested separately.
+
+- A6 reallocation: keep optional candidate pool bounded by existing all-pair capacity, permit alternatives after initial quotas, paid attempts capped by prior deficit sum; allocate only to currently useful candidates, prefer missing facets and novel sources, retain entity+intended semantic verification. Differentiate budget-skipped vs no-current-gain, never equate canonical candidates to verified semantic support.
+
+- A6 candidate ranking retains novel-source preference even after the source minimum is satisfied while an evidence deficit remains. This is a tie-break among useful candidates, not permission to buy checks solely for diversity or exceed budget.
