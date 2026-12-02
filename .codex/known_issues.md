@@ -173,3 +173,5 @@
 - Zero-strict takeover candidate limited to later deep rounds with prior positive entity support and mapped facet deficits. First-round zero and ordinary report legacy unchanged. Smaller candidate pool may omit useful legacy passages; baseline recovery is only possible if another round is admitted and is not same-round fallback. No real private data recall/quality/cost evidence yet.
 
 - Initial zero-strict Pilot cannot guarantee same-round legacy recall; narrow mapping/complete-sample/two-source/all-facet pool requirement can cause abstention, and semantic rejection may exhaust normal round budget. Ordinary zero path remains untouched. Real private A/B and controlled runtime activation remain open; connector cannot run local/private host tests.
+
+- A9 facet-selection uses operator-supplied labeled evidence union, not full corpus or verified snapshot identity. No production authority; cannot infer provider costs, final report factuality, or source independence beyond paired ordinals. Private-host measurements and human judgment still required; connector cannot run private host tests.

@@ -155,3 +155,8 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 ## 17. 深度 A6 第一輪零嚴格證據接管（私有 Pilot）
 
 在既有預設關閉的深度 A6 私有路徑，第一輪僅從 pristine evaluator 的零支持狀態導出全部面向缺口，不偽造前輪語意見證。所有分析面向須唯一對應非必要實體群組，保留明確主體、完整 bounded PIT parser、Event 日期連結與直接正文雙軸；候選池至少兩個獨立 ES 來源且涵蓋所有映射面向才准接管零 strict，否則保持 legacy。原第一輪非零低量 Pilot 不變。仍在原雙掃描/全 pair 容量/8 段硬上限內，依當輪實際語意支持分配；每候選須主體+指定面向獨立批准，原 evaluator 決定充分性，未批准不得成為 report row。完整 plan 與 canonical receipt 由既有 coordinator 重驗。全部否決時只於下一 normally admitted round 回到 legacy 一輪，不強制增輪；不保證同輪 legacy recall。日誌 allocation=initial_zero 區分首輪零。普通報告、offline/default 路徑不變，無新 env；同快照私人 A/B 仍為 rollout gate。
+
+
+## 18. A9 分面向成對驗收（離線）
+
+`python -m agent.es.evidence_core.arc_eval_cli facet-selection PRIVATE_LABELS.json` 比較相同問題、固定輸入及證據聯集的兩組實際報告 Evidence。輸入為最多 32 個 case，每個 case 為 `{"facet_count":2,"min_evidence":1,"min_sources":1,"rows":[{"ordinal":1,"source":0,"gold":"relevant","direct_anchor":true,"strong":true,"baseline_rank":null,"candidate_rank":1,"facet_gold":["supports","not_support"]}]}`；這是格式示例，非實機結果。每個 facet_gold 必須由人工獨立判讀（supports / not_support / uncertain），索引為 case 內固定面向順序，不可用模型自己核准的結果代替 gold；兩組 row/source ordinal 必須對應同一證據與來源；各 rank 連續，null 未選。面向 1–7、每 case 256 段、合計 4096 段。只輸出 aggregate full/top20 面向證據/獨立來源下限、零轉有、充分性增減、缺口改善/退化、來源及不確定標籤變動與既有 selection 統計；多面向支持分別計數，不等於唯一證據總數。不得以 aggregate 抵銷個案面向退化。必須另外使用 resources 比較同一邊界實測成本，無法量測填 null。普通報告 adapter observation 不是全 transport totals。操作員自行驗證同快照、日期、固定 query/groups、模型及預算、完整聯集與人工標籤；不得外傳原文/身份/私有 fixture。零 baseline 可計算面向增益但 precision 無分母仍 undefined。此工具不核准正式啟用、不是語意等價或 corpus recall，未進行真實 A/B。
