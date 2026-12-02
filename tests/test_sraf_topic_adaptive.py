@@ -188,3 +188,102 @@ def test_arc_decision_reports_actual_zero_only_relaxation_without_changing_outpu
     assert decision["legacy_relaxed_count_before_budget"] == len(observed[1])
     assert decision["final_builder_evidence_count"] == len(observed[1])
     assert decision["final_builder_relaxed_count"] == len(observed[1])
+
+
+def _ordinary_a6_core_fixture():
+    from agent.es.evidence_core.arc_relax_shadow import StrictSliceCounts
+    from agent.es.evidence_core.arc_tighten_shadow import CandidatePressure
+    from agent.es.evidence_core.builder import collect_snippets
+    from agent.es.evidence_core.models import EvidenceBuildConfig
+    from agent.es.evidence_core.parser import parse_es_hits
+    hits, _ = parse_es_hits([_hit()], query_for_snippet="PRIVATE-QUERY",
+                            config=EvidenceBuildConfig())
+    counts = StrictSliceCounts()
+    baseline = collect_snippets(hits, date_from="2023-08-24", date_to="2023-08-24",
+                                term_groups=GROUPS, min_groups_required=None,
+                                arc_counts=counts)
+    return dict(hits=hits, baseline=baseline, groups=GROUPS, counts=counts,
+                pressure=CandidatePressure("eq", 1, 1), question=QUESTION,
+                date_from="2023-08-24", date_to="2023-08-24",
+                index="news_test", source_ids=("PRIVATE-ES-ID",))
+
+
+def test_ordinary_a6_same_round_actual_candidates_and_dual_verdict():
+    import time
+    from agent.es.arc_request_budget import ArcRequestBudget, bind_arc_budget
+    from agent.es.evidence_core.arc_ordinary_a6_selection import select_same_round_a6
+    fixture = _ordinary_a6_core_fixture()
+    baseline = fixture["baseline"]
+    assert len(baseline) == 1
+    calls = []
+    budget = ArcRequestBudget()
+
+    def authorize(batch):
+        calls.append("authorize")
+        assert batch.index == "news_test"
+        assert batch.question == QUESTION
+        assert batch.entity_axis == 0
+        assert len(batch.passages) == 1
+        assert batch.passages[0].facet_axis == 3
+        assert batch.passages[0].source_id == "PRIVATE-ES-ID"
+        assert batch.passages[0].event_ids == ("E1",)
+        return True
+
+    def assess(batch):
+        calls.append("assess")
+        assert "RELEVANT-SECRET" in batch.passages[0].text
+        return ((1, True, True),)
+
+    with bind_arc_budget((budget, 1)):
+        result = select_same_round_a6(**fixture, deadline=time.monotonic()+120,
+                                      authorize=authorize, assess=assess)
+    assert calls == ["authorize", "assess", "authorize"]
+    assert result[:1] == baseline
+    assert len(baseline) == 1 and len(result) == 2
+    assert result[1].match_policy == "adaptive_two_axis"
+    assert result[1].weak_evidence is True
+    assert budget.snapshot()[0].llm_calls == 1
+
+
+def test_ordinary_a6_same_round_fail_closed():
+    import time
+    from agent.es.arc_request_budget import ArcRequestBudget, ArcUnits, bind_arc_budget
+    from agent.es.evidence_core.arc_ordinary_a6_selection import select_same_round_a6
+    for kind in ("denied", "revoked", "entity_negative", "facet_negative",
+                 "malformed", "duplicate", "exception", "deadline", "budget",
+                 "sealed_after_assessment", "zero", "incomplete"):
+        fixture = _ordinary_a6_core_fixture()
+        baseline = fixture["baseline"]
+        budget = ArcRequestBudget()
+        calls = []
+
+        def authorize(batch):
+            calls.append("authorize")
+            return kind != "denied" and not (kind == "revoked" and "assess" in calls)
+
+        def assess(batch):
+            calls.append("assess")
+            if kind == "exception":
+                raise RuntimeError("private error")
+            if kind == "sealed_after_assessment":
+                budget.seal()
+            if kind == "malformed":
+                return ((1, 1, True),)
+            if kind == "duplicate":
+                return ((1, True, True), (1, True, True))
+            return ((1, kind != "entity_negative", kind != "facet_negative"),)
+
+        if kind == "zero":
+            fixture["baseline"] = baseline = []
+        if kind == "incomplete":
+            from agent.es.evidence_core.arc_tighten_shadow import CandidatePressure
+            fixture["pressure"] = CandidatePressure("gte", 1, 1)
+        if kind == "budget":
+            assert budget.reserve(1, ArcUnits(llm_calls=1))
+        with bind_arc_budget((budget, 1)):
+            result = select_same_round_a6(**fixture,
+                deadline=time.monotonic() + (1 if kind == "deadline" else 120),
+                authorize=authorize, assess=assess)
+        assert result is baseline, kind
+        if kind in ("denied", "deadline", "budget", "zero", "incomplete"):
+            assert "assess" not in calls, kind
