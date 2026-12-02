@@ -1463,3 +1463,85 @@ def test_arc_facet_eval_cli(tmp_path, capsys):
     raw = capsys.readouterr().out
     assert "987654321" not in raw and "facet_gold" not in raw
     assert json.loads(raw)["result"]["full_selection"]["zero_to_supported_facets"] == 1
+
+
+def _facet_acceptance_fixture(rows, n=2, ev=1, src=1):
+    policy = {
+        "minimum_cases": 1, "min_full_precision_delta_bps": 0,
+        "min_top20_precision_delta_bps": 0, "min_net_relevant_gain": 0,
+        "max_elapsed_increase_ms": 10, "max_es_call_increase": 0,
+        "max_llm_call_increase": 0, "max_prompt_token_increase": 0,
+        "max_completion_token_increase": 0,
+    }
+    measured = {"status": "completed", "elapsed_ms": 10, "es_calls": 1,
+                "llm_calls": 1, "prompt_tokens": 20, "completion_tokens": 10}
+    return {"policy": policy, "cases": [{
+        "facets": _facet_eval_case(rows, n=n, ev=ev, src=src),
+        "resources": {"baseline": dict(measured), "candidate": dict(measured)},
+    }]}
+
+
+def test_arc_facet_acceptance_positive_and_no_rollout_authority():
+    from agent.es.evidence_core.arc_facet_acceptance import screen_facet_acceptance
+    rows = [_facet_eval_row(1, 0, ["supports", "not_support"], 1, 1),
+            _facet_eval_row(2, 1, ["not_support", "supports"], None, 2)]
+    result = screen_facet_acceptance(_facet_acceptance_fixture(rows))
+    assert result["status"] == "MEETS_OFFLINE_THRESHOLDS"
+    assert result["production_authorized"] is False
+    assert result["facet_blockers"] == result["facet_incomplete"] == {}
+
+
+def test_arc_facet_acceptance_top20_facet_loss_despite_selection_pass():
+    from agent.es.evidence_core.arc_facet_acceptance import screen_facet_acceptance
+    rows = [_facet_eval_row(1, 0, ["supports", "not_support"], 1, 21)]
+    rows += [_facet_eval_row(i, 0, ["not_support", "supports"], i, i-1)
+             for i in range(2, 22)]
+    for row in rows:
+        row["direct_anchor"] = row["strong"] = False
+    result = screen_facet_acceptance(_facet_acceptance_fixture(rows))
+    assert result["selection_resource_screen"]["status"] == "MEETS_OFFLINE_THRESHOLDS"
+    assert result["status"] == "BLOCKED"
+    assert result["facet_blockers"]["top20_lost_sufficient_facets"] == 1
+    assert "full_lost_sufficient_facets" not in result["facet_blockers"]
+
+
+@pytest.mark.parametrize("kind", ["uncertainty", "no_support", "unmeasured",
+                                  "failed", "over_budget", "zero_baseline", "malformed"])
+def test_arc_facet_acceptance_keeps_incomplete_and_resource_gates(kind):
+    from agent.es.evidence_core.arc_facet_acceptance import screen_facet_acceptance
+    rows = [_facet_eval_row(1, 0, ["supports", "supports"], 1, 1)]
+    fixture = _facet_acceptance_fixture(rows)
+    resources = fixture["cases"][0]["resources"]
+    if kind == "uncertainty":
+        rows.append(_facet_eval_row(2, 1, ["uncertain", "not_support"], None, 2))
+    elif kind == "no_support":
+        rows[0]["facet_gold"][1] = "not_support"
+    elif kind == "unmeasured":
+        resources["candidate"]["elapsed_ms"] = None
+    elif kind == "failed":
+        resources["candidate"]["status"] = "failed"
+    elif kind == "over_budget":
+        resources["candidate"]["llm_calls"] = 2
+    elif kind == "zero_baseline":
+        rows[0]["baseline_rank"] = None
+    else:
+        fixture["cases"][0]["facets"]["rows"][0]["facet_gold"] = []
+    result = screen_facet_acceptance(fixture)
+    if kind == "malformed":
+        assert result is None
+    else:
+        assert result["status"] == (
+            "BLOCKED" if kind in ("failed", "over_budget") else "INCOMPLETE")
+        assert result["production_authorized"] is False
+
+
+def test_arc_facet_acceptance_cli_no_local_identifiers(tmp_path, capsys):
+    import json
+    from agent.es.evidence_core.arc_eval_cli import main
+    rows = [_facet_eval_row(1, 987654321, ["supports", "supports"], 1, 1)]
+    path = tmp_path / "facet.json"
+    path.write_text(json.dumps(_facet_acceptance_fixture(rows)))
+    assert main(["facet-acceptance", str(path)]) == 0
+    raw = capsys.readouterr().out
+    assert "987654321" not in raw and "facet_gold" not in raw
+    assert json.loads(raw)["result"]["status"] == "MEETS_OFFLINE_THRESHOLDS"
