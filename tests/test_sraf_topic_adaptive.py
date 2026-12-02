@@ -345,3 +345,159 @@ def test_ordinary_a6_retained_source_filter_precedes_candidate_cap():
     assert result[:1] == baseline
     assert result[1].source_hit_ordinal == 1
     assert budget.snapshot()[0].llm_calls == 1
+
+
+def _ordinary_a6_final_fixture(monkeypatch):
+    from agent.es.arc_request_budget import ArcRequestBudget, bind_arc_budget
+    from agent.es.arc_review_scope import capture_primary_review, make_final_review_input
+    from agent.es.date_refill import refill_date_filtered_evidence
+
+    _clean(monkeypatch)
+    monkeypatch.setenv("SRAF_ARC_MODE", "shadow")
+    for flag in ("SRAF_ARC_RELAX", "SRAF_ARC_STRATEGY", "SRAF_ARC_REVIEW_SCOPE"):
+        monkeypatch.setenv(flag, "shadow")
+    monkeypatch.setenv("SRAF_ARC_REVIEW_VERIFIED_INDEX", "news_test")
+    response = {"timed_out": False, "_shards": {"total": 1, "successful": 1, "failed": 0},
+                "hits": {"total": {"relation": "eq", "value": 1}, "hits": [_hit()]}}
+    body = {"size": 1, "query": {"match_all": {}}}
+    receipts = []
+    budget = ArcRequestBudget()
+    with bind_arc_budget((budget, 1)):
+        # Synthetic response exercises the private receipt contract, not ES IO.
+        capture_primary_review(index="news_test", body=body, response=response,
+                               real_client=True, sink=receipts)
+    assert len(receipts) == 1
+    scope = make_final_review_input(receipts[0], question=QUESTION, groups=GROUPS,
+                date_from="2023-08-24", date_to="2023-08-24", manual=False)
+    assert scope is not None
+    captured = {}
+
+    def build(raw):
+        return build_hits_and_evidence(raw, date_from="2023-08-24", date_to="2023-08-24",
+            effective_terms=["加薩", "停火", "人道援助"], term_groups=GROUPS,
+            query_for_snippet="PRIVATE-QUERY", original_question=QUESTION,
+            include_source_hit_ordinal=True)
+
+    def unexpected_page(_):
+        raise AssertionError("complete one-page fixture must not refill")
+
+    refill_date_filtered_evidence(body=body, first_response=response, requested_size=1,
+        search_next=unexpected_page, build_evidence=build,
+        observe_final=lambda **kwargs: captured.update(kwargs))
+    assert len(captured["selected_evidence"]) == 1
+    return scope, budget, captured
+
+
+def test_ordinary_a6_bound_to_exact_actual_refill_projection(monkeypatch):
+    import time
+    from agent.es.arc_request_budget import bind_arc_budget
+    from agent.es.arc_ordinary_a6_binding import apply_bound_ordinary_a6
+
+    scope, budget, captured = _ordinary_a6_final_fixture(monkeypatch)
+    baseline = captured["selected_evidence"]
+    calls = []
+
+    def authorize(batch):
+        calls.append("authorize")
+        assert batch.question == QUESTION and batch.index == "news_test"
+        assert batch.date_from == batch.date_to == "2023-08-24"
+        assert batch.passages[0].source_id == "PRIVATE-ES-ID"
+        return True
+
+    def assess(batch):
+        calls.append("assess")
+        assert "RELEVANT-SECRET" in batch.passages[0].text
+        return ((1, True, True),)
+
+    with bind_arc_budget((budget, 1)):
+        result = apply_bound_ordinary_a6(scope, **captured,
+            query_for_snippet="PRIVATE-QUERY", deadline=time.monotonic()+120,
+            authorize=authorize, assess=assess)
+    assert calls == ["authorize", "assess", "authorize"]
+    assert len(result) == 2 and len(baseline) == 1
+    assert result[0] is baseline[0]
+    assert result[1]["__sraf_source_hit_ordinal"] == 0
+    assert result[1]["match_policy"] == "adaptive_two_axis"
+    assert budget.snapshot()[0].slices == 2
+    assert budget.snapshot()[0].llm_calls == 1
+
+
+def test_ordinary_a6_final_binding_rejects_mismatches_before_assessment(monkeypatch):
+    import copy
+    import time
+    from agent.es.arc_request_budget import ArcUnits, bind_arc_budget
+    from agent.es.arc_ordinary_a6_binding import apply_bound_ordinary_a6
+
+    for kind in ("body", "response", "raw_copy", "source", "ordinal",
+                 "text", "event", "multi_page", "partial", "count",
+                 "lower_bound", "budget", "off", "overlap"):
+        scope, budget, captured = _ordinary_a6_final_fixture(monkeypatch)
+        baseline = captured["selected_evidence"]
+        if kind == "body":
+            captured["body"] = copy.deepcopy(captured["body"])
+        elif kind == "response":
+            captured["first_response"] = copy.deepcopy(captured["first_response"])
+        elif kind == "raw_copy":
+            captured["raw"] = copy.deepcopy(captured["raw"])
+        elif kind == "source":
+            captured["raw"][0]["_id"] = "OTHER"
+        elif kind == "ordinal":
+            captured["selected"][0]["__sraf_source_hit_ordinal"] = 1
+        elif kind == "text":
+            baseline[0]["text"] += " TAMPERED"
+        elif kind == "event":
+            baseline[0]["event_ids"] = ["E2"]
+        elif kind == "multi_page":
+            captured["meta"]["pages_fetched"] = 2
+        elif kind == "partial":
+            captured["meta"]["incomplete_due_to_scan_limit"] = True
+        elif kind == "count":
+            captured["meta"]["candidates_unique"] = 2
+        elif kind == "lower_bound":
+            captured["first_response"]["hits"]["total"]["relation"] = "gte"
+        elif kind == "budget":
+            assert budget.reserve(1, ArcUnits(slices=4))
+        elif kind == "off":
+            monkeypatch.setenv("SRAF_ARC_MODE", "off")
+        elif kind == "overlap":
+            monkeypatch.setenv("SRAF_EVIDENCE_RESCUE", "1")
+
+        def unexpected(_):
+            raise AssertionError("invalid receipt must not reach callback")
+
+        calls = []
+        def callback(batch):
+            calls.append(batch)
+            return unexpected(batch)
+
+        with bind_arc_budget((budget, 1)):
+            result = apply_bound_ordinary_a6(scope, **captured,
+                query_for_snippet="PRIVATE-QUERY", deadline=time.monotonic()+120,
+                authorize=callback, assess=callback)
+        assert result is baseline, kind
+        assert not calls, kind
+
+
+def test_ordinary_a6_final_binding_rechecks_after_assessment(monkeypatch):
+    import time
+    from agent.es.arc_request_budget import bind_arc_budget
+    from agent.es.arc_ordinary_a6_binding import apply_bound_ordinary_a6
+
+    for kind in ("receipt_mutated", "feature_revoked"):
+        scope, budget, captured = _ordinary_a6_final_fixture(monkeypatch)
+        baseline = captured["selected_evidence"]
+        calls = []
+
+        def assess(batch):
+            calls.append(batch)
+            if kind == "receipt_mutated":
+                captured["body"]["query"] = {"term": {"other": "value"}}
+            else:
+                monkeypatch.setenv("SRAF_ARC_MODE", "off")
+            return ((1, True, True),)
+
+        with bind_arc_budget((budget, 1)):
+            result = apply_bound_ordinary_a6(scope, **captured,
+                query_for_snippet="PRIVATE-QUERY", deadline=time.monotonic()+120,
+                authorize=lambda batch: True, assess=assess)
+        assert len(calls) == 1 and result is baseline, kind

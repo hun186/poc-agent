@@ -197,3 +197,7 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 ## 普通報告 A6 同輪安全增補核心（尚未接正式入口）
 
 `arc_ordinary_a6_selection.select_same_round_a6` 重用現有低量 canonical 候選產生：完整、已耗盡的首批資料、1–2 筆 strict、明確原始主體及已連結 Event 日期。第一階段只允許在 baseline 已保留的來源內追加最多 2 筆；不取代 zero-strict 舊備援或新增來源。可信呼叫端須另行綁定實際 primary/final receipt、owner、index/source、endpoint/model/egress 與撤銷權限，並負責真實 transport timeout、禁止重試。核心要求同一私有 batch 的實體與指定面向均為真，驗證前後均檢查授權、剩餘時間與共享預算；最多預留一次模型呼叫，並非實測用量。任何無效 verdict、撤銷、逾時、預算不足或 callback 異常皆保留原 baseline。無新 env、HTTP 或正式呼叫端；不得以 Shadow 或測試 callback 宣稱正式增補啟用。真實普通報告接線與私有 A/B 仍待完成。
+
+## 普通 A6 首批與最終保留證據綁定（私有 adapter）
+
+`arc_ordinary_a6_binding.apply_bound_ordinary_a6` 重用既有 primary/final receipt，只接受同一 body/response/raw、單頁完整精確 total、具體 index/ES `_id`、未截斷且與 canonical strict replay 完全一致的最終保留來源順序及 Evidence。受限的本地重驗另預留一個掃描額度；既有 A6 核心仍預留候選掃描與最多一次模型呼叫。使用相同 Builder serializer；批准後保留原 dict 前綴，只追加同來源的新證據。私有資料指紋僅在記憶體重檢，非永久識別或 ES snapshot 證明。拒絕多頁、不完整、來源/內容錯配、重疊策略及執行期間撤銷或變更；不呼叫 assessor 或保留原結果。沿用既有 ARC shadow、strategy/review scope、verified index 等資格；旗標並非授權，仍需可信 owner/endpoint/model/egress policy 及限時 assessor。沒有新 env、HTTP、正式入口或真實模型傳輸；內部 provenance 不可直接回傳公開 API。私有實機與端到端整合仍待完成。

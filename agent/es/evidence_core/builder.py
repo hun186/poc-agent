@@ -107,6 +107,36 @@ def collect_snippets(
     return out
 
 
+def serialize_evidence_snippet(e: EvidenceSnippet, *, include_source_hit_ordinal: bool = False) -> dict:
+    """Shared exact builder row projection; no provenance by default."""
+    return {
+        "uuid": e.uuid,
+        **({"__sraf_source_hit_ordinal": e.source_hit_ordinal}
+           if include_source_hit_ordinal else {}),
+        # Only available when opt-in internal provenance is requested.
+        # Prevent two distinct nested blocks with identical Event IDs
+        # and text being accidentally deduplicated across planner rounds.
+        **({"__sraf_block_index": e.block_index}
+           if include_source_hit_ordinal and e.block_index is not None else {}),
+        "text": e.text,
+        "date_iso": e.date_iso,
+        "article_date_iso": e.article_date_iso,
+        "subject": e.subject,
+        "article_title": e.article_title,
+        **({"paragraph_id": e.paragraph_id} if e.paragraph_id is not None else {}),
+        **({"source_id": e.source_id} if e.source_id is not None else {}),
+        **({"event_ids": e.event_ids} if e.event_ids else {}),
+        **({"event_time_candidates": e.event_time_candidates} if e.event_time_candidates else {}),
+        **({"matched_event_time_candidates": e.matched_event_time_candidates} if e.event_time_candidates else {}),
+        **({"structured_time_context": True} if e.structured_time_context else {}),
+        **({"synonym_hits": e.synonym_hits} if e.synonym_hits else {}),
+        "match_policy": e.match_policy,
+        "match_scope": e.match_scope,
+        "group_hits": e.group_hits,
+        **({"weak_evidence": True} if e.weak_evidence else {}),
+    }
+
+
 def build_hits_and_evidence(
     es_hits: List[Dict[str, Any]],
     *,
@@ -694,35 +724,8 @@ def build_hits_and_evidence(
                 e.source_hit_ordinal) for basis, e in zip(rank_basis, evidence))):
         _arc_deep_rank_order.extend(rank_order)
 
-    evidence_dict = [
-        {
-            "uuid": e.uuid,
-            **({"__sraf_source_hit_ordinal": e.source_hit_ordinal}
-               if include_source_hit_ordinal else {}),
-            # Only available when opt-in internal provenance is requested.
-            # Prevent two distinct nested blocks with identical Event IDs
-            # and text being accidentally deduplicated across planner rounds.
-            **({"__sraf_block_index": e.block_index}
-               if include_source_hit_ordinal and e.block_index is not None else {}),
-            "text": e.text,
-            "date_iso": e.date_iso,
-            "article_date_iso": e.article_date_iso,
-            "subject": e.subject,
-            "article_title": e.article_title,
-            **({"paragraph_id": e.paragraph_id} if e.paragraph_id is not None else {}),
-            **({"source_id": e.source_id} if e.source_id is not None else {}),
-            **({"event_ids": e.event_ids} if e.event_ids else {}),
-            **({"event_time_candidates": e.event_time_candidates} if e.event_time_candidates else {}),
-            **({"matched_event_time_candidates": e.matched_event_time_candidates} if e.event_time_candidates else {}),
-            **({"structured_time_context": True} if e.structured_time_context else {}),
-            **({"synonym_hits": e.synonym_hits} if e.synonym_hits else {}),
-            "match_policy": e.match_policy,
-            "match_scope": e.match_scope,
-            "group_hits": e.group_hits,
-            **({"weak_evidence": True} if e.weak_evidence else {}),
-        }
-        for e in evidence
-    ]
+    evidence_dict = [serialize_evidence_snippet(e, include_source_hit_ordinal=include_source_hit_ordinal)
+                     for e in evidence]
 
     if evidence_trace is not None:
         # A parser invocation may be one of several date-refill pages: this
