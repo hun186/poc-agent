@@ -160,3 +160,8 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 ## 18. A9 分面向成對驗收（離線）
 
 `python -m agent.es.evidence_core.arc_eval_cli facet-selection PRIVATE_LABELS.json` 比較相同問題、固定輸入及證據聯集的兩組實際報告 Evidence。輸入為最多 32 個 case，每個 case 為 `{"facet_count":2,"min_evidence":1,"min_sources":1,"rows":[{"ordinal":1,"source":0,"gold":"relevant","direct_anchor":true,"strong":true,"baseline_rank":null,"candidate_rank":1,"facet_gold":["supports","not_support"]}]}`；這是格式示例，非實機結果。每個 facet_gold 必須由人工獨立判讀（supports / not_support / uncertain），索引為 case 內固定面向順序，不可用模型自己核准的結果代替 gold；兩組 row/source ordinal 必須對應同一證據與來源；各 rank 連續，null 未選。面向 1–7、每 case 256 段、合計 4096 段。只輸出 aggregate full/top20 面向證據/獨立來源下限、零轉有、充分性增減、缺口改善/退化、來源及不確定標籤變動與既有 selection 統計；多面向支持分別計數，不等於唯一證據總數。不得以 aggregate 抵銷個案面向退化。必須另外使用 resources 比較同一邊界實測成本，無法量測填 null。普通報告 adapter observation 不是全 transport totals。操作員自行驗證同快照、日期、固定 query/groups、模型及預算、完整聯集與人工標籤；不得外傳原文/身份/私有 fixture。零 baseline 可計算面向增益但 precision 無分母仍 undefined。此工具不核准正式啟用、不是語意等價或 corpus recall，未進行真實 A/B。
+
+
+## 19. A9 分面向與實測成本聯合離線篩檢
+
+`python -m agent.es.evidence_core.arc_eval_cli facet-acceptance PRIVATE_LABELS.json` 使用既有 acceptance 的 policy，cases 每項改為 {"facets": <第18節單一 facet-selection case>, "resources": <同次 baseline/candidate 實測資源 pair>}。重用原有 selection/resource 保守門檻，另於 full/top20 阻擋面向缺口退化、充分性失去、支持歸零與支持來源流失。面向不確定選擇變動或沒有已標註支持，標為 INCOMPLETE；未量測資源、零 baseline precision 等原限制保留。BLOCKED 優先於 INCOMPLETE；facet_blockers 的數值為面向數，不與原本每 case blocker 混算。MEETS_OFFLINE_THRESHOLDS 不是正式啟用授權；同快照、完整聯集、人工獨立標籤、報告事實正確性及實測邊界仍須操作員驗證。不得把 aggregate 增益抵銷個別面向退化，不新增 runtime/env/網路傳輸。
