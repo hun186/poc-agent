@@ -112,3 +112,5 @@
 - A6 reallocation: keep optional candidate pool bounded by existing all-pair capacity, permit alternatives after initial quotas, paid attempts capped by prior deficit sum; allocate only to currently useful candidates, prefer missing facets and novel sources, retain entity+intended semantic verification. Differentiate budget-skipped vs no-current-gain, never equate canonical candidates to verified semantic support.
 
 - A6 candidate ranking retains novel-source preference even after the source minimum is satisfied while an evidence deficit remains. This is a tie-break among useful candidates, not permission to buy checks solely for diversity or exceed budget.
+
+- Zero-strict A6 pilot: distinguish first-round zero from later verified-subject zero. Only replace legacy in a later complete bounded batch with prior entity support, exact mapped deficits and eligible direct subject/facet linked candidates; otherwise legacy unchanged. Reject candidates without entity+intended semantic support, try baseline next normally admitted round if none approved. Never force another round or claim legacy recall equivalence; require private A/B.

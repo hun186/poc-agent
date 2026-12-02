@@ -146,6 +146,9 @@ def run_trusted_nround(
                 and hint_scope_enabled() and arc_shadow_enabled("SRAF_ARC_RELAX"))
 
     a6_child = None
+    # A rejected zero-strict takeover gets one ordinary builder round if
+    # the normal planner/budget admits it. Never buy an extra round here.
+    a6_baseline_next = False
     next_plan: BoundNextRoundPlan | None = None
     frozen = None
     # Separate optional shadow accounting; original ES/planner admission,
@@ -338,7 +341,10 @@ def run_trusted_nround(
             # Reserve BOTH bounded scans atomically before semantic work.
             # Revalidation must not compete with unrelated ARC diagnostics.
             a6_scope = None
-            if a6_enabled() and arc_budget is not None and len(constraints.required_entities) == 1:
+            suppress_a6 = a6_baseline_next
+            a6_baseline_next = False
+            if (not suppress_a6 and a6_enabled() and arc_budget is not None
+                    and len(constraints.required_entities) == 1):
                 anchor = derive_explicit_question_anchor(constraints.question,
                                                          [set(g) for g in coordinator._groups])
                 if (anchor is not None and normalize_for_match(anchor.literal) ==
@@ -436,6 +442,10 @@ def run_trusted_nround(
                 a6_child.seal()
                 a6_child = None
             if grant._arc_a6_pairs:
+                approved_candidates = sum(
+                    row.pair in grant._arc_a6_pairs for row in grant._report_rows)
+                a6_baseline_next = (grant.observation._arc_zero_strict_takeover
+                                    and approved_candidates == 0)
                 try:
                     _LOG.warning("SRAF_ARC_DEEP_A6_ADMISSION=%s", json.dumps({
                         "schema": "sraf_arc_deep_a6_admission_v1",
@@ -449,8 +459,9 @@ def run_trusted_nround(
                         "skipped_candidate_budget": grant._arc_a6_budget_skipped,
                         "skipped_no_current_target_gain": (len(grant._arc_a6_pairs)
                             - grant._arc_a6_tested_count - grant._arc_a6_budget_skipped),
-                        "semantically_approved_candidates": sum(
-                            row.pair in grant._arc_a6_pairs for row in grant._report_rows),
+                        "semantically_approved_candidates": approved_candidates,
+                        "zero_strict_takeover": grant.observation._arc_zero_strict_takeover,
+                        "baseline_next_if_admitted": a6_baseline_next,
                     }, sort_keys=True, separators=(",", ":")))
                 except Exception:
                     pass

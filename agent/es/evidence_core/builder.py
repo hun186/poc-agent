@@ -129,6 +129,7 @@ def build_hits_and_evidence(
     _arc_deep_rank_order: list | None = None,
     _offline_a6_pilot: bool = False,
     _arc_deep_a6_scope=None,
+    _arc_deep_a6_result: dict | None = None,
     _offline_a6_status: dict | None = None,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], int]:
     config = config or EvidenceBuildConfig()
@@ -481,6 +482,9 @@ def build_hits_and_evidence(
             and (not deep_pilot or (arc_shadow_enabled("SRAF_ARC_RELAX")
                                    and arc_shadow_enabled("SRAF_ARC_STRATEGY")))):
         evidence.extend(pilot_candidates)
+        if (deep_pilot and strict_evidence_count == 0
+                and type(_arc_deep_a6_result) is dict):
+            _arc_deep_a6_result["zero_strict_takeover"] = True
 
     legacy_relax_attempts = []
     legacy_relax_threshold = None

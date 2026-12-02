@@ -119,6 +119,7 @@ class RoundObservation:
     # Canonical source and Evidence identity pairs for future trusted
     # aspect verification. No raw passages or identifying _id values.
     evidence_source_pairs: frozenset[tuple[str, str]] = frozenset()
+    _arc_zero_strict_takeover: bool = field(default=False, repr=False)
 
     def __post_init__(self) -> None:
         if (type(self.candidate_sources) is not frozenset
@@ -140,6 +141,9 @@ class RoundObservation:
                 or self.fallback_rows != self.parser_output_rows -
                     self.validated_rows
                 or type(self.complete) is not bool
+                or type(self._arc_zero_strict_takeover) is not bool
+                or (self._arc_zero_strict_takeover and (
+                    not self.complete or not self.validated_rows or self.fallback_rows))
                 or type(self.evidence_source_pairs) is not frozenset
                 or len(self.evidence_source_pairs) > MAX_EVIDENCE
                 or any(type(pair) is not tuple or len(pair) != 2
@@ -192,6 +196,7 @@ def observe_canonical_round(
     if _arc_deep_a6_scope is not None and (complete is not True or _private_a6_pairs is None):
         raise ValueError("invalid_private_a6_scope")
     builder_order = [] if _private_rank_order is not None and complete is True else None
+    a6_result = {} if _arc_deep_a6_scope is not None else None
     source_keys = _es_source_keys(es_hits)
     if (type(complete) is not bool or type(term_groups) is not list
             or not 1 <= len(term_groups) <= 32
@@ -226,7 +231,8 @@ def observe_canonical_round(
         **({"arc_strategy_diagnostics": _arc_deep_local_diagnostics}
            if _arc_deep_pressure_observation is True and complete is True
            and type(_arc_deep_local_diagnostics) is dict else {}),
-        **({"_arc_deep_a6_scope": _arc_deep_a6_scope} if _arc_deep_a6_scope is not None else {}),
+        **({"_arc_deep_a6_scope": _arc_deep_a6_scope, "_arc_deep_a6_result": a6_result}
+           if _arc_deep_a6_scope is not None else {}),
     )
     if len(evidence) > MAX_EVIDENCE:
         raise ValueError("round_evidence_over_cap")
@@ -389,6 +395,10 @@ def observe_canonical_round(
                 staged_report.setdefault(pair, projected)
     # If one identical passage appears twice in the same parser slice,
     # parser output count can exceed unique verified evidence identities.
+    zero_takeover = a6_result is not None and a6_result.get("zero_strict_takeover") is True
+    if zero_takeover and (not a6_pairs or a6_pairs != evidence_sources
+                          or fallback_rows or len(evidence) != len(a6_pairs)):
+        raise ValueError("invalid_zero_strict_a6_receipt")
     observation = RoundObservation(
         candidate_sources=frozenset(source_keys),
         verified_evidence=frozenset(evidence_keys),
@@ -398,6 +408,7 @@ def observe_canonical_round(
         fallback_rows=fallback_rows,
         complete=complete,
         evidence_source_pairs=frozenset(evidence_sources),
+        _arc_zero_strict_takeover=zero_takeover,
     )
     if private_evidence is not None:
         if set(staged_private) != observation.evidence_source_pairs:

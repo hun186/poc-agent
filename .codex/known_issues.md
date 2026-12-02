@@ -169,3 +169,5 @@
 - Current-round A6 suppression only avoids checks when a prepared candidate cannot improve current intended facet/entity minima; it does not establish semantic equivalence, may omit additional nuance/support to other targets, and does not refill unused quota with other candidates. Prior allocation still limits candidate pool and existing all-pair cap. Private same-input A/B remains required.
 
 - Dynamic A6 reserve pool can increase canonical candidate counts even when callback allowance is unchanged; only semantically approved rows reach report. Reallocation still limited to previously mapped facets, bounded scan and nonzero strict, and may exhaust quota with negative verdicts. Private quality/cost A/B and zero-strict replacement remain pending.
+
+- Zero-strict takeover candidate limited to later deep rounds with prior positive entity support and mapped facet deficits. First-round zero and ordinary report legacy unchanged. Smaller candidate pool may omit useful legacy passages; baseline recovery is only possible if another round is admitted and is not same-round fallback. No real private data recall/quality/cost evidence yet.
