@@ -209,3 +209,7 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 ## 普通 A6 私有報告執行入口（未公開啟用）
 
 可信 Python 呼叫端可在 `ask_with_report` 明確傳入 `_arc_a6_policy` 和 `_arc_review_deadline_monotonic`，經 Data Agent 既有 request-local scope 及 tool worker bridge 傳遞。A6 policy 須獨立驗證實際 owner、來源、目的端及傳輸權限，A8 policy 不會自動轉為 A6 許可。生命週期結束後的舊 tool instance 不可再呼叫模型。明確選定 A6 時優先保留兩個 bounded replay scan 的共享額度，暫不執行競爭 A2/A7/A8 模型觀測、native frequency 或 baseline optional scan reservations；若 A6 拒絕或不適用則保持原結果，不回退至另一額外模型任務。日期補查最終 observer 只追加雙重批准的同來源新證據，剝除新列私有 source/block ordinal，更新 synonym 計數，不改 hits 或 refill metadata。未傳 A6 policy 則原行為不變。無新 env、HTTP 參數、正式 Owner policy 或實際部署，私有模型/資料及品質成本 A/B 尚待驗證。
+
+## 普通報告 A9 資源觀測 v2
+
+既有普通資源量測旗標保持不變。`sraf_arc_ordinary_resource_v2` 新增 `a6_semantic_https`、`a8_semantic_https` 實際 adapter POST attempt 計數；只有即將呼叫 Session.post 才計數，拒絕授權或預留額度不算。完成且可解析的 provider done envelope 才記錄其合法 token 數，即使後續 verdict 無效仍保留成本；失敗或缺值不推算。原有 A8 單次資源記錄獨立，不應再次加總至普通 collector。A9 保留 v1 歷史比較，禁止同一 fixture 混用 v1/v2（不同覆蓋範圍）；v2 必須包含兩個新 counter，零值表示該 adapter 未觀測到呼叫。比較結果附 observation_schema，依舊不是全傳輸總量、實際帳單或正式啟用授權。無新 env 或公開 API。
