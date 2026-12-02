@@ -193,3 +193,7 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 ## A9 A6 凍結首批資料的程序隔離成對執行（離線）
 
 `python -m agent.es.evidence_core.arc_a9_isolated_replay --run PRIVATE_CASE.json` 讀取既有 A6 replay 的單一 case（question/query/groups/date_from/date_to/response），Linux/POSIX 本機 owner-only regular file、不可 symlink，2 MiB 上限。先重用原有 canonical / eligibility 檢查，僅對可執行的完整 exhausted、nonzero-strict A6 offline pilot 分別啟動兩個固定 Python module 子程序，輸入同一份 JSON，子程序不繼承私有 provider env／既有 rollout flags，固定 ARC off、legacy adaptive off、rescue off，只有 private offline A6 parameter 不同。每 arm 60 秒，baseline 失敗則 candidate cancelled；逾時或失敗不得成為有效配對。仍以實際 builder + date refill parity、原 strict prefix 及新增 linked Event candidate 驗證為準。CLI stdout 僅 aggregate，子程序原始 rows 為內部私有 IPC，不可直接使用 --worker。耗時含程序啟動、驗證及 IPC，不得與原純 builder timing 或全報告 latency 混用；無 ES/LLM IO，零 provider 計數僅此 offline 邊界。此工具不是 OS network sandbox、同 PIT live 證明、深度動態 A6 零 strict/多輪語意驗證、普通報告 A6 promotion 或 #608 live capture。真人品質評估及正式實機 A/B 仍待完成。
+
+## 普通報告 A6 同輪安全增補核心（尚未接正式入口）
+
+`arc_ordinary_a6_selection.select_same_round_a6` 重用現有低量 canonical 候選產生：完整、已耗盡的首批資料、1–2 筆 strict、明確原始主體及已連結 Event 日期。第一階段只允許在 baseline 已保留的來源內追加最多 2 筆；不取代 zero-strict 舊備援或新增來源。可信呼叫端須另行綁定實際 primary/final receipt、owner、index/source、endpoint/model/egress 與撤銷權限，並負責真實 transport timeout、禁止重試。核心要求同一私有 batch 的實體與指定面向均為真，驗證前後均檢查授權、剩餘時間與共享預算；最多預留一次模型呼叫，並非實測用量。任何無效 verdict、撤銷、逾時、預算不足或 callback 異常皆保留原 baseline。無新 env、HTTP 或正式呼叫端；不得以 Shadow 或測試 callback 宣稱正式增補啟用。真實普通報告接線與私有 A/B 仍待完成。
