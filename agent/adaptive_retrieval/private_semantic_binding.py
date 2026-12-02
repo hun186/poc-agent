@@ -161,6 +161,9 @@ def prepare_private_semantic_grant(
         entities = {i for i, target in enumerate(targets) if target.kind == "entity"}
         facets = {i for i, target in enumerate(targets) if target.kind == "aspect"}
         plan = (_arc_deep_a6_scope[2] if a6_pairs and len(_arc_deep_a6_scope) == 3 else None)
+        if (type(plan) is FacetRelaxPlan and plan.initial_zero_only
+                and not obs._arc_zero_strict_takeover):
+            plan = None
         if a6_pairs and (len(entities) != 1 or not facets
                 or (plan is not None and type(plan) is not FacetRelaxPlan)
                 or len(a6_pairs) > (MAX_FACET_ADD if plan is not None else 2)):

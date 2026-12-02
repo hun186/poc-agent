@@ -150,3 +150,8 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 ## 16. 深度 A6 零嚴格證據有條件接管（私有 Pilot）
 
 在既有預設關閉的可信深度 A6 Pilot 中，第二輪起若前一完整 attested evaluator 已具有必要實體的正向語意見證，且存在唯一對應的面向缺口，允許 strict=0 仍準備完整有界 PIT 批次中與明確主體同現的正文二軸、Event 日期連結候選。這時無法要求本輪有 strict 主體見證，改以前輪已驗證的主體支持及當輪直接主體文字為必要條件；候選仍須獨立語意驗證 entity+指定面向。只在有安全候選池時取代本輪 legacy zero fallback；無前輪主體支持、無合格候選、不完整樣本等保留 legacy。私有 canonical receipt 明確標記實際 zero-strict takeover，要求所有選取 pair 都是 A6 且無 fallback，並參與原 exact replay。若本輪全部候選未獲語意批准，只在原 Planner/預算允許下一輪時停用 A6 一輪，使用原 builder 路徑，不強制加買 ES/Planner 或突破時限；若下一輪未獲准，維持原本未充分終止，不保證成功生成。日誌新增 zero_strict_takeover / baseline_next_if_admitted，非敏感計數/布林。第一輪、普通報告及離線既有 Pilot 零證據路徑不變。未全面接管，私有品質/成本 A/B 仍必要。
+
+
+## 17. 深度 A6 第一輪零嚴格證據接管（私有 Pilot）
+
+在既有預設關閉的深度 A6 私有路徑，第一輪僅從 pristine evaluator 的零支持狀態導出全部面向缺口，不偽造前輪語意見證。所有分析面向須唯一對應非必要實體群組，保留明確主體、完整 bounded PIT parser、Event 日期連結與直接正文雙軸；候選池至少兩個獨立 ES 來源且涵蓋所有映射面向才准接管零 strict，否則保持 legacy。原第一輪非零低量 Pilot 不變。仍在原雙掃描/全 pair 容量/8 段硬上限內，依當輪實際語意支持分配；每候選須主體+指定面向獨立批准，原 evaluator 決定充分性，未批准不得成為 report row。完整 plan 與 canonical receipt 由既有 coordinator 重驗。全部否決時只於下一 normally admitted round 回到 legacy 一輪，不強制增輪；不保證同輪 legacy recall。日誌 allocation=initial_zero 區分首輪零。普通報告、offline/default 路徑不變，無新 env；同快照私人 A/B 仍為 rollout gate。

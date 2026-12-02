@@ -59,6 +59,7 @@ class FacetRelaxPlan:
     row_capacity: int
     # Derived from the same previous attested evaluator, not the model.
     prior_entity_supported: bool = False
+    initial_zero_only: bool = False
 
     def __post_init__(self):
         if (type(self.targets) is not tuple or not 1 <= len(self.targets) <= 7
@@ -66,7 +67,9 @@ class FacetRelaxPlan:
                 or len({t.axis for t in self.targets}) != len(self.targets)
                 or len({t.target_index for t in self.targets}) != len(self.targets)
                 or type(self.row_capacity) is not int or not 1 <= self.row_capacity <= 2048
-                or type(self.prior_entity_supported) is not bool):
+                or type(self.prior_entity_supported) is not bool
+                or type(self.initial_zero_only) is not bool
+                or (self.initial_zero_only and self.prior_entity_supported)):
             raise ValueError("invalid_facet_relax_plan")
 
 
@@ -316,9 +319,10 @@ def prepare_low_volume_pilot(hits, strict, groups, *, counts, pressure,
 
     Return the existing counterfactual counts and identities plus a narrower
     candidate tuple suitable for pilot evaluation. Only a private deep
-    facet plan with prior attested entity support can replace the legacy
-    zero-strict fallback in a complete PIT batch. Ordinary/offline zero
-    behavior is unchanged. Linked event dates remain mandatory.
+    facet plan with prior attested entity support, or an initial zero-only
+    plan with complete aspect mapping and independent candidate sources,
+    can replace the legacy zero fallback in a complete PIT batch.
+    Ordinary/offline zero behavior is unchanged. Linked event dates remain mandatory.
     Reject inconsistent proposals rather than change the candidate order.
     No caller may treat this as rollout permission.
     """
@@ -326,9 +330,13 @@ def prepare_low_volume_pilot(hits, strict, groups, *, counts, pressure,
     if _facet_plan is not None and (_complete_pit_batch is not True
                                     or type(_facet_plan) is not FacetRelaxPlan):
         raise ValueError("invalid_deep_facet_relax_plan")
+    if type(_facet_plan) is FacetRelaxPlan and _facet_plan.initial_zero_only and strict:
+        # Preserve the existing first-round nonzero low-count pilot.
+        _facet_plan = None
+    initial_zero = (type(_facet_plan) is FacetRelaxPlan and _facet_plan.initial_zero_only)
     zero_takeover = (not strict and _complete_pit_batch is True
                      and type(_facet_plan) is FacetRelaxPlan
-                     and _facet_plan.prior_entity_supported is True)
+                     and (_facet_plan.prior_entity_supported or initial_zero))
     if not strict and _facet_plan is not None and not zero_takeover:
         return {"schema": "sraf_arc_relax_shadow_v1", "status": "legacy_zero_baseline"}, [], (), "legacy_zero_or_non_low_baseline"
     observation = _compare_low_volume(
@@ -372,6 +380,15 @@ def prepare_low_volume_pilot(hits, strict, groups, *, counts, pressure,
         return observation, identities, (), "no_strict_linked_subject"
     if not rows:
         return observation, identities, (), "no_additions"
+    if initial_zero:
+        # Before any semantic history exists, require a candidate for every
+        # mapped aspect and at least two independent ES source identities.
+        # These are eligibility checks, never semantic sufficiency.
+        covered_axes = {t.axis for t in _facet_plan.targets for row in rows
+                        if any(alias_matches(term, row.text) for term in groups[t.axis])}
+        if (len({row.source_hit_ordinal for row in rows}) < 2
+                or covered_axes != {t.axis for t in _facet_plan.targets}):
+            return observation, identities, (), "initial_zero_pool_insufficient"
     if (len(rows) != observation["hypothetical_add_cap"]
             or [_identity(e) for e in rows] != identities
             or any(not linked(e) for e in rows)):

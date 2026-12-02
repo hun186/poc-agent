@@ -356,14 +356,13 @@ def run_trusted_nround(
                     if arc_budget.reserve(frozen.round_number, units):
                         a6_child = ArcRequestBudget(request_limit=units, round_limit=units)
                         a6_scope = (a6_child, frozen.round_number)
-                        if frozen.round_number > 1:
-                            facet_plan = evaluator._a6_facet_plan(
-                                previous_round=frozen.round_number - 1,
-                                groups=[set(g) for g in coordinator._groups],
-                                source_keys=_es_source_keys(list(fetched.hits)),
-                                row_capacity=max_semantic_checks_per_round // len(evaluator.targets))
-                            if facet_plan is not None:
-                                a6_scope += (facet_plan,)
+                        facet_plan = evaluator._a6_facet_plan(
+                            previous_round=frozen.round_number - 1,
+                            groups=[set(g) for g in coordinator._groups],
+                            source_keys=_es_source_keys(list(fetched.hits)),
+                            row_capacity=max_semantic_checks_per_round // len(evaluator.targets))
+                        if facet_plan is not None:
+                            a6_scope += (facet_plan,)
             with bind_arc_budget((arc_budget, frozen.round_number) if arc_budget is not None else None):
                 grant = prepare_private_semantic_grant(
                     constraints=constraints,
@@ -446,13 +445,20 @@ def run_trusted_nround(
                     row.pair in grant._arc_a6_pairs for row in grant._report_rows)
                 a6_baseline_next = (grant.observation._arc_zero_strict_takeover
                                     and approved_candidates == 0)
+                dynamic_plan = a6_scope[2] if len(a6_scope) == 3 else None
+                if (dynamic_plan is not None and dynamic_plan.initial_zero_only
+                        and not grant.observation._arc_zero_strict_takeover):
+                    dynamic_plan = None
                 try:
                     _LOG.warning("SRAF_ARC_DEEP_A6_ADMISSION=%s", json.dumps({
                         "schema": "sraf_arc_deep_a6_admission_v1",
                         "scope": "completed_attested_round_not_causal",
                         "round": record.number,
-                        "allocation": "prior_facet_deficits" if len(a6_scope) == 3 else "low_count",
-                        "planned_facet_count": len(a6_scope[2].targets) if len(a6_scope) == 3 else 0,
+                        "allocation": ("initial_zero" if dynamic_plan is not None
+                                       and dynamic_plan.initial_zero_only
+                                       else "prior_facet_deficits" if dynamic_plan is not None
+                                       else "low_count"),
+                        "planned_facet_count": len(dynamic_plan.targets) if dynamic_plan is not None else 0,
                         "canonical_added_candidates": len(grant._arc_a6_pairs),
                         "semantically_tested_candidates": grant._arc_a6_tested_count,
                         "semantic_candidate_test_budget": grant._arc_a6_test_budget,

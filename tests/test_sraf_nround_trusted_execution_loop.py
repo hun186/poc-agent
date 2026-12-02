@@ -1253,3 +1253,93 @@ def test_arc_deep_a6_zero_strict_takeover_requires_prior_attested_entity(monkeyp
         assert logs[0]["semantically_tested_candidates"] == (1 if case == "cross_facet" else 2)
         assert logs[0]["skipped_no_current_target_gain"] == int(case == "cross_facet")
         assert logs[0]["baseline_next_if_admitted"] is (case == "rejected")
+
+
+@pytest.mark.parametrize("case", ["pilot", "cross_facet", "rejected", "unmapped",
+                                  "single_source", "missing_facet", "wrong_date",
+                                  "default", "nonzero", "revoked"])
+def test_arc_deep_a6_initial_zero_takeover_is_bounded_and_preserves_low_count(monkeypatch, caplog, case):
+    from dataclasses import replace
+    monkeypatch.setenv("SRAF_ARC_MODE", "shadow")
+    monkeypatch.setenv("SRAF_ARC_STRATEGY", "shadow")
+    monkeypatch.setenv("SRAF_ARC_RELAX", "shadow")
+    for flag in ("GROUP_FREQUENCY", "TIGHTEN", "BILINGUAL", "DEEP_FREQUENCY", "REVIEW_DEEP"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "off")
+    monkeypatch.setenv("SRAF_EVIDENCE_RESCUE", "0")
+    monkeypatch.setenv("SRAF_TOPIC_MATCH_ADAPTIVE", "off")
+    monkeypatch.setenv("SRAF_EVIDENCE_SHARED_SOURCE_BUDGET", "0")
+    _, old, _, budget, planners, _ = _setup()
+    scope = replace(old, question="主題：甲軸\n" + old.question)
+    facets = ("乙軸", "外交回應") if case == "unmapped" else ("乙軸", "丙軸")
+    def planner(*args, **kwargs):
+        planners.append(1)
+        return json.dumps({"action": "search", "reason_code": "COVERAGE_GAP",
+                           "optional_terms": ["補查詞" + str(len(planners))],
+                           "target_aspects": list(facets)})
+    c = AdaptiveRequestCoordinator(constraints=scope,
+        term_groups=(("甲軸",), ("乙軸",), ("丙軸",)),
+        effective_terms=("甲軸", "乙軸", "丙軸"), budget=budget,
+        planner=AdaptiveRetrievalPlanner(planner),
+        _arc_deep_evidence_relax_enabled=case != "default")
+    ev = RequestWideCoverageEvaluator(constraints=scope, target_aspects=facets)
+
+    def candidate(name, axes):
+        hit = _verified_page(name, count=1)["hits"]["hits"][0]
+        hit["_source"]["multidim_event_json"][0]["evidence_snippets"][0]["text"] = axes + "首輪候選" + name
+        return hit
+    first = [candidate(name, axes) for name, axes in (
+        ("A", "甲軸乙軸"), ("B", "甲軸乙軸"), ("C", "甲軸丙軸"), ("D", "甲軸丙軸"))]
+    if case == "missing_facet":
+        first = first[:2]
+    elif case == "wrong_date":
+        for hit in first[2:]:
+            hit["_source"]["multidim_event_json"][0]["evidence_snippets"][0]["event_ids"] = ["E2"]
+    elif case == "single_source":
+        first = _verified_page("ONLY", count=2)["hits"]["hits"]
+        for row, axes in zip(first[0]["_source"]["multidim_event_json"][0]["evidence_snippets"],
+                             ("甲軸乙軸", "甲軸丙軸")):
+            row["text"] = axes + "首輪候選"
+    elif case == "nonzero":
+        first = _verified_page("STRICT", count=1)["hits"]["hits"] + first
+    if case not in ("single_source", "nonzero"):
+        first.append(candidate("Z", "乙軸丙軸"))
+    second = [_verified_page(name, count=1)["hits"]["hits"][0] for name in ("E", "F")]
+    es = FakeES(_page(first), _page(second))
+    calls = []
+    def assessor(target, passage):
+        number = c.safe_progress()["round"]
+        calls.append((number, target.kind, passage.text))
+        if number == 1:
+            if case == "revoked":
+                monkeypatch.setenv("SRAF_ARC_RELAX", "off")
+            if case == "rejected":
+                return target.kind == "entity"
+            if case == "pilot":
+                return target.kind == "entity" or target.label in passage.text
+        return True
+    if case == "revoked":
+        with pytest.raises(TrustedNroundExecutionError):
+            _run(c, scope, ev, es, assessor=assessor)
+        assert not c.history and len(es.searches) == 1
+        return
+    result = _run(c, scope, ev, es, assessor=assessor)
+    assert result.progress["termination"] == "SUFFICIENT"
+    assert len(es.searches) == (2 if case in ("rejected", "single_source") else 1)
+    assert len(planners) == len(es.searches) - 1
+    added = [row for row in result._report_rows if row.match_policy == "adaptive_two_axis"]
+    assert len(added) == {"pilot": 4, "cross_facet": 2, "nonzero": 2}.get(case, 0)
+    logs = [json.loads(rec.message.split("=", 1)[1]) for rec in caplog.records
+            if rec.message.startswith("SRAF_ARC_DEEP_A6_ADMISSION=")]
+    assert len(logs) == int(case in ("pilot", "cross_facet", "rejected", "nonzero"))
+    if logs:
+        log = logs[0]
+        assert log["allocation"] == ("low_count" if case == "nonzero" else "initial_zero")
+        assert log["zero_strict_takeover"] is (case != "nonzero")
+        assert log["canonical_added_candidates"] == (2 if case == "nonzero" else 4)
+        assert log["semantically_tested_candidates"] == (2 if case in ("cross_facet", "nonzero") else 4)
+        assert log["semantically_approved_candidates"] == len(added)
+        assert log["baseline_next_if_admitted"] is (case == "rejected")
+    if case in ("pilot", "cross_facet", "rejected"):
+        assert all("甲軸" in text for number, _, text in calls if number == 1)
+    if case in ("default", "unmapped", "missing_facet", "wrong_date"):
+        assert any("乙軸丙軸" in text for number, _, text in calls if number == 1)
