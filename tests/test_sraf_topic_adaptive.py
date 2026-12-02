@@ -625,3 +625,150 @@ def test_ordinary_a6_dual_verdict_parser_rejects_partial_duplicate_or_extra_fiel
     assert _verdicts('[{"ordinal":1,"entity":true,"facet":true}]', 2) is None
     assert _verdicts('[{"ordinal":1,"entity":true,"facet":true},'
                      '{"ordinal":1,"entity":true,"facet":true}]', 2) is None
+
+
+def test_ordinary_a6_real_search_tool_refill_and_request_lifetime(monkeypatch):
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from agent.data_agent import runtime
+    from agent.es.arc_request_budget import current_arc_budget
+    from agent.es.arc_review_scope import capture_primary_review
+    from agent.es import arc_ordinary_a6_transport as transport
+    from agent.tools_es import search_news
+    from agent.tools_es.common import bind_requirement_acceptance
+
+    _clean(monkeypatch)
+    monkeypatch.setenv("SRAF_ARC_MODE", "shadow")
+    for name in ("SRAF_ARC_REVIEW_SCOPE", "SRAF_ARC_STRATEGY", "SRAF_ARC_REVIEW",
+                 "SRAF_ARC_LLM_PRIORITY", "SRAF_ARC_BILINGUAL"):
+        monkeypatch.setenv(name, "shadow")
+    monkeypatch.setenv("SRAF_ARC_REVIEW_VERIFIED_INDEX", "news_test")
+    monkeypatch.setenv("SRAF_ARC_REVIEW_EGRESS", "approved")
+    monkeypatch.setenv("SRAF_ARC_REVIEW_ENDPOINT", "https://review.example.invalid/api/chat")
+    monkeypatch.setenv("SRAF_ARC_REVIEW_MODEL", "synthetic-model")
+    monkeypatch.delenv("SRAF_ARC_REVIEW_CA_FILE", raising=False)
+    monkeypatch.setattr(search_news, "resolve_index", lambda _: "news_test")
+    monkeypatch.setattr(search_news, "compute_effective_terms",
+        lambda _: (["加薩", "停火", "人道援助"], {}, False, [],
+                   ["加薩", "停火", "人道援助"], GROUPS))
+    monkeypatch.setattr(search_news, "build_main_query_body",
+                        lambda *a, **kw: {"size": 1, "query": {"match_all": {}}})
+    monkeypatch.setattr(search_news, "native_frequency_enabled", lambda: False)
+    requests = []
+    policies = []
+    saved_tools = []
+    scopes = []
+
+    def search(body, *, index, **kw):
+        response = {"timed_out": False,
+                    "_shards": {"total": 1, "successful": 1, "failed": 0},
+                    "hits": {"total": {"relation": "eq", "value": 1}, "hits": [_hit()]}}
+        if "arc_review_receipts" in kw:
+            capture_primary_review(index=index, body=body, response=response,
+                                   real_client=True, sink=kw["arc_review_receipts"])
+        return response
+
+    def request(*a, **kw):
+        requests.append(kw)
+        return '[{"ordinal":1,"entity":true,"facet":true}]'
+
+    def policy(**kw):
+        policies.append(kw)
+        assert kw["task"] == "ordinary_a6_dual_verdict"
+        assert kw["batch"].question == QUESTION
+        assert kw["batch"].passages[0].source_id == "PRIVATE-ES-ID"
+        return True
+
+    def forbidden(*a, **kw):
+        raise AssertionError("A6 must not fall back to another model task")
+
+    monkeypatch.setattr(search_news, "_safe_es_search", search)
+    monkeypatch.setattr(transport, "_request_review_content", request)
+    monkeypatch.setattr(search_news, "observe_allocated_llm", forbidden)
+    monkeypatch.setattr(search_news, "observe_bilingual_proposal", forbidden)
+
+    def make_agent(mode):
+        tool = bind_requirement_acceptance(search_news.ESSearchNews())
+        saved_tools.append(tool)
+        scopes.append(current_arc_budget())
+
+        class Agent:
+            def run(self, _):
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    result = pool.submit(tool.forward, query="PRIVATE-QUERY", size=1,
+                        date_from="2023-08-24", date_to="2023-08-24").result()
+                    assert pool.submit(current_arc_budget).result() is None
+                return {"payload": result}
+        return Agent()
+
+    monkeypatch.setattr(runtime, "build_agent", make_agent)
+    result = runtime.run_data_agent("rewritten", mode="report", question_raw=QUESTION,
+        trace={}, _arc_a6_policy=policy, _arc_review_policy=forbidden,
+        _arc_review_deadline_monotonic=time.monotonic()+120)
+    assert len(requests) == 1 and len(policies) == 3
+    assert len(result["hits"]) == 1 and len(result["evidence_snippets"]) == 2
+    assert result["evidence_snippets"][-1]["match_policy"] == "adaptive_two_axis"
+    assert result["evidence_snippets"][-1]["weak_evidence"] is True
+    assert len(result["evidence_snippets_strong"]) == 1
+    assert len(result["evidence_snippets_weak"]) == 1
+    assert "__sraf_source_hit_ordinal" not in result["evidence_snippets"][-1]
+    assert "__sraf_block_index" not in result["evidence_snippets"][-1]
+    assert scopes[0][0].snapshot()[0].llm_calls == 1
+    assert scopes[0][0].snapshot()[0].slices == 2
+
+    # A stale tool instance retains no active grant after Data Agent exit.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        stale = pool.submit(saved_tools[0].forward, query="PRIVATE-QUERY", size=1,
+            date_from="2023-08-24", date_to="2023-08-24").result()
+    assert len(stale["evidence_snippets"]) == 1
+    assert len(requests) == 1 and len(policies) == 3
+
+
+def test_ordinary_a6_refill_private_opt_in_and_denial_preserve_baseline(monkeypatch):
+    import time
+    from agent.es.arc_request_budget import bind_arc_budget
+    from agent.es import arc_ordinary_a6_transport as transport
+    from agent.tools_es.date_refill import refill_date_filtered_evidence
+
+    for kind in ("absent", "denied", "approved"):
+        scope, budget, captured = _ordinary_a6_final_fixture(monkeypatch)
+        monkeypatch.setenv("SRAF_ARC_REVIEW", "shadow")
+        monkeypatch.setenv("SRAF_ARC_REVIEW_EGRESS", "approved")
+        monkeypatch.setenv("SRAF_ARC_REVIEW_ENDPOINT", "https://review.example.invalid/api/chat")
+        monkeypatch.setenv("SRAF_ARC_REVIEW_MODEL", "synthetic-model")
+        requests = []
+        def request(*a, **kw):
+            requests.append(kw)
+            return '[{"ordinal":1,"entity":true,"facet":true}]'
+        monkeypatch.setattr(transport, "_request_review_content", request)
+
+        def build(raw):
+            return build_hits_and_evidence(raw, date_from="2023-08-24",
+                date_to="2023-08-24", effective_terms=["加薩", "停火", "人道援助"],
+                term_groups=GROUPS, query_for_snippet="PRIVATE-QUERY",
+                original_question=QUESTION, include_source_hit_ordinal=True)
+        def no_page(_):
+            raise AssertionError("complete first response")
+        args = dict(body=captured["body"], first_response=captured["first_response"],
+                    requested_size=1, search_next=no_page, build_evidence=build)
+        baseline = refill_date_filtered_evidence(**args)
+        # Keep diagnostic scans out of the replay's bounded allowance, as
+        # the actual ESSearchNews private A6 path does.
+        def build_baseline(raw):
+            with bind_arc_budget(None):
+                return build(raw)
+        args["build_evidence"] = build_baseline
+        with bind_arc_budget((budget, 1)):
+            result = refill_date_filtered_evidence(**args, arc_review_scope=scope,
+                _arc_a6_policy=None if kind == "absent" else lambda **kw: kind == "approved",
+                _arc_a6_query_for_snippet="PRIVATE-QUERY",
+                _arc_review_deadline_monotonic=time.monotonic()+120)
+        if kind != "approved":
+            assert result == baseline, kind
+            assert not requests, kind
+        else:
+            assert len(requests) == 1
+            assert result[0] == baseline[0] and result[3] == baseline[3]
+            assert result[1][:-1] == baseline[1]
+            assert result[1][-1]["match_policy"] == "adaptive_two_axis"
+            assert result[2] == sum(bool(e.get("synonym_hits")) for e in result[1])
