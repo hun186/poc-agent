@@ -57,54 +57,61 @@ def _date_window(start, end):
         return False
 
 
-def _pipeline_check(case, groups, pressure, baseline, added, *, measurements=None):
+def _run_pipeline_arm(case, groups, pressure, pilot):
+    from agent.es.date_refill import refill_date_filtered_evidence
+
+    response = case["response"]
+    raw_hits = response["hits"]["hits"]
+    origin = "__sraf_source_hit_ordinal"
+    status = {}
+    captured = []
+    budget = ArcRequestBudget()
+    def build(hits):
+        result = build_hits_and_evidence(
+            hits, date_from=case["date_from"], date_to=case["date_to"],
+            effective_terms=list(dict.fromkeys(t for g in case["groups"] for t in g)),
+            term_groups=groups, query_for_snippet=case["query"],
+            original_question=case["question"], include_source_hit_ordinal=True,
+            config=EvidenceBuildConfig(), arc_candidate_pressure=pressure if pilot else None,
+            _offline_a6_pilot=pilot, _offline_a6_status=status)
+        captured.append(result)
+        return result
+    def no_next(_):
+        raise ValueError("unexpected_refill")
+    try:
+        with bind_arc_budget((budget, 1)):
+            final_hits, final_rows, _, meta = refill_date_filtered_evidence(
+                body={"size": len(raw_hits)}, first_response=response,
+                requested_size=len(raw_hits), search_next=no_next,
+                build_evidence=build)
+    finally:
+        budget.seal()
+    if len(captured) != 1 or meta["pages_fetched"] != 1:
+        return None, "unexpected_refill"
+    hits, evidence, _ = captured[0]
+    if (final_hits != [{k:v for k,v in row.items() if k != origin} for row in hits]
+            or final_rows != [{k:v for k,v in row.items() if k != origin} for row in evidence]):
+        return None, "final_selection_changed"
+    if pilot and status.get("status") != "pilot_candidate_prepared":
+        return None, "pilot_builder_declined"
+    return evidence, "prepared"
+
+
+def _pipeline_check(case, groups, pressure, baseline, added, *, measurements=None, arm_runner=None):
     """Check the real builder and final date-refill selection, without IO.
 
     The sample is exhausted, so use its returned source count as the
     declared result limit, not a guessed original production request size.
     """
-    from agent.es.date_refill import refill_date_filtered_evidence
-
-    response = case["response"]
-    raw_hits = response["hits"]["hits"]
     origin = "__sraf_source_hit_ordinal"
     block = "__sraf_block_index"
     expected = [key for key, _ in sorted(baseline.items(), key=lambda item: item[1])]
     candidate = expected + [key for key, _ in sorted(added.items(), key=lambda item: item[1])]
 
     def run(pilot):
-        status = {}
-        captured = []
-        budget = ArcRequestBudget()
-        def build(hits):
-            result = build_hits_and_evidence(
-                hits, date_from=case["date_from"], date_to=case["date_to"],
-                effective_terms=list(dict.fromkeys(t for g in case["groups"] for t in g)),
-                term_groups=groups, query_for_snippet=case["query"],
-                original_question=case["question"], include_source_hit_ordinal=True,
-                config=EvidenceBuildConfig(), arc_candidate_pressure=pressure if pilot else None,
-                _offline_a6_pilot=pilot, _offline_a6_status=status)
-            captured.append(result)
-            return result
-        def no_next(_):
-            raise ValueError("unexpected_refill")
-        try:
-            with bind_arc_budget((budget, 1)):
-                final_hits, final_rows, _, meta = refill_date_filtered_evidence(
-                    body={"size": len(raw_hits)}, first_response=response,
-                    requested_size=len(raw_hits), search_next=no_next,
-                    build_evidence=build)
-        finally:
-            budget.seal()
-        if len(captured) != 1 or meta["pages_fetched"] != 1:
-            return None, "unexpected_refill"
-        hits, evidence, _ = captured[0]
-        if (final_hits != [{k:v for k,v in row.items() if k != origin} for row in hits]
-                or final_rows != [{k:v for k,v in row.items() if k != origin} for row in evidence]):
-            return None, "final_selection_changed"
-        if pilot and status.get("status") != "pilot_candidate_prepared":
-            return None, "pilot_builder_declined"
-        return evidence, "prepared"
+        if arm_runner is not None:
+            return arm_runner(case, pilot)
+        return _run_pipeline_arm(case, groups, pressure, pilot)
 
     def identities(evidence):
         return [(row[origin], row.get(block), row["text"], tuple(row.get("event_ids", [])))
@@ -123,6 +130,9 @@ def _pipeline_check(case, groups, pressure, baseline, added, *, measurements=Non
             if result is not None:
                 record["status"] = "completed"
             return result, why
+        except TimeoutError:
+            record["status"] = "timed_out"
+            raise
         finally:
             record["elapsed_ms"] = (time.monotonic_ns() - started) // 1000000
 
@@ -153,7 +163,7 @@ def _pipeline_check(case, groups, pressure, baseline, added, *, measurements=Non
         return "pipeline_unavailable"
 
 
-def _prepare(case, *, check_pipeline=False, measure_pipeline=False):
+def _prepare(case, *, check_pipeline=False, measure_pipeline=False, arm_runner=None):
     if type(case) is not dict or set(case) != _KEYS:
         return None
     # This API is for local JSON-native inputs. Bound the encoded fixture
@@ -263,7 +273,7 @@ def _prepare(case, *, check_pipeline=False, measure_pipeline=False):
         if measure_pipeline:
             measurements = {}
             pipeline_status = _pipeline_check(case, groups, pressure, baseline, added,
-                                              measurements=measurements)
+                                              measurements=measurements, arm_runner=arm_runner)
             for arm in ("baseline", "candidate"):
                 if arm not in measurements:
                     measurements[arm] = {"status": "cancelled", "elapsed_ms": None,
