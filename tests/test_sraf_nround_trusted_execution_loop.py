@@ -1169,7 +1169,7 @@ def test_arc_deep_a6_reallocates_unused_facet_checks_without_raising_budget(monk
     assert log["semantically_approved_candidates"] == len(rows)
 
 
-@pytest.mark.parametrize("case", ["pilot", "rejected", "no_prior_entity", "no_candidates",
+@pytest.mark.parametrize("case", ["pilot", "cross_facet", "rejected", "no_prior_entity", "no_candidates",
                                   "limited", "default", "revoked"])
 def test_arc_deep_a6_zero_strict_takeover_requires_prior_attested_entity(monkeypatch, caplog, case):
     from dataclasses import replace
@@ -1219,6 +1219,8 @@ def test_arc_deep_a6_zero_strict_takeover_requires_prior_attested_entity(monkeyp
             monkeypatch.setenv("SRAF_ARC_RELAX", "off")
         if number == 2 and case == "rejected":
             return target.kind == "entity"
+        if number == 2 and case == "pilot":
+            return target.kind == "entity" or target.label in passage.text
         return True
 
     if case == "revoked":
@@ -1232,9 +1234,9 @@ def test_arc_deep_a6_zero_strict_takeover_requires_prior_attested_entity(monkeyp
     assert len(es.searches) == (3 if case == "rejected" else 2)
     assert len(planners) == len(es.searches) - 1
     rows = [row for row in result._report_rows if row.match_policy == "adaptive_two_axis"]
-    assert len(rows) == (2 if case == "pilot" else 0)
+    assert len(rows) == {"pilot": 2, "cross_facet": 1}.get(case, 0)
     second_calls = [text for number, _, text in calls if number == 2]
-    if case in ("pilot", "rejected"):
+    if case in ("pilot", "cross_facet", "rejected"):
         assert second_calls and all("甲軸" in text for text in second_calls)
     else:
         assert any("乙軸丙軸補充候選" in text for text in second_calls)
@@ -1243,9 +1245,11 @@ def test_arc_deep_a6_zero_strict_takeover_requires_prior_attested_entity(monkeyp
         assert any(number == 3 for number, _, _ in calls)
     logs = [json.loads(rec.message.split("=", 1)[1]) for rec in caplog.records
             if rec.message.startswith("SRAF_ARC_DEEP_A6_ADMISSION=")]
-    assert len(logs) == int(case in ("pilot", "rejected"))
+    assert len(logs) == int(case in ("pilot", "cross_facet", "rejected"))
     if logs:
         assert logs[0]["zero_strict_takeover"] is True
         assert logs[0]["canonical_added_candidates"] == 2
         assert logs[0]["semantically_approved_candidates"] == len(rows)
+        assert logs[0]["semantically_tested_candidates"] == (1 if case == "cross_facet" else 2)
+        assert logs[0]["skipped_no_current_target_gain"] == int(case == "cross_facet")
         assert logs[0]["baseline_next_if_admitted"] is (case == "rejected")
