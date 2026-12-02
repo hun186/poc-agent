@@ -190,3 +190,20 @@ def test_isolated_a6_actual_worker_timeout():
     from agent.es.evidence_core.arc_a9_isolated_replay import _run_child
     with pytest.raises(TimeoutError):
         _run_child(_isolated_a6_case(), False, timeout=0.0001)
+
+
+def test_existing_a6_replay_refill_import_failure_propagates(monkeypatch):
+    import builtins
+    import pytest
+    from agent.es.evidence_core.arc_relax_replay import _pipeline_check
+
+    original_import = builtins.__import__
+
+    def broken_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if name == "agent.es.date_refill":
+            raise ImportError("synthetic refill initialization failure")
+        return original_import(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", broken_import)
+    with pytest.raises(ImportError, match="synthetic refill initialization failure"):
+        _pipeline_check({}, [], None, {}, {}, measurements={})
