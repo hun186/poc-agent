@@ -13,6 +13,8 @@ import stat
 import subprocess
 import sys
 
+from agent.es.date_refill import refill_date_filtered_evidence
+
 from .arc_relax_replay import _prepare, _run_pipeline_arm, _MAX_CASE_BYTES
 from .arc_semantic_review import _unique_pairs
 from .arc_tighten_shadow import CandidatePressure
@@ -90,7 +92,8 @@ def _worker(arm):
             return 2
         groups = [set(g) for g in case["groups"]]
         pressure = CandidatePressure.from_primary(case["response"])
-        rows, status = _run_pipeline_arm(case, groups, pressure, arm == "candidate")
+        rows, status = _run_pipeline_arm(case, groups, pressure, arm == "candidate",
+                                         refill=refill_date_filtered_evidence)
         payload = json.dumps({"rows": rows, "status": status},
                              ensure_ascii=True, allow_nan=False, separators=(",", ":"))
     if len(payload) > _MAX_RESULT_BYTES:
