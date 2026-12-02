@@ -501,3 +501,127 @@ def test_ordinary_a6_final_binding_rechecks_after_assessment(monkeypatch):
                 query_for_snippet="PRIVATE-QUERY", deadline=time.monotonic()+120,
                 authorize=lambda batch: True, assess=assess)
         assert len(calls) == 1 and result is baseline, kind
+
+
+def test_ordinary_a6_https_dual_verdict_contract_and_single_call(monkeypatch):
+    import time
+    from agent.es.arc_request_budget import bind_arc_budget
+    from agent.es import arc_semantic_review_transport as shared
+    from agent.es.arc_ordinary_a6_transport import apply_bound_ordinary_a6_https
+
+    scope, budget, captured = _ordinary_a6_final_fixture(monkeypatch)
+    monkeypatch.setenv("SRAF_ARC_REVIEW", "shadow")
+    monkeypatch.setenv("SRAF_ARC_REVIEW_EGRESS", "approved")
+    monkeypatch.setenv("SRAF_ARC_REVIEW_ENDPOINT", "https://review.example.invalid/api/chat")
+    monkeypatch.setenv("SRAF_ARC_REVIEW_MODEL", "synthetic-model")
+    monkeypatch.delenv("SRAF_ARC_REVIEW_CA_FILE", raising=False)
+    calls = []
+    policy_calls = []
+
+    class Response:
+        status_code = 200
+        headers = {"Content-Encoding": "identity"}
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def iter_content(self, chunk_size):
+            yield json.dumps({"done": True, "message": {"role": "assistant",
+                "content": '[{"ordinal":1,"entity":true,"facet":true}]'}}).encode()
+
+    class Session:
+        trust_env = True
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def post(self, url, **kw):
+            calls.append((url, kw))
+            assert self.trust_env is False
+            return Response()
+
+    monkeypatch.setattr(shared.requests, "Session", Session)
+
+    def policy(**kw):
+        policy_calls.append(kw)
+        assert kw["task"] == "ordinary_a6_dual_verdict"
+        assert kw["batch"].passages[0].source_id == "PRIVATE-ES-ID"
+        assert kw["endpoint"] == "https://review.example.invalid/api/chat"
+        assert kw["model"] == "synthetic-model"
+        assert kw["verify"] is True
+        return True
+
+    with bind_arc_budget((budget, 1)):
+        result = apply_bound_ordinary_a6_https(scope, **captured,
+            query_for_snippet="PRIVATE-QUERY", deadline=time.monotonic()+120,
+            check_a6_egress=policy)
+    assert len(result) == 2 and result[0] is captured["selected_evidence"][0]
+    assert len(calls) == 1 and len(policy_calls) == 3
+    assert budget.snapshot()[0].llm_calls == 1
+    _, kw = calls[0]
+    assert kw["allow_redirects"] is False and kw["verify"] is True
+    assert kw["stream"] is True and kw["timeout"] == (3, 15)
+    assert kw["headers"] == {"Accept-Encoding": "identity"}
+    data = json.loads(kw["json"]["messages"][1]["content"])
+    assert data["entity"] == ["加薩"]
+    assert data["passages"][0]["facet"] == ["醫療"]
+    assert "RELEVANT-SECRET" in data["passages"][0]["text"]
+    assert "PRIVATE-ES-ID" not in kw["json"]["messages"][1]["content"]
+
+
+def test_ordinary_a6_https_abstains_on_transport_or_policy_failure(monkeypatch):
+    import time
+    from agent.es.arc_request_budget import bind_arc_budget
+    from agent.es import arc_ordinary_a6_transport as transport
+
+    for kind in ("missing_policy", "denied", "unapproved", "http", "endpoint_changed",
+                 "revoked", "negative_entity", "negative_facet", "invalid", "timeout"):
+        scope, budget, captured = _ordinary_a6_final_fixture(monkeypatch)
+        monkeypatch.setenv("SRAF_ARC_REVIEW", "shadow")
+        monkeypatch.setenv("SRAF_ARC_REVIEW_EGRESS",
+                           "denied" if kind == "unapproved" else "approved")
+        monkeypatch.setenv("SRAF_ARC_REVIEW_ENDPOINT",
+            "http://review.example.invalid/api/chat" if kind == "http"
+            else "https://review.example.invalid/api/chat")
+        monkeypatch.setenv("SRAF_ARC_REVIEW_MODEL", "synthetic-model")
+        calls = []
+
+        def request(*args, **kwargs):
+            calls.append(True)
+            if kind == "endpoint_changed":
+                monkeypatch.setenv("SRAF_ARC_REVIEW_MODEL", "changed")
+            if kind == "timeout":
+                raise TimeoutError("private exception")
+            if kind == "invalid":
+                return '[{"ordinal":1,"entity":1,"facet":true}]'
+            return json.dumps([{"ordinal": 1, "entity": kind != "negative_entity",
+                                "facet": kind != "negative_facet"}])
+
+        monkeypatch.setattr(transport, "_request_review_content", request)
+
+        def policy(**kw):
+            return kind != "denied" and not (kind == "revoked" and calls)
+
+        with bind_arc_budget((budget, 1)):
+            result = transport.apply_bound_ordinary_a6_https(scope, **captured,
+                query_for_snippet="PRIVATE-QUERY", deadline=time.monotonic()+120,
+                check_a6_egress=None if kind == "missing_policy" else policy)
+        assert result is captured["selected_evidence"], kind
+        if kind in ("missing_policy", "denied", "unapproved", "http"):
+            assert not calls and budget.snapshot()[0].llm_calls == 0, kind
+        else:
+            assert len(calls) == 1 and budget.snapshot()[0].llm_calls == 1, kind
+
+
+def test_ordinary_a6_dual_verdict_parser_rejects_partial_duplicate_or_extra_fields():
+    from agent.es.arc_ordinary_a6_transport import _verdicts
+    assert _verdicts('[{"ordinal":1,"entity":true,"facet":false}]', 1) == ((1, True, False),)
+    for raw in ('[]', '[{"ordinal":true,"entity":true,"facet":true}]',
+                '[{"ordinal":1,"entity":true,"entity":false,"facet":true}]',
+                '[{"ordinal":1,"entity":true,"facet":true,"reason":"extra"}]',
+                '[{"ordinal":2,"entity":true,"facet":true}]',
+                '[{"ordinal":1,"entity":"true","facet":true}]'):
+        assert _verdicts(raw, 1) is None
+    assert _verdicts('[{"ordinal":1,"entity":true,"facet":true}]', 2) is None
+    assert _verdicts('[{"ordinal":1,"entity":true,"facet":true},'
+                     '{"ordinal":1,"entity":true,"facet":true}]', 2) is None
