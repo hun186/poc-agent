@@ -122,6 +122,10 @@ def bind_direct_ordinary_a6_policy(*, principal, authorization, question,
     except Exception:
         return None
 
+    def same_grant():
+        current = resolve_grant(principal.subject)
+        return type(current) is OrdinaryA6OwnerGrant and current == initial
+
     def check(*, task, batch, endpoint, model, verify):
         try:
             if (task != _TASK or type(batch) is not OrdinaryA6Batch
@@ -136,7 +140,7 @@ def bind_direct_ordinary_a6_policy(*, principal, authorization, question,
                            or p.source_id not in initial.source_ids
                            for p in batch.passages)):
                 return False
-            return (resolve_grant(principal.subject) == initial
+            return (same_grant()
                     and live(initial)
                     and resolve_grant(principal.subject) == initial
                     and time.monotonic() < deadline)
