@@ -206,6 +206,10 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 
 `arc_ordinary_a6_transport.apply_bound_ordinary_a6_https` 組合前述 final receipt 綁定與實際 HTTPS `/api/chat` 傳輸，沿用既有 A8 endpoint/model/CA/egress 設定作為必要資格，不沿用 A8 任務授權。呼叫端必須提供獨立可信的 `check_a6_egress(task, batch, endpoint, model, verify)`，task 固定為 `ordinary_a6_dual_verdict`；授權須涵蓋 owner、來源及實際傳輸資料。只送問題、日期、必要主體及每段指定面向與正文，不送 ES ID、Event ID 或 index。嚴格 JSON ordinal/entity/facet 布林回傳，兩者均 true 才追加。共用 HTTPS envelope 讀取、TLS 驗證、拒絕重導向與壓縮、回應大小及 connect/read timeout；無重試、代理環境或第二次預留模型額度。期限及授權於傳輸前後重驗，並非硬取消。A8 仍僅輸出彙總。無新 env、API 或正式呼叫端；實際 owner/egress 政策、私有環境模型驗證、報告入口及資源量測仍待整合。
 
+## 普通 A6 私有報告執行入口（未公開啟用）
+
+可信 Python 呼叫端可在 `ask_with_report` 明確傳入 `_arc_a6_policy` 和 `_arc_review_deadline_monotonic`，經 Data Agent 既有 request-local scope 及 tool worker bridge 傳遞。A6 policy 須獨立驗證實際 owner、來源、目的端及傳輸權限，A8 policy 不會自動轉為 A6 許可。生命週期結束後的舊 tool instance 不可再呼叫模型。明確選定 A6 時優先保留兩個 bounded replay scan 的共享額度，暫不執行競爭 A2/A7/A8 模型觀測、native frequency 或 baseline optional scan reservations；若 A6 拒絕或不適用則保持原結果，不回退至另一額外模型任務。日期補查最終 observer 只追加雙重批准的同來源新證據，剝除新列私有 source/block ordinal，更新 synonym 計數，不改 hits 或 refill metadata。未傳 A6 policy 則原行為不變。無新 env、HTTP 參數、正式 Owner policy 或實際部署，私有模型/資料及品質成本 A/B 尚待驗證。
+
 ## 普通 A6 伺服器端私有 Owner／Egress policy
 
 `api.services.sraf_ordinary_a6_policy.bind_direct_ordinary_a6_policy` 僅供已完成伺服器驗證的 direct user bearer 請求使用，必須由可信呼叫端提供原始問句、明確日期範圍、期限及獨立的 live grant resolver。`OrdinaryA6OwnerGrant` 明列帳號世代、單一具體 Index、最多 128 個 ES 文件 ID 及精確 HTTPS endpoint/model/TLS CA；不能由 Deep/A8 grant、模型或 HTTP JSON 推導。每次語意傳輸授權重新解析簽章憑證、驗證 expiry、帳號 active、role、token version、denylist 與相同 grant；拒絕同秒建立帳號/簽發的不明確世代、service/delegated、錯誤來源及目的端。原 bearer 僅限私有請求記憶體，不送模型、不寫檔。無新 env、API、正式 grant resolver 或部署。撤銷仍非硬性取消進行中的 HTTP；實際配置、獨立驗收與端到端 A/B 尚待完成。

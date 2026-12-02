@@ -93,6 +93,7 @@ def ask_with_report(
     *,
     _arc_user_question: Optional[str] = None,
     _arc_review_policy=None,
+    _arc_a6_policy=None,
     _arc_review_deadline_monotonic: float | None = None,
 ) -> Dict[str, Any]:
     if trace is None:
@@ -124,6 +125,7 @@ def ask_with_report(
             **({"_arc_review_policy": _arc_review_policy,
                 "_arc_review_deadline_monotonic": _arc_review_deadline_monotonic}
                if _arc_review_policy is not None or _arc_review_deadline_monotonic is not None else {}),
+            **({"_arc_a6_policy": _arc_a6_policy} if _arc_a6_policy is not None else {}),
         )
         
     # ✅ 對外仍保留原問句（你原本就強調「使用者提問一定要存在」）
