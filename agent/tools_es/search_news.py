@@ -5,6 +5,7 @@ from agent.arc_mode import arc_shadow_enabled
 
 import time
 import re
+from contextlib import nullcontext
 from typing import Any, Dict, List, Optional
 
 from elasticsearch import BadRequestError
@@ -15,7 +16,7 @@ from agent.es.arc_frequency_shadow import native_frequency_enabled
 from agent.es.arc_bilingual_shadow import observe_bilingual_proposal
 from agent.es.evidence_core.arc_tighten_shadow import CandidatePressure
 from agent.es.evidence_core.arc_relax_shadow import StrictSliceCounts, observe_low_volume, log_low_volume
-from agent.es.arc_request_budget import current_arc_budget
+from agent.es.arc_request_budget import current_arc_budget, bind_arc_budget
 from agent.es.arc_strategy_shadow import observe_strategy, strategy_enabled
 from agent.es.arc_llm_priority import llm_priority_enabled, observe_allocated_llm
 from agent.es.arc_review_scope import review_scope_enabled, make_final_review_input
@@ -187,6 +188,9 @@ class ESSearchNews(Tool):
             )
         dbg("[es_search_news] ES query body prepared (content redacted)")
 
+        review_execution = current_review_execution()
+        a6_selected = (review_execution is not None and
+                       review_execution.wants_a6(get_original_report_question()))
         native_rank_receipts = []
         review_receipts = []
         review_kwargs = {}
@@ -202,7 +206,7 @@ class ESSearchNews(Tool):
         # === T3: ES 查詢 ===
         try:
             with log_duration("[es_search_news][T3] _safe_es_search", extra={"size": size}):
-                if native_frequency_enabled():
+                if native_frequency_enabled() and not a6_selected:
                     res = _safe_es_search(body, index=index, arc_frequency={
                         "groups": term_groups, "date_from": date_from,
                         "date_to": date_to,
@@ -231,7 +235,7 @@ class ESSearchNews(Tool):
         # Private, tool-local A8 selection (not an authorization or verdict).
         review_selection = []
         # Optional count-only observation; original query and groups remain authoritative.
-        if not priority_mode:
+        if not priority_mode and not a6_selected:
             observe_bilingual_proposal(
                 original_question=get_original_report_question(),
                 groups=term_groups, manual=is_manual_entity_query,
@@ -258,7 +262,7 @@ class ESSearchNews(Tool):
                 except Exception:
                     log_low_volume({"schema": "sraf_arc_relax_shadow_v1", "status": "unavailable"})
             if date_scoped:
-                if strategy_pressure is not None:
+                if strategy_pressure is not None and not a6_selected:
                     observer = observe_allocated_llm if priority_mode else observe_strategy
                     observer(pressure=strategy_pressure, diagnostics=strategy_diagnostics,
                              final_count=0, strong_count=0, refill=None,
@@ -298,28 +302,32 @@ class ESSearchNews(Tool):
                 # Refill accumulates pages. Consume only at its first build;
                 # never transfer a prior search's DF to a later tool/page.
                 native_receipt = native_rank_receipts.pop() if native_rank_receipts else None
-                return build_hits_and_evidence(
-                    candidate_hits,
-                    date_from=date_from,
-                    date_to=date_to,
-                    allowed_years=allowed_years,
-                    include_source_hit_ordinal=date_scoped,
-                    effective_terms=effective_terms,
-                    term_groups=term_groups,
-                    query_for_snippet=raw_query,
-                    # Only an authenticated ReportAgent's bounded per-tool
-                    # original provenance may supply an explicit subject.
-                    # Direct ES tools, style calls or missing originals yield
-                    # None; the LLM-rewritten raw_query is never substituted.
-                    original_question=get_original_report_question(),
-                    **({"native_rank_frequency": native_receipt} if native_receipt is not None else {}),
-                    **({"arc_candidate_pressure": initial_pressure,
-                        "_arc_shadow_question": get_arc_user_question(),
-                        "_arc_ordinary_decision_audit": True}
-                       if initial_pressure is not None else {}),
-                    **({"arc_strategy_diagnostics": strategy_diagnostics}
-                       if initial_pressure is not None and strategy_pressure is not None else {}),
-                )
+                # A6 uses two bounded scans after final selection. Optional
+                # local shadow observers must not consume that budget first.
+                # This does not alter the legacy baseline selection.
+                with bind_arc_budget(None) if a6_selected else nullcontext():
+                    return build_hits_and_evidence(
+                        candidate_hits,
+                        date_from=date_from,
+                        date_to=date_to,
+                        allowed_years=allowed_years,
+                        include_source_hit_ordinal=date_scoped,
+                        effective_terms=effective_terms,
+                        term_groups=term_groups,
+                        query_for_snippet=raw_query,
+                        # Only an authenticated ReportAgent's bounded per-tool
+                        # original provenance may supply an explicit subject.
+                        # Direct ES tools, style calls or missing originals yield
+                        # None; the LLM-rewritten raw_query is never substituted.
+                        original_question=get_original_report_question(),
+                        **({"native_rank_frequency": native_receipt} if native_receipt is not None else {}),
+                        **({"arc_candidate_pressure": initial_pressure,
+                            "_arc_shadow_question": get_arc_user_question(),
+                            "_arc_ordinary_decision_audit": True}
+                           if initial_pressure is not None else {}),
+                        **({"arc_strategy_diagnostics": strategy_diagnostics}
+                           if initial_pressure is not None and strategy_pressure is not None else {}),
+                    )
 
             if date_scoped:
                 review_scope = make_final_review_input(
@@ -328,10 +336,11 @@ class ESSearchNews(Tool):
                     manual=is_manual_entity_query,
                 ) if len(review_receipts) == 1 else None
                 review_receipts.clear()
-                review_execution = current_review_execution()
                 review_options = (review_execution.refill_kwargs(get_original_report_question())
                                   if review_scope is not None and review_execution is not None else {})
-                if priority_mode and review_options:
+                if "_arc_a6_policy" in review_options:
+                    review_options["_arc_a6_query_for_snippet"] = raw_query
+                if priority_mode and review_options and not a6_selected:
                     review_options["_arc_review_selection_sink"] = review_selection
                 filtered_hits, evidence_snippets, syn_snippets, date_refill_meta = (
                     refill_date_filtered_evidence(
@@ -351,7 +360,7 @@ class ESSearchNews(Tool):
         strong_snippets = [ev for ev in evidence_snippets if not ev.get("weak_evidence")]
         weak_snippets = [ev for ev in evidence_snippets if ev.get("weak_evidence")]
 
-        if strategy_pressure is not None:
+        if strategy_pressure is not None and not a6_selected:
             observer = observe_allocated_llm if priority_mode else observe_strategy
             observer(pressure=strategy_pressure, diagnostics=strategy_diagnostics,
                              final_count=len(evidence_snippets), strong_count=len(strong_snippets),
