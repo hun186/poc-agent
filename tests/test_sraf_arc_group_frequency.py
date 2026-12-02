@@ -1996,3 +1996,22 @@ def test_arc_a9_capture_bundle_rejects_ambiguous_inputs(tmp_path, kind):
             case["resources"]["baseline"]["status"] = "completed"
         path.write_text(json.dumps(record))
     assert prepare_chat_observation_bundle(manifest, tmp_path) is None
+
+
+def test_arc_a9_capture_bundle_import_failure_not_fixture_error(tmp_path, capsys, monkeypatch):
+    import builtins
+    from agent.es.evidence_core.arc_facet_annotation_cli import main
+    original_import = builtins.__import__
+
+    def broken_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if name == "arc_ordinary_resource_projection" and level == 1:
+            raise ValueError("synthetic module initialization failure")
+        return original_import(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", broken_import)
+    target = tmp_path / "bundle.json"
+    with pytest.raises(ValueError, match="synthetic module initialization failure"):
+        main(["prepare-chat-observations", str(tmp_path / "missing.json"), str(target)])
+    captured = capsys.readouterr()
+    assert "INVALID_OR_UNREADABLE_FIXTURE" not in captured.err
+    assert not target.exists()
