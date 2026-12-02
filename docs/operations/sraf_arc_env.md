@@ -165,3 +165,8 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 ## 19. A9 分面向與實測成本聯合離線篩檢
 
 `python -m agent.es.evidence_core.arc_eval_cli facet-acceptance PRIVATE_LABELS.json` 使用既有 acceptance 的 policy，cases 每項改為 {"facets": <第18節單一 facet-selection case>, "resources": <同次 baseline/candidate 實測資源 pair>}。重用原有 selection/resource 保守門檻，另於 full/top20 阻擋面向缺口退化、充分性失去、支持歸零與支持來源流失。面向不確定選擇變動或沒有已標註支持，標為 INCOMPLETE；未量測資源、零 baseline precision 等原限制保留。BLOCKED 優先於 INCOMPLETE；facet_blockers 的數值為面向數，不與原本每 case blocker 混算。MEETS_OFFLINE_THRESHOLDS 不是正式啟用授權；同快照、完整聯集、人工獨立標籤、報告事實正確性及實測邊界仍須操作員驗證。不得把 aggregate 增益抵銷個別面向退化，不新增 runtime/env/網路傳輸。
+
+
+## 20. A9 本機成對標註準備
+
+`python -m agent.es.evidence_core.arc_facet_annotation_cli prepare PRIVATE_ARMS.json PRIVATE_ANNOTATION.json` 接受既有 acceptance policy，cases 每項含 facet_count/min_evidence/min_sources、baseline/candidate 依最終報告選取順序排列的 {"source_key":"本機穩定來源鍵","evidence_key":"該來源內穩定段落鍵"} 陣列與 resources 實測 pair。僅精確配對鍵，禁止重複同臂鍵；來源與 evidence ordinal、兩臂排名自動生成，未選為 null。輸出本機 references 對照表與未填 gold/direct_anchor/strong/facet_gold，人工僅填標籤；不得擅改 ranks、references、資源與 policy。完成後 `python -m agent.es.evidence_core.arc_facet_annotation_cli evaluate PRIVATE_ANNOTATION.json` 直接輸出既有聯合驗收 aggregate，不輸出私有鍵。空 baseline 不冒充 precision PASS。檔案不得置於 Git/CI/共享目錄；拒絕覆寫，POSIX 新檔 0600、Windows 依私有目錄 ACL。不是防竄改收據，人工需確保同一快照、問題、資料邊界和鍵身份；尚未串接報告匯出或真實雙策略執行，無 provider IO 或正式啟用權限。

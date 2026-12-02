@@ -1545,3 +1545,99 @@ def test_arc_facet_acceptance_cli_no_local_identifiers(tmp_path, capsys):
     raw = capsys.readouterr().out
     assert "987654321" not in raw and "facet_gold" not in raw
     assert json.loads(raw)["result"]["status"] == "MEETS_OFFLINE_THRESHOLDS"
+
+
+def _facet_annotation_arms():
+    fixture = _facet_acceptance_fixture([])
+    resources = fixture["cases"][0]["resources"]
+    return {"policy": fixture["policy"], "cases": [{
+        "facet_count": 2, "min_evidence": 1, "min_sources": 1,
+        "baseline": [{"source_key": "PRIVATE_A", "evidence_key": "p1"},
+                     {"source_key": "PRIVATE_A", "evidence_key": "p2"}],
+        "candidate": [{"source_key": "PRIVATE_A", "evidence_key": "p2"},
+                      {"source_key": "PRIVATE_B", "evidence_key": "p1"},
+                      {"source_key": "PRIVATE_A", "evidence_key": "p1"}],
+        "resources": resources,
+    }]}
+
+
+def test_arc_facet_annotation_pairs_exact_identity_and_rank():
+    from agent.es.evidence_core.arc_facet_annotation_cli import prepare_annotation, evaluate_annotation
+    result = prepare_annotation(_facet_annotation_arms())
+    case = result["cases"][0]
+    rows = case["facets"]["rows"]
+    assert [(r["source"], r["baseline_rank"], r["candidate_rank"]) for r in rows] == [
+        (0, 1, 3), (0, 2, 1), (1, None, 2)]
+    assert all(r["gold"] is None and r["facet_gold"] == [None, None] for r in rows)
+    assert evaluate_annotation(result) is None
+    for row in rows:
+        row.update(gold="relevant", direct_anchor=True, strong=True,
+                   facet_gold=["supports", "supports"])
+    evaluated = evaluate_annotation(result)
+    assert evaluated["status"] == "MEETS_OFFLINE_THRESHOLDS"
+    assert evaluated["production_authorized"] is False
+
+
+@pytest.mark.parametrize("kind", ["duplicate", "empty", "bad_key", "extra", "resource"])
+def test_arc_facet_annotation_rejects_invalid_arms(kind):
+    from agent.es.evidence_core.arc_facet_annotation_cli import prepare_annotation
+    fixture = _facet_annotation_arms()
+    case = fixture["cases"][0]
+    if kind == "duplicate":
+        case["candidate"].append(dict(case["candidate"][0]))
+    elif kind == "empty":
+        case["baseline"] = case["candidate"] = []
+    elif kind == "bad_key":
+        case["baseline"][0]["source_key"] = " "
+    elif kind == "extra":
+        case["candidate"][0]["text"] = "PRIVATE"
+    else:
+        case["resources"]["baseline"]["llm_calls"] = True
+    assert prepare_annotation(fixture) is None
+
+
+def test_arc_facet_annotation_zero_baseline_preserves_missing_precision():
+    from agent.es.evidence_core.arc_facet_annotation_cli import prepare_annotation, evaluate_annotation
+    fixture = _facet_annotation_arms()
+    fixture["cases"][0]["baseline"] = []
+    prepared = prepare_annotation(fixture)
+    for row in prepared["cases"][0]["facets"]["rows"]:
+        row.update(gold="relevant", direct_anchor=True, strong=True,
+                   facet_gold=["supports", "supports"])
+    assert evaluate_annotation(prepared)["status"] == "INCOMPLETE"
+
+
+def test_arc_facet_annotation_rejects_conflicting_source_map():
+    from agent.es.evidence_core.arc_facet_annotation_cli import prepare_annotation, evaluate_annotation
+    prepared = prepare_annotation(_facet_annotation_arms())
+    case = prepared["cases"][0]
+    for row in case["facets"]["rows"]:
+        row.update(gold="relevant", direct_anchor=True, strong=True,
+                   facet_gold=["supports", "supports"])
+    case["references"][2]["source_key"] = "PRIVATE_A"
+    case["references"][2]["evidence_key"] = "p3"
+    assert evaluate_annotation(prepared) is None
+
+
+def test_arc_facet_annotation_cli_private_output_and_no_overwrite(tmp_path, capsys):
+    import json
+    from agent.es.evidence_core.arc_facet_annotation_cli import main
+    source, target = tmp_path / "arms.json", tmp_path / "annotation.json"
+    source.write_text(json.dumps(_facet_annotation_arms()))
+    assert main(["prepare", str(source), str(target)]) == 0
+    assert "PRIVATE_A" not in capsys.readouterr().out
+    original = target.read_bytes()
+    assert main(["prepare", str(source), str(target)]) == 2
+    assert target.read_bytes() == original
+    capsys.readouterr()
+    assert main(["evaluate", str(target)]) == 2
+    assert "PRIVATE_A" not in capsys.readouterr().err
+    prepared = json.loads(original)
+    for row in prepared["cases"][0]["facets"]["rows"]:
+        row.update(gold="relevant", direct_anchor=True, strong=True,
+                   facet_gold=["supports", "supports"])
+    target.write_text(json.dumps(prepared))
+    assert main(["evaluate", str(target)]) == 0
+    raw = capsys.readouterr().out
+    assert "PRIVATE_A" not in raw and "references" not in raw
+    assert json.loads(raw)["result"]["status"] == "MEETS_OFFLINE_THRESHOLDS"
