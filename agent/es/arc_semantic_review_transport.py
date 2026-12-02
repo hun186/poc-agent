@@ -91,11 +91,11 @@ def _provider_count(value):
     return value if type(value) is int and 0 <= value <= 10**12 else None
 
 
-def _request_review(approved, batch, *, metrics=None):
+def _request_review_content(approved, *, system_prompt, user_payload, metrics=None):
     payload = {
         "model": approved.model, "stream": False,
-        "messages": [{"role": "system", "content": SYSTEM_PROMPT},
-                     {"role": "user", "content": batch.payload}],
+        "messages": [{"role": "system", "content": system_prompt},
+                     {"role": "user", "content": user_payload}],
         "options": {"num_predict": MAX_PREDICT_TOKENS},
     }
     # An isolated session avoids the global LLM singleton, environment
@@ -142,7 +142,13 @@ def _request_review(approved, batch, *, metrics=None):
     if metrics is not None:
         metrics["prompt_tokens"] = _provider_count(envelope.get("prompt_eval_count"))
         metrics["completion_tokens"] = _provider_count(envelope.get("eval_count"))
-    return summarize_semantic_review(message.get("content"), batch)
+    return message.get("content")
+
+
+def _request_review(approved, batch, *, metrics=None):
+    content = _request_review_content(approved, system_prompt=SYSTEM_PROMPT,
+                                      user_payload=batch.payload, metrics=metrics)
+    return summarize_semantic_review(content, batch)
 
 
 def _measured_review(approved, batch):
