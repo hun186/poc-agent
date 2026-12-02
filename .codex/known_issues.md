@@ -179,3 +179,5 @@
 - A9 saved Chat JSON adapter requires format=json nonstream SRA_REPORT, equal original/current agent question and model label, valid inner citation counts. Outer Chat usage is hardcoded zero, not observed resources; adapter accepts explicit measurement or null only. No private host or same-snapshot/actual provider verification; no automatic live export/paired execution.
 
 - A9 ordinary observation pairing is operator-attested, not request-ID/snapshot proof. Returned is not completed; annotation status is independent. Adapter attempt sums are not unique provider calls, token comparisons omit partial coverage, and no observation can certify full transport resources. Deep resource capture and actual paired private runs remain open.
+
+- A9 paired bundle reduces manual positional assembly but filenames and resource records remain operator-attested; no proof of same run/snapshot or hardlink/content identity. No private host execution available via connector; hosted synthetic regressions pending for the new candidate.
