@@ -100,8 +100,10 @@ def _isolated_a6_case():
         "query": "PRIVATE-QUERY",
         "groups": [sorted(g) for g in GROUPS],
         "date_from": "2023-08-24", "date_to": "2023-08-24",
-        "response": {"hits": {"total": {"value": 1, "relation": "eq"},
-                               "hits": [_hit()]}}
+        "response": {"timed_out": False,
+                     "_shards": {"total": 1, "successful": 1, "failed": 0},
+                     "hits": {"total": {"value": 1, "relation": "eq"},
+                              "hits": [_hit()]}}
     }
 
 
