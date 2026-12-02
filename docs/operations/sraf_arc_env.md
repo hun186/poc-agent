@@ -175,3 +175,8 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 ## 21. A9 既有報告結果轉換（本機）
 
 `python -m agent.es.evidence_core.arc_facet_annotation_cli prepare-reports PRIVATE_REPORTS.json PRIVATE_ANNOTATION.json` 使用第20節相同 policy/case 欄位，但 baseline/candidate 改為原始 SRAF report_agent result dict（含 question、citations、evidence_usage）。自動核對相同原始問題、非 incomplete、llm_input 數量與 citations 對齊、ref_no 遞增（允許 review 後缺號）、一致來源 ID；無證據須有既有明確 skipped-no-evidence 記錄。依完整引用文字與事件日期來源等欄位建立本機 SHA-256 精確配對鍵，保留時間差異；不使用 rank 當身份，不做模糊配對。產物仍是本機私有 references/待人工標籤，不含引用正文；摘要不輸出 ID 或 digest。這是實際報告所選 citations 的比較，不是截短後 LLM prompt 的逐字重建，也不是證明同 ES 快照或實測資源。輸入仍須操作員從既有授權路徑取得原始 result、確認同快照/模型/查詢/邊界；尚無自動執行兩策略或正式服務匯出。不得將檔案/鍵提交 Git/CI 或共享；不新增 runtime/env/外傳。
+
+
+## 22. A9 已授權 Chat JSON 回應本機批次轉換
+
+既有 `/v1/chat/completions` 非串流 `format=json` 的完整回應，內層 choices[0].message.content 才保留原始報告引用與 evidence_usage；外層 context.citations 不含完整事件時間欄位，usage 固定零值不是實測資源。本機 `python -m agent.es.evidence_core.arc_facet_annotation_cli prepare-chat-files PRIVATE_MANIFEST.json PRIVATE_ANNOTATION.json` 接受第20節 policy/cases，每個 baseline/candidate 改成同目錄已保存 JSON 回應檔名（簡單檔名，不讀 session store、不發 HTTP）；resources 仍須實測或 null。只接受單一完成的 SRA_REPORT JSON 回應，核對 model 標籤、原始 user_question、query_for_agent 與 report question 完全一致，重用第21節完整性/引用/事件日期驗證。不把外層零 token、簽名連結、正文或 query 輸出到 annotation/摘要；原始檔和配對鍵均須私有保存。無網路、登入、策略設定、正式服務匯出、同快照證明或報告事實性保證。

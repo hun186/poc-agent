@@ -125,3 +125,5 @@
 - Initial zero-strict A6 candidate uses pristine evaluator round-zero deficits, all aspect axes mapped and at least two candidate source identities plus all mapped facets in bounded pool. Plan is zero-only; first-round nonzero uses existing low-count pilot. Exact replay derives same initial plan; semantic support starts empty, no fabricated prior witness. Original report readiness unchanged.
 
 - A9 private offline facet-selection CLI shares existing selection rank/ordinal contract; additional complete local facet labels and operator floors, aggregate-only results. No runtime integration or external API changes.
+
+- A9 offline annotation uses selected citation identity from the existing report result (not exact prompt bytes). Saved authorized Chat JSON manifest adapter reads only explicit local filenames, extracts inner content and reuses existing projection/acceptance; no service call, session-store access, runtime or API change.
