@@ -2015,3 +2015,35 @@ def test_arc_a9_capture_bundle_import_failure_not_fixture_error(tmp_path, capsys
     captured = capsys.readouterr()
     assert "INVALID_OR_UNREADABLE_FIXTURE" not in captured.err
     assert not target.exists()
+
+
+def test_a9_optional_https_v2_counts_and_v1_compatibility():
+    import copy
+    from agent.es.evidence_core.arc_ordinary_resource_projection import evaluate_ordinary_observations
+    fixture = _a9_ordinary_observations_fixture()
+    records = fixture["observations"][0]
+    records["candidate"]["adapter_attempts"]["a6_semantic_https"] = 1
+    records["candidate"]["adapter_attempts"]["a8_semantic_https"] = 1
+    result = evaluate_ordinary_observations(fixture)
+    assert result["observation_schema"] == "sraf_arc_ordinary_resource_v2"
+    comp = result["adapter_comparison"]["all_attempts"]["llm_adapter_attempts"]
+    assert comp["baseline_total"] == 1 and comp["candidate_total"] == 4
+    assert result["coverage"]["candidate"]["prompt_partial_records"] == 1
+    assert result["complete_transport_totals"] is False
+    legacy = copy.deepcopy(fixture)
+    for record in legacy["observations"][0].values():
+        record["schema"] = "sraf_arc_ordinary_resource_v1"
+        del record["adapter_attempts"]["a6_semantic_https"]
+        del record["adapter_attempts"]["a8_semantic_https"]
+    old = evaluate_ordinary_observations(legacy)
+    assert old["observation_schema"] == "sraf_arc_ordinary_resource_v1"
+    assert old["adapter_comparison"]["all_attempts"]["llm_adapter_attempts"]["candidate_total"] == 2
+    legacy["observations"][0]["candidate"] = records["candidate"]
+    assert evaluate_ordinary_observations(legacy) is None
+
+
+def test_a9_optional_https_v2_missing_counter_not_measured_zero():
+    from agent.es.evidence_core.arc_ordinary_resource_projection import evaluate_ordinary_observations
+    fixture = _a9_ordinary_observations_fixture()
+    del fixture["observations"][0]["candidate"]["adapter_attempts"]["a6_semantic_https"]
+    assert evaluate_ordinary_observations(fixture) is None
