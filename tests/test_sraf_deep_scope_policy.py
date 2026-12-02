@@ -116,3 +116,97 @@ def test_exact_literal_contract_and_unbounded_date():
     assert i.target_aspects == ("外交回應", "合作進展")
     with pytest.raises(DeepScopeDenied):
         DeepOwnerGrant("owner", "stamp", ("news*",))
+
+
+def _ordinary_a6_policy_fixture(tmp_path, monkeypatch):
+    import time
+    from datetime import datetime, timezone, timedelta
+    from agent.es.evidence_core.arc_ordinary_a6_selection import OrdinaryA6Batch, OrdinaryA6Passage
+    from api.services.sraf_ordinary_a6_policy import OrdinaryA6OwnerGrant, bind_direct_ordinary_a6_policy
+
+    auth, _, _, _, _ = setup(tmp_path, monkeypatch)
+    # Real AuthStore generation and signed direct-user credential. Avoid
+    # same-second creation/issuance ambiguity in this synthetic account.
+    data = auth._read()
+    stamp = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    data["users"]["owner"]["created_at"] = stamp
+    auth._write(data)
+    row = auth.get_user("owner")
+    token = create_token(AuthUser("owner", row["role"], "active"), auth.get_user)
+    authorization = "Bearer " + token
+    principal = optional_principal(authorization)
+    monkeypatch.setenv("SRAF_ARC_MODE", "shadow")
+    monkeypatch.setenv("SRAF_ARC_REVIEW", "shadow")
+    monkeypatch.setenv("SRAF_ARC_REVIEW_EGRESS", "approved")
+    monkeypatch.setenv("SRAF_ARC_REVIEW_VERIFIED_INDEX", "news_test")
+    monkeypatch.setenv("SRAF_ARC_REVIEW_ENDPOINT", "https://review.example.invalid/api/chat")
+    monkeypatch.setenv("SRAF_ARC_REVIEW_MODEL", "synthetic-model")
+    monkeypatch.delenv("SRAF_ARC_REVIEW_CA_FILE", raising=False)
+    grant = OrdinaryA6OwnerGrant("owner", stamp, "news_test", frozenset({"doc-1"}),
+        "https://review.example.invalid/api/chat", "synthetic-model", True)
+    current = [grant]
+    batch = OrdinaryA6Batch("news_test", QUESTION,
+        (frozenset({"聯合國"}), frozenset({"外交"}), frozenset({"合作"})),
+        "2023-08-01", "2023-08-31", 0,
+        (OrdinaryA6Passage(1, "doc-1", "synthetic passage", ("event-1",), 1),))
+    args = dict(principal=principal, authorization=authorization, question=QUESTION,
+        date_from=batch.date_from, date_to=batch.date_to, deadline=time.monotonic()+120,
+        resolve_grant=lambda owner: current[0] if owner == "owner" else None)
+    policy = bind_direct_ordinary_a6_policy(**args)
+    assert callable(policy)
+    call = dict(task="ordinary_a6_dual_verdict", batch=batch, endpoint=grant.endpoint,
+                model=grant.model, verify=True)
+    return auth, token, principal, grant, current, args, policy, call
+
+
+def test_ordinary_a6_actual_direct_credential_and_separate_source_grant(tmp_path, monkeypatch):
+    from api.services.sraf_ordinary_a6_policy import bind_direct_ordinary_a6_policy
+    auth, token, principal, grant, current, args, policy, call = _ordinary_a6_policy_fixture(tmp_path, monkeypatch)
+    assert policy(**call)
+    batch = call["batch"]
+    for changes in (
+        {"task": "a8"},
+        {"batch": replace(batch, question="other")},
+        {"batch": replace(batch, date_from="2023-08-02")},
+        {"batch": replace(batch, index="other")},
+        {"batch": replace(batch, passages=(replace(batch.passages[0], source_id="doc-2"),))},
+        {"endpoint": "https://other.example.invalid/api/chat"},
+        {"model": "other-model"},
+        {"verify": False},
+        {"verify": 1},
+    ):
+        assert not policy(**{**call, **changes})
+    for p in (replace(principal, kind="service"), replace(principal, credential_id="wrong"),
+              replace(principal, account_created_at=grant.account_created_at),
+              replace(principal, scopes=frozenset()), replace(principal, subject="other")):
+        assert bind_direct_ordinary_a6_policy(**{**args, "principal": p}) is None
+    assert bind_direct_ordinary_a6_policy(**{**args, "resolve_grant": lambda _: None}) is None
+    current[0] = replace(grant, source_ids=frozenset({"doc-1", "doc-2"}))
+    assert not policy(**call)
+    current[0] = grant
+    assert policy(**call)
+    auth.deny_token(auth_store_module.parse_token(token))
+    assert not policy(**call)
+    assert bind_direct_ordinary_a6_policy(**args) is None
+
+
+def test_ordinary_a6_live_account_generation_role_and_endpoint_changes(tmp_path, monkeypatch):
+    auth, _, _, grant, current, args, policy, call = _ordinary_a6_policy_fixture(tmp_path, monkeypatch)
+    assert policy(**call)
+    monkeypatch.setenv("SRAF_ARC_REVIEW_MODEL", "changed-model")
+    assert not policy(**call)
+    monkeypatch.setenv("SRAF_ARC_REVIEW_MODEL", grant.model)
+    assert policy(**call)
+    data = auth._read()
+    row = data["users"]["owner"]
+    row["created_at"] = "2099-01-01T00:00:00+00:00"
+    auth._write(data)
+    assert not policy(**call)
+    row["created_at"] = grant.account_created_at
+    row["role"] = "data_reader"
+    auth._write(data)
+    assert not policy(**call)
+    row["role"] = "superuser"
+    row["token_version"] = int(row.get("token_version") or 0) + 1
+    auth._write(data)
+    assert not policy(**call)
