@@ -183,3 +183,5 @@
 - A9 paired bundle reduces manual positional assembly but filenames and resource records remain operator-attested; no proof of same run/snapshot or hardlink/content identity. No private host execution available via connector; hosted synthetic regressions pending for the new candidate.
 
 - A9 isolated builder pair only executes the existing exhausted nonzero-strict offline A6 pilot. Neither OS network sandbox nor live snapshot, ordinary A6 promotion, deep multiround semantic verification or end-to-end report capture. Parent/child timing includes startup and validation; private host not available via connector. Hosted synthetic regression pending.
+
+- Ordinary A6 same-round append-only core does not replace zero strict legacy fallback or promote new source hits. Caller must still bind real primary/final date-refill receipt, authenticated owner, actual index/source IDs, endpoint/model/egress policy and transport timeout/no retry; no production caller or real transport wired. Synthetic callback tests do not establish semantic truth or live model cost. Private host verification pending.
