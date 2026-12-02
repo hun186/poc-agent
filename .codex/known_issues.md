@@ -181,3 +181,5 @@
 - A9 ordinary observation pairing is operator-attested, not request-ID/snapshot proof. Returned is not completed; annotation status is independent. Adapter attempt sums are not unique provider calls, token comparisons omit partial coverage, and no observation can certify full transport resources. Deep resource capture and actual paired private runs remain open.
 
 - A9 paired bundle reduces manual positional assembly but filenames and resource records remain operator-attested; no proof of same run/snapshot or hardlink/content identity. No private host execution available via connector; hosted synthetic regressions pending for the new candidate.
+
+- A9 isolated builder pair only executes the existing exhausted nonzero-strict offline A6 pilot. Neither OS network sandbox nor live snapshot, ordinary A6 promotion, deep multiround semantic verification or end-to-end report capture. Parent/child timing includes startup and validation; private host not available via connector. Hosted synthetic regression pending.
