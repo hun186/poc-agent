@@ -14,11 +14,13 @@ from .arc_acceptance_screen import _valid_policy
 from .arc_facet_acceptance import screen_facet_acceptance
 from .arc_relax_annotation_cli import _load, _emit, MAX_FILE_BYTES
 from .arc_resource_eval import evaluate_resource_cases
+from .arc_report_citation_projection import project_report_fixture
 from .arc_semantic_eval import MAX_CASES, MAX_CASE_ROWS, MAX_TOTAL_ROWS
 
 _USAGE = (
     "python -m agent.es.evidence_core.arc_facet_annotation_cli "
-    "prepare PRIVATE_ARMS.json PRIVATE_ANNOTATION.json | evaluate PRIVATE_ANNOTATION.json"
+    "prepare PRIVATE_ARMS.json PRIVATE_ANNOTATION.json | "
+    "prepare-reports PRIVATE_REPORTS.json PRIVATE_ANNOTATION.json | evaluate PRIVATE_ANNOTATION.json"
 )
 _CASE_KEYS = {"facet_count", "min_evidence", "min_sources", "baseline", "candidate", "resources"}
 
@@ -137,7 +139,7 @@ def main(argv=None):
     if args in (["--help"], ["-h"]):
         print(_USAGE)
         return 0
-    if not ((len(args) == 3 and args[0] == "prepare")
+    if not ((len(args) == 3 and args[0] in ("prepare", "prepare-reports"))
             or (len(args) == 2 and args[0] == "evaluate")):
         _emit({"status": "INVALID_ARGUMENTS", "usage": _USAGE}, sys.stderr)
         return 2
@@ -149,6 +151,8 @@ def main(argv=None):
                 raise ValueError("invalid_annotation")
             _emit({"status": "EVALUATED_OFFLINE", "result": result}, sys.stdout)
             return 0
+        if args[0] == "prepare-reports":
+            data = project_report_fixture(data)
         prepared = prepare_annotation(data)
         if prepared is None:
             raise ValueError("invalid_arms")

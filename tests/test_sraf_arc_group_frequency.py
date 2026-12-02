@@ -1641,3 +1641,92 @@ def test_arc_facet_annotation_cli_private_output_and_no_overwrite(tmp_path, caps
     raw = capsys.readouterr().out
     assert "PRIVATE_SOURCE_ALPHA_731" not in raw and "references" not in raw
     assert json.loads(raw)["result"]["status"] == "MEETS_OFFLINE_THRESHOLDS"
+
+
+def _a9_report_citation(ref, source, text, date="2026-01-01"):
+    return {"ref_no": ref, "snippet_index": ref, "source_id": source,
+            "uuid": source, "text": text, "date_iso": date}
+
+
+def _a9_saved_report(citations, question="fixed question"):
+    return {"question": question, "citations": citations,
+            "evidence_usage": {"schema": "sraf_report_evidence_usage_v1",
+                               "llm_skipped_incomplete": False,
+                               "llm_skipped_no_evidence": not citations,
+                               "incoming": len(citations), "llm_input": len(citations)}}
+
+
+def _a9_report_pair():
+    fixture = _facet_annotation_arms()
+    case = fixture["cases"][0]
+    a = _a9_report_citation(1, "LOCAL_DOC_ALPHA_291", "LOCAL_NOTE_X_472")
+    b = _a9_report_citation(3, "LOCAL_DOC_ALPHA_291", "LOCAL_NOTE_Y_573")
+    case["baseline"] = _a9_saved_report([a, b])
+    case["candidate"] = _a9_saved_report([{**b, "ref_no": 2, "snippet_index": 2},
+                                          {**a, "ref_no": 4, "snippet_index": 4}])
+    return fixture
+
+
+def test_arc_report_projection_actual_citation_shape_and_rank():
+    from agent.es.evidence_core.arc_report_citation_projection import project_report_fixture
+    from agent.es.evidence_core.arc_facet_annotation_cli import prepare_annotation
+    prepared = prepare_annotation(project_report_fixture(_a9_report_pair()))
+    rows = prepared["cases"][0]["facets"]["rows"]
+    assert [(r["source"], r["baseline_rank"], r["candidate_rank"]) for r in rows] == [
+        (0, 1, 2), (0, 2, 1)]
+    assert all(r["gold"] is None for r in rows)
+
+
+def test_arc_report_projection_event_dates_and_order():
+    from agent.es.evidence_core.arc_report_citation_projection import project_report_citations
+    a = _a9_report_citation(1, "doc", "same note")
+    points = [{"time_iso": d, "time_precision": "day", "date_start": d,
+               "date_end": d, "source": "Event"} for d in ("2026-01-01", "2026-01-02")]
+    a.update(date_iso=None, date_precision="multiple", event_time_candidates=points)
+    b = {**a, "event_time_candidates": list(reversed(points))}
+    assert project_report_citations(_a9_saved_report([a])) == project_report_citations(_a9_saved_report([b]))
+    b["event_time_candidates"] = points[:1]
+    assert project_report_citations(_a9_saved_report([a])) != project_report_citations(_a9_saved_report([b]))
+
+
+@pytest.mark.parametrize("kind", ["incomplete", "count", "wrong_source", "rank", "duplicate",
+                                  "question", "missing_text", "empty_unattested"])
+def test_arc_report_projection_rejects_ambiguous_report(kind):
+    from agent.es.evidence_core.arc_report_citation_projection import project_report_fixture
+    fixture = _a9_report_pair()
+    report = fixture["cases"][0]["candidate"]
+    rows = report["citations"]
+    if kind == "incomplete":
+        report["result_incomplete"] = True
+    elif kind == "count":
+        report["evidence_usage"]["llm_input"] = 3
+    elif kind == "wrong_source":
+        rows[0]["uuid"] = "wrong"
+    elif kind == "rank":
+        rows.reverse()
+    elif kind == "duplicate":
+        rows[1] = {**rows[0], "ref_no": 4, "snippet_index": 4}
+    elif kind == "question":
+        report["question"] = "changed"
+    elif kind == "missing_text":
+        rows[0]["text"] = None
+    else:
+        report["citations"] = []
+        report["evidence_usage"]["llm_input"] = 0
+    assert project_report_fixture(fixture) is None
+
+
+def test_arc_report_projection_zero_baseline_and_cli_privacy(tmp_path, capsys):
+    import json
+    from agent.es.evidence_core.arc_facet_annotation_cli import main
+    fixture = _a9_report_pair()
+    fixture["cases"][0]["baseline"] = _a9_saved_report([])
+    source, target = tmp_path / "reports.json", tmp_path / "annotation.json"
+    source.write_text(json.dumps(fixture))
+    assert main(["prepare-reports", str(source), str(target)]) == 0
+    stdout = capsys.readouterr().out
+    assert "LOCAL_DOC_ALPHA_291" not in stdout and "LOCAL_NOTE" not in stdout
+    raw = target.read_text()
+    assert "LOCAL_NOTE" not in raw
+    rows = json.loads(raw)["cases"][0]["facets"]["rows"]
+    assert all(r["baseline_rank"] is None for r in rows)
