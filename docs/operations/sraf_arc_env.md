@@ -201,3 +201,7 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 ## 普通 A6 首批與最終保留證據綁定（私有 adapter）
 
 `arc_ordinary_a6_binding.apply_bound_ordinary_a6` 重用既有 primary/final receipt，只接受同一 body/response/raw、單頁完整精確 total、具體 index/ES `_id`、未截斷且與 canonical strict replay 完全一致的最終保留來源順序及 Evidence。受限的本地重驗另預留一個掃描額度；既有 A6 核心仍預留候選掃描與最多一次模型呼叫。使用相同 Builder serializer；批准後保留原 dict 前綴，只追加同來源的新證據。私有資料指紋僅在記憶體重檢，非永久識別或 ES snapshot 證明。拒絕多頁、不完整、來源/內容錯配、重疊策略及執行期間撤銷或變更；不呼叫 assessor 或保留原結果。沿用既有 ARC shadow、strategy/review scope、verified index 等資格；旗標並非授權，仍需可信 owner/endpoint/model/egress policy 及限時 assessor。沒有新 env、HTTP、正式入口或真實模型傳輸；內部 provenance 不可直接回傳公開 API。私有實機與端到端整合仍待完成。
+
+## 普通 A6 私有 HTTPS 雙重語意驗證
+
+`arc_ordinary_a6_transport.apply_bound_ordinary_a6_https` 組合前述 final receipt 綁定與實際 HTTPS `/api/chat` 傳輸，沿用既有 A8 endpoint/model/CA/egress 設定作為必要資格，不沿用 A8 任務授權。呼叫端必須提供獨立可信的 `check_a6_egress(task, batch, endpoint, model, verify)`，task 固定為 `ordinary_a6_dual_verdict`；授權須涵蓋 owner、來源及實際傳輸資料。只送問題、日期、必要主體及每段指定面向與正文，不送 ES ID、Event ID 或 index。嚴格 JSON ordinal/entity/facet 布林回傳，兩者均 true 才追加。共用 HTTPS envelope 讀取、TLS 驗證、拒絕重導向與壓縮、回應大小及 connect/read timeout；無重試、代理環境或第二次預留模型額度。期限及授權於傳輸前後重驗，並非硬取消。A8 仍僅輸出彙總。無新 env、API 或正式呼叫端；實際 owner/egress 政策、私有環境模型驗證、報告入口及資源量測仍待整合。
