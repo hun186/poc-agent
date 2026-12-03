@@ -237,3 +237,7 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 ### A9 報告正文事實支持人工驗收
 
 對包含完整 answer 的既有本地 `{reports: ..., facet_names: ...}` 人工驗收來源，執行 `python -m agent.es.evidence_core.arc_report_factuality_review prepare PRIVATE_REPORTS.json PRIVATE_PACKET.json`。每案兩份報告隱藏明示策略歸屬，保留正文、引用編號/文字/日期及面向。人工逐一列出所有實質事實主張 `claims`（每項 quote 為正文原句或精確片段、verdict 為 supported/unsupported/contradicted/uncertain、refs 為該報告實際引用編號，支持或矛盾至少一個引用）；各面向 facet_adequacy=adequate/partial/missing/uncertain，完成後 review_complete=true。`python -m agent.es.evidence_core.arc_report_factuality_review evaluate PRIVATE_REPORTS.json LABELED_PACKET.json` 僅輸出彙總：候選不支持/矛盾或面向退化、缺漏即 BLOCKED，未確定或無主張清單等 INCOMPLETE。原文及引用不許改動，digest 只防意外混用。無自動抽取、完整主張清單證明或外部真實性證明，NO_FLAGGED_REGRESSION 非正式啟用許可。僅私有目錄，2 MiB canonical 限制，勿上傳實際內容。
+
+### 普通 A6 零嚴格證據候選池離線診斷
+
+私有 Python `agent.es.evidence_core.arc_ordinary_zero_pool.diagnose_zero_pool(case)` 接受既有 frozen replay fixture。單一具體 index、完整成功且 eq total=returned、最大128 hits、128 parsed rows、每 hit 8 rows、131072 chars；重放 canonical strict，非零即不屬此診斷。明確主體及互斥 3–8 群組，候選必須正文直接支持主體、恰二軸且 Event linkage 完整、日期相符。每一非主體群組至少一候選且全池至少兩個 canonical UUID，才回報 pool_eligible_for_future_review。僅輸出計數與 ordinal，不回傳原文或 ID，不呼叫 ES/LLM，不更改 legacy fallback，不以 UUID 差異冒充來源獨立性，也不證明語意支持。正式接管及獨立 egress 權限仍待開發/驗收。
