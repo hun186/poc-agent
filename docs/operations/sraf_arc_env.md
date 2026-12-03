@@ -274,3 +274,7 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 ### A9 單次 frozen pair 實際觀測
 
 私有 Python 介面 `arc_a9_attempt_observation.observe_frozen_attempt(case, mode="zero"|"nonzero", authorize=..., report_call=..., deadline=..., authorize_a6=..., assess_a6=...)` 包裝既有兩條配對路徑；不改原授權、callback 或 pair schema。回傳 pair（失敗為 None）、可納入 #635 清冊的 attempt 及 observation。完整配對父程序 wall-clock 包含輸入凍結、Builder/Refill、語意驗證、報告生成及授權檢查；記錄實際抵達報告/語意 callback 邊界的次數，包含失敗、撤權和逾時前的嘗試。合法零嚴格不足仍是 completed，不偽造候選報告模型呼叫。Provider calls、prompt/completion tokens 一律 null；不推定完整傳輸、每臂延遲或同快照，無正式啟用或新外傳權限。輸入不具可編碼的有界 fixture 身分或模式/回呼設定無效時回傳 None，不代表一個已執行實驗。操作者仍需保存失敗清冊及私有觀測，不宣稱清冊自動完整。
+
+### A9 跨案例完整配對資源統計（離線）
+
+`python -m agent.es.evidence_core.arc_a9_attempt_summary PRIVATE_ATTEMPT_OBSERVATIONS.json` 接收 JSON 物件，頂層 `attempts` 為 #635 一次每 fixture 的清冊，`observations` 為 #636 回傳結果去除 pair 後的 `{"attempt": ..., "observation": ...}` 陣列。每筆清冊須有且僅有一筆相同 digest/status 的觀測；拒絕重複、漏列、計數或 scope 不合法及假造 provider 數值。支援最多 32 筆，包含全部失敗批次。只輸出整體與 zero_semantic/nonzero_semantic/nonzero_heuristic 分層的宣告嘗試數、完成/未完成數、比例及全部/完成/未完成子集之整次配對 elapsed_ms、report/semantic callback 次數 total/p50/p95（nearest-rank）；空子集為 null 而非零。輸出不含 digest 或報告，不推定每臂資源、同快照、完整清冊、Provider tokens 或正式授權；與人工品質驗收分開，不取代完整資源閘門。
