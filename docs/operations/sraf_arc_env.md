@@ -245,3 +245,7 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 ### 普通 A6 零嚴格證據驗證後覆蓋率（離線）
 
 私有 Python `arc_ordinary_zero_review.prepare_zero_review(case)` 重用 #624 資格檢查，先每個必要面向一段、偏好尚未使用的 UUID，剩餘名額輪替，總上限八段。回傳私有 packet（含 source_id、原文、Event linkage），須留在可信操作環境，不自動傳送模型。由獨立驗證來源完整填入每列 entity/facet JSON bool；`evaluate_zero_review(case, labeled)` 重建原資料及精確 packet，拒絕修改、不完整或錯誤型別。只有兩項皆 true 的段落計入；所有必要面向及至少兩個不同已批准 UUID 才為 coverage_sufficient，否則 coverage_insufficient。輸出僅計數，沒有選出/發布 Evidence 或改變正式備援，digest 非授權、外部真實性或同快照證明；不代表可正式啟用。
+
+### A9 零嚴格證據舊備援 Baseline
+
+私有 Python `arc_a9_zero_baseline.replay_zero_baseline(case, deadline=...)` 使用 #625 同一凍結資料及 packet digest，在獨立 sanitized worker 中執行原有 Builder/Refill、保留實際 legacy relaxed 證據與私有來源 ordinal，拒絕不合格或異常 worker 結果。零 strict 不等同空 baseline：可能包含未直接命中必要主體的兩軸證據，須如實保留供比較。worker elapsed 包含子程序啟動/驗證/IPC，不等同整體報告時間。此為離線 legacy comparator，不是實際正式環境驗收，無 ES/LLM 呼叫或策略變更；私有結果勿上傳。
