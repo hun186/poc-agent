@@ -58,4 +58,5 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 
 
 ## Zero-strict A/B human review integration
-- [ ] PR candidate connects #628 output to existing frozen selection review and report factuality packet. Verify the coverage-insufficient no-evidence report can be reviewed as a completed abstention with zero candidate citations, while selection remains undercoverage and factuality screening does not treat an empty claim inventory as a pass. CI/review pending. Real human annotations, same-snapshot proof and actual provider measurements remain open.
+- [x] #630 VERIFIED MERGED `8965922a5133d1be22f72d46b108a476cb2a8366` (exact HEAD `053f452ec6a876c21cb16463c6492979b20755a5`): 8/8 Hosted workflows, Changed-line Secret Scan PASS, Codex Review clean, zero unresolved threads. Existing A9 selection and factuality packet paths accept sufficient and coverage-insufficient zero-strict report pairs; the latter keeps zero candidate citations and zero report callbacks.
+- [ ] Obtain actual private human labels and fixed-snapshot A/B evidence; validate final report factuality, source coverage, provider usage and latency. Empty candidate claim inventories remain INCOMPLETE; no same-snapshot proof, live provider measurement or production authority is supplied by the offline pair.
