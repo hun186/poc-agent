@@ -49,18 +49,23 @@ def assess_frozen_candidate(case, baseline, *, deadline, live, authorize, assess
         groups = [set(g) for g in case["groups"]]
         attempts, granted, assessed = 0, None, False
         denied = False
+        approved_count = None
 
         def check(batch):
             nonlocal granted, denied
-            if (not live() or (granted is not None and granted is not batch)
-                    or authorize(batch) is not True or not live()):
+            try:
+                allowed = (live() and (granted is None or granted is batch)
+                           and authorize(batch) is True and live())
+            except Exception:
+                allowed = False
+            if not allowed:
                 denied = True
                 return False
             granted = batch
             return True
 
         def evaluate(batch):
-            nonlocal attempts, assessed
+            nonlocal attempts, assessed, approved_count
             if attempts or batch is not granted or not live():
                 return None
             attempts += 1
@@ -73,6 +78,7 @@ def assess_frozen_candidate(case, baseline, *, deadline, live, authorize, assess
                     or {v[0] for v in verdicts} != set(range(1, len(batch.passages) + 1))):
                 return None
             assessed = True
+            approved_count = sum(v[1] and v[2] for v in verdicts)
             return verdicts
 
         with bind_arc_budget((budget, 1)):
@@ -103,6 +109,7 @@ def assess_frozen_candidate(case, baseline, *, deadline, live, authorize, assess
                 date_to=case["date_to"], index=index, source_ids=ids, deadline=deadline,
                 authorize=check, assess=evaluate)
         if (denied or not assessed or attempts != 1 or granted is None
+                or len(selected) != len(strict) + approved_count
                 or not live() or authorize(granted) is not True or not live()):
             return None
         rows = baseline + [serialize_evidence_snippet(e, include_source_hit_ordinal=True)
