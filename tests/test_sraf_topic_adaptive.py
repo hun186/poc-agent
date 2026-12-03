@@ -1241,3 +1241,73 @@ def test_a9_zero_baseline_rejects_active_scope_and_acceptance(monkeypatch):
     monkeypatch.setattr(zero, "requirement_acceptance_active", lambda: True)
     assert zero.replay_zero_baseline(_zero_baseline_fixture(),
                                      deadline=time.monotonic() + 120) is None
+
+def test_a9_zero_pair_factuality_cli_binds_saved_batch(monkeypatch, tmp_path, capsys):
+    from pathlib import Path
+
+    from agent.es.evidence_core import arc_report_factuality_review as factuality
+    from agent.es.evidence_core.arc_a9_frozen_review import project_factuality_source
+    from agent.es.evidence_core.arc_a9_zero_strict_report_pair import run_zero_strict_report_pair
+
+    _, _, deadline = _a9_frozen_report_fixture(monkeypatch)
+    fixture = _zero_baseline_fixture()
+    pair = run_zero_strict_report_pair(
+        fixture, authorize=lambda **kw: True,
+        report_call=lambda *args, **kw: "合成測試報告 [1]",
+        authorize_a6=lambda **kw: True,
+        assess_a6=lambda batch: tuple((r.ordinal, False, False) for r in batch.passages),
+        deadline=deadline)
+    assert pair is not None
+    assert pair["candidate_status"] == "coverage_insufficient"
+    data = {
+        "policy": {
+            "minimum_cases": 1,
+            "min_full_precision_delta_bps": 0,
+            "min_top20_precision_delta_bps": 0,
+            "min_net_relevant_gain": 0,
+            "max_elapsed_increase_ms": 0,
+            "max_es_call_increase": 0,
+            "max_llm_call_increase": 0,
+            "max_prompt_token_increase": 0,
+            "max_completion_token_increase": 0,
+        },
+        "cases": [{"pair": pair, "facet_names": ["政策", "出口管制"],
+                   "min_evidence": 1, "min_sources": 1}],
+    }
+    batch_path, packet_path, legacy_path = (
+        str(tmp_path / name) for name in ("batch.json", "packet.json", "legacy.json"))
+
+    def save(path, body):
+        Path(path).write_text(json.dumps(body, ensure_ascii=False), encoding="utf-8")
+
+    save(batch_path, data)
+    assert factuality.main(["prepare", batch_path, packet_path]) == 0
+    packet = json.loads(Path(packet_path).read_text(encoding="utf-8"))
+    source = project_factuality_source(data)
+    assert source is not None
+    save(legacy_path, source)
+    legacy_packet = factuality.prepare_factuality_packet(source)
+    assert legacy_packet is not None
+    assert packet["cases"] == legacy_packet["cases"]
+    assert packet["input_digest"] != legacy_packet["input_digest"]
+    for row in packet["cases"][0]["reports"]:
+        row["review_complete"] = True
+        if row["citations"]:
+            row["claims"] = [{"quote": "合成測試報告", "verdict": "supported",
+                              "refs": [row["citations"][0]["ref_no"]]}]
+            row["facet_adequacy"] = ["adequate", "adequate"]
+        else:
+            row["claims"] = []
+            row["facet_adequacy"] = ["missing", "missing"]
+    save(packet_path, packet)
+    capsys.readouterr()
+    assert factuality.main(["evaluate", batch_path, packet_path]) == 0
+    result = json.loads(capsys.readouterr().out)["result"]
+    assert result["status"] == "BLOCKED"
+    assert result["incomplete"]["candidate_no_claims_enumerated"] == 1
+    assert result["blockers"]["candidate_missing_facet"] == 2
+    assert factuality.main(["evaluate", legacy_path, packet_path]) == 2
+
+    pair["baseline_worker_elapsed_ms"] += 1
+    save(batch_path, data)
+    assert factuality.main(["evaluate", batch_path, packet_path]) == 2
