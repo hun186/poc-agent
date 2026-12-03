@@ -131,3 +131,48 @@ def test_zero_strict_pair_revocation_never_returns_partial_reports(monkeypatch):
     assert result is None
     assert len(report_calls) == 2
     assert len(semantic_grants) >= 4
+
+
+def test_zero_strict_report_pair_feeds_existing_quality_and_factuality_reviews(monkeypatch):
+    from agent.es.evidence_core.arc_a9_frozen_review import (
+        prepare_frozen_review, project_factuality_source,
+    )
+    from agent.es.evidence_core.arc_report_factuality_review import prepare_factuality_packet
+
+    policy = {
+        "minimum_cases": 1,
+        "min_full_precision_delta_bps": -10000,
+        "min_top20_precision_delta_bps": -10000,
+        "min_net_relevant_gain": 0,
+        "max_elapsed_increase_ms": 10**12,
+        "max_es_call_increase": 10**12,
+        "max_llm_call_increase": 10**12,
+        "max_prompt_token_increase": 10**12,
+        "max_completion_token_increase": 10**12,
+    }
+    for sufficient in (True, False):
+        pair, deadline = _pair_fixture(monkeypatch)
+
+        def assess(batch):
+            return tuple((row.ordinal, sufficient, sufficient)
+                         for row in batch.passages)
+
+        result = pair.run_zero_strict_report_pair(
+            _case(), authorize=lambda **kw: True, report_call=lambda *a, **kw: "A/B [1]",
+            authorize_a6=lambda **kw: True, assess_a6=assess, deadline=deadline)
+        assert result is not None
+        data = {
+            "policy": policy,
+            "cases": [{
+                "pair": result, "facet_names": ["政策", "出口管制"],
+                "min_evidence": 1, "min_sources": 1,
+            }],
+        }
+        assert prepare_frozen_review(data) is not None
+        source = project_factuality_source(data)
+        assert source is not None
+        packet = prepare_factuality_packet(source)
+        assert packet is not None
+        if not sufficient:
+            assert any(not report["citations"]
+                       for report in packet["cases"][0]["reports"])
