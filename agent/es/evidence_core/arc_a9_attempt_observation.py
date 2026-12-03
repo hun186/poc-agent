@@ -85,3 +85,65 @@ def observe_frozen_attempt(case, *, mode, authorize, report_call, deadline,
             "production_authorized": False,
         },
     }
+
+
+def observe_frozen_attempt_with_adapters(case, *, mode, authorize, report_call,
+                                         deadline, authorize_a6=None, assess_a6=None):
+    """Attach existing adapter counters to each entered model callback.
+
+    The three slots are callback boundaries, not complete arm measurements.
+    No grant or network setup is added. A callback using an uninstrumented
+    provider yields no observed adapter attempts, not proof of zero calls.
+    Reject nesting in an existing collector rather than hide its usage.
+    """
+    from agent.arc_ordinary_resource_metrics import (
+        OrdinaryResourceMeasurement, bind_measurement, current_measurement,
+    )
+
+    if (current_measurement() is not None or not callable(report_call)
+            or ((authorize_a6 is None) != (assess_a6 is None))
+            or (assess_a6 is not None and not callable(assess_a6))):
+        return None
+    slots = dict.fromkeys(("semantic", "baseline_report", "candidate_report"))
+    report_count = 0
+
+    def observe(slot, callback, *args, **kwargs):
+        if slots[slot] is not None:
+            raise ValueError("repeated_frozen_callback")
+        measurement = OrdinaryResourceMeasurement()
+        outcome = "raised"
+        try:
+            with bind_measurement(measurement):
+                answer = callback(*args, **kwargs)
+                outcome = "returned"
+                return answer
+        finally:
+            # Seal on both success and failure, retaining no prompt or answer.
+            slots[slot] = measurement.seal(outcome)
+
+    def report(*args, **kwargs):
+        nonlocal report_count
+        # Both frozen runners call baseline before candidate, at most once
+        # each. A zero-strict abstention omits the candidate callback.
+        if report_count >= 2:
+            raise ValueError("repeated_frozen_report_callback")
+        slot = ("baseline_report", "candidate_report")[report_count]
+        report_count += 1
+        return observe(slot, report_call, *args, **kwargs)
+
+    def semantic(batch):
+        return observe("semantic", assess_a6, batch)
+
+    result = observe_frozen_attempt(
+        case, mode=mode, authorize=authorize, report_call=report,
+        deadline=deadline, authorize_a6=authorize_a6,
+        assess_a6=semantic if assess_a6 is not None else None)
+    if result is None:
+        return None
+    return {**result, "adapter_observation": {
+        "schema": "sraf_arc_a9_callback_adapter_observation_v1",
+        "scope": "entered_callback_adapter_observation_not_full_arm_or_transport_totals",
+        "callbacks": slots,
+        "complete_transport_totals": False,
+        "production_authorized": False,
+    }}
