@@ -48,3 +48,5 @@
 ## Archived History
 - Full exact pre-compaction known issues at `.codex/archive/known_issues.md-20261203-a9.md`, original Git blob `c85cacfa40d52df25bdb68a2b11b4808a6c9ac60`. Verified unchanged content before rewrite.
 - Prior `.codex/archive/known_issues.md-20261112-103600.md`, SHA 3a5dec9e56b9999c45c5873d7f593b630f4a6358. See exact archives for specific prior tests and constraints; current code and exact-head gate receipts supersede draft status. No live/private acceptance established by this maintenance.
+
+- Frozen review adapter only accepts completed saved #618/#619 pairs, not failed attempt capture, actual provider cost or full end-to-end latency. Original pair metadata/digest is operator-attested, not a signed receipt. Full resource screen remains incomplete (or blocked by quality); synthesis timing and callback counts are separate, same mode/model suite only. Private file/label restrictions unchanged; no production authority. Hosted verification pending.
