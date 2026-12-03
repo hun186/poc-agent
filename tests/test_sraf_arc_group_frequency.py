@@ -2153,3 +2153,124 @@ def test_a9_human_review_cli_private_output_no_overwrite(tmp_path, capsys):
     for sentinel in ("LOCAL_DOC", "LOCAL_NOTE", "fixed question", "input_digest"):
         assert sentinel not in logs.out and sentinel not in logs.err
     assert "LOCAL_NOTE" not in output.read_text()
+
+
+def _a9_chat_review_manifest(tmp_path):
+    from agent.arc_ordinary_resource_metrics import OrdinaryResourceMeasurement
+    manifest = _a9_capture_bundle_manifest(tmp_path)
+    manifest["facet_names"] = [["停火", "醫療"]]
+    case = manifest["cases"][0]
+    for arm in ("baseline", "candidate"):
+        case["resources"][arm] = {"status": "completed", "elapsed_ms": None,
+                                  "es_calls": None, "llm_calls": None,
+                                  "prompt_tokens": None, "completion_tokens": None}
+    measure = OrdinaryResourceMeasurement()
+    measure.attempt("ollama_chat")
+    measure.attempt("a6_semantic_https")
+    measure.usage({"done": True, "prompt_eval_count": 12, "eval_count": 3})
+    name = "candidate-observation.json"
+    (tmp_path / name).write_text(json.dumps(measure.seal("returned")))
+    case["candidate"]["observation"] = name
+    return manifest
+
+
+def test_a9_chat_review_packet_reuses_bundle_and_single_file_reads(tmp_path):
+    from collections import Counter
+    from agent.es.evidence_core.arc_chat_review_packet import (
+        prepare_chat_review_packet, evaluate_chat_review_packet)
+    from agent.es.evidence_core.arc_relax_annotation_cli import _load
+    manifest = _a9_chat_review_manifest(tmp_path)
+    reads = Counter()
+
+    def load(path):
+        reads[path.name] += 1
+        return _load(path)
+
+    packet = prepare_chat_review_packet(manifest, tmp_path, load=load)
+    assert len(reads) == 4 and set(reads.values()) == {1}
+    assert packet["schema"] == "sraf_arc_chat_human_review_v1"
+    assert {r["text"] for r in packet["cases"][0]["rows"]} == {
+        "LOCAL_NOTE_X_472", "LOCAL_NOTE_Y_573"}
+    raw = json.dumps(packet)
+    for secret in ("LOCAL_DOC_ALPHA", "PRIVATE_SIGNED_URL", "LOSSY_OUTER_CONTEXT",
+                   "baseline_rank", "candidate_rank", "adapter_attempts",
+                   "candidate-observation.json"):
+        assert secret not in raw
+    reads.clear()
+    result = evaluate_chat_review_packet(manifest, _a9_label_human_packet(packet),
+                                         tmp_path, load=load)
+    assert len(reads) == 4 and set(reads.values()) == {1}
+    assert result["observation_schema"] == "sraf_arc_ordinary_resource_v2"
+    counts = result["adapter_comparison"]["all_attempts"]["llm_adapter_attempts"]
+    assert counts["baseline_total"] == 1 and counts["candidate_total"] == 2
+    assert result["coverage"]["candidate"]["prompt_partial_records"] == 1
+    assert result["acceptance"]["status"] == "INCOMPLETE"
+    assert result["complete_transport_totals"] is False
+    assert result["production_authorized"] is False
+
+
+@pytest.mark.parametrize("kind", ["sidecar", "response", "model", "facet", "missing_labels",
+                                  "modified_text", "swapped_arms", "mixed_schema", "missing_record"])
+def test_a9_chat_review_rejects_changed_capture_or_labels(tmp_path, kind):
+    from agent.es.evidence_core.arc_chat_review_packet import (
+        prepare_chat_review_packet, evaluate_chat_review_packet)
+    manifest = _a9_chat_review_manifest(tmp_path)
+    packet = _a9_label_human_packet(prepare_chat_review_packet(manifest, tmp_path))
+    case = manifest["cases"][0]
+    if kind in ("sidecar", "mixed_schema"):
+        path = tmp_path / case["candidate"]["observation"]
+        record = json.loads(path.read_text())
+        if kind == "sidecar":
+            record["elapsed_ms"] += 1
+        else:
+            record["schema"] = "sraf_arc_ordinary_resource_v1"
+            del record["adapter_attempts"]["a6_semantic_https"]
+            del record["adapter_attempts"]["a8_semantic_https"]
+        path.write_text(json.dumps(record))
+    elif kind in ("response", "model"):
+        path = tmp_path / case["candidate"]["response"]
+        response = json.loads(path.read_text())
+        if kind == "model":
+            response["model"] = "different"
+        else:
+            response["usage"]["prompt_tokens"] = 99
+        path.write_text(json.dumps(response))
+    elif kind == "facet":
+        manifest["facet_names"][0][0] = "不同面向"
+    elif kind == "missing_labels":
+        packet["cases"][0]["rows"][0]["gold"] = None
+    elif kind == "modified_text":
+        packet["cases"][0]["rows"][0]["text"] += " changed"
+    elif kind == "swapped_arms":
+        case["baseline"], case["candidate"] = case["candidate"], case["baseline"]
+    else:
+        case["candidate"]["observation"] = None
+    assert evaluate_chat_review_packet(manifest, packet, tmp_path) is None
+
+
+def test_a9_chat_review_cli_privacy_and_missing_observation(tmp_path, capsys):
+    from agent.es.evidence_core.arc_chat_review_packet import main
+    manifest = _a9_chat_review_manifest(tmp_path)
+    manifest["cases"][0]["candidate"]["observation"] = None
+    source, packet, labeled = (tmp_path / n for n in
+                               ("manifest.json", "packet.json", "labeled.json"))
+    source.write_text(json.dumps(manifest))
+    assert main(["prepare", str(source), str(packet)]) == 0
+    original = packet.read_bytes()
+    assert main(["prepare", str(source), str(packet)]) == 2
+    assert packet.read_bytes() == original
+    labeled.write_text(json.dumps(_a9_label_human_packet(json.loads(original))))
+    capsys.readouterr()
+    assert main(["evaluate", str(source), str(labeled)]) == 0
+    out = capsys.readouterr().out
+    assert json.loads(out)["result"]["coverage"]["candidate"]["missing_records"] == 1
+    for secret in ("LOCAL_DOC", "LOCAL_NOTE", "fixed question", "input_digest", "references"):
+        assert secret not in out
+
+
+def test_a9_chat_review_combined_input_bound(tmp_path, monkeypatch):
+    from agent.es.evidence_core import arc_chat_review_packet as review
+    manifest = _a9_chat_review_manifest(tmp_path)
+    monkeypatch.setattr(review, "MAX_FILE_BYTES", len(review._encoded(manifest)) + 1)
+    with pytest.raises(ValueError, match="combined_input_size"):
+        review.prepare_chat_review_packet(manifest, tmp_path)
