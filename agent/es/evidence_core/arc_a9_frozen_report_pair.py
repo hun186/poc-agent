@@ -78,7 +78,11 @@ def run_frozen_report_pair(case, *, authorize, report_call, deadline):
             return rows, status
 
         stage = "builder_parity"
-        prepared = _prepare(frozen, check_pipeline=True, arm_runner=capture)
+        # The existing replay contract forwards a custom runner only
+        # through the measured pipeline path. Keep its exact parity checks
+        # and require the capture runner to supply both validated arms.
+        prepared = _prepare(frozen, check_pipeline=True, measure_pipeline=True,
+                            arm_runner=capture)
         if (prepared is None or prepared.pipeline_status != "pipeline_parity"
                 or set(arms) != {"baseline", "candidate"} or not live()):
             _LOG.warning("SRAF_A9_FROZEN_PAIR_BLOCKED stage=builder_parity")
