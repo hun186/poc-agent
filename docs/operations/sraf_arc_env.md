@@ -221,3 +221,7 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 ## A9 Chat 報告、資源及人工標註整合
 
 使用既有 `prepare-chat-observations` manifest（policy、cases，每案 baseline/candidate 各指定 response 與 observation 本地檔名或 null），另加頂層 `facet_names`，每案與 facet_count 一致。執行 `python -m agent.es.evidence_core.arc_chat_review_packet prepare PRIVATE_MANIFEST.json PRIVATE_PACKET.json`，人工填完 packet 既有四種標籤欄位，再執行 `python -m agent.es.evidence_core.arc_chat_review_packet evaluate PRIVATE_MANIFEST.json LABELED_PACKET.json`。每次執行只讀取各指定檔案一次，重用已驗證的內層 SRA_REPORT 引用、資源 schema、原始排名及人工標籤檢查。packet digest 綁定 manifest 與所有已解碼 JSON 內容；修改 sidecar、交換 arm、改動問題/面向/原文均拒絕原 packet。stdout 只輸出彙總結果，未量測維持 null，不將 v1/v2 混用或推算完整成本。manifest 加所有已解碼檔案 canonical 編碼合計限 2 MiB；大資料分批。輸入、packet 須置於私人目錄，輸出拒絕覆寫。僅是本地人工驗收流程，不執行 Chat API、ES、LLM 或正式策略；digest 不證明同快照或同一次真實執行。
+
+## A9 固定證據報告生成比較（私有 Python 介面）
+
+`arc_a9_frozen_report_pair.run_frozen_report_pair(case, authorize=..., report_call=..., deadline=...)` 使用既有 frozen first-primary case，明確 ARC off、legacy adaptive off、rescue off。先以兩個隔離子程序重放原始嚴格與舊版離線 A6 候選，要求實際 Builder/Refill 與預期證據完全一致，再走真正報告選擇、壓縮、rules 欄位選擇、報告合成及引用稽核；不提供 aggregate 統計、不進行額外欄位模型或 evidence review。可信呼叫端須獨立授權兩組確切 prompt/system prompt/model/fixture digest 與實際目的端，並提供受控 report_call，禁止重試及逾時後使用結果。前後與最終重驗授權，任一失敗不交付半組報告。回傳私有內層 reports 可供既有 A9 report fixture/人工標註使用；僅觀測 synthesis elapsed 及 callback attempt，不推算 provider calls/tokens。此為 legacy heuristic counterfactual，並非正式 A6 語意批准、即時 ES 或完整 Data Agent；無預設 transport、CLI、正式設定或公開入口。現有 deadline 檢查為協作式，不保證取消進行中 IO。私有模型端實際生成及同快照 A/B 尚待驗收。
