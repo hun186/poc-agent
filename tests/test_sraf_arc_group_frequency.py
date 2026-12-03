@@ -2460,3 +2460,99 @@ def test_ordinary_zero_pool_never_spends_active_request_budget():
     with bind_arc_budget((budget, 1)):
         assert diagnose_zero_pool(_ordinary_zero_pool_case())["status"] == "active_budget_unsupported"
         assert budget.snapshot()[0] == ArcUnits()
+
+
+def _approve_zero_review(packet):
+    for row in packet["rows"]:
+        row.update(entity=True, facet=True)
+    return packet
+
+
+def test_ordinary_zero_review_requires_post_verdict_facet_coverage_and_diversity():
+    from agent.es.evidence_core.arc_ordinary_zero_review import prepare_zero_review, evaluate_zero_review
+    case = _ordinary_zero_pool_case()
+    packet = prepare_zero_review(case)
+    assert packet["required_facets"] == [2, 3]
+    assert [r["group_ordinal"] for r in packet["rows"]] == [2, 3]
+    assert evaluate_zero_review(case, packet) is None
+    packet = _approve_zero_review(packet)
+    result = evaluate_zero_review(case, packet)
+    assert result["status"] == "coverage_sufficient"
+    assert result["approved_rows"] == result["approved_documents"] == 2
+    assert result["missing_facets"] == 0
+    assert result["production_authorized"] is result["live_fallback_changed"] is False
+    assert not any(v in json.dumps(result, ensure_ascii=False)
+                   for v in ("PRIVATE-", "美國", "政策", "news_a", "2023-08-24"))
+    for entity, facet in ((False, True), (True, False), (False, False)):
+        packet["rows"][1].update(entity=entity, facet=facet)
+        result = evaluate_zero_review(case, packet)
+        assert result["status"] == "coverage_insufficient"
+        assert result["missing_facets"] == 1 and result["approved_rows"] == 1
+
+
+def test_ordinary_zero_review_balances_skewed_pool_before_spending_extra_slots():
+    from agent.es.evidence_core.arc_ordinary_zero_review import prepare_zero_review, evaluate_zero_review
+    case = _ordinary_zero_pool_case()
+    rows = case["response"]["hits"]["hits"]
+    # Ten documents on the first facet; one on the second. The rare
+    # facet must survive regardless of input order and slot limit.
+    rows[:] = [_hit(["美國 政策 " + str(i)], uuid="PRIVATE-" + str(i), docid=str(i))
+               for i in range(10)] + [_hit(["美國 出口管制"], uuid="PRIVATE-B", docid="b")]
+    case["response"]["hits"]["total"]["value"] = len(rows)
+    packet = prepare_zero_review(case)
+    assert len(packet["rows"]) == 8
+    assert [r["group_ordinal"] for r in packet["rows"][:2]] == [2, 3]
+    packet = _approve_zero_review(packet)
+    packet["rows"][1]["facet"] = False
+    result = evaluate_zero_review(case, packet)
+    assert result["approved_rows"] == 7
+    assert result["missing_facets"] == 1
+    assert result["status"] == "coverage_insufficient"
+
+
+def test_ordinary_zero_review_all_facets_on_one_approved_document_not_sufficient():
+    from agent.es.evidence_core.arc_ordinary_zero_review import prepare_zero_review, evaluate_zero_review
+    case = _ordinary_zero_pool_case()
+    rows = case["response"]["hits"]["hits"]
+    rows.append(_hit(["美國 出口管制"], uuid="PRIVATE-A", docid="3"))
+    case["response"]["hits"]["total"]["value"] = len(rows)
+    packet = _approve_zero_review(prepare_zero_review(case))
+    first = packet["rows"][0]["source_group"]
+    for row in packet["rows"]:
+        row["entity"] = row["source_group"] == first
+    result = evaluate_zero_review(case, packet)
+    assert result["missing_facets"] == 0
+    assert result["approved_documents"] == 1
+    assert result["status"] == "coverage_insufficient"
+
+
+@pytest.mark.parametrize("kind", ["digest", "source", "date", "text", "group", "ordinal",
+                                  "missing", "extra", "boolean", "fixture", "order"])
+def test_ordinary_zero_review_rejects_changed_or_incomplete_verdict_packet(kind):
+    from agent.es.evidence_core.arc_ordinary_zero_review import prepare_zero_review, evaluate_zero_review
+    case = _ordinary_zero_pool_case()
+    packet = _approve_zero_review(prepare_zero_review(case))
+    row = packet["rows"][0]
+    if kind == "digest":
+        packet["input_digest"] = "wrong"
+    elif kind == "source":
+        row["source_id"] = "other"
+    elif kind == "date":
+        row["matched_event_time_candidates"] = []
+    elif kind == "text":
+        row["text"] += " changed"
+    elif kind == "group":
+        row["source_group"] = True
+    elif kind == "ordinal":
+        row["ordinal"] = 2
+    elif kind == "missing":
+        packet["rows"].pop()
+    elif kind == "extra":
+        packet["rows"].append(dict(row))
+    elif kind == "boolean":
+        row["entity"] = 1
+    elif kind == "fixture":
+        case["query"] += " changed"
+    else:
+        packet["rows"].reverse()
+    assert evaluate_zero_review(case, packet) is None
