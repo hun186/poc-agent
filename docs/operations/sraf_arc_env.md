@@ -282,3 +282,7 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 ### A9 Callback Adapter 與 provider 回傳用量觀測（離線）
 
 `arc_a9_attempt_observation.observe_frozen_attempt_with_adapters(...)` 在原單次實驗觀測之外附加 `adapter_observation`，沿用 OrdinaryResourceMeasurement，在 semantic、baseline_report、candidate_report 三個已進入的 callback 內獨立綁定並封存既有 Adapter 計數器。未進入的 callback 為 null；進入但沒有 instrumented POST 不代表沒有 Provider 呼叫。回傳/異常均保存既有 POST 嘗試次數及 Ollama 回傳 done envelope 中實際存在的 prompt_eval_count/eval_count（含已觀測筆數和合計）；缺欄位或失敗不補零。零嚴格有效停答不產生 candidate callback。授權、傳輸、無重試及原 pair/observation schema 不變，不新設 endpoint 或權限，不輸出 prompt、URL 或 exception。拒絕嵌套既有 collector，避免截走外層量測。這是 callback-local adapter 觀測，非整個 arm、完整 wire totals 或實際帳務成本；另存 sidecar，不將它混入 #637 v1 統計輸入。無正式啟用權限。
+
+### A9 跨案例 Callback Adapter 用量統計
+
+`python -m agent.es.evidence_core.arc_a9_adapter_summary PRIVATE_ADAPTER_OBSERVATIONS.json` 接收與 #637 相同的 attempts 清冊，observations 每列為 #638 回傳結果去除 pair 後的 attempt、observation、adapter_observation。沿用 #637 一一核對及既有 v2 Adapter schema 驗證，已進入的 slot 必須有觀測，未進入的必須 null，拒絕已完成卻 raised 及 raised 後仍進入下一 callback。統計整體與三種模式下全部／完成／未完成嘗試之三個 callback slot：已進入、未進入、raised、無觀測 LLM adapter、實際 adapter 次數、每種 Token 欄位之 known/missing attempts、覆蓋率、含部分觀測的合計，以及僅對有完整 adapter usage 的 callback 記錄計算 total/P50/P95。零值實測有效，沒有已知用量為 null。覆蓋率分母只含已觀測 LLM adapters，不能證明所有 Provider 呼叫均受觀測；不將完整 callback 用量視為完整 arm cost，不推定帳務、來源、實驗清冊完整性或同快照。私有 sidecar 不寫入 Git/CI/log；CLI 只輸出統計。
