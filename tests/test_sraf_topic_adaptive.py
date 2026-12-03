@@ -1058,3 +1058,110 @@ def test_a9_frozen_semantic_report_pair_distinguishes_invalid_experiment(monkeyp
         assert len(report_calls) == (2 if kind == "late_revoke" else 0), kind
         assert len(semantic_calls) == (1 if kind in ("revoked", "invalid", "exception",
                                                      "late_revoke") else 0), kind
+
+
+def test_a9_frozen_semantic_pair_https_adapter_contract_and_usage(monkeypatch):
+    """Exercise real payload/envelope/verdict code at a synthetic Session boundary.
+
+    No actual remote service or production endpoint grant is created here.
+    The trusted callback is deliberately test-only.
+    """
+    from agent.arc_ordinary_resource_metrics import OrdinaryResourceMeasurement, bind_measurement
+    from agent.es import arc_semantic_review_transport as shared
+    from agent.es import arc_ordinary_a6_transport as a6
+
+    for kind in ("approved", "negative", "malformed", "timeout", "encoded",
+                 "denied", "revoked", "missing_usage"):
+        pair, case, deadline = _a9_frozen_report_fixture(monkeypatch)
+        posts, reports, grants = [], [], []
+        endpoint = shared._ApprovedEndpoint("https://review.example.invalid/api/chat",
+                                            "synthetic-model", "news_test", True)
+        verdict = [{"ordinal": 1, "entity": True, "facet": kind != "negative"}]
+        if kind == "malformed":
+            verdict[0]["entity"] = 1
+        envelope = {"done": True, "message": {"role": "assistant",
+                    "content": json.dumps(verdict)}}
+        if kind != "missing_usage":
+            envelope.update(prompt_eval_count=21, eval_count=8)
+
+        class Response:
+            status_code = 200
+            headers = {"Content-Encoding": "gzip" if kind == "encoded" else "identity"}
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def iter_content(self, chunk_size):
+                if kind == "encoded":
+                    raise AssertionError("encoded response must not be read")
+                yield json.dumps(envelope).encode("utf-8")
+
+        class Session:
+            trust_env = True
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def post(self, url, **kwargs):
+                assert self.trust_env is False
+                assert url == endpoint.url
+                assert kwargs["allow_redirects"] is False and kwargs["verify"] is True
+                assert kwargs["stream"] is True and kwargs["timeout"] == (3, 15)
+                assert kwargs["headers"] == {"Accept-Encoding": "identity"}
+                payload = kwargs["json"]
+                assert payload["model"] == endpoint.model and payload["stream"] is False
+                assert payload["messages"][0]["content"] == a6._SYSTEM
+                user = json.loads(payload["messages"][1]["content"])
+                assert user["question"] == QUESTION
+                assert set(user) == {"question", "entity", "date_from", "date_to", "passages"}
+                assert len(user["passages"]) == 1
+                assert set(user["passages"][0]) == {"ordinal", "text", "facet"}
+                assert "RELEVANT-SECRET" in user["passages"][0]["text"]
+                assert "PRIVATE-ES-ID" not in json.dumps(payload)
+                posts.append(True)
+                if kind == "timeout":
+                    raise shared.requests.Timeout("synthetic")
+                return Response()
+
+        monkeypatch.setattr(shared.requests, "Session", Session)
+        measurement = OrdinaryResourceMeasurement()
+
+        def authorize_a6(**kw):
+            grants.append(kw)
+            return kind != "denied" and not (kind == "revoked" and posts)
+
+        def assess(batch):
+            # A real transport/parser composition with no external network.
+            assert batch is grants[0]["batch"]
+            payload = a6._payload(batch)
+            assert payload is not None
+            raw = shared._request_review_content(endpoint, system_prompt=a6._SYSTEM,
+                user_payload=payload, adapter_kind="a6_semantic_https")
+            return a6._verdicts(raw, len(batch.passages))
+
+        def generate(prompt, **kw):
+            reports.append(json.loads(prompt))
+            return "合成測試報告 [1]"
+
+        with bind_measurement(measurement):
+            result = pair.run_frozen_report_pair(case, authorize=lambda **kw: True,
+                report_call=generate, deadline=deadline,
+                authorize_a6=authorize_a6, assess_a6=assess)
+        record = measurement.seal("returned")
+        expected_posts = int(kind != "denied")
+        assert len(posts) == expected_posts
+        assert record["adapter_attempts"]["a6_semantic_https"] == expected_posts
+        assert sum(record["adapter_attempts"].values()) == expected_posts
+        known = kind in ("approved", "negative", "malformed", "revoked")
+        for key, amount in (("prompt_eval_count", 21), ("eval_count", 8)):
+            assert record["ollama_reported_usage"][key] == {
+                "known_attempts": int(known), "observed_sum": amount if known else None}
+        assert "RELEVANT-SECRET" not in json.dumps(record)
+        assert record["complete_transport_totals"] is False
+        if kind in ("approved", "negative", "missing_usage"):
+            assert result is not None
+            assert [len(r["ev"]) for r in reports] == [1, 1 if kind == "negative" else 2]
+            assert result["semantic_provider_calls"] is None
+            assert result["production_authorized"] is False
+        else:
+            assert result is None and reports == [], kind
