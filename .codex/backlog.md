@@ -48,3 +48,10 @@
 
 ## Archived History
 - Full exact pre-compaction backlog: `.codex/archive/backlog.md-20261203-a9.md`, original blob `350a10dbda2eb6b4db3b8280c6c9f90afc5091fd`; verified SHA/content identical before rewriting. Earlier `.codex/archive/backlog.md-20261103-182200.md`, `.codex/archive/backlog.md-20261031-031500.md` (56d811914d7a7c48c926baaffe78fffdef6d4c6a). Historical per-PR candidate checks and full details remain retrievable; current main/PR state and actual operator evidence supersede stale status. No unresolved issue intentionally closed or rollout granted.
+
+
+## A9 zero-strict report-generation pair (private Python interface)
+
+`arc_a9_zero_strict_report_pair.run_zero_strict_report_pair(case, authorize=..., report_call=..., authorize_a6=..., assess_a6=..., deadline=...)` composes the actual legacy zero-strict Builder/Refill baseline from #627 with the exact frozen ordinary semantic verifier from #626. It requires ARC/adaptive/rescue flags off and uses identical frozen case/question/date scope. The legacy arm retains actual relaxed rows; the candidate arm contains only complete dual-approved canonical weak rows. Both arms use the real report evidence selection, packing, synthesis, and citation-audit path. Each report prompt has a separate exact arm/model/destination grant; the semantic batch grant is rechecked after report generation. No partial pair is returned.
+
+A valid `coverage_insufficient` result produces the standard no-evidence abstention for the candidate with zero report-model calls; it is a completed negative result, not an empty-baseline invention. Invalid, incomplete, denied, revoked, timed-out, or changed-config results produce no pair. This is a private callback interface with no default transport, CLI, public API, live ES retrieval, same-snapshot attestation, complete provider totals, or production authority. Hosted verification and independent review are pending in the submitted PR.

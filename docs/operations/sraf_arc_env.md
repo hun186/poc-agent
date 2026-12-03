@@ -253,3 +253,4 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 ### A9 零嚴格證據舊備援 Baseline
 
 私有 Python `arc_a9_zero_baseline.replay_zero_baseline(case, deadline=...)` 使用 #625 同一凍結資料及 packet digest，在獨立 sanitized worker 中執行原有 Builder/Refill、保留實際 legacy relaxed 證據與私有來源 ordinal，拒絕不合格或異常 worker 結果。零 strict 不等同空 baseline：可能包含未直接命中必要主體的兩軸證據，須如實保留供比較。worker elapsed 包含子程序啟動/驗證/IPC，不等同整體報告時間。此為離線 legacy comparator，不是實際正式環境驗收，無 ES/LLM 呼叫或策略變更；私有結果勿上傳。
+undefined
