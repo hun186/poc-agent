@@ -1429,7 +1429,7 @@ def test_a9_frozen_attempt_inventory_keeps_incomplete_attempts_visible(monkeypat
     packet = review.prepare_frozen_review(data)
     assert packet is not None
     for row in packet["cases"][0]["rows"]:
-        row.update(gold="relevant", direct_anchor=True, strong=False, facet_gold=["relevant"])
+        row.update(gold="relevant", direct_anchor=True, strong=False, facet_gold=["supports"])
     result = review.evaluate_frozen_review(data, packet)
     assert result is not None
     assert result["acceptance"]["status"] == "BLOCKED"
