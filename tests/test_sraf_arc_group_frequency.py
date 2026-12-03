@@ -2274,3 +2274,104 @@ def test_a9_chat_review_combined_input_bound(tmp_path, monkeypatch):
     monkeypatch.setattr(review, "MAX_FILE_BYTES", len(review._encoded(manifest)) + 1)
     with pytest.raises(ValueError, match="combined_input_size"):
         review.prepare_chat_review_packet(manifest, tmp_path)
+
+
+def _a9_frozen_review_data():
+    reports = _a9_report_pair()
+    case = reports["cases"][0]
+    pair = {"schema": "sraf_arc_a9_frozen_report_pair_v1",
+            "scope": "isolated_frozen_legacy_builder_then_private_report_synthesis",
+            "fixture_digest": "a" * 64, "model": "synthetic",
+            "candidate_policy": "frozen_ordinary_a6_dual_verdict_callback",
+            "semantic_callback_attempts": 1, "semantic_provider_calls": None,
+            "semantic_prompt_tokens": None, "semantic_completion_tokens": None,
+            "reports": {arm: case[arm] for arm in ("baseline", "candidate")},
+            "synthesis_observations": {
+                arm: {"elapsed_ms": elapsed, "report_callback_attempts": 1,
+                      "provider_calls": None, "prompt_tokens": None, "completion_tokens": None}
+                for arm, elapsed in (("baseline", 12), ("candidate", 17))},
+            "live_retrieval": False, "complete_transport_totals": False,
+            "production_authorized": False}
+    return {"policy": reports["policy"], "cases": [{
+        "pair": pair, "facet_names": ["停火", "醫療"],
+        "min_evidence": 1, "min_sources": 1}]}
+
+
+def test_a9_frozen_review_preserves_scope_and_unknown_full_resources():
+    from agent.es.evidence_core.arc_a9_frozen_review import prepare_frozen_review, evaluate_frozen_review
+    data = _a9_frozen_review_data()
+    packet = prepare_frozen_review(data)
+    assert packet["schema"] == "sraf_arc_a9_frozen_review_v1"
+    assert "fixture_digest" not in json.dumps(packet)
+    result = evaluate_frozen_review(data, _a9_label_human_packet(packet))
+    assert result is not None
+    assert result["acceptance"]["status"] == "INCOMPLETE"
+    assert result["synthesis_only_elapsed_ms"]["baseline_total"] == 12
+    assert result["synthesis_only_elapsed_ms"]["candidate_total"] == 17
+    assert result["semantic_callback_attempts"] == 1
+    resources = result["acceptance"]["selection_resource_screen"]["resources"]
+    assert all(row["paired_cases"] == 0 for row in resources["all_attempts"].values())
+    assert result["production_authorized"] is False
+    assert result["complete_transport_totals"] is False
+
+
+@pytest.mark.parametrize("kind", ["mode", "reused_fixture", "provider", "semantic_count",
+                                  "production", "elapsed", "changed_pair", "missing_labels",
+                                  "question", "mixed_models", "mixed_policy"])
+def test_a9_frozen_review_rejects_invalid_or_changed_pair(kind):
+    import copy
+    from agent.es.evidence_core.arc_a9_frozen_review import prepare_frozen_review, evaluate_frozen_review
+    data = _a9_frozen_review_data()
+    packet = _a9_label_human_packet(prepare_frozen_review(data))
+    pair = data["cases"][0]["pair"]
+    if kind == "mode":
+        pair["candidate_policy"] = "live"
+    elif kind in ("reused_fixture", "mixed_models", "mixed_policy"):
+        extra = copy.deepcopy(data["cases"][0])
+        if kind != "reused_fixture":
+            extra["pair"]["fixture_digest"] = "b" * 64
+        if kind == "mixed_models":
+            extra["pair"]["model"] = "different"
+        if kind == "mixed_policy":
+            extra["pair"]["candidate_policy"] = "offline_heuristic_not_live_semantic_a6"
+            for k in list(extra["pair"]):
+                if k.startswith("semantic_"):
+                    del extra["pair"][k]
+        data["cases"].append(extra)
+    elif kind == "provider":
+        pair["synthesis_observations"]["candidate"]["provider_calls"] = 1
+    elif kind == "semantic_count":
+        pair["semantic_callback_attempts"] = True
+    elif kind == "production":
+        pair["production_authorized"] = True
+    elif kind == "elapsed":
+        pair["synthesis_observations"]["candidate"]["elapsed_ms"] = -1
+    elif kind == "changed_pair":
+        pair["synthesis_observations"]["candidate"]["elapsed_ms"] += 1
+    elif kind == "missing_labels":
+        packet["cases"][0]["rows"][0]["gold"] = None
+    else:
+        pair["reports"]["candidate"]["question"] = "changed"
+    assert evaluate_frozen_review(data, packet) is None
+
+
+def test_a9_frozen_review_cli_exclusive_output_and_legacy(tmp_path, capsys):
+    from agent.es.evidence_core.arc_a9_frozen_review import main
+    data = _a9_frozen_review_data()
+    pair = data["cases"][0]["pair"]
+    pair["candidate_policy"] = "offline_heuristic_not_live_semantic_a6"
+    for key in list(pair):
+        if key.startswith("semantic_"):
+            del pair[key]
+    source, packet, labeled = (tmp_path / n for n in ("source.json", "packet.json", "labels.json"))
+    source.write_text(json.dumps(data))
+    assert main(["prepare", str(source), str(packet)]) == 0
+    original = packet.read_bytes()
+    assert main(["prepare", str(source), str(packet)]) == 2
+    assert packet.read_bytes() == original
+    labeled.write_text(json.dumps(_a9_label_human_packet(json.loads(original))))
+    capsys.readouterr()
+    assert main(["evaluate", str(source), str(labeled)]) == 0
+    out = capsys.readouterr().out
+    assert json.loads(out)["result"]["semantic_callback_attempts"] is None
+    assert not any(s in out for s in ("LOCAL_NOTE", "LOCAL_DOC", "fixed question", "input_digest"))
