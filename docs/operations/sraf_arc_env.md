@@ -270,3 +270,7 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 ### A9 已宣告嘗試清冊（離線）
 
 保存的 frozen pair batch 可選擇加入頂層 `attempts`，每筆只包含 `fixture_digest`（64 位小寫 SHA-256）及 `status`（`completed` 或 `incomplete`）。每個凍結 fixture 只記一個預定嘗試，完成清冊必須與保存的成功配對一一對應；撤權、逾時、無配對等失敗保留為 incomplete，不偽造空報告。清冊含任何 incomplete 時兩種人工驗收皆 BLOCKED，品質、合成耗時及 callback 統計仍只代表完成配對。標註 digest 綁定整個清冊；修改清冊須重新準備標註。舊版不含清冊仍可讀，attempt_inventory 顯示 not_recorded，總嘗試及失敗數為 null，不能宣稱零失敗。清冊由操作者提供，不能證明未漏列或同快照，尚未支援同 fixture 重試或完全無成功配對的人工標註；無正式啟用權限。
+
+### A9 單次 frozen pair 實際觀測
+
+私有 Python 介面 `arc_a9_attempt_observation.observe_frozen_attempt(case, mode="zero"|"nonzero", authorize=..., report_call=..., deadline=..., authorize_a6=..., assess_a6=...)` 包裝既有兩條配對路徑；不改原授權、callback 或 pair schema。回傳 pair（失敗為 None）、可納入 #635 清冊的 attempt 及 observation。完整配對父程序 wall-clock 包含輸入凍結、Builder/Refill、語意驗證、報告生成及授權檢查；記錄實際抵達報告/語意 callback 邊界的次數，包含失敗、撤權和逾時前的嘗試。合法零嚴格不足仍是 completed，不偽造候選報告模型呼叫。Provider calls、prompt/completion tokens 一律 null；不推定完整傳輸、每臂延遲或同快照，無正式啟用或新外傳權限。輸入不具可編碼的有界 fixture 身分或模式/回呼設定無效時回傳 None，不代表一個已執行實驗。操作者仍需保存失敗清冊及私有觀測，不宣稱清冊自動完整。
