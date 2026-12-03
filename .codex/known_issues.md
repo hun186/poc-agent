@@ -48,3 +48,5 @@
 ## Archived History
 - Full exact pre-compaction known issues at `.codex/archive/known_issues.md-20261203-a9.md`, original Git blob `c85cacfa40d52df25bdb68a2b11b4808a6c9ac60`. Verified unchanged content before rewrite.
 - Prior `.codex/archive/known_issues.md-20261112-103600.md`, SHA 3a5dec9e56b9999c45c5873d7f593b630f4a6358. See exact archives for specific prior tests and constraints; current code and exact-head gate receipts supersede draft status. No live/private acceptance established by this maintenance.
+
+- Private report factuality review is human-enumerated claim support against returned citations, not automated factual truth, exhaustive claim inventory, actual inline citation attribution, independent source truth or complete double blinding. Reviewers must enumerate all material claims, assess cited support and required facets; overlapping/omitted or incorrectly labeled claims remain human risks. No claim of production readiness from NO_FLAGGED_REGRESSION. Hosted tests pending.
