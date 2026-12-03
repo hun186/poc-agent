@@ -278,3 +278,7 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 ### A9 跨案例完整配對資源統計（離線）
 
 `python -m agent.es.evidence_core.arc_a9_attempt_summary PRIVATE_ATTEMPT_OBSERVATIONS.json` 接收 JSON 物件，頂層 `attempts` 為 #635 一次每 fixture 的清冊，`observations` 為 #636 回傳結果去除 pair 後的 `{"attempt": ..., "observation": ...}` 陣列。每筆清冊須有且僅有一筆相同 digest/status 的觀測；拒絕重複、漏列、計數或 scope 不合法及假造 provider 數值。支援最多 32 筆，包含全部失敗批次。只輸出整體與 zero_semantic/nonzero_semantic/nonzero_heuristic 分層的宣告嘗試數、完成/未完成數、比例及全部/完成/未完成子集之整次配對 elapsed_ms、report/semantic callback 次數 total/p50/p95（nearest-rank）；空子集為 null 而非零。輸出不含 digest 或報告，不推定每臂資源、同快照、完整清冊、Provider tokens 或正式授權；與人工品質驗收分開，不取代完整資源閘門。
+
+### A9 Callback Adapter 與 provider 回傳用量觀測（離線）
+
+`arc_a9_attempt_observation.observe_frozen_attempt_with_adapters(...)` 在原單次實驗觀測之外附加 `adapter_observation`，沿用 OrdinaryResourceMeasurement，在 semantic、baseline_report、candidate_report 三個已進入的 callback 內獨立綁定並封存既有 Adapter 計數器。未進入的 callback 為 null；進入但沒有 instrumented POST 不代表沒有 Provider 呼叫。回傳/異常均保存既有 POST 嘗試次數及 Ollama 回傳 done envelope 中實際存在的 prompt_eval_count/eval_count（含已觀測筆數和合計）；缺欄位或失敗不補零。零嚴格有效停答不產生 candidate callback。授權、傳輸、無重試及原 pair/observation schema 不變，不新設 endpoint 或權限，不輸出 prompt、URL 或 exception。拒絕嵌套既有 collector，避免截走外層量測。這是 callback-local adapter 觀測，非整個 arm、完整 wire totals 或實際帳務成本；另存 sidecar，不將它混入 #637 v1 統計輸入。無正式啟用權限。

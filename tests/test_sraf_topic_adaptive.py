@@ -1066,7 +1066,7 @@ def test_a9_frozen_semantic_pair_https_adapter_contract_and_usage(monkeypatch):
     No actual remote service or production endpoint grant is created here.
     The trusted callback is deliberately test-only.
     """
-    from agent.arc_ordinary_resource_metrics import OrdinaryResourceMeasurement, bind_measurement
+    from agent.es.evidence_core.arc_a9_attempt_observation import observe_frozen_attempt_with_adapters
     from agent.es import arc_semantic_review_transport as shared
     from agent.es import arc_ordinary_a6_transport as a6
 
@@ -1124,7 +1124,6 @@ def test_a9_frozen_semantic_pair_https_adapter_contract_and_usage(monkeypatch):
                 return Response()
 
         monkeypatch.setattr(shared.requests, "Session", Session)
-        measurement = OrdinaryResourceMeasurement()
 
         def authorize_a6(**kw):
             grants.append(kw)
@@ -1143,21 +1142,27 @@ def test_a9_frozen_semantic_pair_https_adapter_contract_and_usage(monkeypatch):
             reports.append(json.loads(prompt))
             return "合成測試報告 [1]"
 
-        with bind_measurement(measurement):
-            result = pair.run_frozen_report_pair(case, authorize=lambda **kw: True,
-                report_call=generate, deadline=deadline,
-                authorize_a6=authorize_a6, assess_a6=assess)
-        record = measurement.seal("returned")
+        observed = observe_frozen_attempt_with_adapters(
+            case, mode="nonzero", authorize=lambda **kw: True,
+            report_call=generate, deadline=deadline,
+            authorize_a6=authorize_a6, assess_a6=assess)
+        assert observed is not None
+        result = observed["pair"]
+        adapters = observed["adapter_observation"]
+        record = adapters["callbacks"]["semantic"]
         expected_posts = int(kind != "denied")
         assert len(posts) == expected_posts
-        assert record["adapter_attempts"]["a6_semantic_https"] == expected_posts
-        assert sum(record["adapter_attempts"].values()) == expected_posts
-        known = kind in ("approved", "negative", "malformed", "revoked")
-        for key, amount in (("prompt_eval_count", 21), ("eval_count", 8)):
-            assert record["ollama_reported_usage"][key] == {
-                "known_attempts": int(known), "observed_sum": amount if known else None}
-        assert "RELEVANT-SECRET" not in json.dumps(record)
-        assert record["complete_transport_totals"] is False
+        if kind == "denied":
+            assert record is None
+        else:
+            assert record["adapter_attempts"]["a6_semantic_https"] == expected_posts
+            assert sum(record["adapter_attempts"].values()) == expected_posts
+            known = kind in ("approved", "negative", "malformed", "revoked")
+            for key, amount in (("prompt_eval_count", 21), ("eval_count", 8)):
+                assert record["ollama_reported_usage"][key] == {
+                    "known_attempts": int(known), "observed_sum": amount if known else None}
+        assert "RELEVANT-SECRET" not in json.dumps(adapters)
+        assert adapters["complete_transport_totals"] is False
         if kind in ("approved", "negative", "missing_usage"):
             assert result is not None
             assert [len(r["ev"]) for r in reports] == [1, 1 if kind == "negative" else 2]
@@ -1602,3 +1607,89 @@ def test_a9_attempt_summary_preserves_failed_costs_and_strata(tmp_path, capsys):
     assert summary.main([str(path)]) == 2
     captured = capsys.readouterr()
     assert not captured.out and "PRIVATE-INPUT" not in captured.err
+
+def test_a9_callback_adapter_slots_preserve_partial_provider_usage(monkeypatch):
+    import requests
+    from agent.arc_ordinary_resource_metrics import (
+        OrdinaryResourceMeasurement, bind_measurement, current_measurement, observed_ollama_json)
+    from agent.es.evidence_core.arc_a9_attempt_observation import observe_frozen_attempt_with_adapters
+
+    for mode, scenario in (("nonzero", "complete"), ("zero", "abstain"),
+                           ("nonzero", "missing"), ("zero", "timeout"),
+                           ("nonzero", "revoked"), ("nonzero", "denied")):
+        _, case, deadline = _a9_frozen_report_fixture(monkeypatch)
+        if mode == "zero":
+            case = _zero_baseline_fixture()
+        posts = []
+        revoked = False
+
+        class Response:
+            def raise_for_status(self):
+                return None
+            def json(self):
+                envelope = {"done": True, "response": "合成測試報告 [1]"}
+                if not (scenario == "missing" and len(posts) == 2):
+                    envelope.update(prompt_eval_count=12, eval_count=5)
+                return envelope
+
+        def post(url, **kwargs):
+            posts.append(url)
+            if scenario == "timeout":
+                raise requests.Timeout("PRIVATE-EXCEPTION")
+            return Response()
+
+        monkeypatch.setattr(requests, "post", post)
+
+        def authorize(**grant):
+            # Authorization callbacks are intentionally outside the slots.
+            assert current_measurement() is None
+            return scenario != "denied" and not revoked
+
+        def assess(batch):
+            assert current_measurement() is not None
+            return tuple((r.ordinal, scenario != "abstain", scenario != "abstain")
+                         for r in batch.passages)
+
+        def generate(prompt, **kwargs):
+            nonlocal revoked
+            answer = observed_ollama_json("ollama_generate", "https://private.invalid/generate",
+                                          json={"prompt": prompt})["response"]
+            if scenario == "revoked":
+                revoked = True
+            return answer
+
+        result = observe_frozen_attempt_with_adapters(
+            case, mode=mode, authorize=authorize, report_call=generate, deadline=deadline,
+            authorize_a6=lambda **kw: True, assess_a6=assess)
+        assert current_measurement() is None
+        assert result is not None
+        slots = result["adapter_observation"]["callbacks"]
+        assert slots["semantic"]["outcome"] == "returned"
+        assert sum(slots["semantic"]["adapter_attempts"].values()) == 0
+        expected_posts = 0 if scenario == "denied" else 2 if scenario in ("complete", "missing") else 1
+        assert len(posts) == expected_posts
+        for i, slot in enumerate(("baseline_report", "candidate_report"), 1):
+            record = slots[slot]
+            if i > expected_posts:
+                assert record is None
+                continue
+            assert record["adapter_attempts"]["ollama_generate"] == 1
+            assert sum(record["adapter_attempts"].values()) == 1
+            known = scenario != "timeout" and not (scenario == "missing" and i == 2)
+            assert record["outcome"] == ("raised" if scenario == "timeout" else "returned")
+            assert record["ollama_reported_usage"]["prompt_eval_count"] == {
+                "known_attempts": int(known), "observed_sum": 12 if known else None}
+            assert record["ollama_reported_usage"]["eval_count"] == {
+                "known_attempts": int(known), "observed_sum": 5 if known else None}
+        assert (result["pair"] is not None) == (scenario in ("complete", "missing", "abstain"))
+        assert result["observation"]["provider_calls"] is None
+        assert result["adapter_observation"]["complete_transport_totals"] is False
+        assert "private.invalid" not in json.dumps(result["adapter_observation"])
+        assert "PRIVATE-EXCEPTION" not in json.dumps(result["adapter_observation"])
+
+    outer = OrdinaryResourceMeasurement()
+    with bind_measurement(outer):
+        assert observe_frozen_attempt_with_adapters(
+            case, mode="nonzero", authorize=authorize, report_call=generate,
+            deadline=deadline) is None
+        assert current_measurement() is outer
