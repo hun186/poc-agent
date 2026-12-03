@@ -253,4 +253,10 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 ### A9 零嚴格證據舊備援 Baseline
 
 私有 Python `arc_a9_zero_baseline.replay_zero_baseline(case, deadline=...)` 使用 #625 同一凍結資料及 packet digest，在獨立 sanitized worker 中執行原有 Builder/Refill、保留實際 legacy relaxed 證據與私有來源 ordinal，拒絕不合格或異常 worker 結果。零 strict 不等同空 baseline：可能包含未直接命中必要主體的兩軸證據，須如實保留供比較。worker elapsed 包含子程序啟動/驗證/IPC，不等同整體報告時間。此為離線 legacy comparator，不是實際正式環境驗收，無 ES/LLM 呼叫或策略變更；私有結果勿上傳。
-undefined
+
+
+### A9 零嚴格證據舊新策略報告配對
+
+`arc_a9_zero_strict_report_pair.run_zero_strict_report_pair(case, authorize=..., report_call=..., authorize_a6=..., assess_a6=..., deadline=...)` 將 #627 的實際 legacy 零嚴格 Builder/Refill 證據與 #626 凍結 ordinary 雙判斷候選接成報告配對；兩臂使用同一凍結輸入與 review digest，並各自走現有報告 Evidence 選取、打包、合成及引用稽核。語意 batch 授權與每臂確切 prompt/system/model/目的端報告授權分開，報告後重驗兩者；任一失效不回傳部分配對。
+
+完整但 coverage_insufficient 的負面判斷，會讓候選臂走標準「無有效 Evidence」停答，且不呼叫報告模型；這是有效候選結果，不把舊備援偽造為空。拒絕、撤權、格式錯誤、逾時或設定漂移則不產生配對。此介面只有可信呼叫端 callback，沒有預設傳輸、CLI、公開 API、即時 ES、同快照證明、完整 Provider 用量或正式授權。#628 已合併：8/8 Hosted workflows、Changed-line Secret Scan PASS、Codex Review clean、零未解 threads。實機私有 A/B、報告正文人工事實性評估及獨立核准的即時傳輸仍未驗收。
