@@ -894,7 +894,14 @@ def _a9_frozen_report_fixture(monkeypatch):
 
 def test_a9_frozen_report_pair_real_synthesis_with_explicit_callback(monkeypatch):
     pair, case, deadline = _a9_frozen_report_fixture(monkeypatch)
-    calls, grants = [], []
+    calls, grants, workers = [], [], []
+    actual_worker = pair._run_child
+
+    def capture_worker(frozen, pilot, *, timeout):
+        workers.append((pilot, frozen == case, 0 < timeout <= 60))
+        return actual_worker(frozen, pilot, timeout=timeout)
+
+    monkeypatch.setattr(pair, "_run_child", capture_worker)
 
     def authorize(**kw):
         grants.append(kw)
@@ -907,6 +914,7 @@ def test_a9_frozen_report_pair_real_synthesis_with_explicit_callback(monkeypatch
     result = pair.run_frozen_report_pair(case, authorize=authorize,
                                          report_call=generate, deadline=deadline)
     assert result is not None
+    assert workers == [(False, True, True), (True, True, True)]
     assert len(calls) == 2 and len(grants) == 6
     assert [g["arm"] for g in grants] == [
         "baseline", "baseline", "candidate", "candidate", "baseline", "candidate"]
