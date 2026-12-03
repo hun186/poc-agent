@@ -1693,3 +1693,95 @@ def test_a9_callback_adapter_slots_preserve_partial_provider_usage(monkeypatch):
             case, mode="nonzero", authorize=authorize, report_call=generate,
             deadline=deadline) is None
         assert current_measurement() is outer
+
+def test_a9_adapter_summary_keeps_partial_usage_and_failure_costs(tmp_path, capsys):
+    import copy
+    from agent.arc_ordinary_resource_metrics import OrdinaryResourceMeasurement
+    from agent.es.evidence_core import arc_a9_adapter_summary as summary
+
+    def slot(n, known, amount, outcome="returned"):
+        measurement = OrdinaryResourceMeasurement()
+        for i in range(n):
+            assert measurement.attempt("ollama_generate")
+            if i < known:
+                measurement.usage({"done": True, "prompt_eval_count": amount})
+        return measurement.seal(outcome)
+
+    def record(i, status, mode, enabled, sem, baseline, candidate):
+        return {"attempt": {"fixture_digest": format(i, "064x"), "status": status},
+                "observation": {
+                    "schema": "sraf_arc_a9_frozen_attempt_observation_v1",
+                    "scope": "entire_frozen_pair_parent_wall_clock_and_callback_attempts",
+                    "mode": mode, "semantic_enabled": enabled, "elapsed_ms": i * 10,
+                    "report_callback_attempts": int(baseline is not None) + int(candidate is not None),
+                    "semantic_callback_attempts": int(sem is not None),
+                    "provider_calls": None, "prompt_tokens": None, "completion_tokens": None,
+                    "complete_transport_totals": False, "production_authorized": False},
+                "adapter_observation": {
+                    "schema": "sraf_arc_a9_callback_adapter_observation_v1",
+                    "scope": "entered_callback_adapter_observation_not_full_arm_or_transport_totals",
+                    "callbacks": {"semantic": sem, "baseline_report": baseline,
+                                  "candidate_report": candidate},
+                    "complete_transport_totals": False, "production_authorized": False}}
+
+    records = [
+        record(1, "completed", "zero", True, slot(1, 1, 20), slot(1, 1, 10), None),
+        record(2, "incomplete", "zero", True, slot(1, 0, 0),
+               slot(2, 1, 30, "raised"), None),
+        record(3, "incomplete", "nonzero", True, None, None, None),
+        record(4, "completed", "nonzero", False, None, slot(1, 1, 0), slot(0, 0, 0)),
+    ]
+    data = {"attempts": [r["attempt"] for r in records], "observations": records}
+    result = summary.summarize_adapter_observations(data)
+    assert result is not None
+    baseline = result["overall"]["all_attempts"]["callbacks"]["baseline_report"]
+    assert baseline["entered_callbacks"] == 3 and baseline["unentered_callbacks"] == 1
+    assert baseline["llm_adapter_attempts"] == 4 and baseline["raised_callbacks"] == 1
+    usage = baseline["usage"]["prompt_eval_count"]
+    assert usage["known_adapter_attempts"] == 3 and usage["missing_adapter_attempts"] == 1
+    assert usage["observed_adapter_coverage"]["value"] == 0.75
+    assert usage["observed_sum_including_partial"] == 40
+    assert usage["fully_observed_callback_sum"] == 10
+    assert usage["fully_observed_callback_p50"] == 0
+    assert usage["fully_observed_callback_p95"] == 10
+    assert usage["partially_observed_callback_records"] == 1
+    assert baseline["usage"]["eval_count"]["observed_sum_including_partial"] is None
+    failed = result["overall"]["incomplete_attempts"]["callbacks"]["baseline_report"]
+    assert failed["usage"]["prompt_eval_count"]["observed_sum_including_partial"] == 30
+    assert failed["usage"]["prompt_eval_count"]["fully_observed_callback_p95"] is None
+    candidate = result["overall"]["all_attempts"]["callbacks"]["candidate_report"]
+    assert candidate["entered_callbacks"] == 1
+    assert candidate["callbacks_without_observed_llm_adapter"] == 1
+    assert candidate["usage"]["prompt_eval_count"]["observed_adapter_coverage"]["value"] is None
+    assert result["by_mode"]["zero_semantic"]["all_attempts"]["attempts"] == 2
+    assert result["capture_identity_proven"] is result["complete_transport_totals"] is False
+    assert records[0]["attempt"]["fixture_digest"] not in json.dumps(result)
+
+    # A fully failed batch still reports observed partial costs.
+    failed_records = records[1:3]
+    failed_data = {"attempts": [r["attempt"] for r in failed_records],
+                   "observations": failed_records}
+    assert summary.summarize_adapter_observations(failed_data)["overall"]["completed_attempts"]["attempts"] == 0
+    for key, replacement in (("semantic", None), ("candidate_report", slot(1, 1, 1)),
+                             ("baseline_report", slot(1, 1, 1, "raised"))):
+        bad = copy.deepcopy(data)
+        bad["observations"][0]["adapter_observation"]["callbacks"][key] = replacement
+        assert summary.summarize_adapter_observations(bad) is None
+    bad = copy.deepcopy(data)
+    bad["observations"][0]["adapter_observation"]["callbacks"]["baseline_report"]["schema"] = "sraf_arc_ordinary_resource_v1"
+    assert summary.summarize_adapter_observations(bad) is None
+    bad = copy.deepcopy(data)
+    bad["observations"][0]["adapter_observation"]["callbacks"]["baseline_report"]["ollama_reported_usage"]["prompt_eval_count"]["known_attempts"] = 2
+    assert summary.summarize_adapter_observations(bad) is None
+    bad = copy.deepcopy(data)
+    bad["observations"][1]["adapter_observation"]["callbacks"]["semantic"]["outcome"] = "raised"
+    assert summary.summarize_adapter_observations(bad) is None
+
+    path = tmp_path / "private.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert summary.main([str(path)]) == 0
+    assert json.loads(capsys.readouterr().out)["result"] == result
+    path.write_text('{"private":"PRIVATE-INPUT"}', encoding="utf-8")
+    assert summary.main([str(path)]) == 2
+    captured = capsys.readouterr()
+    assert not captured.out and "PRIVATE-INPUT" not in captured.err
