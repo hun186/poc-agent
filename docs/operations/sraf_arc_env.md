@@ -257,7 +257,7 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 
 ### A9 零嚴格證據舊新策略報告配對
 
-`arc_a9_zero_strict_report_pair.run_zero_strict_report_pair(case, authorize=..., report_call=..., authorize_a6=..., assess_a6=..., deadline=...)` 將 #627 的實際 legacy 零嚴格 Builder/Refill 證據與 #626 凍結 ordinary 雙判斷候選接成報告配對；兩臂使用同一凍結輸入與 review digest，並各自走現有報告 Evidence 選取、打包、合成及引用稽核。語意 batch 授權與每臂確切 prompt/system/model/目的端報告授權分開，報告後重驗兩者；任一失效不回傳部分配對。
+`arc_a9_zero_strict_report_pair.run_zero_strict_report_pair(case, authorize=..., report_call=..., authorize_a6=..., assess_a6=..., deadline=...)` 將 #627 的實際 legacy 零嚴格 Builder/Refill 證據與 #626 凍結 ordinary 雙判斷候選接成報告配對；兩臂使用同一凍結輸入與 review digest，並各自走現有報告 Evidence 選取、打包、合成及引用稽核。語意 batch 授權與每臂確切 prompt/system/model/目的端報告授權分開。候選臂在 prompt 授權成功後、呼叫報告模型前重驗原本的語意 batch 授權，交付配對前再核對兩種授權；任一失效不回傳部分配對。
 
 完整但 coverage_insufficient 的負面判斷，會讓候選臂走標準「無有效 Evidence」停答，且不呼叫報告模型；這是有效候選結果，不把舊備援偽造為空。拒絕、撤權、格式錯誤、逾時或設定漂移則不產生配對。此介面只有可信呼叫端 callback，沒有預設傳輸、CLI、公開 API、即時 ES、同快照證明、完整 Provider 用量或正式授權。#628 已合併：8/8 Hosted workflows、Changed-line Secret Scan PASS、Codex Review clean、零未解 threads。實機私有 A/B、報告正文人工事實性評估及獨立核准的即時傳輸仍未驗收。
 

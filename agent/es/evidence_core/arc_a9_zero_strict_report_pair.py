@@ -114,6 +114,12 @@ def run_zero_strict_report_pair(case, *, authorize, report_call,
                 or (not candidate_ready and candidate_rows)):
             return None
 
+        def semantic_grant_current():
+            return (live()
+                    and semantic_authorize(task="offline_zero_strict_dual_verdict",
+                                           batch=batch) is True
+                    and live())
+
         reports, observations, grants = {}, {}, []
 
         def synthesize_arm(arm, rows):
@@ -135,6 +141,10 @@ def run_zero_strict_report_pair(case, *, authorize, report_call,
                          "system_prompt": system_prompt, "model": model,
                          "fixture_digest": fixture_digest}
                 if authorize(**grant) is not True or not live():
+                    raise ValueError("zero_strict_report_call_denied")
+                # Recheck consent for the reviewed evidence after the
+                # independent prompt grant, before sending the candidate.
+                if arm == "candidate" and not semantic_grant_current():
                     raise ValueError("zero_strict_report_call_denied")
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -182,9 +192,7 @@ def run_zero_strict_report_pair(case, *, authorize, report_call,
         stage = "final_authorization"
         if (not live()
                 or any(authorize(**grant) is not True or not live() for grant in grants)
-                or authorize_a6(task="offline_zero_strict_dual_verdict",
-                                batch=batch, fixture_digest=fixture_digest) is not True
-                or not live()):
+                or not semantic_grant_current()):
             return None
         return {
             "schema": "sraf_arc_a9_zero_strict_report_pair_v1",
