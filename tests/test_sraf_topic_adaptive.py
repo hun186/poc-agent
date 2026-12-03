@@ -1462,3 +1462,73 @@ def test_a9_frozen_attempt_inventory_keeps_incomplete_attempts_visible(monkeypat
     del legacy["attempts"]
     assert review.prepare_frozen_review(legacy) is not None
     assert review._attempt_summary(legacy, {pair["fixture_digest"]})["attempted"] is None
+
+def test_a9_observed_frozen_attempt_counts_completed_and_incomplete(monkeypatch):
+    from agent.es.evidence_core.arc_a9_attempt_observation import observe_frozen_attempt
+
+    for mode, scenario, expected_reports, expected_semantic, completed in (
+            ("nonzero", "approved", 2, 1, True),
+            ("nonzero", "denied", 0, 0, False),
+            ("nonzero", "revoked", 1, 1, False),
+            ("zero", "approved", 2, 1, True),
+            ("zero", "negative", 1, 1, True),
+            ("zero", "revoked", 1, 1, False),
+            ("zero", "exception", 1, 1, False),
+            ("nonzero", "expired", 0, 0, False),
+            ("nonzero", "heuristic", 2, 0, True)):
+        _, case, deadline = _a9_frozen_report_fixture(monkeypatch)
+        if mode == "zero":
+            case = _zero_baseline_fixture()
+        report_calls, semantic_calls = [], []
+        revoked = False
+
+        def assess(batch):
+            semantic_calls.append(batch)
+            return tuple((p.ordinal, scenario != "negative", scenario != "negative")
+                         for p in batch.passages)
+
+        def report_call(*args, **kwargs):
+            nonlocal revoked
+            report_calls.append(args)
+            if scenario == "exception":
+                raise ValueError("PRIVATE-EXCEPTION")
+            if scenario == "revoked":
+                revoked = True
+            return "合成測試報告 [1]"
+
+        def authorize_a6(**kwargs):
+            return scenario != "denied" and not revoked
+
+        result = observe_frozen_attempt(
+            case, mode=mode, authorize=lambda **kw: True, report_call=report_call,
+            deadline=0 if scenario == "expired" else deadline,
+            authorize_a6=None if scenario == "heuristic" else authorize_a6,
+            assess_a6=None if scenario == "heuristic" else assess)
+        assert result is not None, (mode, scenario)
+        attempt, obs = result["attempt"], result["observation"]
+        assert attempt["status"] == ("completed" if completed else "incomplete")
+        assert (result["pair"] is not None) == completed
+        if completed:
+            assert attempt["fixture_digest"] == result["pair"]["fixture_digest"]
+        assert obs["report_callback_attempts"] == len(report_calls) == expected_reports
+        assert obs["semantic_callback_attempts"] == len(semantic_calls) == expected_semantic
+        assert obs["elapsed_ms"] >= 0
+        assert all(obs[k] is None for k in ("provider_calls", "prompt_tokens", "completion_tokens"))
+        assert obs["complete_transport_totals"] is obs["production_authorized"] is False
+        assert "PRIVATE-EXCEPTION" not in json.dumps(obs)
+        if scenario == "negative":
+            assert result["pair"]["candidate_status"] == "coverage_insufficient"
+
+
+def test_a9_observed_attempt_rejects_invalid_inputs_without_callbacks():
+    from agent.es.evidence_core.arc_a9_attempt_observation import observe_frozen_attempt
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("callback must not run")
+
+    for case, mode in (({}, "unknown"), ({"bad": float("nan")}, "nonzero"),
+                       ({"bad": "x" * (2 * 1024 * 1024)}, "nonzero"),
+                       ({}, "zero")):
+        assert observe_frozen_attempt(
+            case, mode=mode, authorize=forbidden, report_call=forbidden,
+            deadline=0) is None
