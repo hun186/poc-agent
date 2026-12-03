@@ -2556,3 +2556,117 @@ def test_ordinary_zero_review_rejects_changed_or_incomplete_verdict_packet(kind)
     else:
         packet["rows"].reverse()
     assert evaluate_zero_review(case, packet) is None
+
+
+def test_ordinary_zero_executor_returns_only_canonical_approved_rows():
+    import time
+    from agent.es.evidence_core.arc_ordinary_zero_execution import run_zero_review, FrozenZeroBatch
+    from agent.es.evidence_core.arc_ordinary_zero_review import prepare_zero_review
+    from agent.es.arc_request_budget import current_arc_budget, ArcUnits
+    case = _ordinary_zero_pool_case()
+    packet = prepare_zero_review(case)
+    grants, calls = [], []
+    def authorize(**kw):
+        grants.append(kw)
+        return True
+    def assess(batch):
+        assert type(batch) is FrozenZeroBatch
+        assert batch.fixture_digest == packet["input_digest"]
+        assert batch.index == "news_a" and batch.entity_axis == 0
+        assert batch.question == case["question"]
+        assert [p.source_id for p in batch.passages] == ["1", "2"]
+        assert [p.facet_axis for p in batch.passages] == [1, 2]
+        budget, ordinal = current_arc_budget()
+        assert ordinal == 1
+        assert budget.snapshot()[0] == ArcUnits(llm_calls=1)
+        calls.append(batch)
+        # Original mutable fixture is not the trusted frozen snapshot.
+        case["response"]["hits"]["hits"][0]["_source"]["uuid"] = "TAMPERED"
+        return ((2, True, True), (1, True, True))
+    result = run_zero_review(case, authorize=authorize, assess=assess,
+                             deadline=time.monotonic() + 120)
+    assert result is not None
+    assert len(calls) == 1 and len(grants) == 3
+    assert all(g["task"] == "offline_zero_strict_dual_verdict" and g["batch"] is calls[0]
+               for g in grants)
+    assert result["review"]["status"] == "coverage_sufficient"
+    rows = result["candidate_evidence"]
+    assert [r["uuid"] for r in rows] == ["PRIVATE-A", "PRIVATE-B"]
+    assert [r["text"] for r in rows] == ["美國 政策", "美國 出口管制"]
+    assert [r["__sraf_source_hit_ordinal"] for r in rows] == [0, 1]
+    assert all(r["weak_evidence"] is True and r["match_policy"] == "adaptive_two_axis"
+               and r["group_hits"] == 2 and r["match_scope"] == "text"
+               and r["matched_event_time_candidates"] for r in rows)
+    assert result["semantic_callback_attempts"] == 1
+    assert result["semantic_provider_calls"] is result["semantic_prompt_tokens"] is None
+    assert result["production_authorized"] is result["live_fallback_changed"] is False
+    assert current_arc_budget() is None
+
+
+def test_ordinary_zero_executor_valid_negative_has_no_candidate_evidence():
+    import time
+    from agent.es.evidence_core.arc_ordinary_zero_execution import run_zero_review
+    for verdict in ((False, True), (True, False), (False, False)):
+        result = run_zero_review(_ordinary_zero_pool_case(), authorize=lambda **kw: True,
+            assess=lambda batch: ((1, True, True), (2, *verdict)),
+            deadline=time.monotonic() + 120)
+        assert result["review"]["status"] == "coverage_insufficient"
+        assert result["review"]["approved_rows"] == 1
+        assert result["candidate_evidence"] == []
+
+
+@pytest.mark.parametrize("kind,expected_calls", [
+    ("denied", 0), ("revoked", 1), ("final_revoked", 1),
+    ("bad_bool", 1), ("duplicate", 1), ("missing", 1),
+    ("exception", 1), ("expired", 0), ("short_window", 0),
+    ("ineligible", 0), ("acceptance", 0), ("sealed_budget", 1),
+])
+def test_ordinary_zero_executor_invalid_or_unauthorized_never_returns_evidence(monkeypatch, kind, expected_calls):
+    import time
+    from agent.es.evidence_core import arc_ordinary_zero_execution as execution
+    from agent.es.arc_request_budget import current_arc_budget
+    case = _ordinary_zero_pool_case()
+    grants, calls = [], []
+    def authorize(**kw):
+        grants.append(kw)
+        return not (kind == "denied" or (kind == "revoked" and len(grants) >= 2)
+                    or (kind == "final_revoked" and len(grants) >= 3))
+    def assess(batch):
+        calls.append(batch)
+        if kind == "bad_bool":
+            return ((1, True, 1), (2, True, True))
+        if kind == "duplicate":
+            return ((1, True, True), (1, True, True))
+        if kind == "missing":
+            return ((1, True, True),)
+        if kind == "exception":
+            raise RuntimeError("PRIVATE-CALLBACK-ERROR")
+        if kind == "sealed_budget":
+            current_arc_budget()[0].seal()
+        return ((1, True, True), (2, True, True))
+    deadline = time.monotonic() + 120
+    if kind == "expired":
+        deadline = 0
+    elif kind == "short_window":
+        deadline = time.monotonic() + 5
+    elif kind == "ineligible":
+        case["response"]["timed_out"] = True
+    elif kind == "acceptance":
+        monkeypatch.setattr(execution, "requirement_acceptance_active", lambda: True)
+    assert execution.run_zero_review(case, authorize=authorize, assess=assess,
+                                    deadline=deadline) is None
+    assert len(calls) == expected_calls
+    assert current_arc_budget() is None
+
+
+def test_ordinary_zero_executor_preserves_existing_request_budget():
+    import time
+    from agent.es.evidence_core.arc_ordinary_zero_execution import run_zero_review
+    from agent.es.arc_request_budget import ArcRequestBudget, ArcUnits, bind_arc_budget
+    def forbidden(*args, **kwargs):
+        pytest.fail("existing request scope must not be used by offline experiment")
+    budget = ArcRequestBudget()
+    with bind_arc_budget((budget, 1)):
+        assert run_zero_review(_ordinary_zero_pool_case(), authorize=forbidden,
+                               assess=forbidden, deadline=time.monotonic() + 120) is None
+        assert budget.snapshot()[0] == ArcUnits()
