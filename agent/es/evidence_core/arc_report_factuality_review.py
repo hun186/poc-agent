@@ -12,7 +12,7 @@ import os
 import sys
 from pathlib import Path
 
-from .arc_a9_frozen_review import project_factuality_source
+from .arc_a9_frozen_review import project_factuality_source, _attempt_summary
 from .arc_facet_review_packet import _encoded, _prepare
 from .arc_relax_annotation_cli import _load, _emit
 
@@ -28,7 +28,8 @@ _USAGE = ("python -m agent.es.evidence_core.arc_report_factuality_review "
 
 def _prepare_packet(source):
     original = source
-    if type(source) is dict and set(source) == {"policy", "cases"}:
+    if type(source) is dict and set(source) in (
+            {"policy", "cases"}, {"policy", "cases", "attempts"}):
         # Projection validates the complete saved pair and its citations.
         source = project_factuality_source(source)
         if source is None:
@@ -145,7 +146,16 @@ def evaluate_factuality_packet(source, labeled):
                 blockers["candidate_missing_facet"] += 1
             elif b == "partial":
                 incomplete["candidate_partial_facet"] += 1
+    attempts = None
+    if set(source) in ({"policy", "cases"}, {"policy", "cases", "attempts"}):
+        # _prepare_packet already validated the exact original saved batch.
+        attempts = _attempt_summary(source, {c["pair"]["fixture_digest"] for c in source["cases"]})
+        if attempts is None:
+            return None
+        if attempts["incomplete"]:
+            blockers["declared_attempt_not_completed"] += attempts["incomplete"]
     return {"schema": "sraf_arc_report_factuality_screen_v1",
+            **({"attempt_inventory": attempts} if attempts is not None else {}),
             "scope": "human_enumerated_claim_support_against_returned_citations",
             "status": "BLOCKED" if blockers else "INCOMPLETE" if incomplete else "NO_FLAGGED_REGRESSION",
             "cases": len(mapping), "claims": {k: dict(v) for k, v in totals.items()},
