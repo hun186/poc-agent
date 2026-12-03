@@ -286,3 +286,7 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 ### A9 跨案例 Callback Adapter 用量統計
 
 `python -m agent.es.evidence_core.arc_a9_adapter_summary PRIVATE_ADAPTER_OBSERVATIONS.json` 接收與 #637 相同的 attempts 清冊，observations 每列為 #638 回傳結果去除 pair 後的 attempt、observation、adapter_observation。沿用 #637 一一核對及既有 v2 Adapter schema 驗證，已進入的 slot 必須有觀測，未進入的必須 null，拒絕已完成卻 raised 及 raised 後仍進入下一 callback。統計整體與三種模式下全部／完成／未完成嘗試之三個 callback slot：已進入、未進入、raised、無觀測 LLM adapter、實際 adapter 次數、每種 Token 欄位之 known/missing attempts、覆蓋率、含部分觀測的合計，以及僅對有完整 adapter usage 的 callback 記錄計算 total/P50/P95。零值實測有效，沒有已知用量為 null。覆蓋率分母只含已觀測 LLM adapters，不能證明所有 Provider 呼叫均受觀測；不將完整 callback 用量視為完整 arm cost，不推定帳務、來源、實驗清冊完整性或同快照。私有 sidecar 不寫入 Git/CI/log；CLI 只輸出統計。
+
+### A9 成對 Callback 資源差異（離線）
+
+`python -m agent.es.evidence_core.arc_a9_paired_adapter_comparison PRIVATE_ADAPTER_OBSERVATIONS.json` 重用 #639 清冊及 sidecar 驗證與原 paired resource 算術。依模式分層，不混算。只對 completed 配對做兩種比較：(1) 兩個 report callback 均已進入的 report-only；(2) baseline report vs candidate semantic + 已進入的 candidate report，合法零嚴格停答只納入後者，不虛構報告呼叫。未完成實驗排除於 paired delta，但完整保留於附帶 #639 統計。每個 metric 只使用雙邊可觀測樣本，Token 須每個已進入 slot 之 instrumented LLM usage 都完整且至少有一個觀測，否則該側 null；不因無 Adapter 紀錄而假設零 Token。輸出 paired_cases、missing、total、delta、相對差異及 p50/p95。這是 callback elapsed 合計與 adapter 次數/用量，不是完整 arm elapsed、Provider 帳務、同快照證明或正式啟用依據，不改 acceptance。

@@ -1785,3 +1785,83 @@ def test_a9_adapter_summary_keeps_partial_usage_and_failure_costs(tmp_path, caps
     assert summary.main([str(path)]) == 2
     captured = capsys.readouterr()
     assert not captured.out and "PRIVATE-INPUT" not in captured.err
+
+def test_a9_paired_adapter_comparison_adds_semantic_and_excludes_partial(tmp_path, capsys):
+    import copy
+    from agent.arc_ordinary_resource_metrics import OrdinaryResourceMeasurement
+    from agent.es.evidence_core import arc_a9_paired_adapter_comparison as comparison
+
+    def slot(n, known, tokens, elapsed):
+        measurement = OrdinaryResourceMeasurement()
+        for i in range(n):
+            assert measurement.attempt("ollama_generate")
+            if i < known:
+                measurement.usage({"done": True, "prompt_eval_count": tokens,
+                                   "eval_count": tokens * 2})
+        return {**measurement.seal("returned"), "elapsed_ms": elapsed}
+
+    def record(i, mode, status, sem, baseline, candidate):
+        return {"attempt": {"fixture_digest": format(i, "064x"), "status": status},
+                "observation": {
+                    "schema": "sraf_arc_a9_frozen_attempt_observation_v1",
+                    "scope": "entire_frozen_pair_parent_wall_clock_and_callback_attempts",
+                    "mode": mode, "semantic_enabled": True, "elapsed_ms": 100,
+                    "report_callback_attempts": int(baseline is not None) + int(candidate is not None),
+                    "semantic_callback_attempts": int(sem is not None),
+                    "provider_calls": None, "prompt_tokens": None, "completion_tokens": None,
+                    "complete_transport_totals": False, "production_authorized": False},
+                "adapter_observation": {
+                    "schema": "sraf_arc_a9_callback_adapter_observation_v1",
+                    "scope": "entered_callback_adapter_observation_not_full_arm_or_transport_totals",
+                    "callbacks": {"semantic": sem, "baseline_report": baseline,
+                                  "candidate_report": candidate},
+                    "complete_transport_totals": False, "production_authorized": False}}
+
+    rows = [
+        record(1, "nonzero", "completed", slot(1, 1, 5, 10),
+               slot(1, 1, 20, 30), slot(1, 1, 15, 25)),
+        record(2, "nonzero", "completed", slot(2, 1, 10, 12),
+               slot(1, 1, 30, 40), slot(1, 1, 20, 35)),
+        record(3, "nonzero", "incomplete", slot(1, 1, 100, 15),
+               slot(1, 1, 200, 40), None),
+        record(4, "zero", "completed", slot(1, 1, 5, 10),
+               slot(1, 1, 20, 30), None),
+        record(5, "nonzero", "completed", slot(0, 0, 0, 1),
+               slot(1, 1, 0, 30), slot(1, 1, 0, 25)),
+    ]
+    data = {"attempts": [r["attempt"] for r in rows], "observations": rows}
+    out = comparison.compare_paired_adapter_observations(data)
+    assert out is not None
+    nonzero = out["by_mode"]["nonzero_semantic"]
+    assert nonzero["declared_attempts"] == 4
+    assert nonzero["completed_pairs"] == 3
+    assert nonzero["incomplete_excluded_from_paired_comparison"] == 1
+    report = nonzero["report_callbacks_only"]["metrics"]["observed_prompt_tokens"]
+    assert report["paired_cases"] == 3
+    assert report["baseline_total"] == 50 and report["candidate_total"] == 35
+    assert report["delta_total"] == -15
+    adjusted = nonzero["candidate_semantic_plus_report_callbacks"]["metrics"]
+    tokens = adjusted["observed_prompt_tokens"]
+    assert tokens["paired_cases"] == 1 and tokens["missing_candidate"] == 2
+    assert tokens["baseline_total"] == tokens["candidate_total"] == 20
+    assert tokens["delta_total"] == 0
+    assert adjusted["callback_elapsed_ms"]["paired_cases"] == 3
+    assert adjusted["callback_elapsed_ms"]["candidate_total"] == 108
+    zero = out["by_mode"]["zero_semantic"]
+    assert zero["completed_candidate_abstentions"] == 1
+    assert zero["report_callbacks_only"]["cases"] == 0
+    assert zero["report_callbacks_only"]["metrics"]["observed_prompt_tokens"]["delta_total"] is None
+    assert zero["candidate_semantic_plus_report_callbacks"]["metrics"]["observed_prompt_tokens"]["delta_total"] == -15
+    assert out["by_mode"]["nonzero_heuristic"]["completed_pairs"] == 0
+    failed = out["attempt_and_adapter_summary"]["overall"]["incomplete_attempts"]
+    assert failed["callbacks"]["baseline_report"]["usage"]["prompt_eval_count"]["observed_sum_including_partial"] == 200
+    assert out["complete_transport_totals"] is out["production_authorized"] is False
+    assert rows[0]["attempt"]["fixture_digest"] not in json.dumps(out)
+    bad = copy.deepcopy(data)
+    bad["observations"][0]["adapter_observation"]["callbacks"]["semantic"] = None
+    assert comparison.compare_paired_adapter_observations(bad) is None
+
+    path = tmp_path / "private.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert comparison.main([str(path)]) == 0
+    assert json.loads(capsys.readouterr().out)["result"] == out
