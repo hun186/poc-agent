@@ -17,6 +17,7 @@ import time
 from agent.external_capabilities import requirement_acceptance_active
 from agent.report_agent import _generate_report_from_payload, REPORT_MODEL_ID
 from .arc_a9_isolated_replay import _run_child
+from .arc_a9_frozen_semantic import assess_frozen_candidate
 from .arc_relax_replay import _prepare, _MAX_CASE_BYTES
 from .arc_report_citation_projection import project_report_citations
 
@@ -29,15 +30,22 @@ def _config():
                         if k.startswith(("REPORT_", "SRAF_", "MODEL_", "OLLAMA_"))))
 
 
-def run_frozen_report_pair(case, *, authorize, report_call, deadline):
+def run_frozen_report_pair(case, *, authorize, report_call, deadline,
+                           authorize_a6=None, assess_a6=None):
     """Return private paired inner reports or None; no partial pair accepted.
 
     authorize receives the exact arm, prompt, system prompt, model and
     frozen fixture digest. It must be a trusted live data/destination grant;
     report_call owns actual provider identity, timeout, no retry and usage
     measurement. No A8/deep grant or live A6 semantic approval is inferred.
-    The candidate is the older offline heuristic counterfactual only.
+    By default the candidate is the older offline heuristic counterfactual.
+    With both explicit A6 callbacks, use the ordinary dual-verdict selection
+    core instead; neither callback supplies a live receipt or default transport.
+    authorize_a6 receives the exact batch and frozen fixture digest.
     """
+    semantic = authorize_a6 is not None or assess_a6 is not None
+    if (semantic and (not callable(authorize_a6) or not callable(assess_a6))):
+        return None
     if (not callable(authorize) or not callable(report_call)
             or type(deadline) not in (int, float) or not math.isfinite(deadline)
             or os.getenv("SRAF_ARC_MODE") != "off"
@@ -87,6 +95,18 @@ def run_frozen_report_pair(case, *, authorize, report_call, deadline):
                 or set(arms) != {"baseline", "candidate"} or not live()):
             _LOG.warning("SRAF_A9_FROZEN_PAIR_BLOCKED stage=builder_parity")
             return None
+        semantic_attempts = None
+        final_semantic_grant = None
+        if semantic:
+            stage = "frozen_dual_verdict"
+            checked = assess_frozen_candidate(
+                frozen, arms["baseline"], deadline=deadline, live=live,
+                authorize=lambda batch: authorize_a6(batch=batch, fixture_digest=digest),
+                assess=assess_a6)
+            if checked is None:
+                _LOG.warning("SRAF_A9_FROZEN_PAIR_BLOCKED stage=frozen_dual_verdict")
+                return None
+            arms["candidate"], semantic_attempts, final_semantic_grant = checked
         reports, observations, grants = {}, {}, []
         for arm in ("baseline", "candidate"):
             attempts = 0
@@ -143,13 +163,19 @@ def run_frozen_report_pair(case, *, authorize, report_call, deadline):
             }
         stage = "final_authorization"
         if (not live() or any(authorize(**grant) is not True or not live()
-                              for grant in grants)):
+                              for grant in grants)
+                or (semantic and final_semantic_grant() is not True)):
             return None
         return {
             "schema": "sraf_arc_a9_frozen_report_pair_v1",
             "scope": "isolated_frozen_legacy_builder_then_private_report_synthesis",
             "fixture_digest": digest, "model": model,
-            "candidate_policy": "offline_heuristic_not_live_semantic_a6",
+            "candidate_policy": ("frozen_ordinary_a6_dual_verdict_callback"
+                                 if semantic else "offline_heuristic_not_live_semantic_a6"),
+            **({"semantic_callback_attempts": semantic_attempts,
+                "semantic_provider_calls": None,
+                "semantic_prompt_tokens": None, "semantic_completion_tokens": None}
+               if semantic else {}),
             "reports": reports, "synthesis_observations": observations,
             "live_retrieval": False, "complete_transport_totals": False,
             "production_authorized": False,

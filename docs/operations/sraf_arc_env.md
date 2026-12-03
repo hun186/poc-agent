@@ -225,3 +225,7 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 ## A9 固定證據報告生成比較（私有 Python 介面）
 
 `arc_a9_frozen_report_pair.run_frozen_report_pair(case, authorize=..., report_call=..., deadline=...)` 使用既有 frozen first-primary case，明確 ARC off、legacy adaptive off、rescue off。先以兩個隔離子程序重放原始嚴格與舊版離線 A6 候選，要求實際 Builder/Refill 與預期證據完全一致，再走真正報告選擇、壓縮、rules 欄位選擇、報告合成及引用稽核；不提供 aggregate 統計、不進行額外欄位模型或 evidence review。可信呼叫端須獨立授權兩組確切 prompt/system prompt/model/fixture digest 與實際目的端，並提供受控 report_call，禁止重試及逾時後使用結果。前後與最終重驗授權，任一失敗不交付半組報告。回傳私有內層 reports 可供既有 A9 report fixture/人工標註使用；僅觀測 synthesis elapsed 及 callback attempt，不推算 provider calls/tokens。此為 legacy heuristic counterfactual，並非正式 A6 語意批准、即時 ES 或完整 Data Agent；無預設 transport、CLI、正式設定或公開入口。現有 deadline 檢查為協作式，不保證取消進行中 IO。私有模型端實際生成及同快照 A/B 尚待驗收。
+
+## A9 固定證據雙重語意判斷比較（私有 Python 介面）
+
+既有 `run_frozen_report_pair` 可同時傳入 `authorize_a6(batch=..., fixture_digest=...)` 與 `assess_a6(batch)`，兩者缺一拒絕。先通過原有隔離 heuristic parity，再重放 canonical strict 並逐列確認等於隔離 baseline；使用正式 ordinary A6 同輪選擇核心，限制同具體 Index、同保留來源與一組雙布林 verdict。完整有效的負面判斷可形成相同證據的有效比較；拒絕、撤銷、格式不符或未完成的語意驗證不交付 A/B，不回退到 heuristic candidate。原始報告生成授權仍獨立，最終再次確認語意 grant。回傳額外 semantic_callback_attempts，不將 callback 次數冒充 provider calls 或 Token。此模式仍受既有離線 heuristic parity 適用範圍限制，沒有偽造 ES Receipt、實際 HTTPS/Owner policy、CLI、公開 API 或正式啟用；真實目的端授權、傳輸、逾時及用量需由可信呼叫端負責。
