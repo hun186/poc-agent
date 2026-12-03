@@ -2062,7 +2062,7 @@ def _a9_human_packet_source():
 def _a9_label_human_packet(packet):
     for row in packet["cases"][0]["rows"]:
         if row["text"] == "LOCAL_NOTE_Z_845":
-            row.update(gold="irrelevant", direct_anchor=False, strong=False,
+            row.update(gold="unrelated", direct_anchor=False, strong=False,
                        facet_gold=["not_support", "not_support"])
         else:
             row.update(gold="relevant", direct_anchor=True, strong=True,
@@ -2093,7 +2093,7 @@ def test_a9_human_review_packet_exact_union_and_label_mapping():
     assert case["resources"] == original["resources"]
     assert [(r["baseline_rank"], r["candidate_rank"], r["gold"])
             for r in case["facets"]["rows"]] == [(1, 2, "relevant"), (2, 1, "relevant"),
-                                               (None, 3, "irrelevant")]
+                                               (None, 3, "unrelated")]
     assert evaluate_annotation(actual)["production_authorized"] is False
 
 
@@ -2129,7 +2129,7 @@ def test_a9_human_review_rejects_modified_packet_or_incomplete_labels(kind):
     elif kind == "unlabeled":
         row["facet_gold"] = [None, None]
     elif kind == "inconsistent":
-        row.update(gold="irrelevant", facet_gold=["supports", "supports"])
+        row.update(gold="unrelated", facet_gold=["supports", "supports"])
     elif kind == "order":
         case["rows"].reverse()
     assert apply_review_labels(source, packet) is None
