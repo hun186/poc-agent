@@ -213,3 +213,7 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 ## 普通報告 A9 資源觀測 v2
 
 既有普通資源量測旗標保持不變。`sraf_arc_ordinary_resource_v2` 新增 `a6_semantic_https`、`a8_semantic_https` 實際 adapter POST attempt 計數；只有即將呼叫 Session.post 才計數，拒絕授權或預留額度不算。完成且可解析的 provider done envelope 才記錄其合法 token 數，即使後續 verdict 無效仍保留成本；失敗或缺值不推算。原有 A8 單次資源記錄獨立，不應再次加總至普通 collector。A9 保留 v1 歷史比較，禁止同一 fixture 混用 v1/v2（不同覆蓋範圍）；v2 必須包含兩個新 counter，零值表示該 adapter 未觀測到呼叫。比較結果附 observation_schema，依舊不是全傳輸總量、實際帳單或正式啟用授權。無新 env 或公開 API。
+
+## A9 私有人工標註包（已保存內層報告）
+
+輸入為 `{"reports": <prepare-reports 的原始 paired fixture>, "facet_names": [["面向一", "面向二"], ...]}`，每案面向名稱數須與 facet_count 一致。使用 `python -m agent.es.evidence_core.arc_facet_review_packet prepare PRIVATE_INPUT.json PRIVATE_PACKET.json` 取得兩組實際引用聯集的原文、日期、Event 日期候選、來源群組編號及明確面向；不含 arm/rank、來源 ID 或資源數值。請人工填完 `gold` (relevant/uncertain/unrelated)、`direct_anchor`、`strong` (JSON bool)、`facet_gold` (supports/not_support/uncertain)，其他欄位勿修改。`python -m agent.es.evidence_core.arc_facet_review_packet apply PRIVATE_INPUT.json LABELED_PACKET.json PRIVATE_ANNOTATION.json` 重建原始註解，檢查來源 digest、完整 immutable 欄位與所有標籤後才回填原始 rank/resource；再用既有 facet annotation evaluate。JSON canonical input/output 限 2MiB，拒絕覆寫；stdout 僅計數。原文仍是私有資料，請用私人目錄/ACL，不上傳 Git、CI 或共享空間。排序是固定不顯示策略的輔助，不是完整雙盲；不證明資料快照、真實標籤品質或最終報告事實正確性。此工具不執行模型或正式策略。
