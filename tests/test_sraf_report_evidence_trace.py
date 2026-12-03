@@ -257,3 +257,126 @@ def test_report_llm_stage_trace_does_not_duplicate_private_input_or_answer(monke
     assert "PRIVATE-USER-QUESTION" not in dump
     assert "合成測試報告" not in dump
     assert report_stage["system"] == "REPORT_SYSTEM_PROMPT"
+
+
+def _factuality_source():
+    policy = {"minimum_cases": 1, "min_full_precision_delta_bps": 0,
+              "min_top20_precision_delta_bps": 0, "min_net_relevant_gain": 0,
+              "max_elapsed_increase_ms": 10, "max_es_call_increase": 0,
+              "max_llm_call_increase": 0, "max_prompt_token_increase": 0,
+              "max_completion_token_increase": 0}
+    measured = {"status": "completed", "elapsed_ms": None, "es_calls": None,
+                "llm_calls": None, "prompt_tokens": None, "completion_tokens": None}
+
+    def report(answer):
+        return {"question": "PRIVATE-QUESTION", "answer": answer,
+                "citations": [{"ref_no": 1, "snippet_index": 1,
+                               "source_id": "PRIVATE-DOC", "uuid": "PRIVATE-DOC",
+                               "text": "PRIVATE-EVIDENCE", "date_iso": "2026-01-01"}],
+                "evidence_usage": {"schema": "sraf_report_evidence_usage_v1",
+                                   "llm_skipped_incomplete": False,
+                                   "llm_skipped_no_evidence": False,
+                                   "incoming": 1, "llm_input": 1}}
+
+    return {"reports": {"policy": policy, "cases": [{
+        "facet_count": 2, "min_evidence": 1, "min_sources": 1,
+        "baseline": report("BASE-PRIVATE-CLAIM [1]"),
+        "candidate": report("NEW-PRIVATE-CLAIM [1]"),
+        "resources": {"baseline": dict(measured), "candidate": dict(measured)}}]},
+        "facet_names": [["一", "二"]]}
+
+
+def _label_factuality(packet):
+    for row in packet["cases"][0]["reports"]:
+        row.update(review_complete=True,
+                   claims=[{"quote": row["answer"].split(" ")[0],
+                            "verdict": "supported", "refs": [1]}],
+                   facet_adequacy=["adequate", "adequate"])
+    return packet
+
+
+def test_a9_report_factuality_screen_requires_human_claims_and_exact_citations():
+    from agent.es.evidence_core.arc_report_factuality_review import (
+        prepare_factuality_packet, evaluate_factuality_packet)
+    source = _factuality_source()
+    packet = prepare_factuality_packet(source)
+    assert evaluate_factuality_packet(source, packet) is None
+    assert "PRIVATE-DOC" not in json.dumps(packet)
+    assert "baseline" not in json.dumps(packet) and "candidate" not in json.dumps(packet)
+    packet = _label_factuality(packet)
+    result = evaluate_factuality_packet(source, packet)
+    assert result["status"] == "NO_FLAGGED_REGRESSION"
+    assert result["claims"]["candidate"]["supported"] == 1
+    assert result["external_truth_proven"] is False
+    assert result["complete_claim_inventory_proven"] is False
+    assert result["production_authorized"] is False
+    candidate = next(r for r in packet["cases"][0]["reports"] if r["answer"].startswith("NEW"))
+    candidate["claims"][0]["verdict"] = "contradicted"
+    candidate["facet_adequacy"][0] = "missing"
+    result = evaluate_factuality_packet(source, packet)
+    assert result["status"] == "BLOCKED"
+    assert result["blockers"] == {"candidate_contradicted_claims": 1,
+                                  "facet_adequacy_regression": 1,
+                                  "candidate_missing_facet": 1}
+
+
+def test_a9_report_factuality_unknown_and_empty_claims_never_pass():
+    from agent.es.evidence_core.arc_report_factuality_review import (
+        prepare_factuality_packet, evaluate_factuality_packet)
+    source = _factuality_source()
+    packet = _label_factuality(prepare_factuality_packet(source))
+    candidate = next(r for r in packet["cases"][0]["reports"] if r["answer"].startswith("NEW"))
+    candidate["claims"][0].update(verdict="uncertain", refs=[])
+    assert evaluate_factuality_packet(source, packet)["status"] == "INCOMPLETE"
+    candidate["claims"] = []
+    assert evaluate_factuality_packet(source, packet)["incomplete"]["candidate_no_claims_enumerated"] == 1
+
+
+def test_a9_report_factuality_rejects_tampering_and_invalid_claims():
+    from agent.es.evidence_core.arc_report_factuality_review import (
+        prepare_factuality_packet, evaluate_factuality_packet)
+    for kind in ("answer", "citation", "quote", "refs", "duplicate", "review",
+                 "missing_ref", "facet", "digest", "source_changed", "boolean_ref"):
+        source = _factuality_source()
+        packet = _label_factuality(prepare_factuality_packet(source))
+        row = packet["cases"][0]["reports"][0]
+        claim = row["claims"][0]
+        if kind == "answer":
+            row["answer"] += " changed"
+        elif kind == "citation":
+            row["citations"][0]["text"] = "modified"
+        elif kind == "quote":
+            claim["quote"] = "not in answer"
+        elif kind == "refs":
+            claim["refs"] = [99]
+        elif kind == "duplicate":
+            row["claims"].append(dict(claim))
+        elif kind == "review":
+            row["review_complete"] = False
+        elif kind == "missing_ref":
+            claim["refs"] = []
+        elif kind == "facet":
+            row["facet_adequacy"] = ["adequate"]
+        elif kind == "digest":
+            packet["input_digest"] = "wrong"
+        elif kind == "source_changed":
+            source["reports"]["cases"][0]["candidate"]["answer"] += " modified"
+        else:
+            claim["refs"] = [True]
+        assert evaluate_factuality_packet(source, packet) is None, kind
+
+
+def test_a9_report_factuality_cli_private_output(tmp_path, capsys):
+    from agent.es.evidence_core.arc_report_factuality_review import main
+    source, packet, labels = (tmp_path / n for n in ("source.json", "packet.json", "labels.json"))
+    source.write_text(json.dumps(_factuality_source()))
+    assert main(["prepare", str(source), str(packet)]) == 0
+    original = packet.read_bytes()
+    assert main(["prepare", str(source), str(packet)]) == 2
+    assert packet.read_bytes() == original
+    labels.write_text(json.dumps(_label_factuality(json.loads(original))))
+    capsys.readouterr()
+    assert main(["evaluate", str(source), str(labels)]) == 0
+    out = capsys.readouterr().out
+    assert json.loads(out)["result"]["status"] == "NO_FLAGGED_REGRESSION"
+    assert "PRIVATE-" not in out and "input_digest" not in out
