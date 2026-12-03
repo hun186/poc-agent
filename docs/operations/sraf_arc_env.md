@@ -230,6 +230,10 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 
 既有 `run_frozen_report_pair` 可同時傳入 `authorize_a6(batch=..., fixture_digest=...)` 與 `assess_a6(batch)`，兩者缺一拒絕。先通過原有隔離 heuristic parity，再重放 canonical strict 並逐列確認等於隔離 baseline；使用正式 ordinary A6 同輪選擇核心，限制同具體 Index、同保留來源與一組雙布林 verdict。完整有效的負面判斷可形成相同證據的有效比較；拒絕、撤銷、格式不符或未完成的語意驗證不交付 A/B，不回退到 heuristic candidate。原始報告生成授權仍獨立，最終再次確認語意 grant。回傳額外 semantic_callback_attempts，不將 callback 次數冒充 provider calls 或 Token。此模式仍受既有離線 heuristic parity 適用範圍限制，沒有偽造 ES Receipt、實際 HTTPS/Owner policy、CLI、公開 API 或正式啟用；真實目的端授權、傳輸、逾時及用量需由可信呼叫端負責。
 
+### A9 固定報告配對直接人工驗收
+
+將保存的 `run_frozen_report_pair` 回傳資料放入本地 JSON：頂層 policy（既有 A9 policy）、cases；每案 pair、facet_names、min_evidence、min_sources。`python -m agent.es.evidence_core.arc_a9_frozen_review prepare PRIVATE_PAIRS.json PRIVATE_PACKET.json`；完成既有標籤後 `python -m agent.es.evidence_core.arc_a9_frozen_review evaluate PRIVATE_PAIRS.json LABELED_PACKET.json`。拒絕同批重複 fixture_digest、混用模型及候選模式、配對內容改動；標註包不顯示策略/rank。完整資源欄一律 null，不把報告合成 elapsed 或 callback attempts 當完整檢索成本；另列 synthesis_only_elapsed_ms 及 callback 數。只能評估成功配對，失敗嘗試須另記；私有目錄、2 MiB canonical 上限、拒絕覆寫。Digest 不代表已證明同快照或真實模型，無正式啟用權限。
+
 ### A9 報告正文事實支持人工驗收
 
 對包含完整 answer 的既有本地 `{reports: ..., facet_names: ...}` 人工驗收來源，執行 `python -m agent.es.evidence_core.arc_report_factuality_review prepare PRIVATE_REPORTS.json PRIVATE_PACKET.json`。每案兩份報告隱藏明示策略歸屬，保留正文、引用編號/文字/日期及面向。人工逐一列出所有實質事實主張 `claims`（每項 quote 為正文原句或精確片段、verdict 為 supported/unsupported/contradicted/uncertain、refs 為該報告實際引用編號，支持或矛盾至少一個引用）；各面向 facet_adequacy=adequate/partial/missing/uncertain，完成後 review_complete=true。`python -m agent.es.evidence_core.arc_report_factuality_review evaluate PRIVATE_REPORTS.json LABELED_PACKET.json` 僅輸出彙總：候選不支持/矛盾或面向退化、缺漏即 BLOCKED，未確定或無主張清單等 INCOMPLETE。原文及引用不許改動，digest 只防意外混用。無自動抽取、完整主張清單證明或外部真實性證明，NO_FLAGGED_REGRESSION 非正式啟用許可。僅私有目錄，2 MiB canonical 限制，勿上傳實際內容。
