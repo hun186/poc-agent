@@ -860,3 +860,108 @@ def test_a6_denied_policy_does_not_increment_transport_observation(monkeypatch):
             check_a6_egress=lambda **kw: False)
     assert result is captured["selected_evidence"] and not calls
     assert sum(collector.seal("returned")["adapter_attempts"].values()) == 0
+
+
+def _a9_frozen_report_fixture(monkeypatch):
+    import time
+    from agent.es.evidence_core import arc_a9_frozen_report_pair as pair
+    from agent.es.evidence_core.arc_relax_replay import _run_pipeline_arm
+    from agent.es.evidence_core.arc_tighten_shadow import CandidatePressure
+    from agent.es.date_refill import refill_date_filtered_evidence
+    import agent.report_agent as report
+
+    _clean(monkeypatch)
+    monkeypatch.setenv("SRAF_ARC_MODE", "off")
+    monkeypatch.setenv("REPORT_MAX_EVIDENCE_SNIPS", "120")
+    monkeypatch.setenv("REPORT_EV_FIELD_SELECTOR_MODE", "llm")
+    monkeypatch.setenv("SRAF_REPORT_EVIDENCE_REVIEW", "on")
+    # Use the actual builder/refill and report packing pipeline without
+    # external services. Existing isolated replay tests exercise processes.
+    def worker(case, pilot, *, timeout):
+        return _run_pipeline_arm(case, [set(g) for g in case["groups"]],
+            CandidatePressure.from_primary(case["response"]), pilot,
+            refill=refill_date_filtered_evidence)
+    monkeypatch.setattr(pair, "_run_child", worker)
+
+    def forbidden(*a, **kw):
+        raise AssertionError("ambient report provider must not be used")
+    monkeypatch.setattr(report, "call_llm", forbidden)
+    case = {"question": QUESTION, "query": "PRIVATE-QUERY",
+            "groups": [sorted(g) for g in GROUPS],
+            "date_from": "2023-08-24", "date_to": "2023-08-24",
+            "response": {"timed_out": False,
+                         "_shards": {"total": 1, "successful": 1, "failed": 0},
+                         "hits": {"total": {"relation": "eq", "value": 1},
+                                  "hits": [_hit()]}}}
+    return pair, case, time.monotonic() + 120
+
+
+def test_a9_frozen_report_pair_real_synthesis_with_explicit_callback(monkeypatch):
+    pair, case, deadline = _a9_frozen_report_fixture(monkeypatch)
+    calls, grants = [], []
+
+    def authorize(**kw):
+        grants.append(kw)
+        return True
+
+    def generate(prompt, **kw):
+        calls.append((json.loads(prompt), kw))
+        return "合成測試報告 [1]"
+
+    result = pair.run_frozen_report_pair(case, authorize=authorize,
+                                         report_call=generate, deadline=deadline)
+    assert result is not None
+    assert len(calls) == 2 and len(grants) == 6
+    assert [g["arm"] for g in grants] == [
+        "baseline", "baseline", "candidate", "candidate", "baseline", "candidate"]
+    assert all(g["fixture_digest"] == result["fixture_digest"] for g in grants)
+    assert all("agg" not in prompt and prompt["q0"] == QUESTION
+               for prompt, kw in calls)
+    assert all("固定證據離線策略比較" in kw["system_prompt"] for prompt, kw in calls)
+    assert [len(prompt["ev"]) for prompt, kw in calls] == [1, 2]
+    for arm, count in (("baseline", 1), ("candidate", 2)):
+        report = result["reports"][arm]
+        assert len(report["citations"]) == count
+        assert report["answer"].startswith("⚠️ 固定證據離線策略比較")
+        usage = result["synthesis_observations"][arm]
+        assert usage["report_callback_attempts"] == 1
+        assert usage["provider_calls"] is None and usage["prompt_tokens"] is None
+    assert result["candidate_policy"] == "offline_heuristic_not_live_semantic_a6"
+    assert result["live_retrieval"] is False and result["production_authorized"] is False
+
+
+def test_a9_frozen_report_pair_fails_closed_without_partial_reports(monkeypatch):
+    for kind in ("denied", "revoked", "late_revocation", "bad_answer",
+                 "config_changed", "expired", "worker_failure", "enabled"):
+        pair, case, deadline = _a9_frozen_report_fixture(monkeypatch)
+        calls, grants = [], []
+
+        def authorize(**kw):
+            grants.append(kw["arm"])
+            if kind == "denied":
+                return False
+            if kind == "revoked" and kw["arm"] == "candidate":
+                return False
+            if kind == "late_revocation" and len(grants) >= 5:
+                return False
+            return True
+
+        def generate(prompt, **kw):
+            calls.append(prompt)
+            if kind == "config_changed":
+                monkeypatch.setenv("REPORT_MAX_EVIDENCE_SNIPS", "1")
+            return "" if kind == "bad_answer" else "合成測試報告 [1]"
+
+        if kind == "expired":
+            deadline = 0
+        elif kind == "worker_failure":
+            monkeypatch.setattr(pair, "_run_child",
+                                lambda *a, **kw: (None, "isolated_worker_failed"))
+        elif kind == "enabled":
+            monkeypatch.setenv("SRAF_ARC_MODE", "shadow")
+        result = pair.run_frozen_report_pair(case, authorize=authorize,
+                                             report_call=generate, deadline=deadline)
+        assert result is None, kind
+        expected = (2 if kind == "late_revocation" else
+                    1 if kind in ("revoked", "bad_answer", "config_changed") else 0)
+        assert len(calls) == expected, kind
