@@ -27,6 +27,12 @@ _INDEX = re.compile(r"[a-z0-9][a-z0-9_.-]{0,127}\Z")
 
 
 def diagnose_zero_pool(case):
+    return _inspect_zero_pool(case)
+
+
+def _inspect_zero_pool(case, *, prepared=None):
+    # Private offline caller may collect exact canonical candidate rows.
+    # The public count-only diagnostic never returns or logs those rows.
     result = {"schema": "sraf_arc_ordinary_zero_pool_v1",
               "scope": "offline_exact_primary_candidate_pool_not_semantic_approval",
               "status": "invalid_fixture", "production_authorized": False}
@@ -104,6 +110,7 @@ def diagnose_zero_pool(case):
             by_axis = {i: set() for i in axes}
             row_counts = dict.fromkeys(axes, 0)
             seen, documents = set(), set()
+            candidates = []
             for h in hits:
                 for c in h.citations:
                     e = build_evidence_snippet(h, c, date_from=start, date_to=end)
@@ -125,9 +132,13 @@ def diagnose_zero_pool(case):
                     documents.add(e.uuid)
                     by_axis[facet].add(e.uuid)
                     row_counts[facet] += 1
+                    if prepared is not None:
+                        candidates.append((facet, e, hits_raw[e.source_hit_ordinal]["_id"]))
             missing = sum(not by_axis[i] for i in axes)
             status = ("pool_eligible_for_future_review" if not missing and len(documents) >= 2
                       else "pool_insufficient")
+            if status == "pool_eligible_for_future_review" and prepared is not None:
+                prepared.extend(candidates)
             return {**result, "status": status, "strict_count": 0,
                     "parsed_rows": counts.inspected, "canonical_eligible": counts.canonical_eligible,
                     "candidate_rows": sum(row_counts.values()), "candidate_documents": len(documents),
