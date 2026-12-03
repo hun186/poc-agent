@@ -1055,7 +1055,7 @@ def test_a9_frozen_semantic_report_pair_distinguishes_invalid_experiment(monkeyp
             report_call=generate, deadline=deadline,
             authorize_a6=authorize_a6, assess_a6=None if kind == "missing_callback" else assess)
         assert result is None, kind
-        assert len(report_calls) == (2 if kind == "late_revoke" else 0), kind
+        assert len(report_calls) == (1 if kind == "late_revoke" else 0), kind
         assert len(semantic_calls) == (1 if kind in ("revoked", "invalid", "exception",
                                                      "late_revoke") else 0), kind
 
@@ -1358,3 +1358,47 @@ def test_a9_zero_pair_rechecks_semantic_grant_before_candidate_model(monkeypatch
         assert all(grant["batch"] is first["batch"]
                    and grant["fixture_digest"] == first["fixture_digest"]
                    and grant["task"] == first["task"] for grant in semantic_grants)
+
+
+def test_a9_nonzero_pair_rechecks_semantic_grant_before_candidate_model(monkeypatch):
+    for revoke_during in (None, "baseline_report", "candidate_prompt_grant"):
+        pair, case, deadline = _a9_frozen_report_fixture(monkeypatch)
+        revoked = False
+        report_calls, prompt_grants, semantic_grants = [], [], []
+
+        def authorize_report(**grant):
+            nonlocal revoked
+            prompt_grants.append(grant["arm"])
+            if revoke_during == "candidate_prompt_grant" and grant["arm"] == "candidate":
+                revoked = True
+            return True
+
+        def authorize_semantic(**grant):
+            semantic_grants.append(grant)
+            return not revoked
+
+        def report_call(prompt, **kwargs):
+            nonlocal revoked
+            report_calls.append(prompt)
+            if revoke_during == "baseline_report":
+                revoked = True
+            return "合成測試報告 [1]"
+
+        result = pair.run_frozen_report_pair(
+            case, authorize=authorize_report, report_call=report_call,
+            authorize_a6=authorize_semantic,
+            assess_a6=lambda batch: tuple((r.ordinal, True, True) for r in batch.passages),
+            deadline=deadline)
+        assert prompt_grants[:3] == ["baseline", "baseline", "candidate"]
+        if revoke_during is None:
+            assert result is not None
+            assert len(report_calls) == 2
+            assert len(result["reports"]["candidate"]["citations"]) == 2
+        else:
+            assert result is None
+            assert prompt_grants == ["baseline", "baseline", "candidate"]
+            assert len(report_calls) == 1
+        first = semantic_grants[0]
+        assert all(grant["batch"] is first["batch"]
+                   and grant["fixture_digest"] == first["fixture_digest"]
+                   for grant in semantic_grants)
