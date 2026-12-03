@@ -1165,3 +1165,79 @@ def test_a9_frozen_semantic_pair_https_adapter_contract_and_usage(monkeypatch):
             assert result["production_authorized"] is False
         else:
             assert result is None and reports == [], kind
+
+
+def _zero_baseline_fixture():
+    from test_sraf_bounded_evidence_rescue import _hit as hit
+    rows = [hit(["美國 政策"], uuid="PRIVATE-A", docid="1"),
+            hit(["美國 出口管制"], uuid="PRIVATE-B", docid="2"),
+            hit(["政策 出口管制 UNANCHORED"], uuid="PRIVATE-C", docid="3")]
+    return {"question": "主題：美國\n請分析政策及出口管制",
+            "query": "美國 政策 出口管制",
+            "groups": [["美國"], ["政策"], ["出口管制"]],
+            "date_from": "2023-08-24", "date_to": "2023-08-24",
+            "response": {"timed_out": False,
+                         "_shards": {"total": 1, "successful": 1, "failed": 0},
+                         "hits": {"total": {"relation": "eq", "value": len(rows)},
+                                  "hits": rows}}}
+
+
+def test_a9_zero_baseline_replays_actual_legacy_fallback_in_isolated_worker(monkeypatch):
+    import time
+    from agent.es.evidence_core.arc_a9_zero_baseline import replay_zero_baseline
+    from agent.es.evidence_core.arc_ordinary_zero_review import prepare_zero_review
+    # Parent deployment flags must not affect the sanitized child.
+    monkeypatch.setenv("SRAF_ARC_MODE", "shadow")
+    monkeypatch.setenv("SRAF_TOPIC_MATCH_ADAPTIVE", "on")
+    monkeypatch.setenv("SRAF_EVIDENCE_RESCUE", "1")
+    case = _zero_baseline_fixture()
+    packet = prepare_zero_review(case)
+    assert packet is not None
+    result = replay_zero_baseline(case, deadline=time.monotonic() + 120)
+    assert result is not None
+    assert result["fixture_digest"] == packet["input_digest"]
+    assert result["strict_count"] == 0 and result["baseline_rows"] == 3
+    rows = result["baseline_evidence"]
+    assert [r["text"] for r in rows] == [
+        "美國 政策", "美國 出口管制", "政策 出口管制 UNANCHORED"]
+    assert all(r["match_policy"] == "relaxed" and r["group_hits"] == 2 for r in rows)
+    assert [r["__sraf_source_hit_ordinal"] for r in rows] == [0, 1, 2]
+    assert result["es_calls"] == result["llm_calls"] == 0
+    assert result["live_retrieval"] is result["production_authorized"] is False
+    assert result["worker_elapsed_ms"] >= 0
+
+
+def test_a9_zero_baseline_rejects_ineligible_expired_or_invalid_worker(monkeypatch):
+    import time
+    from agent.es.evidence_core import arc_a9_zero_baseline as zero
+    case = _zero_baseline_fixture()
+    calls = []
+    def worker(*args, **kwargs):
+        calls.append(args)
+        return [{"text": "PRIVATE", "match_policy": "strict",
+                 "__sraf_source_hit_ordinal": 0}], "prepared"
+    monkeypatch.setattr(zero, "_run_worker", worker)
+    assert zero.replay_zero_baseline(case, deadline=0) is None
+    case["response"]["timed_out"] = True
+    assert zero.replay_zero_baseline(case, deadline=time.monotonic() + 120) is None
+    assert calls == []
+    case["response"]["timed_out"] = False
+    assert zero.replay_zero_baseline(case, deadline=time.monotonic() + 120) is None
+    assert len(calls) == 1 and calls[0][1] == "zero-baseline"
+
+
+def test_a9_zero_baseline_rejects_active_scope_and_acceptance(monkeypatch):
+    import time
+    from agent.es.evidence_core import arc_a9_zero_baseline as zero
+    from agent.es.arc_request_budget import ArcRequestBudget, ArcUnits, bind_arc_budget
+    def forbidden(*args, **kwargs):
+        raise AssertionError("worker must not be called")
+    monkeypatch.setattr(zero, "_run_worker", forbidden)
+    budget = ArcRequestBudget()
+    with bind_arc_budget((budget, 1)):
+        assert zero.replay_zero_baseline(_zero_baseline_fixture(),
+                                         deadline=time.monotonic() + 120) is None
+        assert budget.snapshot()[0] == ArcUnits()
+    monkeypatch.setattr(zero, "requirement_acceptance_active", lambda: True)
+    assert zero.replay_zero_baseline(_zero_baseline_fixture(),
+                                     deadline=time.monotonic() + 120) is None
