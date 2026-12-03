@@ -1316,7 +1316,7 @@ def test_a9_zero_pair_factuality_cli_binds_saved_batch(monkeypatch, tmp_path, ca
 def test_a9_zero_pair_rechecks_semantic_grant_before_candidate_model(monkeypatch):
     from agent.es.evidence_core.arc_a9_zero_strict_report_pair import run_zero_strict_report_pair
 
-    for revoke_during in ("baseline_report", "candidate_prompt_grant"):
+    for revoke_during in (None, "baseline_report", "candidate_prompt_grant"):
         _, _, deadline = _a9_frozen_report_fixture(monkeypatch)
         revoked = False
         report_calls, prompt_grants, semantic_grants = [], [], []
@@ -1344,9 +1344,15 @@ def test_a9_zero_pair_rechecks_semantic_grant_before_candidate_model(monkeypatch
             authorize_a6=authorize_semantic,
             assess_a6=lambda batch: tuple((r.ordinal, True, True) for r in batch.passages),
             deadline=deadline)
-        assert result is None
-        assert prompt_grants == ["baseline", "baseline", "candidate"]
-        assert len(report_calls) == 1
+        assert prompt_grants[:3] == ["baseline", "baseline", "candidate"]
+        if revoke_during is None:
+            assert result is not None
+            assert result["candidate_status"] == "coverage_sufficient"
+            assert len(report_calls) == 2
+        else:
+            assert result is None
+            assert prompt_grants == ["baseline", "baseline", "candidate"]
+            assert len(report_calls) == 1
         assert len(semantic_grants) >= 2
         first = semantic_grants[0]
         assert all(grant["batch"] is first["batch"]
