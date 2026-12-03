@@ -1532,3 +1532,73 @@ def test_a9_observed_attempt_rejects_invalid_inputs_without_callbacks():
         assert observe_frozen_attempt(
             case, mode=mode, authorize=forbidden, report_call=forbidden,
             deadline=0) is None
+
+def test_a9_attempt_summary_preserves_failed_costs_and_strata(tmp_path, capsys):
+    import copy
+    from agent.es.evidence_core import arc_a9_attempt_summary as summary
+
+    def row(i, status, mode, enabled, elapsed, reports, semantic):
+        return {"attempt": {"fixture_digest": format(i, "064x"), "status": status},
+                "observation": {
+                    "schema": "sraf_arc_a9_frozen_attempt_observation_v1",
+                    "scope": "entire_frozen_pair_parent_wall_clock_and_callback_attempts",
+                    "mode": mode, "semantic_enabled": enabled,
+                    "elapsed_ms": elapsed, "report_callback_attempts": reports,
+                    "semantic_callback_attempts": semantic, "provider_calls": None,
+                    "prompt_tokens": None, "completion_tokens": None,
+                    "complete_transport_totals": False, "production_authorized": False}}
+
+    rows = [row(1, "completed", "zero", True, 10, 1, 1),
+            row(2, "incomplete", "zero", True, 100, 1, 1),
+            row(3, "completed", "nonzero", True, 30, 2, 1),
+            row(4, "completed", "nonzero", False, 20, 2, 0),
+            row(5, "incomplete", "nonzero", True, 40, 0, 0)]
+    data = {"attempts": [r["attempt"] for r in rows], "observations": rows}
+    out = summary.summarize_attempt_observations(data)
+    assert out is not None
+    overall = out["overall"]
+    assert (overall["attempted"], overall["completed"], overall["incomplete"]) == (5, 3, 2)
+    assert overall["incomplete_ratio"] == {"numerator": 2, "denominator": 5, "value": 0.4}
+    assert overall["all_attempts"]["elapsed_ms"] == {"total": 200, "p50": 30, "p95": 100}
+    assert overall["completed_attempts"]["elapsed_ms"] == {"total": 60, "p50": 20, "p95": 30}
+    assert overall["incomplete_attempts"]["elapsed_ms"] == {"total": 140, "p50": 40, "p95": 100}
+    assert overall["all_attempts"]["report_callback_attempts"]["total"] == 6
+    assert overall["all_attempts"]["semantic_callback_attempts"]["total"] == 3
+    assert out["by_mode"]["zero_semantic"]["attempted"] == 2
+    assert out["by_mode"]["nonzero_heuristic"]["incomplete_attempts"]["elapsed_ms"] == {
+        "total": None, "p50": None, "p95": None}
+    assert out["inventory_completeness_proven"] is out["complete_transport_totals"] is False
+    assert out["provider_calls"] is out["prompt_tokens"] is out["completion_tokens"] is None
+    assert rows[0]["attempt"]["fixture_digest"] not in json.dumps(out)
+    # Even entirely failed batches remain measurable.
+    failed = [rows[1], rows[4]]
+    only_failed = {"attempts": [r["attempt"] for r in failed], "observations": failed}
+    result = summary.summarize_attempt_observations(only_failed)
+    assert result["overall"]["completed"] == 0
+    assert result["overall"]["completed_attempts"]["elapsed_ms"]["total"] is None
+    assert result["overall"]["all_attempts"]["elapsed_ms"]["total"] == 140
+
+    for bad in (
+            {**data, "observations": rows[:-1]},
+            {**data, "observations": rows[:-1] + rows[:1]},
+            {**data, "attempts": data["attempts"][:-1] + data["attempts"][:1]}):
+        assert summary.summarize_attempt_observations(bad) is None
+    for key, value in (("elapsed_ms", True), ("provider_calls", 0),
+                       ("report_callback_attempts", 3), ("semantic_callback_attempts", 0),
+                       ("mode", "unknown"), ("semantic_enabled", False),
+                       ("production_authorized", True), ("scope", "per_arm")):
+        bad = copy.deepcopy(data)
+        bad["observations"][0]["observation"][key] = value
+        assert summary.summarize_attempt_observations(bad) is None
+    bad = copy.deepcopy(data)
+    bad["observations"][0]["attempt"] = {**bad["observations"][0]["attempt"], "status": "incomplete"}
+    assert summary.summarize_attempt_observations(bad) is None
+
+    path = tmp_path / "private.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert summary.main([str(path)]) == 0
+    assert json.loads(capsys.readouterr().out)["result"] == out
+    path.write_text('{"private":"PRIVATE-INPUT"}', encoding="utf-8")
+    assert summary.main([str(path)]) == 2
+    captured = capsys.readouterr()
+    assert not captured.out and "PRIVATE-INPUT" not in captured.err
