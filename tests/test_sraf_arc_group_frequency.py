@@ -2375,3 +2375,88 @@ def test_a9_frozen_review_cli_exclusive_output_and_legacy(tmp_path, capsys):
     out = capsys.readouterr().out
     assert json.loads(out)["result"]["semantic_callback_attempts"] is None
     assert not any(s in out for s in ("LOCAL_NOTE", "LOCAL_DOC", "fixed question", "input_digest"))
+
+
+def _ordinary_zero_pool_case():
+    return {"question": "主題：美國\n請分析政策及出口管制",
+            "query": "美國 政策 出口管制",
+            "groups": [["美國"], ["政策"], ["出口管制"]],
+            "date_from": "2023-08-24", "date_to": "2023-08-24",
+            "response": {"timed_out": False,
+                         "_shards": {"total": 1, "successful": 1, "failed": 0},
+                         "hits": {"total": {"relation": "eq", "value": 2},
+                                  "hits": [
+                                      _hit(["美國 政策"], uuid="PRIVATE-A", docid="1"),
+                                      _hit(["美國 出口管制"], uuid="PRIVATE-B", docid="2")]}}}
+
+
+def test_ordinary_zero_pool_counts_all_facets_without_selecting_or_egress():
+    from agent.es.evidence_core.arc_ordinary_zero_pool import diagnose_zero_pool
+    case = _ordinary_zero_pool_case()
+    record = diagnose_zero_pool(case)
+    assert record["status"] == "pool_eligible_for_future_review"
+    assert record["strict_count"] == 0 and record["candidate_rows"] == 2
+    assert record["candidate_documents"] == 2 and record["missing_facets"] == 0
+    assert record["facets"] == [{"group_ordinal": 2, "rows": 1, "documents": 1},
+                                {"group_ordinal": 3, "rows": 1, "documents": 1}]
+    assert record["production_authorized"] is False
+    assert not any(v in json.dumps(record, ensure_ascii=False)
+                   for v in ("PRIVATE-", "美國", "政策", "news_a", "2023-08-24"))
+
+
+@pytest.mark.parametrize("kind,expected", [
+    ("duplicate_uuid", "pool_insufficient"),
+    ("missing_facet", "pool_insufficient"),
+    ("wrong_date", "pool_insufficient"),
+    ("unlinked", "pool_insufficient"),
+    ("no_anchor", "no_trusted_anchor"),
+    ("overlapping_groups", "ambiguous_groups"),
+    ("nonzero", "strict_nonzero"),
+    ("lower_bound", "primary_not_exhausted_or_bounded"),
+    ("partial", "primary_not_exhausted_or_bounded"),
+    ("duplicate_id", "source_scope_unverified"),
+    ("mixed_index", "source_scope_unverified"),
+    ("too_many_rows", "parser_scope_unverified"),
+])
+def test_ordinary_zero_pool_rejects_ineligible_or_ambiguous_samples(kind, expected):
+    from agent.es.evidence_core.arc_ordinary_zero_pool import diagnose_zero_pool
+    case = _ordinary_zero_pool_case()
+    response = case["response"]
+    rows = response["hits"]["hits"]
+    if kind == "duplicate_uuid":
+        rows[1]["_source"]["uuid"] = rows[0]["_source"]["uuid"]
+    elif kind == "missing_facet":
+        rows[1] = _hit(["美國 政策"], uuid="PRIVATE-B", docid="2")
+    elif kind == "wrong_date":
+        rows[1] = _hit(["美國 出口管制"], uuid="PRIVATE-B", docid="2", date="2023-09-24")
+    elif kind == "unlinked":
+        rows[1]["_source"]["multidim_event_json"][0]["evidence_snippets"][0]["event_ids"] = ["missing"]
+    elif kind == "no_anchor":
+        case["question"] = "分析相關政策"
+    elif kind == "overlapping_groups":
+        case["groups"][2].append("政策")
+    elif kind == "nonzero":
+        rows[0] = _hit(["美國 政策 出口管制"], uuid="PRIVATE-A", docid="1")
+    elif kind == "lower_bound":
+        response["hits"]["total"]["relation"] = "gte"
+    elif kind == "partial":
+        response["timed_out"] = True
+    elif kind == "duplicate_id":
+        rows[1]["_id"] = rows[0]["_id"]
+    elif kind == "mixed_index":
+        rows[1]["_index"] = "other"
+    else:
+        rows[1] = _hit(["美國 出口管制 " + str(i) for i in range(9)],
+                       uuid="PRIVATE-B", docid="2")
+    result = diagnose_zero_pool(case)
+    assert result["status"] == expected
+    assert result["production_authorized"] is False
+
+
+def test_ordinary_zero_pool_never_spends_active_request_budget():
+    from agent.es.evidence_core.arc_ordinary_zero_pool import diagnose_zero_pool
+    from agent.es.arc_request_budget import ArcRequestBudget, ArcUnits, bind_arc_budget
+    budget = ArcRequestBudget()
+    with bind_arc_budget((budget, 1)):
+        assert diagnose_zero_pool(_ordinary_zero_pool_case())["status"] == "active_budget_unsupported"
+        assert budget.snapshot()[0] == ArcUnits()
