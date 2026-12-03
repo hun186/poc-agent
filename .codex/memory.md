@@ -50,8 +50,6 @@
 
 - #640 VERIFIED MERGED `5b1ec93d1ddc0b8031cd19762e0c2ca04e1762b6` (HEAD `d2c20301ec6015d4baacf73e98ac12b7951c5141`): 13/13 Hosted checks, 8/8 workflows, Changed-line Secret Scan 47138435493 PASS, exact-head formal Codex summary 7383130553 completed/no findings, zero threads. Paired callback-only and semantic-adjusted resource comparisons by mode merged. New joint offline review candidate recomputes selection/facet, factuality and paired callback resources from same declared inventory, validates mode and completed callback counts; blocks failures and retains incomplete full-resource gate. No capture/snapshot attestation, production authority or composite score. Synthetic test and CLI submitted; exact-head CI/review PENDING.
 
-## Archived History
-
 ## Archived History / archive-first compaction (2026-12-03)
 
 - Original three files archived and fetched back before active rewrite; exact Git blob SHA and decoded contents matched at archive commit `cdad56a1f6b9e09b8d5f80d23e076c7134b40911`.
@@ -60,3 +58,5 @@
 - `.codex/archive/backlog.md-20261203-a9.md`: `350a10dbda2eb6b4db3b8280c6c9f90afc5091fd`, 39,551 characters.
 - Historical exact archives include memory.md-20261202-205700.md (74f00d48a59ef057269fa8a11d3d81f6701299fe), memory.md-20261202-080000.md, memory.md-20261124-135400.md, prior *-20261112-103600.md and backlog archives. Consult targeted history when needed, not routine context. Current source and fresh gate receipts supersede historical candidate status. No issue closed, no live operation, no API or authority change from documentation-only maintenance. Active architecture, API contract and decisions unchanged in this compaction; separate compaction still to do.
 - Exact active memory before this compaction: .codex/archive/memory.md-20261203-joint-review.md (blob 802606973a44791ba8e8cd3f87deacd7e722d351, archive commit f28f7f9b16ab00d0963c421fb4c2579684405e94). Verified fetched bytes and blob identity before rewrite; retains all #620–639 historical records. Active current constraints and open handoffs retained.
+
+- #641 initial HEAD `bbe40c03b0ba878725ca9e79a9f3494a27c6487a`: 11/13 checks, 7/8 workflows, Secret Scan 47145155823 PASS, formal review 7384070407 clean, but Evidence Trace run 47145155524 failed on both Python 3.10 and 3.11 (701 passed / 1 failed each). Actual log: JSONDecodeError in final test CLI assertion because earlier real synthesis diagnostics remained in capsys stdout; preceding joint-review assertions passed. Fix separates capture boundaries, requires exactly one complete CLI JSON document and empty stderr on success, validates sanitized invalid-input failure. No production change or relaxed acceptance; fresh exact-head CI and formal review required before merge.

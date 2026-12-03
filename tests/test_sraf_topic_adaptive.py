@@ -1955,5 +1955,17 @@ def test_a9_joint_review_matches_human_packets_and_adapter_inventory(monkeypatch
         path = tmp_path / (str(i) + ".json")
         path.write_text(json.dumps(payload), encoding="utf-8")
         files.append(str(path))
+    # Discard earlier report-generation diagnostics; the CLI itself must
+    # still emit exactly one JSON document, not a filtered log line.
+    capsys.readouterr()
     assert joint.main(files) == 0
-    assert json.loads(capsys.readouterr().out)["result"] == result
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == {"status": "EVALUATED_OFFLINE", "result": result}
+    assert not captured.err
+    # Invalid input must not echo private content or emit a partial result.
+    (tmp_path / "3.json").write_text('{"private":"PRIVATE-JOINT-INPUT"}', encoding="utf-8")
+    assert joint.main(files) == 2
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert json.loads(captured.err) == {"status": "INVALID_OR_UNREADABLE_JOINT_REVIEW"}
+    assert "PRIVATE-JOINT-INPUT" not in captured.err
