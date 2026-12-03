@@ -1969,3 +1969,91 @@ def test_a9_joint_review_matches_human_packets_and_adapter_inventory(monkeypatch
     assert not captured.out
     assert json.loads(captured.err) == {"status": "INVALID_OR_UNREADABLE_JOINT_REVIEW"}
     assert "PRIVATE-JOINT-INPUT" not in captured.err
+
+def test_a9_private_bundle_prepares_and_evaluates_saved_attempts(monkeypatch, tmp_path, capsys):
+    import copy
+    import os
+    import pytest
+    from agent.es.evidence_core import arc_a9_review_bundle as bundle
+    from agent.es.evidence_core.arc_a9_attempt_observation import observe_frozen_attempt_with_adapters
+
+    _, fixture, deadline = _a9_frozen_report_fixture(monkeypatch)
+    run = observe_frozen_attempt_with_adapters(
+        fixture, mode="nonzero", authorize=lambda **kw: True,
+        report_call=lambda *a, **kw: "合成測試報告 [1]", deadline=deadline)
+    failed = observe_frozen_attempt_with_adapters(
+        {**fixture, "question": fixture["question"] + " 測試"},
+        mode="nonzero", authorize=lambda **kw: True,
+        report_call=lambda *a, **kw: "合成測試報告 [1]", deadline=0)
+    assert run["pair"] is not None and failed["pair"] is None
+    manifest = {
+        "policy": {"minimum_cases": 1, "min_full_precision_delta_bps": 0,
+                   "min_top20_precision_delta_bps": 0, "min_net_relevant_gain": 0,
+                   "max_elapsed_increase_ms": 0, "max_es_call_increase": 0,
+                   "max_llm_call_increase": 0, "max_prompt_token_increase": 0,
+                   "max_completion_token_increase": 0},
+        "attempts": [run["attempt"], failed["attempt"]],
+        "cases": [{"result": r, "facet_names": ["政策"], "min_evidence": 1,
+                   "min_sources": 1} for r in (run, failed)]}
+    files = bundle.prepare_review_bundle(manifest)
+    assert files is not None and len(files["pairs.json"]["cases"]) == 1
+    assert files["pairs.json"]["attempts"] == files["adapter_observations.json"]["attempts"]
+    assert len(files["adapter_observations.json"]["observations"]) == 2
+    assert bundle.evaluate_bundle(files) is None  # No invented human labels.
+    selection = files["selection_labels.json"]
+    factuality = files["factuality_labels.json"]
+    for row in selection["cases"][0]["rows"]:
+        row.update(gold="relevant", direct_anchor=True, strong=False, facet_gold=["supports"])
+    for row in factuality["cases"][0]["reports"]:
+        row.update(review_complete=True, facet_adequacy=["adequate"],
+                   claims=[{"quote": "合成測試報告", "verdict": "supported",
+                            "refs": [row["citations"][0]["ref_no"]]}])
+    evaluated = bundle.evaluate_bundle(files)
+    assert evaluated["status"] == "BLOCKED"
+    assert "declared_attempt_not_completed" in evaluated["blockers"]
+    assert evaluated["production_authorized"] is False
+    for bad in ({**manifest, "cases": manifest["cases"][:1]},
+                {**manifest, "cases": [manifest["cases"][0]] * 2},
+                {**manifest, "attempts": [run["attempt"], run["attempt"]]}):
+        assert bundle.prepare_review_bundle(bad) is None
+    bad = copy.deepcopy(manifest)
+    bad["cases"][1]["result"]["pair"] = run["pair"]
+    assert bundle.prepare_review_bundle(bad) is None
+    bad = copy.deepcopy(manifest)
+    bad["cases"][1]["result"]["observation"]["semantic_enabled"] = True
+    assert bundle.prepare_review_bundle(bad) is None
+    all_failed = {**manifest, "attempts": [failed["attempt"]], "cases": manifest["cases"][1:]}
+    empty = bundle.prepare_review_bundle(all_failed)
+    assert empty["selection_labels.json"] is empty["factuality_labels.json"] is None
+    rejected = bundle.evaluate_bundle(empty)
+    assert rejected["status"] == "BLOCKED" and "no_completed_pairs" in rejected["blockers"]
+    assert rejected["selection_and_facet_review"] is None
+    if os.name != "posix":
+        pytest.skip("private POSIX file boundary")
+    source = tmp_path / "manifest.json"
+    source.write_text(json.dumps(manifest), encoding="utf-8")
+    source.chmod(0o600)
+    target = tmp_path / "review"
+    capsys.readouterr()
+    assert bundle.main(["prepare", str(source), str(target)]) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == {"status": "PRIVATE_REVIEW_BUNDLE_CREATED",
+        "attempts": 2, "completed": 1, "human_review_required": True}
+    assert not captured.err and target.stat().st_mode & 0o077 == 0
+    for key in bundle._FILES:
+        assert (target / key).stat().st_mode & 0o077 == 0
+    assert bundle.main(["prepare", str(source), str(target)]) == 2
+    assert not capsys.readouterr().out
+    for key in ("selection_labels.json", "factuality_labels.json"):
+        (target / key).write_text(json.dumps(files[key]), encoding="utf-8")
+    assert bundle.main(["evaluate", str(target)]) == 0
+    assert json.loads(capsys.readouterr().out)["result"] == evaluated
+    source.chmod(0o644)
+    assert bundle.main(["prepare", str(source), str(tmp_path / "forbidden")]) == 2
+    assert not (tmp_path / "forbidden").exists()
+    assert not capsys.readouterr().out
+    source.chmod(0o600)
+    link = tmp_path / "link.json"
+    link.symlink_to(source)
+    assert bundle.main(["prepare", str(link), str(tmp_path / "linked")]) == 2
+    assert not (tmp_path / "linked").exists()

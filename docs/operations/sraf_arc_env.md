@@ -294,3 +294,7 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 ### A9 同批品質／事實性／Callback 資源綜合審查
 
 `python -m agent.es.evidence_core.arc_a9_joint_review PRIVATE_PAIRS.json SELECTION_LABELS.json FACTUALITY_LABELS.json PRIVATE_ADAPTER_OBSERVATIONS.json` 直接重新計算既有人工選取／面向、正文事實性和成對 callback 資源評估，不接受預先計算的摘要。兩份人工標註均綁原始 batch；要求原始批次包含 #635 清冊，與 #639/#640 sidecar 清冊 digest/status 完全對應，含失敗嘗試；全批次模式一致且 completed pair 之 report/semantic callback 次數對應。無法驗證同一真實執行捕捉身分，操作者仍需保管私有資料。任一既有品質或事實性 blocker 或未完成嘗試則 BLOCKED，其餘仍 INCOMPLETE（完整策略資源及同快照未證明）；局部 callback 用量絕不填入完整資源閘門、不產生綜合分數或正式啟用權限。無新增外部 IO；CLI 只輸出統計。
+
+### A9 已保存實驗結果自動組裝私有驗收包
+
+`python -m agent.es.evidence_core.arc_a9_review_bundle prepare PRIVATE_MANIFEST.json NEW_PRIVATE_DIR`：manifest 頂層 policy、attempts、cases，每案 result 為 #638 原始完整回傳（pair/attempt/observation/adapter_observation），另有 facet_names、min_evidence、min_sources。使用獨立宣告清冊，拒絕缺列、重複、模式不一致、完成狀態與 pair 不一致；全部失敗亦保留資源統計。先驗證所有資料及每檔 2 MiB 上限，再建立新目錄四份固定 JSON：pairs.json、adapter_observations.json、selection_labels.json、factuality_labels.json。僅交付兩份標註檔予審查人員，不提供原始 strategy/pair（非雙盲證明）；全部失敗標註為 null。完成標註後 `python -m agent.es.evidence_core.arc_a9_review_bundle evaluate PRIVATE_DIR` 直接呼叫 #641，全部失敗則 BLOCKED 且品質結果 null。POSIX owner-only regular files/no final symlink，owner-only 新目錄、拒絕覆寫，信任操作者本機父目錄，不宣稱對抗惡意並行檔案系統；失敗可能留下部分輸出，使用新目錄重做、不自動刪除。CLI stdout 僅計數或統計，原始資料勿上傳 Git/CI。無實機 ES 或模型呼叫、無授權／部署變更。
