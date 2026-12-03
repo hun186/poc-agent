@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import os
 import time
@@ -18,6 +19,9 @@ from agent.report_agent import _generate_report_from_payload, REPORT_MODEL_ID
 from .arc_a9_isolated_replay import _run_child
 from .arc_relax_replay import _prepare, _MAX_CASE_BYTES
 from .arc_report_citation_projection import project_report_citations
+
+
+_LOG = logging.getLogger("sraf.arc.frozen_report_pair")
 
 
 def _config():
@@ -50,6 +54,7 @@ def run_frozen_report_pair(case, *, authorize, report_call, deadline):
 
     if not live():
         return None
+    stage = "fixture_validation"
     try:
         raw = json.dumps(case, ensure_ascii=False, sort_keys=True,
                          separators=(",", ":"), allow_nan=False).encode("utf-8")
@@ -72,9 +77,11 @@ def run_frozen_report_pair(case, *, authorize, report_call, deadline):
                 arms["candidate" if pilot else "baseline"] = rows
             return rows, status
 
+        stage = "builder_parity"
         prepared = _prepare(frozen, check_pipeline=True, arm_runner=capture)
         if (prepared is None or prepared.pipeline_status != "pipeline_parity"
                 or set(arms) != {"baseline", "candidate"} or not live()):
+            _LOG.warning("SRAF_A9_FROZEN_PAIR_BLOCKED stage=builder_parity")
             return None
         reports, observations, grants = {}, {}, []
         for arm in ("baseline", "candidate"):
@@ -115,10 +122,14 @@ def run_frozen_report_pair(case, *, authorize, report_call, deadline):
                     for row in arms[arm]
                 ],
             }
+            stage = "report_synthesis"
+            # The query field is only query_for_snippet, never an analysis
+            # instruction or an independently refined user question.
             report = _generate_report_from_payload(payload, frozen["question"],
-                frozen["query"], {}, time.perf_counter(),
+                frozen["question"], {}, time.perf_counter(),
                 report_call=synthesize, _a9_frozen_replay=True)
             if attempts != 1 or project_report_citations(report) is None or not live():
+                _LOG.warning("SRAF_A9_FROZEN_PAIR_BLOCKED stage=report_validation")
                 return None
             reports[arm] = report
             observations[arm] = {
@@ -126,6 +137,7 @@ def run_frozen_report_pair(case, *, authorize, report_call, deadline):
                 "report_callback_attempts": attempts,
                 "provider_calls": None, "prompt_tokens": None, "completion_tokens": None,
             }
+        stage = "final_authorization"
         if (not live() or any(authorize(**grant) is not True or not live()
                               for grant in grants)):
             return None
@@ -141,4 +153,5 @@ def run_frozen_report_pair(case, *, authorize, report_call, deadline):
     except Exception:
         # Private optional experiment must not expose inputs or partial
         # reports on any callback, validation, or worker failure.
+        _LOG.warning("SRAF_A9_FROZEN_PAIR_BLOCKED stage=%s", stage)
         return None
