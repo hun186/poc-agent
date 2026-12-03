@@ -1865,3 +1865,107 @@ def test_a9_paired_adapter_comparison_adds_semantic_and_excludes_partial(tmp_pat
     path.write_text(json.dumps(data), encoding="utf-8")
     assert comparison.main([str(path)]) == 0
     assert json.loads(capsys.readouterr().out)["result"] == out
+
+def test_a9_joint_review_matches_human_packets_and_adapter_inventory(monkeypatch, tmp_path, capsys):
+    import copy
+    from agent.es.evidence_core import arc_a9_frozen_review as selection
+    from agent.es.evidence_core import arc_report_factuality_review as factuality
+    from agent.es.evidence_core import arc_a9_joint_review as joint
+    from agent.es.evidence_core.arc_a9_attempt_observation import observe_frozen_attempt_with_adapters
+
+    _, fixture, deadline = _a9_frozen_report_fixture(monkeypatch)
+    run = observe_frozen_attempt_with_adapters(
+        fixture, mode="nonzero", authorize=lambda **kw: True,
+        report_call=lambda *a, **kw: "合成測試報告 [1]", deadline=deadline)
+    assert run is not None and run["pair"] is not None
+    data = {
+        "policy": {"minimum_cases": 1, "min_full_precision_delta_bps": 0,
+                   "min_top20_precision_delta_bps": 0, "min_net_relevant_gain": 0,
+                   "max_elapsed_increase_ms": 0, "max_es_call_increase": 0,
+                   "max_llm_call_increase": 0, "max_prompt_token_increase": 0,
+                   "max_completion_token_increase": 0},
+        "cases": [{"pair": run["pair"], "facet_names": ["政策"],
+                   "min_evidence": 1, "min_sources": 1}],
+        "attempts": [run["attempt"]],
+    }
+    sidecars = {"attempts": data["attempts"],
+                "observations": [{k: v for k, v in run.items() if k != "pair"}]}
+
+    def labels(batch):
+        selected = selection.prepare_frozen_review(batch)
+        factual = factuality.prepare_factuality_packet(batch)
+        assert selected is not None and factual is not None
+        for row in selected["cases"][0]["rows"]:
+            row.update(gold="relevant", direct_anchor=True, strong=False,
+                       facet_gold=["supports"])
+        for row in factual["cases"][0]["reports"]:
+            row.update(review_complete=True, facet_adequacy=["adequate"],
+                       claims=[{"quote": "合成測試報告", "verdict": "supported",
+                                "refs": [row["citations"][0]["ref_no"]]}])
+        return selected, factual
+
+    selected, factual = labels(data)
+    result = joint.evaluate_joint_review(data, selected, factual, sidecars)
+    assert result is not None
+    assert result["status"] == "INCOMPLETE"
+    assert result["blockers"] == []
+    assert result["candidate_mode"] == "nonzero_heuristic"
+    assert result["report_factuality_review"]["status"] == "NO_FLAGGED_REGRESSION"
+    assert result["complete_transport_totals"] is result["production_authorized"] is False
+    assert result["same_snapshot_proven"] is result["capture_identity_proven"] is False
+    assert run["attempt"]["fixture_digest"] not in json.dumps(result)
+    bad = copy.deepcopy(factual)
+    bad["cases"][0]["reports"][0]["facet_adequacy"] = ["missing"]
+    # Both reports are reviewed; explicitly mark both missing for deterministic blocker.
+    bad["cases"][0]["reports"][1]["facet_adequacy"] = ["missing"]
+    blocked = joint.evaluate_joint_review(data, selected, bad, sidecars)
+    assert blocked["status"] == "BLOCKED"
+    assert "factuality_screen_blocked" in blocked["blockers"]
+
+    for key in ("selection", "factuality"):
+        a, b = copy.deepcopy(selected), copy.deepcopy(factual)
+        (a if key == "selection" else b)["input_digest"] = "0" * 64
+        assert joint.evaluate_joint_review(data, a, b, sidecars) is None
+    bad = copy.deepcopy(sidecars)
+    bad["observations"][0]["observation"]["semantic_enabled"] = True
+    assert joint.evaluate_joint_review(data, selected, factual, bad) is None
+
+    # A separate declared failed attempt remains a blocker and is never lost
+    # from resource summary. Both human packets bind to the changed batch.
+    failed = observe_frozen_attempt_with_adapters(
+        {**fixture, "question": fixture["question"] + " 測試"},
+        mode="nonzero", authorize=lambda **kw: True,
+        report_call=lambda *a, **kw: "合成測試報告 [1]", deadline=0)
+    assert failed is not None and failed["pair"] is None
+    batch = {**data, "attempts": data["attempts"] + [failed["attempt"]]}
+    observations = {"attempts": batch["attempts"], "observations": sidecars["observations"] +
+                    [{k: v for k, v in failed.items() if k != "pair"}]}
+    a, b = labels(batch)
+    blocked = joint.evaluate_joint_review(batch, a, b, observations)
+    assert blocked["status"] == "BLOCKED"
+    assert "declared_attempt_not_completed" in blocked["blockers"]
+    assert joint.evaluate_joint_review(batch, a, b, sidecars) is None
+    assert joint.evaluate_joint_review(batch, selected, factual, observations) is None
+    bad = copy.deepcopy(observations)
+    bad["observations"][1]["observation"]["semantic_enabled"] = True
+    assert joint.evaluate_joint_review(batch, a, b, bad) is None
+
+    files = []
+    for i, payload in enumerate((data, selected, factual, sidecars)):
+        path = tmp_path / (str(i) + ".json")
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        files.append(str(path))
+    # Discard earlier report-generation diagnostics; the CLI itself must
+    # still emit exactly one JSON document, not a filtered log line.
+    capsys.readouterr()
+    assert joint.main(files) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == {"status": "EVALUATED_OFFLINE", "result": result}
+    assert not captured.err
+    # Invalid input must not echo private content or emit a partial result.
+    (tmp_path / "3.json").write_text('{"private":"PRIVATE-JOINT-INPUT"}', encoding="utf-8")
+    assert joint.main(files) == 2
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert json.loads(captured.err) == {"status": "INVALID_OR_UNREADABLE_JOINT_REVIEW"}
+    assert "PRIVATE-JOINT-INPUT" not in captured.err

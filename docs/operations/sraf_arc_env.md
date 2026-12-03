@@ -290,3 +290,7 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 ### A9 成對 Callback 資源差異（離線）
 
 `python -m agent.es.evidence_core.arc_a9_paired_adapter_comparison PRIVATE_ADAPTER_OBSERVATIONS.json` 重用 #639 清冊及 sidecar 驗證與原 paired resource 算術。依模式分層，不混算。只對 completed 配對做兩種比較：(1) 兩個 report callback 均已進入的 report-only；(2) baseline report vs candidate semantic + 已進入的 candidate report，合法零嚴格停答只納入後者，不虛構報告呼叫。未完成實驗排除於 paired delta，但完整保留於附帶 #639 統計。每個 metric 只使用雙邊可觀測樣本，Token 須每個已進入 slot 之 instrumented LLM usage 都完整且至少有一個觀測，否則該側 null；不因無 Adapter 紀錄而假設零 Token。輸出 paired_cases、missing、total、delta、相對差異及 p50/p95。這是 callback elapsed 合計與 adapter 次數/用量，不是完整 arm elapsed、Provider 帳務、同快照證明或正式啟用依據，不改 acceptance。
+
+### A9 同批品質／事實性／Callback 資源綜合審查
+
+`python -m agent.es.evidence_core.arc_a9_joint_review PRIVATE_PAIRS.json SELECTION_LABELS.json FACTUALITY_LABELS.json PRIVATE_ADAPTER_OBSERVATIONS.json` 直接重新計算既有人工選取／面向、正文事實性和成對 callback 資源評估，不接受預先計算的摘要。兩份人工標註均綁原始 batch；要求原始批次包含 #635 清冊，與 #639/#640 sidecar 清冊 digest/status 完全對應，含失敗嘗試；全批次模式一致且 completed pair 之 report/semantic callback 次數對應。無法驗證同一真實執行捕捉身分，操作者仍需保管私有資料。任一既有品質或事實性 blocker 或未完成嘗試則 BLOCKED，其餘仍 INCOMPLETE（完整策略資源及同快照未證明）；局部 callback 用量絕不填入完整資源閘門、不產生綜合分數或正式啟用權限。無新增外部 IO；CLI 只輸出統計。
