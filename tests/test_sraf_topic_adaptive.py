@@ -1402,3 +1402,63 @@ def test_a9_nonzero_pair_rechecks_semantic_grant_before_candidate_model(monkeypa
         assert all(grant["batch"] is first["batch"]
                    and grant["fixture_digest"] == first["fixture_digest"]
                    for grant in semantic_grants)
+
+
+def test_a9_frozen_attempt_inventory_keeps_incomplete_attempts_visible(monkeypatch):
+    import copy
+    from agent.es.evidence_core import arc_a9_frozen_review as review
+    from agent.es.evidence_core import arc_report_factuality_review as factuality
+
+    pair_module, fixture, deadline = _a9_frozen_report_fixture(monkeypatch)
+    pair = pair_module.run_frozen_report_pair(
+        fixture, authorize=lambda **kw: True,
+        report_call=lambda *a, **kw: "合成測試報告 [1]", deadline=deadline)
+    assert pair is not None
+    completed = {"fixture_digest": pair["fixture_digest"], "status": "completed"}
+    failed = {"fixture_digest": "0" * 64, "status": "incomplete"}
+    assert completed["fixture_digest"] != failed["fixture_digest"]
+    data = {
+        "policy": {"minimum_cases": 1, "min_full_precision_delta_bps": 0,
+                   "min_top20_precision_delta_bps": 0, "min_net_relevant_gain": 0,
+                   "max_elapsed_increase_ms": 0, "max_es_call_increase": 0,
+                   "max_llm_call_increase": 0, "max_prompt_token_increase": 0,
+                   "max_completion_token_increase": 0},
+        "cases": [{"pair": pair, "facet_names": ["政策"], "min_evidence": 1, "min_sources": 1}],
+        "attempts": [completed, failed],
+    }
+    packet = review.prepare_frozen_review(data)
+    assert packet is not None
+    for row in packet["cases"][0]["rows"]:
+        row.update(gold="relevant", direct_anchor=True, strong=False, facet_gold=["relevant"])
+    result = review.evaluate_frozen_review(data, packet)
+    assert result is not None
+    assert result["acceptance"]["status"] == "BLOCKED"
+    expected = {"status": "incomplete_attempts", "completed": 1, "attempted": 2,
+                "incomplete": 1, "inventory_completeness_proven": False}
+    assert result["attempt_inventory"] == expected
+    factual = factuality.prepare_factuality_packet(data)
+    assert factual is not None
+    for row in factual["cases"][0]["reports"]:
+        row.update(review_complete=True, facet_adequacy=["adequate"],
+                   claims=[{"quote": "合成測試報告", "verdict": "supported",
+                            "refs": [row["citations"][0]["ref_no"]]}])
+    result = factuality.evaluate_factuality_packet(data, factual)
+    assert result["status"] == "BLOCKED"
+    assert result["blockers"]["declared_attempt_not_completed"] == 1
+    assert result["attempt_inventory"] == expected
+    # Bound inventory to labels; dropping a failed attempt cannot reuse them.
+    only_completed = {**data, "attempts": [completed]}
+    assert review.prepare_frozen_review(only_completed) is not None
+    assert review.evaluate_frozen_review(only_completed, packet) is None
+    assert factuality.evaluate_factuality_packet(only_completed, factual) is None
+    for attempts in ([failed], [completed, completed],
+                     [completed, {**failed, "status": "completed"}],
+                     [{**completed, "status": "incomplete"}],
+                     [completed, {**failed, "status": "timeout"}]):
+        invalid = {**data, "attempts": attempts}
+        assert review.prepare_frozen_review(invalid) is None
+        assert factuality.prepare_factuality_packet(invalid) is None
+    legacy = copy.copy(data)
+    del legacy["attempts"]
+    assert review.prepare_frozen_review(legacy) is not None
+    assert review._attempt_summary(legacy, {pair["fixture_digest"]})["attempted"] is None

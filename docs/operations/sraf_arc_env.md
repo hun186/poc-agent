@@ -266,3 +266,7 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 #628 的 `run_zero_strict_report_pair` 輸出可放入既有 `arc_a9_frozen_review` 輸入的 `pair` 欄，並沿用相同 policy、facet_names、min_evidence、min_sources。此品質標註仍會把沒有候選 Evidence 的 coverage_insufficient 視為候選臂零引用，低於 min_evidence 的情況由現有評估呈現為覆蓋不足；不把這個有效停答改成報告成功。
 
 正文事實性 CLI 可直接讀取同一份私有配對 JSON。執行 `python -m agent.es.evidence_core.arc_report_factuality_review prepare PRIVATE_PAIRS.json PRIVATE_PACKET.json`，填完人工標註後，用 `evaluate PRIVATE_PAIRS.json LABELED_PACKET.json` 核對。兩步須使用同一份完整配對，連同原始中繼資料比對。既有 `{reports, facet_names}` 格式亦可使用。coverage_insufficient 候選可保留零引用的標準停答供人工評估；reviewer 應依實際輸出將面向標為 missing/partial 等，不能把零主張記錄解讀為真實性通過。兩個工具仍只產生離線人工標註／摘要，不證明完整主張盤點、外部真實性、同快照或正式啟用。#630 已合併，8/8 Hosted workflows、Changed-line Secret Scan PASS、Codex Review clean、零未解 threads；實際人工標註與私有 A/B 仍待完成。
+
+### A9 已宣告嘗試清冊（離線）
+
+保存的 frozen pair batch 可選擇加入頂層 `attempts`，每筆只包含 `fixture_digest`（64 位小寫 SHA-256）及 `status`（`completed` 或 `incomplete`）。每個凍結 fixture 只記一個預定嘗試，完成清冊必須與保存的成功配對一一對應；撤權、逾時、無配對等失敗保留為 incomplete，不偽造空報告。清冊含任何 incomplete 時兩種人工驗收皆 BLOCKED，品質、合成耗時及 callback 統計仍只代表完成配對。標註 digest 綁定整個清冊；修改清冊須重新準備標註。舊版不含清冊仍可讀，attempt_inventory 顯示 not_recorded，總嘗試及失敗數為 null，不能宣稱零失敗。清冊由操作者提供，不能證明未漏列或同快照，尚未支援同 fixture 重試或完全無成功配對的人工標註；無正式啟用權限。

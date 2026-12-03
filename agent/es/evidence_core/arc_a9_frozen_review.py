@@ -138,8 +138,38 @@ def _valid_pair(pair):
             return False
     return pair["reports"]["baseline"]["question"] == pair["reports"]["candidate"]["question"]
 
+def _attempt_summary(data, completed):
+    """Operator-declared one-attempt-per-fixture inventory; not attestation."""
+    if "attempts" not in data:
+        return {"status": "not_recorded", "completed": len(completed),
+                "attempted": None, "incomplete": None,
+                "inventory_completeness_proven": False}
+    attempts = data["attempts"]
+    if type(attempts) is not list or not 1 <= len(attempts) <= MAX_CASES:
+        return None
+    seen, successful = set(), set()
+    for item in attempts:
+        if (type(item) is not dict or set(item) != {"fixture_digest", "status"}
+                or type(item["fixture_digest"]) is not str
+                or re.fullmatch(r"[0-9a-f]{64}", item["fixture_digest"]) is None
+                or item["fixture_digest"] in seen
+                or item["status"] not in ("completed", "incomplete")):
+            return None
+        digest = item["fixture_digest"]
+        seen.add(digest)
+        if item["status"] == "completed":
+            successful.add(digest)
+    if successful != completed:
+        return None
+    incomplete = len(seen) - len(successful)
+    return {"status": "incomplete_attempts" if incomplete else "all_declared_completed",
+            "completed": len(successful), "attempted": len(seen),
+            "incomplete": incomplete, "inventory_completeness_proven": False}
+
+
 def _source(data):
-    if (type(data) is not dict or set(data) != {"policy", "cases"}
+    if (type(data) is not dict or set(data) not in (
+            {"policy", "cases"}, {"policy", "cases", "attempts"})
             or type(data["cases"]) is not list
             or not 1 <= len(data["cases"]) <= MAX_CASES):
         return None
@@ -175,6 +205,9 @@ def _source(data):
         timing.append({arm: {**unknown, "elapsed_ms":
                               pair["synthesis_observations"][arm]["elapsed_ms"]}
                        for arm in ("baseline", "candidate")})
+    attempts = _attempt_summary(data, seen)
+    if attempts is None:
+        return None
     source = {"reports": {"policy": data["policy"], "cases": cases}, "facet_names": facets}
     prepared = _prepare(source)
     if prepared is None:
@@ -184,7 +217,7 @@ def _source(data):
     packet["schema"], packet["input_digest"] = _SCHEMA, digest
     _encoded(packet)
     return (source, packet, original_schema, original_digest, timing, next(iter(modes)),
-            callback_attempts, semantic_attempts)
+            callback_attempts, semantic_attempts, attempts)
 
 
 def prepare_frozen_review(data):
@@ -202,7 +235,8 @@ def evaluate_frozen_review(data, labeled):
     prepared = _source(data)
     if prepared is None:
         return None
-    source, packet, schema, digest, timing, mode, callback_attempts, semantic_attempts = prepared
+    (source, packet, schema, digest, timing, mode, callback_attempts,
+     semantic_attempts, attempts) = prepared
     if (type(labeled) is not dict or set(labeled) != set(packet)
             or labeled["schema"] != _SCHEMA or labeled["input_digest"] != packet["input_digest"]):
         return None
@@ -214,8 +248,13 @@ def evaluate_frozen_review(data, labeled):
     measurements = evaluate_resource_cases(timing)
     if quality is None or measurements is None:
         return None
+    # Report quality/resource metrics remain completed-pair-only. An
+    # incomplete declared attempt blocks acceptance regardless of that subset.
+    if attempts["incomplete"]:
+        quality["status"] = "BLOCKED"
     return {"schema": "sraf_arc_a9_frozen_review_result_v1",
             "candidate_policy": mode, "acceptance": quality,
+            "attempt_inventory": attempts,
             "synthesis_only_elapsed_ms": measurements["both_completed"]["elapsed_ms"],
             "report_callback_attempts": callback_attempts,
             "semantic_callback_attempts": semantic_attempts
