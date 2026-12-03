@@ -16,6 +16,7 @@ import sys
 from agent.es.date_refill import refill_date_filtered_evidence
 
 from .arc_relax_replay import _prepare, _run_pipeline_arm, _MAX_CASE_BYTES
+from .arc_ordinary_zero_pool import diagnose_zero_pool
 from .arc_semantic_review import _unique_pairs
 from .arc_tighten_shadow import CandidatePressure
 
@@ -51,14 +52,19 @@ def _child_env():
 
 
 def _run_child(case, pilot, *, timeout=_TIMEOUT):
+    return _run_worker(case, "candidate" if pilot else "baseline", timeout=timeout)
+
+
+def _run_worker(case, arm, *, timeout=_TIMEOUT):
+    if arm not in ("baseline", "candidate", "zero-baseline"):
+        raise ValueError("invalid_worker_arm")
     raw = json.dumps(case, ensure_ascii=True, allow_nan=False,
                      separators=(",", ":")).encode("ascii")
     if len(raw) > _MAX_RESULT_BYTES:
         raise ValueError("input_size")
     try:
         result = subprocess.run(
-            [sys.executable, "-m", _MODULE, "--worker",
-             "candidate" if pilot else "baseline"],
+            [sys.executable, "-m", _MODULE, "--worker", arm],
             cwd=_ROOT, env=_child_env(), input=raw,
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             timeout=timeout, check=False,
@@ -87,9 +93,13 @@ def _worker(arm):
     # Suppress builder diagnostics in the private protocol; never echo
     # input or exception text. Parent sees only this bounded JSON response.
     with open(os.devnull, "w") as sink, redirect_stdout(sink), redirect_stderr(sink):
-        prepared = _prepare(case)
-        if prepared is None or prepared.pilot_status != "pilot_candidate_prepared":
-            return 2
+        if arm == "zero-baseline":
+            if diagnose_zero_pool(case)["status"] != "pool_eligible_for_future_review":
+                return 2
+        else:
+            prepared = _prepare(case)
+            if prepared is None or prepared.pilot_status != "pilot_candidate_prepared":
+                return 2
         groups = [set(g) for g in case["groups"]]
         pressure = CandidatePressure.from_primary(case["response"])
         rows, status = _run_pipeline_arm(case, groups, pressure, arm == "candidate",
@@ -127,7 +137,7 @@ def main(argv=None):
         print(_USAGE)
         return 0
     try:
-        if len(args) == 2 and args[0] == "--worker" and args[1] in ("baseline", "candidate"):
+        if len(args) == 2 and args[0] == "--worker" and args[1] in ("baseline", "candidate", "zero-baseline"):
             return _worker(args[1])
         if len(args) != 2 or args[0] != "--run":
             raise ValueError("invalid_arguments")
