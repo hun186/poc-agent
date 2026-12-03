@@ -970,3 +970,91 @@ def test_a9_frozen_report_pair_fails_closed_without_partial_reports(monkeypatch)
         expected = (2 if kind == "late_revocation" else
                     1 if kind in ("revoked", "bad_answer", "config_changed") else 0)
         assert len(calls) == expected, kind
+
+
+def test_a9_frozen_semantic_report_pair_uses_actual_selection_core(monkeypatch):
+    for verdict, expected in (((1, True, True), 2), ((1, True, False), 1),
+                              ((1, False, True), 1), ((1, False, False), 1)):
+        pair, case, deadline = _a9_frozen_report_fixture(monkeypatch)
+        semantic_calls, grants, report_calls = [], [], []
+
+        def authorize_a6(**kw):
+            grants.append(kw)
+            batch = kw["batch"]
+            assert batch.question == QUESTION
+            assert batch.index == "news_test"
+            assert batch.passages[0].source_id == "PRIVATE-ES-ID"
+            assert "RELEVANT-SECRET" in batch.passages[0].text
+            return True
+
+        def assess(batch):
+            semantic_calls.append(batch)
+            return (verdict,)
+
+        def generate(prompt, **kw):
+            report_calls.append(json.loads(prompt))
+            return "合成測試報告 [1]"
+
+        result = pair.run_frozen_report_pair(case, authorize=lambda **kw: True,
+            report_call=generate, deadline=deadline,
+            authorize_a6=authorize_a6, assess_a6=assess)
+        assert result is not None
+        assert len(semantic_calls) == 1 and len(grants) >= 3
+        assert all(g["batch"] is semantic_calls[0] for g in grants)
+        assert all(g["fixture_digest"] == result["fixture_digest"] for g in grants)
+        assert [len(r["ev"]) for r in report_calls] == [1, expected]
+        assert len(result["reports"]["candidate"]["citations"]) == expected
+        assert result["candidate_policy"] == "frozen_ordinary_a6_dual_verdict_callback"
+        assert result["semantic_callback_attempts"] == 1
+        assert result["semantic_provider_calls"] is None
+        assert result["production_authorized"] is False
+
+
+def test_a9_frozen_semantic_report_pair_distinguishes_invalid_experiment(monkeypatch):
+    for kind in ("denied", "revoked", "invalid", "exception", "missing_callback",
+                 "late_revoke", "mixed_index", "bad_baseline"):
+        pair, case, deadline = _a9_frozen_report_fixture(monkeypatch)
+        policy_calls, semantic_calls, report_calls = [], [], []
+
+        def authorize_a6(**kw):
+            policy_calls.append(True)
+            if kind == "denied":
+                return False
+            if kind == "revoked" and len(policy_calls) >= 2:
+                return False
+            if kind == "late_revoke" and report_calls:
+                return False
+            return True
+
+        def assess(batch):
+            semantic_calls.append(batch)
+            if kind == "exception":
+                raise RuntimeError("PRIVATE-FAILURE")
+            return ((1, True, 1),) if kind == "invalid" else ((1, True, True),)
+
+        def generate(prompt, **kw):
+            report_calls.append(prompt)
+            return "合成測試報告 [1]"
+
+        if kind == "mixed_index":
+            import copy
+            extra = copy.deepcopy(case["response"]["hits"]["hits"][0])
+            extra["_index"] = "other"
+            extra["_id"] = "other-id"
+            case["response"]["hits"]["hits"].append(extra)
+            case["response"]["hits"]["total"]["value"] = 2
+        if kind == "bad_baseline":
+            actual_worker = pair._run_child
+            def worker(*a, **kw):
+                rows, status = actual_worker(*a, **kw)
+                if rows:
+                    rows[0]["subject"] = "TAMPERED"
+                return rows, status
+            monkeypatch.setattr(pair, "_run_child", worker)
+        result = pair.run_frozen_report_pair(case, authorize=lambda **kw: True,
+            report_call=generate, deadline=deadline,
+            authorize_a6=authorize_a6, assess_a6=None if kind == "missing_callback" else assess)
+        assert result is None, kind
+        assert len(report_calls) == (2 if kind == "late_revoke" else 0), kind
+        assert len(semantic_calls) == (1 if kind in ("revoked", "invalid", "exception",
+                                                     "late_revoke") else 0), kind
