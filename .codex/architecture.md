@@ -157,3 +157,9 @@
 - Frozen zero-strict executor shares #625 prepared packet validation and canonical staging. Distinct immutable FrozenZeroBatch (exact digest/index/question/groups/dates/source passages) and offline_zero_strict_dual_verdict task; separate trusted caller authorization and assessor, one isolated optional-call reservation, pre/post/final grant and cooperative deadline checks. Only coverage-sufficient approved rows projected through canonical builder as adaptive_two_axis weak evidence, private origin preserved; valid insufficient result empty, invalid experiment None. No runtime transport/owner policy, no live fallback takeover.
 
 - A9 isolated zero-baseline worker explicitly validates the ordinary zero-pool frozen scope (rather than nonzero pilot prerequisite), then runs existing legacy Builder/Refill in the same sanitized child boundary. Parent replay_zero_baseline binds returned relaxed private evidence to #625 review digest and reports worker wall time separately. No fake empty baseline, no model, live ES or report generation; existing nonzero isolated modes unchanged.
+
+
+## Zero-strict A/B report synthesis
+
+- `arc_a9_zero_strict_report_pair` composes the existing isolated legacy zero-strict Builder/Refill replay, frozen ordinary dual-verdict semantic executor, and the established report selection/synthesis/citation audit path. The report pair is private and callback-authorized; it has no retrieval, provider default, CLI, public endpoint, or production activation.
+- A complete negative coverage verdict is preserved as the candidate arm's standard no-evidence abstention, with zero candidate report-model calls. Invalid, incomplete, denied, revoked, or changed-config experiments return no pair. Baseline and candidate report grants remain separate from the semantic grant.

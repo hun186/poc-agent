@@ -60,3 +60,8 @@
 - Frozen zero semantic executor has no default provider or live trusted caller. Exact-batch authorization callback and actual model/destination/timeout/no-retry behavior remain trusted caller responsibilities; no hard cancellation or attestation from digest. Offline private candidate rows are not report Evidence publication or production permission. One local model reservation is not provider consumption; token/call totals unknown. Actual baseline legacy fallback replay and same-snapshot A/B still open. Hosted validation pending.
 
 - Isolated zero baseline comparator is limited to #625 eligible frozen single-primary cases and declared legacy config; not a claim of actual production configuration, complete snapshot, network sandbox, report factuality or end-to-end latency. Actual paired semantic candidate and full report synthesis remain separate. Hosted verification pending.
+
+
+## Zero-strict A/B report pair boundary (2026-12-03)
+
+A new private offline comparator composes the actual legacy fallback worker and the ordinary zero-strict semantic callback with existing report synthesis and citation projection. It returns both reports atomically. It does not attest same live Elasticsearch snapshot, actual provider use, complete transport cost, or production authority. Valid insufficient semantic coverage emits the standard no-evidence abstention without a model call; invalid/revoked experiments expose no partial pair. Real private A/B, factuality labels, and independently authorized live transport remain open.
