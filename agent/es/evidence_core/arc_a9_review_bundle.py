@@ -27,6 +27,18 @@ _USAGE = ("python -m agent.es.evidence_core.arc_a9_review_bundle "
           "prepare PRIVATE_MANIFEST.json NEW_PRIVATE_DIR | evaluate PRIVATE_DIR")
 
 
+def _valid_case_entry(case, payload_key):
+    return not (type(case) is not dict or set(case) != {
+                payload_key, "facet_names", "min_evidence", "min_sources"}
+                or type(case["facet_names"]) is not list
+                or not 1 <= len(case["facet_names"]) <= 7
+                or any(type(n) is not str or not 0 < len(n) <= 160
+                       or n != n.strip() or any(ord(c) < 32 for c in n)
+                       for n in case["facet_names"])
+                or len({n.casefold() for n in case["facet_names"]}) != len(case["facet_names"])
+                or any(type(case[k]) is not int or not 1 <= case[k] <= MAX_CASE_ROWS
+                       for k in ("min_evidence", "min_sources")))
+
 def prepare_review_bundle(manifest):
     """Split exact saved observer results; retain failed attempts.
 
@@ -44,16 +56,7 @@ def prepare_review_bundle(manifest):
         return None
     cases, observations = [], []
     for case in manifest["cases"]:
-        if (type(case) is not dict or set(case) != {
-                "result", "facet_names", "min_evidence", "min_sources"}
-                or type(case["facet_names"]) is not list
-                or not 1 <= len(case["facet_names"]) <= 7
-                or any(type(n) is not str or not 0 < len(n) <= 160
-                       or n != n.strip() or any(ord(c) < 32 for c in n)
-                       for n in case["facet_names"])
-                or len({n.casefold() for n in case["facet_names"]}) != len(case["facet_names"])
-                or any(type(case[k]) is not int or not 1 <= case[k] <= MAX_CASE_ROWS
-                       for k in ("min_evidence", "min_sources"))):
+        if not _valid_case_entry(case, "result"):
             return None
         result = case["result"]
         if (type(result) is not dict or set(result) != {
