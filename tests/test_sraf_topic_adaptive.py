@@ -865,23 +865,19 @@ def test_a6_denied_policy_does_not_increment_transport_observation(monkeypatch):
 def _a9_frozen_report_fixture(monkeypatch):
     import time
     from agent.es.evidence_core import arc_a9_frozen_report_pair as pair
-    from agent.es.evidence_core.arc_relax_replay import _run_pipeline_arm
-    from agent.es.evidence_core.arc_tighten_shadow import CandidatePressure
-    from agent.es.date_refill import refill_date_filtered_evidence
+    from agent.es.evidence_core.arc_a9_isolated_replay import _run_child
     import agent.report_agent as report
 
     _clean(monkeypatch)
     monkeypatch.setenv("SRAF_ARC_MODE", "off")
+    monkeypatch.setenv("SRAF_TOPIC_MATCH_ADAPTIVE", "off")
+    monkeypatch.setenv("SRAF_EVIDENCE_RESCUE", "0")
     monkeypatch.setenv("REPORT_MAX_EVIDENCE_SNIPS", "120")
     monkeypatch.setenv("REPORT_EV_FIELD_SELECTOR_MODE", "llm")
     monkeypatch.setenv("SRAF_REPORT_EVIDENCE_REVIEW", "on")
-    # Use the actual builder/refill and report packing pipeline without
-    # external services. Existing isolated replay tests exercise processes.
-    def worker(case, pilot, *, timeout):
-        return _run_pipeline_arm(case, [set(g) for g in case["groups"]],
-            CandidatePressure.from_primary(case["response"]), pilot,
-            refill=refill_date_filtered_evidence)
-    monkeypatch.setattr(pair, "_run_child", worker)
+    # Use the actual sanitized child process boundary, not an in-process
+    # imitation that inherits unrelated pytest/request-local state.
+    monkeypatch.setattr(pair, "_run_child", _run_child)
 
     def forbidden(*a, **kw):
         raise AssertionError("ambient report provider must not be used")
@@ -915,9 +911,10 @@ def test_a9_frozen_report_pair_real_synthesis_with_explicit_callback(monkeypatch
     assert [g["arm"] for g in grants] == [
         "baseline", "baseline", "candidate", "candidate", "baseline", "candidate"]
     assert all(g["fixture_digest"] == result["fixture_digest"] for g in grants)
-    assert all("agg" not in prompt and prompt["q0"] == QUESTION
+    assert all("agg" not in prompt and prompt["q"] == prompt["q0"] == QUESTION
                for prompt, kw in calls)
     assert all("固定證據離線策略比較" in kw["system_prompt"] for prompt, kw in calls)
+    assert all("PRIVATE-QUERY" not in json.dumps(prompt) for prompt, kw in calls)
     assert [len(prompt["ev"]) for prompt, kw in calls] == [1, 2]
     for arm, count in (("baseline", 1), ("candidate", 2)):
         report = result["reports"][arm]
