@@ -2015,3 +2015,141 @@ def test_arc_a9_capture_bundle_import_failure_not_fixture_error(tmp_path, capsys
     captured = capsys.readouterr()
     assert "INVALID_OR_UNREADABLE_FIXTURE" not in captured.err
     assert not target.exists()
+
+
+def test_a9_optional_https_v2_counts_and_v1_compatibility():
+    import copy
+    from agent.es.evidence_core.arc_ordinary_resource_projection import evaluate_ordinary_observations
+    fixture = _a9_ordinary_observations_fixture()
+    records = fixture["observations"][0]
+    records["candidate"]["adapter_attempts"]["a6_semantic_https"] = 1
+    records["candidate"]["adapter_attempts"]["a8_semantic_https"] = 1
+    result = evaluate_ordinary_observations(fixture)
+    assert result["observation_schema"] == "sraf_arc_ordinary_resource_v2"
+    comp = result["adapter_comparison"]["all_attempts"]["llm_adapter_attempts"]
+    assert comp["baseline_total"] == 1 and comp["candidate_total"] == 4
+    assert result["coverage"]["candidate"]["prompt_partial_records"] == 1
+    assert result["complete_transport_totals"] is False
+    legacy = copy.deepcopy(fixture)
+    for record in legacy["observations"][0].values():
+        record["schema"] = "sraf_arc_ordinary_resource_v1"
+        del record["adapter_attempts"]["a6_semantic_https"]
+        del record["adapter_attempts"]["a8_semantic_https"]
+    old = evaluate_ordinary_observations(legacy)
+    assert old["observation_schema"] == "sraf_arc_ordinary_resource_v1"
+    assert old["adapter_comparison"]["all_attempts"]["llm_adapter_attempts"]["candidate_total"] == 2
+    legacy["observations"][0]["candidate"] = records["candidate"]
+    assert evaluate_ordinary_observations(legacy) is None
+
+
+def test_a9_optional_https_v2_missing_counter_not_measured_zero():
+    from agent.es.evidence_core.arc_ordinary_resource_projection import evaluate_ordinary_observations
+    fixture = _a9_ordinary_observations_fixture()
+    del fixture["observations"][0]["candidate"]["adapter_attempts"]["a6_semantic_https"]
+    assert evaluate_ordinary_observations(fixture) is None
+
+
+def _a9_human_packet_source():
+    reports = _a9_report_pair()
+    case = reports["cases"][0]
+    # Include a candidate-only row and a second source. Report ref numbers
+    # may contain gaps, but neither arms nor ref numbers appear in packet.
+    extra = _a9_report_citation(5, "LOCAL_DOC_BETA_751", "LOCAL_NOTE_Z_845")
+    case["candidate"] = _a9_saved_report(case["candidate"]["citations"] + [extra])
+    return {"reports": reports, "facet_names": [["停火", "醫療"]]}
+
+
+def _a9_label_human_packet(packet):
+    for row in packet["cases"][0]["rows"]:
+        if row["text"] == "LOCAL_NOTE_Z_845":
+            row.update(gold="unrelated", direct_anchor=False, strong=False,
+                       facet_gold=["not_support", "not_support"])
+        else:
+            row.update(gold="relevant", direct_anchor=True, strong=True,
+                       facet_gold=["supports", "supports"])
+    return packet
+
+
+def test_a9_human_review_packet_exact_union_and_label_mapping():
+    from agent.es.evidence_core.arc_facet_review_packet import prepare_review_packet, apply_review_labels
+    from agent.es.evidence_core.arc_facet_annotation_cli import prepare_annotation, evaluate_annotation
+    from agent.es.evidence_core.arc_report_citation_projection import project_report_fixture
+    source = _a9_human_packet_source()
+    packet = prepare_review_packet(source)
+    rows = packet["cases"][0]["rows"]
+    assert len(rows) == 3
+    assert {r["text"] for r in rows} == {"LOCAL_NOTE_X_472", "LOCAL_NOTE_Y_573", "LOCAL_NOTE_Z_845"}
+    assert all(r["gold"] is None and r["facet_gold"] == [None, None] for r in rows)
+    groups = {r["text"]: r["source_group"] for r in rows}
+    assert groups["LOCAL_NOTE_X_472"] == groups["LOCAL_NOTE_Y_573"] != groups["LOCAL_NOTE_Z_845"]
+    for private in ("baseline_rank", "candidate_rank", "source_key", "evidence_key",
+                    "LOCAL_DOC_ALPHA", "LOCAL_DOC_BETA", "resources"):
+        assert private not in json.dumps(packet)
+    expected = prepare_annotation(project_report_fixture(source["reports"]))
+    actual = apply_review_labels(source, _a9_label_human_packet(packet))
+    assert actual is not None
+    case, original = actual["cases"][0], expected["cases"][0]
+    assert case["references"] == original["references"]
+    assert case["resources"] == original["resources"]
+    assert [(r["baseline_rank"], r["candidate_rank"], r["gold"])
+            for r in case["facets"]["rows"]] == [(1, 2, "relevant"), (2, 1, "relevant"),
+                                               (None, 3, "unrelated")]
+    assert evaluate_annotation(actual)["production_authorized"] is False
+
+
+@pytest.mark.parametrize("kind", ["text", "question", "facet", "date", "ordinal", "group",
+                                  "missing", "extra", "digest", "source_changed", "unlabeled",
+                                  "inconsistent", "order"])
+def test_a9_human_review_rejects_modified_packet_or_incomplete_labels(kind):
+    from agent.es.evidence_core.arc_facet_review_packet import prepare_review_packet, apply_review_labels
+    source = _a9_human_packet_source()
+    packet = _a9_label_human_packet(prepare_review_packet(source))
+    case = packet["cases"][0]
+    row = case["rows"][0]
+    if kind == "text":
+        row["text"] += " changed"
+    elif kind == "question":
+        case["question"] += " changed"
+    elif kind == "facet":
+        case["facet_names"] = ["changed", "醫療"]
+    elif kind == "date":
+        row["date_iso"] = "2026-01-02"
+    elif kind == "ordinal":
+        row["ordinal"] = True
+    elif kind == "group":
+        row["source_group"] = 99
+    elif kind == "missing":
+        case["rows"].pop()
+    elif kind == "extra":
+        row["baseline_rank"] = 1
+    elif kind == "digest":
+        packet["input_digest"] = "wrong"
+    elif kind == "source_changed":
+        source["reports"]["cases"][0]["resources"]["candidate"]["elapsed_ms"] = 12345
+    elif kind == "unlabeled":
+        row["facet_gold"] = [None, None]
+    elif kind == "inconsistent":
+        row.update(gold="unrelated", facet_gold=["supports", "supports"])
+    elif kind == "order":
+        case["rows"].reverse()
+    assert apply_review_labels(source, packet) is None
+
+
+def test_a9_human_review_cli_private_output_no_overwrite(tmp_path, capsys):
+    from agent.es.evidence_core.arc_facet_review_packet import main
+    source, packet, labeled, output = (tmp_path / name for name in
+        ("input.json", "packet.json", "labeled.json", "annotation.json"))
+    source.write_text(json.dumps(_a9_human_packet_source()))
+    assert main(["prepare", str(source), str(packet)]) == 0
+    initial = packet.read_bytes()
+    assert main(["prepare", str(source), str(packet)]) == 2
+    assert packet.read_bytes() == initial
+    labeled.write_text(json.dumps(_a9_label_human_packet(json.loads(initial))))
+    assert main(["apply", str(source), str(labeled), str(output)]) == 0
+    original = output.read_bytes()
+    assert main(["apply", str(source), str(labeled), str(output)]) == 2
+    assert output.read_bytes() == original
+    logs = capsys.readouterr()
+    for sentinel in ("LOCAL_DOC", "LOCAL_NOTE", "fixed question", "input_digest"):
+        assert sentinel not in logs.out and sentinel not in logs.err
+    assert "LOCAL_NOTE" not in output.read_text()

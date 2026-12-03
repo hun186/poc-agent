@@ -19,7 +19,8 @@ import time
 _LOG = logging.getLogger("sraf.arc.ordinary_resource")
 _SCOPE = ContextVar("sraf_ordinary_resource_scope", default=None)
 _KINDS = ("es_search", "es_highlight_retry", "es_optional_frequency",
-          "ollama_chat", "ollama_generate", "data_agent_generate")
+          "ollama_chat", "ollama_generate", "data_agent_generate",
+          "a6_semantic_https", "a8_semantic_https")
 _TOKEN_KEYS = ("prompt_eval_count", "eval_count")
 
 
@@ -54,7 +55,7 @@ class OrdinaryResourceMeasurement:
     def seal(self, outcome):
         with self._lock:
             self._sealed = True
-            return {"schema": "sraf_arc_ordinary_resource_v1",
+            return {"schema": "sraf_arc_ordinary_resource_v2",
                     "scope": "ordinary_report_adapter_observation_not_full_transport_totals",
                     "outcome": outcome,
                     "elapsed_ms": (time.monotonic_ns() - self._started) // 1000000,
