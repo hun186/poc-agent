@@ -131,7 +131,8 @@ def apply_bound_ordinary_a6_https(scope, *, deadline, check_a6_egress, **kwargs)
         attempted = True
         # No additional reservation here: the selection core has already
         # atomically reserved its one optional model call. No retry.
-        raw = _request_review_content(approved, system_prompt=_SYSTEM, user_payload=payload)
+        raw = _request_review_content(approved, system_prompt=_SYSTEM, user_payload=payload,
+                                      adapter_kind="a6_semantic_https")
         if not live(batch, admission=False):
             return None
         return _verdicts(raw, len(batch.passages))

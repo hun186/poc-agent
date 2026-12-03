@@ -772,3 +772,91 @@ def test_ordinary_a6_refill_private_opt_in_and_denial_preserve_baseline(monkeypa
             assert result[1][:-1] == baseline[1]
             assert result[1][-1]["match_policy"] == "adaptive_two_axis"
             assert result[2] == sum(bool(e.get("synonym_hits")) for e in result[1])
+
+
+def test_optional_https_actual_attempt_and_usage_observation(monkeypatch):
+    from agent.arc_ordinary_resource_metrics import OrdinaryResourceMeasurement, bind_measurement
+    from agent.es import arc_semantic_review_transport as shared
+    import pytest
+
+    approved = shared._ApprovedEndpoint("https://review.example.invalid/api/chat",
+        "synthetic-model", "news_test", True)
+    for kind in ("a6_semantic_https", "a8_semantic_https"):
+        for scenario in ("valid", "invalid_message", "missing_usage", "bad_counts", "timeout"):
+            calls = []
+            envelope = {"done": True, "message": {"role": "assistant", "content": "ok"}}
+            if scenario != "missing_usage":
+                envelope.update(prompt_eval_count=12, eval_count=3)
+            if scenario == "bad_counts":
+                envelope.update(prompt_eval_count=True, eval_count=-1)
+            if scenario == "invalid_message":
+                envelope["message"]["role"] = "user"
+
+            class Response:
+                status_code = 200
+                headers = {"Content-Encoding": "identity"}
+                def __enter__(self):
+                    return self
+                def __exit__(self, *args):
+                    return False
+                def iter_content(self, chunk_size):
+                    yield json.dumps(envelope).encode()
+
+            class Session:
+                trust_env = True
+                def __enter__(self):
+                    return self
+                def __exit__(self, *args):
+                    return False
+                def post(self, *args, **kwargs):
+                    calls.append(True)
+                    if scenario == "timeout":
+                        raise shared.requests.Timeout("synthetic")
+                    return Response()
+
+            monkeypatch.setattr(shared.requests, "Session", Session)
+            collector = OrdinaryResourceMeasurement()
+            with bind_measurement(collector):
+                if scenario == "timeout":
+                    with pytest.raises(shared.requests.Timeout):
+                        shared._request_review_content(approved, system_prompt="system",
+                            user_payload="synthetic", adapter_kind=kind)
+                else:
+                    result = shared._request_review_content(approved, system_prompt="system",
+                        user_payload="synthetic", adapter_kind=kind)
+                    assert result == (None if scenario == "invalid_message" else "ok")
+            record = collector.seal("returned")
+            assert record["schema"] == "sraf_arc_ordinary_resource_v2"
+            assert len(calls) == 1 and record["adapter_attempts"][kind] == 1
+            assert sum(record["adapter_attempts"].values()) == 1
+            known = scenario in ("valid", "invalid_message")
+            for key, value in (("prompt_eval_count", 12), ("eval_count", 3)):
+                assert record["ollama_reported_usage"][key] == {
+                    "known_attempts": int(known), "observed_sum": value if known else None}
+            assert record["complete_transport_totals"] is False
+
+
+def test_a6_denied_policy_does_not_increment_transport_observation(monkeypatch):
+    import time
+    from agent.arc_ordinary_resource_metrics import OrdinaryResourceMeasurement, bind_measurement
+    from agent.es.arc_request_budget import bind_arc_budget
+    from agent.es import arc_ordinary_a6_transport as transport
+    scope, budget, captured = _ordinary_a6_final_fixture(monkeypatch)
+    monkeypatch.setenv("SRAF_ARC_REVIEW", "shadow")
+    monkeypatch.setenv("SRAF_ARC_REVIEW_EGRESS", "approved")
+    monkeypatch.setenv("SRAF_ARC_REVIEW_ENDPOINT", "https://review.example.invalid/api/chat")
+    monkeypatch.setenv("SRAF_ARC_REVIEW_MODEL", "synthetic-model")
+    collector = OrdinaryResourceMeasurement()
+    calls = []
+
+    def forbidden(*args, **kwargs):
+        calls.append(True)
+        raise AssertionError("denied policy must not reach transport")
+
+    monkeypatch.setattr(transport, "_request_review_content", forbidden)
+    with bind_measurement(collector), bind_arc_budget((budget, 1)):
+        result = transport.apply_bound_ordinary_a6_https(scope, **captured,
+            query_for_snippet="PRIVATE-QUERY", deadline=time.monotonic()+120,
+            check_a6_egress=lambda **kw: False)
+    assert result is captured["selected_evidence"] and not calls
+    assert sum(collector.seal("returned")["adapter_attempts"].values()) == 0

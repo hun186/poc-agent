@@ -8,9 +8,11 @@ from .arc_resource_eval import METRICS, evaluate_resource_cases
 from .arc_semantic_eval import MAX_CASES
 
 _SCHEMA = "sraf_arc_ordinary_resource_v1"
+_SCHEMA_V2 = "sraf_arc_ordinary_resource_v2"
 _SCOPE = "ordinary_report_adapter_observation_not_full_transport_totals"
 _ES = ("es_search", "es_highlight_retry", "es_optional_frequency")
 _LLM = ("ollama_chat", "ollama_generate", "data_agent_generate")
+_LLM_V2 = _LLM + ("a6_semantic_https", "a8_semantic_https")
 _TOKENS = ("prompt_eval_count", "eval_count")
 _LIMIT = 10**12
 _NAMES = dict(zip(METRICS, ("ordinary_report_elapsed_ms", "es_adapter_attempts",
@@ -30,19 +32,20 @@ def _project(record, status):
             or set(record) != {"schema", "scope", "outcome", "elapsed_ms",
                                "adapter_attempts", "ollama_reported_usage",
                                "complete_transport_totals"}
-            or record["schema"] != _SCHEMA or record["scope"] != _SCOPE
+            or record["schema"] not in (_SCHEMA, _SCHEMA_V2) or record["scope"] != _SCOPE
             or record["complete_transport_totals"] is not False
             or record["outcome"] not in ("returned", "raised")
             or (record["outcome"] == "raised" and status == "completed")
             or not _count(record["elapsed_ms"])):
         return None
     attempts, usage = record["adapter_attempts"], record["ollama_reported_usage"]
-    if (type(attempts) is not dict or set(attempts) != set(_ES + _LLM)
+    llm_kinds = _LLM_V2 if record["schema"] == _SCHEMA_V2 else _LLM
+    if (type(attempts) is not dict or set(attempts) != set(_ES + llm_kinds)
             or not all(_count(v) for v in attempts.values())
             or type(usage) is not dict or set(usage) != set(_TOKENS)):
         return None
     es = sum(attempts[k] for k in _ES)
-    llm = sum(attempts[k] for k in _LLM)
+    llm = sum(attempts[k] for k in llm_kinds)
     if not _count(es) or not _count(llm):
         return None
     known = {}
@@ -83,6 +86,7 @@ def evaluate_ordinary_observations(fixture):
     if acceptance is None:
         return None
     pairs = []
+    schemas = set()
     coverage = {arm: {"missing_records": 0, "llm_adapter_attempts": 0,
                       "prompt_known_attempts": 0, "completion_known_attempts": 0,
                       "prompt_partial_records": 0, "completion_partial_records": 0}
@@ -101,6 +105,11 @@ def evaluate_ordinary_observations(fixture):
             if known is None:
                 counts["missing_records"] += 1
                 continue
+            schemas.add(observations[arm]["schema"])
+            if len(schemas) > 1:
+                # V1 lacks the optional HTTPS counters. Do not treat
+                # uninstrumented work as measured zero across versions.
+                return None
             n = row["llm_calls"]
             counts["llm_adapter_attempts"] += n
             for prefix, key in zip(("prompt", "completion"), _TOKENS):
@@ -119,6 +128,7 @@ def evaluate_ordinary_observations(fixture):
     return {"schema": "sraf_arc_a9_ordinary_observation_screen_v1",
             "scope": "operator_paired_ordinary_adapter_observations_only",
             "production_authorized": False, "complete_transport_totals": False,
+            "observation_schema": next(iter(schemas), None),
             "acceptance": acceptance, "adapter_comparison": comparison,
             "coverage": coverage}
 
@@ -181,8 +191,13 @@ def prepare_chat_observation_bundle(manifest, directory, *, load=_load):
     annotation = prepare_annotation(paired)
     if annotation is None:
         return None
+    schemas = set()
     for case, records in zip(annotation["cases"], observations):
         for arm in ("baseline", "candidate"):
             if _project(records[arm], case["resources"][arm]["status"]) is None:
                 return None
+            if records[arm] is not None:
+                schemas.add(records[arm]["schema"])
+                if len(schemas) > 1:
+                    return None
     return {"annotation": annotation, "observations": observations}

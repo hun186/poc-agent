@@ -842,8 +842,10 @@ def test_ordinary_resource_measurement_report_and_worker_adapter_scope(monkeypat
     assert len(logs)==1
     record=logs[0]
     assert record["outcome"]=="returned" and record["elapsed_ms"]>=0
+    assert record["schema"]=="sraf_arc_ordinary_resource_v2"
     assert record["adapter_attempts"]=={"es_search":1,"es_highlight_retry":0,
-        "es_optional_frequency":0,"ollama_chat":2,"ollama_generate":1,"data_agent_generate":1}
+        "es_optional_frequency":0,"ollama_chat":2,"ollama_generate":1,"data_agent_generate":1,
+        "a6_semantic_https":0,"a8_semantic_https":0}
     assert record["ollama_reported_usage"]=={
         "prompt_eval_count":{"known_attempts":3,"observed_sum":33},
         "eval_count":{"known_attempts":3,"observed_sum":9}}
