@@ -24,20 +24,9 @@ _USAGE = ("python -m agent.es.evidence_core.arc_a9_joint_review "
           "PRIVATE_ADAPTER_OBSERVATIONS.json")
 
 
-def evaluate_joint_review(batch, selection_labels, factuality_labels, adapters):
-    """Recompute all screens; never accept precomputed summaries as input."""
-    if (type(batch) is not dict or set(batch) != {"policy", "cases", "attempts"}
-            or type(adapters) is not dict or set(adapters) != {"attempts", "observations"}):
-        return None
-    inventory = _inventory(batch["attempts"])
-    if inventory is None or inventory != _inventory(adapters["attempts"]):
-        return None
-    selection = evaluate_frozen_review(batch, selection_labels)
-    factuality = evaluate_factuality_packet(batch, factuality_labels)
-    resources = compare_paired_adapter_observations(adapters)
-    if selection is None or factuality is None or resources is None:
-        return None
-    mode = _MODES[selection["candidate_policy"]]
+def _match_batch_observations(batch, adapters, policy):
+    """Match already-validated batch/observations, including incomplete modes."""
+    mode = _MODES[policy]
     pairs = {c["pair"]["fixture_digest"]: c["pair"] for c in batch["cases"]}
     for record in adapters["observations"]:
         identity, obs = record["attempt"], record["observation"]
@@ -51,6 +40,25 @@ def evaluate_joint_review(batch, selection_labels, factuality_labels, adapters):
                     r["report_callback_attempts"] for r in pair["synthesis_observations"].values())
                     or obs["semantic_callback_attempts"] != pair.get("semantic_callback_attempts", 0)):
                 return None
+    return mode
+
+
+def evaluate_joint_review(batch, selection_labels, factuality_labels, adapters):
+    """Recompute all screens; never accept precomputed summaries as input."""
+    if (type(batch) is not dict or set(batch) != {"policy", "cases", "attempts"}
+            or type(adapters) is not dict or set(adapters) != {"attempts", "observations"}):
+        return None
+    inventory = _inventory(batch["attempts"])
+    if inventory is None or inventory != _inventory(adapters["attempts"]):
+        return None
+    selection = evaluate_frozen_review(batch, selection_labels)
+    factuality = evaluate_factuality_packet(batch, factuality_labels)
+    resources = compare_paired_adapter_observations(adapters)
+    if selection is None or factuality is None or resources is None:
+        return None
+    mode = _match_batch_observations(batch, adapters, selection["candidate_policy"])
+    if mode is None:
+        return None
     # Local callback resources are deliberately NOT passed into the full
     # resource acceptance policy. No partial measurement can promote it.
     blockers = []
