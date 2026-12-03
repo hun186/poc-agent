@@ -20,7 +20,7 @@ def _bounded_text(value, limit):
     return type(value) is str and 0 < len(value) <= limit and bool(value.strip())
 
 
-def extract_chat_report(response):
+def extract_chat_report(response, *, _include_report=False):
     """Extract inner format=json SRA_REPORT, not lossy outer context citations."""
     if (type(response) is not dict or response.get("object") != "chat.completion"
             or not _bounded_text(response.get("model"), 128)
@@ -48,11 +48,23 @@ def extract_chat_report(response):
     rows = project_report_citations(report)
     if rows is None:
         return None
-    return {
+    result = {
         "model": response["model"], "user_question": meta["user_question"],
         "query_for_agent": meta["query_for_agent"], "question": report["question"],
         "rows": rows,
     }
+    if _include_report:
+        # Private review adapter needs actual citation text/time, but not
+        # report prose, signed URLs, outer context or unrelated metadata.
+        result["report"] = {"question": report["question"],
+            "evidence_usage": {k: v for k, v in report["evidence_usage"].items()
+                               if k in ("schema", "llm_skipped_incomplete",
+                                        "llm_skipped_no_evidence", "incoming", "llm_input")},
+            "citations": [{k: v for k, v in row.items()
+                           if k in ("source_id", "uuid", "ref_no", "snippet_index",
+                                    "text", "date_iso", "date_precision", "event_time_candidates")}
+                          for row in report["citations"]]}
+    return result
 
 
 def _filename(value):
