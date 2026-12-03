@@ -260,3 +260,9 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 `arc_a9_zero_strict_report_pair.run_zero_strict_report_pair(case, authorize=..., report_call=..., authorize_a6=..., assess_a6=..., deadline=...)` 將 #627 的實際 legacy 零嚴格 Builder/Refill 證據與 #626 凍結 ordinary 雙判斷候選接成報告配對；兩臂使用同一凍結輸入與 review digest，並各自走現有報告 Evidence 選取、打包、合成及引用稽核。語意 batch 授權與每臂確切 prompt/system/model/目的端報告授權分開，報告後重驗兩者；任一失效不回傳部分配對。
 
 完整但 coverage_insufficient 的負面判斷，會讓候選臂走標準「無有效 Evidence」停答，且不呼叫報告模型；這是有效候選結果，不把舊備援偽造為空。拒絕、撤權、格式錯誤、逾時或設定漂移則不產生配對。此介面只有可信呼叫端 callback，沒有預設傳輸、CLI、公開 API、即時 ES、同快照證明、完整 Provider 用量或正式授權。#628 已合併：8/8 Hosted workflows、Changed-line Secret Scan PASS、Codex Review clean、零未解 threads。實機私有 A/B、報告正文人工事實性評估及獨立核准的即時傳輸仍未驗收。
+
+### 零嚴格 A/B 配對的人工品質與正文事實性驗收
+
+#628 的 `run_zero_strict_report_pair` 輸出可放入既有 `arc_a9_frozen_review` 輸入的 `pair` 欄，並沿用相同 policy、facet_names、min_evidence、min_sources。此品質標註仍會把沒有候選 Evidence 的 coverage_insufficient 視為候選臂零引用，低於 min_evidence 的情況由現有評估呈現為覆蓋不足；不把這個有效停答改成報告成功。
+
+如需正文事實性標註，先用 `arc_a9_frozen_review.project_factuality_source(data)` 從同一私有輸入建立 `arc_report_factuality_review` 所需 source，再交給 `prepare_factuality_packet(source)`。coverage_insufficient 候選可保留零引用的標準停答供人工評估；reviewer 應依實際輸出將面向標為 missing/partial 等，不能把零主張記錄解讀為真實性通過。兩個工具仍只產生離線人工標註／摘要，不證明完整主張盤點、外部真實性、同快照或正式啟用。

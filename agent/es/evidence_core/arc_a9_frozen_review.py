@@ -16,7 +16,7 @@ from .arc_facet_annotation_cli import evaluate_annotation
 from .arc_report_citation_projection import project_report_citations
 from .arc_resource_eval import METRICS, evaluate_resource_cases
 from .arc_relax_annotation_cli import _load, _emit
-from .arc_semantic_eval import MAX_CASES
+from .arc_semantic_eval import MAX_CASES, MAX_CASE_ROWS
 
 _SCHEMA = "sraf_arc_a9_frozen_review_v1"
 _PAIR_KEYS = {"schema", "scope", "fixture_digest", "model", "candidate_policy",
@@ -26,6 +26,18 @@ _SEMANTIC_KEYS = {"semantic_callback_attempts", "semantic_provider_calls",
                   "semantic_prompt_tokens", "semantic_completion_tokens"}
 _LEGACY = "offline_heuristic_not_live_semantic_a6"
 _SEMANTIC = "frozen_ordinary_a6_dual_verdict_callback"
+_ZERO_SCHEMA = "sraf_arc_a9_zero_strict_report_pair_v1"
+_ZERO_SCOPE = "frozen_zero_strict_legacy_baseline_vs_semantic_candidate_reports"
+_ZERO_SEMANTIC = "ordinary_zero_strict_dual_verdict_callback"
+_ZERO_PAIR_KEYS = {
+    "schema", "scope", "fixture_digest", "review_digest", "model",
+    "candidate_status", "candidate_policy", "baseline_rows", "candidate_rows",
+    "baseline_worker_elapsed_ms", "baseline_elapsed_scope",
+    "semantic_callback_attempts", "semantic_provider_calls",
+    "semantic_prompt_tokens", "semantic_completion_tokens",
+    "reports", "synthesis_observations", "live_retrieval",
+    "complete_transport_totals", "production_authorized",
+}
 _USAGE = ("python -m agent.es.evidence_core.arc_a9_frozen_review "
           "prepare PRIVATE_PAIRS.json PRIVATE_PACKET.json | "
           "evaluate PRIVATE_PAIRS.json LABELED_PACKET.json")
@@ -34,42 +46,97 @@ _USAGE = ("python -m agent.es.evidence_core.arc_a9_frozen_review "
 def _valid_pair(pair):
     if type(pair) is not dict:
         return False
+    zero = pair.get("schema") == _ZERO_SCHEMA
     mode = pair.get("candidate_policy")
-    if (type(mode) is not str or mode not in (_LEGACY, _SEMANTIC)
-            or set(pair) != (_PAIR_KEYS | (_SEMANTIC_KEYS if mode == _SEMANTIC else set()))
-            or pair["schema"] != "sraf_arc_a9_frozen_report_pair_v1"
-            or pair["scope"] != "isolated_frozen_legacy_builder_then_private_report_synthesis"
-            or any(pair[k] is not False for k in ("live_retrieval", "complete_transport_totals",
-                                                  "production_authorized"))
-            or type(pair["fixture_digest"]) is not str
+    if zero:
+        if (set(pair) != _ZERO_PAIR_KEYS
+                or pair["scope"] != _ZERO_SCOPE
+                or mode != _ZERO_SEMANTIC
+                or type(pair["review_digest"]) is not str
+                or re.fullmatch(r"[0-9a-f]{64}", pair["review_digest"]) is None
+                or pair["candidate_status"] not in ("coverage_sufficient", "coverage_insufficient")
+                or type(pair["baseline_rows"]) is not int
+                or not 1 <= pair["baseline_rows"] <= MAX_CASE_ROWS
+                or type(pair["candidate_rows"]) is not int
+                or not 0 <= pair["candidate_rows"] <= 8
+                or type(pair["baseline_worker_elapsed_ms"]) is not int
+                or not 0 <= pair["baseline_worker_elapsed_ms"] <= 10**12
+                or pair["baseline_elapsed_scope"] !=
+                   "parent_wall_clock_includes_worker_startup_validation_and_ipc"
+                or type(pair["semantic_callback_attempts"]) is not int
+                or pair["semantic_callback_attempts"] != 1
+                or any(pair[k] is not None for k in (
+                    "semantic_provider_calls", "semantic_prompt_tokens",
+                    "semantic_completion_tokens"))
+                or any(pair[k] is not False for k in (
+                    "live_retrieval", "complete_transport_totals", "production_authorized"))
+                or (pair["candidate_status"] == "coverage_sufficient"
+                    and pair["candidate_rows"] < 1)
+                or (pair["candidate_status"] == "coverage_insufficient"
+                    and pair["candidate_rows"] != 0)):
+            return False
+    else:
+        if (type(mode) is not str or mode not in (_LEGACY, _SEMANTIC)
+                or set(pair) != (_PAIR_KEYS | (_SEMANTIC_KEYS if mode == _SEMANTIC else set()))
+                or pair["schema"] != "sraf_arc_a9_frozen_report_pair_v1"
+                or pair["scope"] != "isolated_frozen_legacy_builder_then_private_report_synthesis"
+                or any(pair[k] is not False for k in ("live_retrieval", "complete_transport_totals",
+                                                      "production_authorized"))):
+            return False
+        if mode == _SEMANTIC and (
+                type(pair["semantic_callback_attempts"]) is not int
+                or pair["semantic_callback_attempts"] != 1
+                or any(pair[k] is not None for k in _SEMANTIC_KEYS - {"semantic_callback_attempts"})):
+            return False
+
+    if (type(pair["fixture_digest"]) is not str
             or re.fullmatch(r"[0-9a-f]{64}", pair["fixture_digest"]) is None
             or type(pair["model"]) is not str or not 0 < len(pair["model"]) <= 240
             or pair["model"] != pair["model"].strip()
             or any(ord(c) < 32 for c in pair["model"])):
-        return False
-    if mode == _SEMANTIC and (
-            type(pair["semantic_callback_attempts"]) is not int
-            or pair["semantic_callback_attempts"] != 1
-            or any(pair[k] is not None for k in _SEMANTIC_KEYS - {"semantic_callback_attempts"})):
         return False
     for key in ("reports", "synthesis_observations"):
         if type(pair[key]) is not dict or set(pair[key]) != {"baseline", "candidate"}:
             return False
     for arm in ("baseline", "candidate"):
         report, record = pair["reports"][arm], pair["synthesis_observations"][arm]
-        if (not project_report_citations(report)
-                or type(record) is not dict
-                or set(record) != {"elapsed_ms", "report_callback_attempts", "provider_calls",
-                                   "prompt_tokens", "completion_tokens"}
-                or type(record["elapsed_ms"]) is not int
+        citations = project_report_citations(report)
+        if citations is None:
+            return False
+        if arm == "baseline" and not citations:
+            return False
+        if zero:
+            expected_attempts = (1 if arm == "baseline" or
+                                 pair["candidate_status"] == "coverage_sufficient" else 0)
+            expected_mode = ("synthesized" if expected_attempts else "evidence_abstention")
+            if (type(record) is not dict
+                    or set(record) != {"elapsed_ms", "report_callback_attempts", "provider_calls",
+                                       "prompt_tokens", "completion_tokens", "report_mode"}
+                    or record["report_mode"] != expected_mode
+                    or type(record["report_callback_attempts"]) is not int
+                    or record["report_callback_attempts"] != expected_attempts):
+                return False
+            if arm == "candidate":
+                if ((pair["candidate_status"] == "coverage_insufficient"
+                     and (citations or report.get("evidence_usage", {}).get(
+                         "llm_skipped_no_evidence") is not True))
+                        or (pair["candidate_status"] == "coverage_sufficient" and not citations)):
+                    return False
+        else:
+            if not citations:
+                return False
+            if (type(record) is not dict
+                    or set(record) != {"elapsed_ms", "report_callback_attempts", "provider_calls",
+                                       "prompt_tokens", "completion_tokens"}
+                    or type(record["report_callback_attempts"]) is not int
+                    or record["report_callback_attempts"] != 1):
+                return False
+        if (type(record["elapsed_ms"]) is not int
                 or not 0 <= record["elapsed_ms"] <= 10**12
-                or type(record["report_callback_attempts"]) is not int
-                or record["report_callback_attempts"] != 1
-                or any(record[k] is not None for k in ("provider_calls", "prompt_tokens",
-                                                       "completion_tokens"))):
+                or any(record[k] is not None for k in (
+                    "provider_calls", "prompt_tokens", "completion_tokens"))):
             return False
     return pair["reports"]["baseline"]["question"] == pair["reports"]["candidate"]["question"]
-
 
 def _source(data):
     if (type(data) is not dict or set(data) != {"policy", "cases"}
@@ -78,6 +145,8 @@ def _source(data):
         return None
     digest = hashlib.sha256(_encoded(data)).hexdigest()
     cases, facets, timing, seen, modes, models = [], [], [], set(), set(), set()
+    callback_attempts = {"baseline": 0, "candidate": 0}
+    semantic_attempts = 0
     for case in data["cases"]:
         if (type(case) is not dict
                 or set(case) != {"pair", "facet_names", "min_evidence", "min_sources"}
@@ -89,6 +158,10 @@ def _source(data):
         seen.add(pair["fixture_digest"])
         modes.add(pair["candidate_policy"])
         models.add(pair["model"])
+        for arm in ("baseline", "candidate"):
+            callback_attempts[arm] += pair["synthesis_observations"][arm]["report_callback_attempts"]
+        if pair["candidate_policy"] in (_SEMANTIC, _ZERO_SEMANTIC):
+            semantic_attempts += pair["semantic_callback_attempts"]
         if len(modes) != 1 or len(models) != 1:
             return None
         # No full-scope elapsed/call/token measurements are available.
@@ -110,7 +183,8 @@ def _source(data):
     original_schema, original_digest = packet["schema"], packet["input_digest"]
     packet["schema"], packet["input_digest"] = _SCHEMA, digest
     _encoded(packet)
-    return source, packet, original_schema, original_digest, timing, next(iter(modes))
+    return (source, packet, original_schema, original_digest, timing, next(iter(modes)),
+            callback_attempts, semantic_attempts)
 
 
 def prepare_frozen_review(data):
@@ -118,11 +192,17 @@ def prepare_frozen_review(data):
     return None if prepared is None else prepared[1]
 
 
+def project_factuality_source(data):
+    """Project a validated saved report pair into the existing factuality input."""
+    prepared = _source(data)
+    return None if prepared is None else prepared[0]
+
+
 def evaluate_frozen_review(data, labeled):
     prepared = _source(data)
     if prepared is None:
         return None
-    source, packet, schema, digest, timing, mode = prepared
+    source, packet, schema, digest, timing, mode, callback_attempts, semantic_attempts = prepared
     if (type(labeled) is not dict or set(labeled) != set(packet)
             or labeled["schema"] != _SCHEMA or labeled["input_digest"] != packet["input_digest"]):
         return None
@@ -137,8 +217,9 @@ def evaluate_frozen_review(data, labeled):
     return {"schema": "sraf_arc_a9_frozen_review_result_v1",
             "candidate_policy": mode, "acceptance": quality,
             "synthesis_only_elapsed_ms": measurements["both_completed"]["elapsed_ms"],
-            "report_callback_attempts": {"baseline": len(timing), "candidate": len(timing)},
-            "semantic_callback_attempts": len(timing) if mode == _SEMANTIC else None,
+            "report_callback_attempts": callback_attempts,
+            "semantic_callback_attempts": semantic_attempts
+                if mode in (_SEMANTIC, _ZERO_SEMANTIC) else None,
             "complete_transport_totals": False, "production_authorized": False}
 
 
