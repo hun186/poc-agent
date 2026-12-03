@@ -12,6 +12,7 @@ import os
 import sys
 from pathlib import Path
 
+from .arc_a9_frozen_review import project_factuality_source
 from .arc_facet_review_packet import _encoded, _prepare
 from .arc_relax_annotation_cli import _load, _emit
 
@@ -20,15 +21,22 @@ _CLAIMS = ("supported", "unsupported", "contradicted", "uncertain")
 _FACETS = ("adequate", "partial", "missing", "uncertain")
 _MAX_CLAIMS = 256
 _USAGE = ("python -m agent.es.evidence_core.arc_report_factuality_review "
-          "prepare PRIVATE_REPORTS.json PRIVATE_PACKET.json | "
-          "evaluate PRIVATE_REPORTS.json LABELED_PACKET.json")
+          "prepare PRIVATE_INPUT.json PRIVATE_PACKET.json | "
+          "evaluate PRIVATE_INPUT.json LABELED_PACKET.json\n"
+          "PRIVATE_INPUT accepts a report fixture or a saved frozen report-pair batch.")
 
 
 def _prepare_packet(source):
-    # Reuse exact paired citation, question, policy and facet validation.
-    if _prepare(source) is None:
+    original = source
+    if type(source) is dict and set(source) == {"policy", "cases"}:
+        # Projection validates the complete saved pair and its citations.
+        source = project_factuality_source(source)
+        if source is None:
+            return None
+    elif _prepare(source) is None:
         return None
-    packet = {"schema": _SCHEMA, "input_digest": hashlib.sha256(_encoded(source)).hexdigest(),
+    # Bind the labels to the complete original input, including pair metadata.
+    packet = {"schema": _SCHEMA, "input_digest": hashlib.sha256(_encoded(original)).hexdigest(),
               "cases": []}
     mapping = []
     for case, facets in zip(source["reports"]["cases"], source["facet_names"]):
