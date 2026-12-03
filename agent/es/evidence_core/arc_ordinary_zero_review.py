@@ -54,7 +54,7 @@ def _allocate(candidates):
     return selected
 
 
-def _prepare(case):
+def _prepare(case, *, staged=None):
     # Snapshot the JSON input once. The digest binds the entire fixture,
     # including source IDs, and the exact resulting ordered review rows.
     frozen = json.loads(_encoded(case))
@@ -84,6 +84,8 @@ def _prepare(case):
     packet["input_digest"] = hashlib.sha256(
         _encoded({"fixture": frozen, "packet": packet})).hexdigest()
     _encoded(packet)
+    if staged is not None:
+        staged.extend(selected)
     return packet
 
 
@@ -102,7 +104,12 @@ def evaluate_zero_review(case, labeled):
     Only independently approved rows count toward the coverage gate.
     The result is diagnostic, not permission to replace a live fallback.
     """
-    expected = prepare_zero_review(case)
+    return _evaluate_prepared(prepare_zero_review(case), labeled)
+
+
+def _evaluate_prepared(expected, labeled):
+    # Shared exact-field validation for operator labels and the private
+    # offline executor, which owns a freshly prepared immutable snapshot.
     if (expected is None or type(labeled) is not dict or set(labeled) != set(expected)
             or type(labeled["rows"]) is not list
             or len(labeled["rows"]) != len(expected["rows"])
