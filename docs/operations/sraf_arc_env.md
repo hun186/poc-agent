@@ -228,7 +228,7 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 
 ## A9 固定證據雙重語意判斷比較（私有 Python 介面）
 
-既有 `run_frozen_report_pair` 可同時傳入 `authorize_a6(batch=..., fixture_digest=...)` 與 `assess_a6(batch)`，兩者缺一拒絕。先通過原有隔離 heuristic parity，再重放 canonical strict 並逐列確認等於隔離 baseline；使用正式 ordinary A6 同輪選擇核心，限制同具體 Index、同保留來源與一組雙布林 verdict。完整有效的負面判斷可形成相同證據的有效比較；拒絕、撤銷、格式不符或未完成的語意驗證不交付 A/B，不回退到 heuristic candidate。原始報告生成授權仍獨立，最終再次確認語意 grant。回傳額外 semantic_callback_attempts，不將 callback 次數冒充 provider calls 或 Token。此模式仍受既有離線 heuristic parity 適用範圍限制，沒有偽造 ES Receipt、實際 HTTPS/Owner policy、CLI、公開 API 或正式啟用；真實目的端授權、傳輸、逾時及用量需由可信呼叫端負責。
+既有 `run_frozen_report_pair` 可同時傳入 `authorize_a6(batch=..., fixture_digest=...)` 與 `assess_a6(batch)`，兩者缺一拒絕。先通過原有隔離 heuristic parity，再重放 canonical strict 並逐列確認等於隔離 baseline；使用正式 ordinary A6 同輪選擇核心，限制同具體 Index、同保留來源與一組雙布林 verdict。完整有效的負面判斷可形成相同證據的有效比較；拒絕、撤銷、格式不符或未完成的語意驗證不交付 A/B，不回退到 heuristic candidate。原始報告生成授權仍獨立；候選臂在 prompt 授權成功後、模型 callback 前重驗相同語意 batch grant，最終再次確認語意 grant。回傳額外 semantic_callback_attempts，不將 callback 次數冒充 provider calls 或 Token。此模式仍受既有離線 heuristic parity 適用範圍限制，沒有偽造 ES Receipt、實際 HTTPS/Owner policy、CLI、公開 API 或正式啟用；真實目的端授權、傳輸、逾時及用量需由可信呼叫端負責。
 
 ### A9 固定報告配對直接人工驗收
 

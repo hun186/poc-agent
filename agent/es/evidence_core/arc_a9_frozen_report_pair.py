@@ -125,6 +125,11 @@ def run_frozen_report_pair(case, *, authorize, report_call, deadline,
                              fixture_digest=digest)
                 if authorize(**grant) is not True or not live():
                     raise ValueError("frozen_report_call_denied")
+                # Match the zero-strict pair: a separate report prompt grant
+                # cannot substitute for current consent to semantic evidence.
+                if (arm == "candidate" and semantic
+                        and final_semantic_grant() is not True):
+                    raise ValueError("frozen_report_call_denied")
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise ValueError("frozen_report_call_denied")
