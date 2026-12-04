@@ -297,3 +297,28 @@ def test_mixed_facet_alternative_survives_actual_budget_gate(monkeypatch, case, 
     assert gate.plan.constraints is scope
     assert calls == [1] and b.rounds_started == 3
     assert b.snapshot().remaining_planner_calls == 1
+
+
+@pytest.mark.parametrize("revoked", [False, True])
+def test_arc_mixed_facet_term_mapping_crosses_budget_gate_once(monkeypatch, revoked):
+    from test_sraf_adaptive_planner_contract import _mixed_facet_contract_fixture
+    scope, history, hint = _mixed_facet_contract_fixture(monkeypatch)
+    b, _ = _budget(max_rounds=4, max_planner_calls=2)
+    assert b.admit("round") and b.admit("round")
+    calls = []
+    def llm(*args, **kwargs):
+        calls.append(1)
+        if revoked:
+            monkeypatch.setenv("SRAF_ARC_RELAX", "off")
+        return response(terms=["外交聲明", "產業反應"],
+            aspects=["各國外交回應", "其他影響"], facet_term_positions=[0, 1])
+    planner = AdaptiveRetrievalPlanner(llm, _arc_deep_hint_enabled=True,
+        _arc_deep_pressure_query_enabled=True, _arc_deep_facet_terms_enabled=True)
+    result = propose_budgeted_next_round(constraints=scope, history=history,
+        budget=b, planner=planner, _arc_hint=hint)
+    assert result.approved and result.plan.constraints is scope
+    assert result.plan._arc_facet_term_positions == (() if revoked else (0, 1))
+    assert result.plan._arc_pressure_query == "focus"
+    assert calls == [1] and b.rounds_started == 3
+    assert b.snapshot().remaining_planner_calls == 1
+    assert "facet_term_positions" not in json.dumps(result.safe_audit())
