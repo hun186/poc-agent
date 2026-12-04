@@ -256,3 +256,22 @@ def pressure_query_targets_missing(target_aspects, latest):
             and type(target_aspects) is tuple and 1 <= len(target_aspects) <= 5
             and all(type(label) is str and label in latest.missing_aspects
                     for label in target_aspects))
+
+
+def selected_source_only_targets(target_aspects, latest, positions):
+    """All occurrences of each selected label must be source-only."""
+    return (bool(positions) and pressure_query_targets_missing(target_aspects, latest)
+            and all(i in positions for i, label in enumerate(latest.missing_aspects)
+                    if label in target_aspects))
+
+
+def pressure_query_mode_for_targets(hint, constraints, latest, target_aspects):
+    """Recheck the same bounded mixed-facet policy at strategy admission."""
+    if not pressure_query_targets_missing(target_aspects, latest):
+        return "none"
+    mode = pressure_query_mode(hint, constraints, latest)
+    if mode == "focus":
+        positions = source_only_pressure_positions(hint, constraints, latest)
+        if selected_source_only_targets(target_aspects, latest, positions):
+            return "expand"
+    return mode

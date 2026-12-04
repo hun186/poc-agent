@@ -14,7 +14,8 @@ from typing import Callable
 
 from .arc_deep_planner_hint import (DeepPlannerHint, hint_scope_enabled,
                                     candidate_expansion_advised, pressure_query_mode, pressure_query_targets_missing,
-                                    PRESSURE_QUERY_MODES, source_only_pressure_positions)
+                                    PRESSURE_QUERY_MODES, source_only_pressure_positions,
+                                    selected_source_only_targets)
 from .arc_deep_resource_metrics import measured_planner_callback
 from .contracts import (
     BudgetSnapshot, QueryConstraints, RoundEvidenceSummary, _bounded_text,
@@ -300,10 +301,7 @@ class AdaptiveRetrievalPlanner:
                     and pressure_query_targets_missing(decision.target_aspects, latest)
                     and pressure_query_mode(hint, constraints, latest) == pressure):
                 selected = pressure
-                if source_only and all(
-                    label in tuple(latest.missing_aspects[i] for i in source_only)
-                    for label in decision.target_aspects
-                ):
+                if selected_source_only_targets(decision.target_aspects, latest, source_only):
                     # The model saw the alternative before proposing terms.
                     # Revalidate it after the callback; if revoked, use only
                     # the baseline instead of interpreting expand terms as focus.

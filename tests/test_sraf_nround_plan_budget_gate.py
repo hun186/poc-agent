@@ -254,3 +254,46 @@ def test_strategy_claim_is_nonrefundable_after_failed_llm():
     assert second.reason == "RESOURCE_BUDGET_EXHAUSTED"
     assert calls == [1]
     assert b.snapshot().remaining_planner_calls == 2
+
+
+@pytest.mark.parametrize("case,targets,expected", [
+    ("pilot", ["各國外交回應"], "expand"),
+    ("pilot", ["其他影響"], "focus"),
+    ("pilot", ["各國外交回應", "其他影響"], "focus"),
+    ("revoked", ["各國外交回應"], "none"),
+    ("stalled", ["各國外交回應"], "focus"),
+    ("feedback_off", ["各國外交回應"], "expand"),
+    ("default", ["各國外交回應"], "none"),
+    ("unknown", ["未知面向"], "none"),
+])
+def test_mixed_facet_alternative_survives_actual_budget_gate(monkeypatch, case, targets, expected):
+    from dataclasses import replace
+    from agent.adaptive_retrieval.arc_deep_planner_hint import DeepPlannerHint, DeepRoundFeedback
+    from agent.adaptive_retrieval.arc_deep_local_advisory import LocalPressureAdvisory
+    for flag in ("MODE", "STRATEGY", "TIGHTEN", "RELAX", "DEEP_RESOURCE_METRICS"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "shadow")
+    scope = make_scope()
+    latest = replace(round1(), number=2, verified_evidence=50, known_sources=12,
+                     missing_aspects=("各國外交回應", "其他影響"))
+    feedback = DeepRoundFeedback(scope, latest, "a6_expand", (2, 1, 0, 0, 0), 0) if case in ("stalled", "feedback_off") else None
+    hint = DeepPlannerHint(scope, latest, "inspect_high_volume_coverage_gap", 24, 48, 2, 1,
+        missing_target_deficits=((0, 1), (2, 0)),
+        pressure_advisory=LocalPressureAdvisory(
+            high=(48,), retained=(("all_text_axes", 24, 12),)), feedback=feedback)
+    b, _ = _budget(max_rounds=4, max_planner_calls=2)
+    assert b.admit("round") and b.admit("round")
+    calls = []
+    def llm(*args, **kwargs):
+        calls.append(1)
+        if case == "revoked":
+            monkeypatch.setenv("SRAF_ARC_RELAX", "off")
+        return response(terms=["外交聲明"], aspects=targets)
+    planner = AdaptiveRetrievalPlanner(llm, _arc_deep_hint_enabled=True,
+        _arc_deep_pressure_query_enabled=case != "default",
+        _arc_deep_feedback_enabled=case != "feedback_off")
+    gate = propose_budgeted_next_round(constraints=scope,
+        history=(round1(), latest), budget=b, planner=planner, _arc_hint=hint)
+    assert gate.approved and gate.plan._arc_pressure_query == expected
+    assert gate.plan.constraints is scope
+    assert calls == [1] and b.rounds_started == 3
+    assert b.snapshot().remaining_planner_calls == 1
