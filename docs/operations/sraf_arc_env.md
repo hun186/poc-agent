@@ -306,3 +306,7 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 ### A9 中斷後唯讀檢查與驗收包重建
 
 `python -m agent.es.evidence_core.arc_a9_batch_inspection inspect PRIVATE_BATCH_DIR`：只在操作者確認批次程序已停止、可信本機目錄不再被修改時使用。核對 #643 plan、連續 dispatch intent／result prefix、digest／模式／狀態／模型及 callback sidecar，拒絕 orphan、後續跳號、未知檔名、損壞 JSON、非私有檔案及不一致 manifest。分別輸出 completed、incomplete、entered_unknown、unentered；已保存結果之資源統計明確為 saved-results-only，不將未知或未執行補成零成本。所有計畫結果均保存時可用 `python -m agent.es.evidence_core.arc_a9_batch_inspection rebuild PRIVATE_BATCH_DIR NEW_PRIVATE_REVIEW_DIR` 重新組裝四份 #642 驗收檔，禁止輸出至來源目錄內、禁止覆寫，不變更原有標註檔；若原 manifest 存在必須一致。部分批次不可重建成完整驗收包，全部失敗仍保留 BLOCKED 品質結果。既有 review 只檢查目錄存在／權限，未驗證其標註內容；重建需重新標註或由操作員另行使用原標註。無模型、ES 或自動續跑；非交易恢復、惡意檔案系統或同快照證明。每檔 2 MiB 上限及 POSIX owner-only/no final symlink 不變。
+
+## 普通 A6 伺服器端私有 Owner／Egress policy（#614 候選）
+
+`api.services.sraf_ordinary_a6_policy.bind_direct_ordinary_a6_policy` 僅供已完成伺服器驗證的 direct user bearer 請求使用，必須由可信呼叫端提供原始問句、明確日期範圍、期限及獨立的 live grant resolver。`OrdinaryA6OwnerGrant` 明列帳號世代、單一具體 Index、最多 128 個 ES 文件 ID 及精確 HTTPS endpoint/model/TLS CA；不能由 Deep/A8 grant、模型或 HTTP JSON 推導。每次語意傳輸授權重新解析簽章憑證、驗證 expiry、帳號 active、role、token version、denylist 與相同 grant；拒絕同秒建立帳號/簽發的不明確世代、service/delegated、錯誤來源及目的端。原 bearer 僅限私有請求記憶體，不送模型、不寫檔。無新 env、API、正式 grant resolver 或部署。撤銷仍非硬性取消進行中的 HTTP；實際配置、獨立驗收與端到端 A/B 尚待完成。合併需獨立正式安全審查與完整驗收，並非授予實機傳輸權限。
