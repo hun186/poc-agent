@@ -196,7 +196,7 @@ def run_trusted_nround(
             coordinator.revoke_unpersisted_report_readiness()
             raise TrustedNroundExecutionError("nround_checkpoint_write_denied") from None
 
-    measurement_token, measurement = begin_measurement(coordinator)
+    measurement_token, measurement = begin_measurement(coordinator, evaluator=evaluator)
     measurement_status = "failed"
     try:
         if not coordinator.start():
@@ -333,7 +333,7 @@ def run_trusted_nround(
                         if reused:
                             raise TrustedNroundExecutionError("semantic_reuse_scope_revoked")
                     elif reused:
-                        note_semantic_reuse(coordinator)
+                        note_semantic_reuse(coordinator, target)
                     elif verdict is True and len(staged_semantic_keys) < reuse_capacity:
                         staged_semantic_keys.add(key)
                 return verdict

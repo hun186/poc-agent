@@ -1572,3 +1572,81 @@ def test_arc_same_round_mixed_query_compiles_separate_term_partitions(monkeypatc
     assert outcome["planner_callback_attempts"] == 1
     assert budget.snapshot().remaining_es_calls == 20
     assert [kind for kind, _ in es.calls] == ["open", "search", "close"] * 2
+    first_facets, second_facets = _facet_outcomes(caplog)
+    assert second_facets["applied_strategy"] == outcome["applied_strategy"]
+    assert first_facets["targets"][1]["remaining_source_deficit"] == 1
+    assert first_facets["targets"][2]["remaining_evidence_deficit"] == 2
+    assert second_facets["targets"][1]["source_deficit_reduction"] == 1
+    assert second_facets["targets"][2]["evidence_deficit_reduction"] == 2
+    assert sum(t["semantic_callback_attempts"] for t in second_facets["targets"]) == outcome["semantic_callback_attempts"]
+
+
+def _facet_outcomes(caplog):
+    return [json.loads(row.getMessage().split("SRAF_ARC_DEEP_FACET_OUTCOME=", 1)[1])
+            for row in caplog.records
+            if row.getMessage().startswith("SRAF_ARC_DEEP_FACET_OUTCOME=")]
+
+
+@pytest.mark.parametrize("case", ["gain", "uneven", "reuse", "disabled", "checkpoint_denied"])
+def test_arc_facet_outcomes_count_real_gains_and_callback_cost_without_labels(monkeypatch, caplog, case):
+    for flag in ("MODE", "STRATEGY"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "shadow")
+    monkeypatch.setenv("SRAF_ARC_DEEP_RESOURCE_METRICS", "off" if case == "disabled" else "shadow")
+    for flag in ("GROUP_FREQUENCY", "DEEP_FREQUENCY", "REVIEW_DEEP"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "off")
+    c, scope, ev, budget, _, _ = _setup()
+    c._arc_deep_semantic_reuse_enabled = case == "reuse"
+    if case == "uneven":
+        def planner(prompt, *, system_prompt):
+            if c.safe_progress()["round"] == 1:
+                return json.dumps({"action": "search", "reason_code": "COVERAGE_GAP",
+                    "optional_terms": ["外交聲明"], "target_aspects": ["外交回應"]})
+            return json.dumps({"action": "stop", "reason_code": "NO_EXPECTED_GAIN",
+                "optional_terms": [], "target_aspects": []})
+        c._planner.llm_call = planner
+    second = _verified_page("B")["hits"]["hits"]
+    if case == "reuse":
+        second = _verified_page("A")["hits"]["hits"] + second
+    es = FakeES(_verified_page("A"), _page(second))
+    calls = []
+    def assessor(target, evidence):
+        calls.append(target.kind)
+        return not (case == "uneven" and target.kind == "aspect")
+    if case == "checkpoint_denied":
+        with pytest.raises(TrustedNroundExecutionError):
+            _run(c, scope, ev, es, assessor=assessor,
+                 checkpoint_sink=lambda state: state["completed_rounds"] == 0)
+        assert _facet_outcomes(caplog) == []
+        return
+    result = _run(c, scope, ev, es, assessor=assessor)
+    if case == "disabled":
+        assert _facet_outcomes(caplog) == []
+        return
+    first, second = _facet_outcomes(caplog)
+    assert first["round"] == 1 and second["round"] == 2
+    assert first["applied_strategy"] == second["applied_strategy"] == "baseline"
+    for report, global_report in zip((first, second), _round_outcomes(caplog)):
+        assert [row["target_position"] for row in report["targets"]] == [0, 1]
+        assert sum(row["semantic_callback_attempts"] for row in report["targets"]) == global_report["semantic_callback_attempts"]
+        assert report["shared_es_and_planner_cost"] == "see_round_outcome_not_apportioned"
+        assert report["provider_llm_calls"] is None
+        assert report["prompt_tokens"] is None and report["completion_tokens"] is None
+        for private in ("PRIVATE", "外交回應", "甲軸", "news_test"):
+            assert private not in json.dumps(report, ensure_ascii=False)
+    assert first["targets"][0] == {
+        "target_position": 0, "new_semantic_evidence": 2, "new_semantic_sources": 1,
+        "evidence_deficit_reduction": 2, "source_deficit_reduction": 1,
+        "remaining_evidence_deficit": 0, "remaining_source_deficit": 1,
+        "semantic_callback_attempts": 2, "positive_verdicts_reused": 0}
+    entity, aspect = second["targets"]
+    assert entity["new_semantic_evidence"] == 2 and entity["new_semantic_sources"] == 1
+    assert entity["evidence_deficit_reduction"] == 0 and entity["source_deficit_reduction"] == 1
+    assert entity["semantic_callback_attempts"] == 2
+    assert entity["positive_verdicts_reused"] == (2 if case == "reuse" else 0)
+    assert aspect["new_semantic_evidence"] == (0 if case == "uneven" else 2)
+    assert aspect["remaining_evidence_deficit"] == (2 if case == "uneven" else 0)
+    assert aspect["remaining_source_deficit"] == (2 if case == "uneven" else 0)
+    assert aspect["semantic_callback_attempts"] == 2
+    assert aspect["positive_verdicts_reused"] == (2 if case == "reuse" else 0)
+    assert len(calls) == 8 and budget.snapshot().remaining_es_calls == 20
+    assert "target_position" not in json.dumps(result.safe_audit())

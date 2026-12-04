@@ -344,6 +344,28 @@ class RequestWideCoverageEvaluator:
                     return rows
             return tuple(keep)
 
+    def _facet_counts_for_round(self, number):
+        """Private count-only snapshot in immutable evaluator target order."""
+        with self._lock:
+            last = self._last
+            if (type(number) is not int or not 0 <= number <= MAX_ROUNDS
+                    or self._failed or self._rounds != number):
+                return None
+            if number == 0:
+                if last is not None or any(self._support.values()):
+                    return None
+            elif (last is None or last.round_number != number
+                    or not last.request_wide_attested or last.result_incomplete):
+                return None
+            rows = []
+            for i in range(len(self._targets)):
+                pairs = self._support[i]
+                evidence = len({e for e, _ in pairs})
+                sources = len({s for _, s in pairs})
+                rows.append((evidence, sources, max(0, self._min_evidence - evidence),
+                             max(0, self._min_sources - sources)))
+            return tuple(rows)
+
     def _deficit_total_for_round(self, number):
         """Private bounded count, including partial facet progress."""
         with self._lock:

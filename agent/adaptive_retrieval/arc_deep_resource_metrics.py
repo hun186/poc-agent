@@ -20,8 +20,29 @@ _SCOPE = ContextVar("sraf_deep_retrieval_measurement", default=None)
 
 
 class DeepRetrievalMeasurement:
-    def __init__(self, coordinator):
+    def __init__(self, coordinator, evaluator=None):
         self.coordinator = coordinator
+        self._facet_evaluator = None
+        self._facet_targets = ()
+        self._facet_previous = ()
+        self._facet_attempts = []
+        self._facet_reused = []
+        self._facet_last_attempts = ()
+        self._facet_last_reused = ()
+        try:
+            if evaluator is not None and evaluator._constraints is coordinator._constraints:
+                targets = evaluator.targets
+                initial = evaluator._facet_counts_for_round(0)
+                if type(targets) is tuple and 1 <= len(targets) <= 8 and initial is not None:
+                    self._facet_evaluator = evaluator
+                    self._facet_targets = targets
+                    self._facet_previous = initial
+                    self._facet_attempts = [0] * len(targets)
+                    self._facet_reused = [0] * len(targets)
+                    self._facet_last_attempts = tuple(self._facet_attempts)
+                    self._facet_last_reused = tuple(self._facet_reused)
+        except Exception:
+            self._facet_evaluator = None
         self.started = time.monotonic_ns()
         self.attempts = dict.fromkeys(_KINDS, 0)
         self._last_round = 0
@@ -36,6 +57,68 @@ class DeepRetrievalMeasurement:
             kind: {"attempted": 0, "returned": 0, "raised": 0,
                    "elapsed_ms": 0, "input_chars": 0, "output_chars": 0}
             for kind in ("planner", "semantic_witness")}
+
+    def note_facet(self, target, *, reused=False):
+        if self._facet_evaluator is None:
+            return
+        try:
+            index = next(i for i, item in enumerate(self._facet_targets) if item is target)
+            counter = self._facet_reused if reused else self._facet_attempts
+            counter[index] += 1
+        except Exception:
+            # Never infer attribution from equal labels or unknown objects.
+            self._facet_evaluator = None
+
+    def observe_facets(self, *, evaluator, number, mode, call_delta, reused):
+        """Observe the same committed round; costs are not arm attribution."""
+        if self._facet_evaluator is not evaluator:
+            return
+        try:
+            current = evaluator._facet_counts_for_round(number)
+            previous = self._facet_previous
+            if (evaluator.targets is not self._facet_targets or current is None
+                    or len(current) != len(previous)):
+                raise ValueError("facet_snapshot_unavailable")
+            attempts = tuple(a - b for a, b in zip(
+                self._facet_attempts, self._facet_last_attempts))
+            reuse = tuple(a - b for a, b in zip(
+                self._facet_reused, self._facet_last_reused))
+            if (min((*attempts, *reuse)) < 0
+                    or sum(attempts) != call_delta[1] or sum(reuse) != reused):
+                raise ValueError("facet_callback_count_mismatch")
+            rows = []
+            for i, (before, after) in enumerate(zip(previous, current)):
+                e0, s0, eg0, sg0 = before
+                e1, s1, eg1, sg1 = after
+                if (not 0 <= e0 <= e1 <= 16384 or not 0 <= s0 <= s1 <= 16384
+                        or not 0 <= eg1 <= eg0 <= 20 or not 0 <= sg1 <= sg0 <= 10):
+                    raise ValueError("invalid_facet_delta")
+                rows.append({
+                    "target_position": i,
+                    "new_semantic_evidence": e1 - e0,
+                    "new_semantic_sources": s1 - s0,
+                    "evidence_deficit_reduction": eg0 - eg1,
+                    "source_deficit_reduction": sg0 - sg1,
+                    "remaining_evidence_deficit": eg1,
+                    "remaining_source_deficit": sg1,
+                    "semantic_callback_attempts": attempts[i],
+                    "positive_verdicts_reused": reuse[i],
+                })
+            self._facet_previous = current
+            self._facet_last_attempts = tuple(self._facet_attempts)
+            self._facet_last_reused = tuple(self._facet_reused)
+            _LOG.warning("SRAF_ARC_DEEP_FACET_OUTCOME=%s", json.dumps({
+                "schema": "sraf_arc_deep_facet_outcome_v1",
+                "scope": "request_local_target_positions_joint_round_not_causal",
+                "round": number, "applied_strategy": mode,
+                "targets": rows,
+                "shared_es_and_planner_cost": "see_round_outcome_not_apportioned",
+                "provider_llm_calls": None, "prompt_tokens": None,
+                "completion_tokens": None,
+            }, sort_keys=True, separators=(",", ":")))
+        except Exception:
+            # No stale comparison after a missing or inconsistent round.
+            self._facet_evaluator = None
 
     def report(self, status):
         return {"schema": "sraf_arc_deep_retrieval_resource_v1",
@@ -58,9 +141,9 @@ class DeepRetrievalMeasurement:
                 "completion_tokens": None}
 
 
-def begin_measurement(coordinator):
+def begin_measurement(coordinator, *, evaluator=None):
     # Always mask any outer measurement, including nested disabled scopes.
-    measurement = (DeepRetrievalMeasurement(coordinator)
+    measurement = (DeepRetrievalMeasurement(coordinator, evaluator)
                    if arc_shadow_enabled("SRAF_ARC_DEEP_RESOURCE_METRICS") else None)
     return _SCOPE.set(measurement), measurement
 
@@ -127,15 +210,17 @@ def measured_semantic_callback(coordinator, assessor, target, evidence):
         return assessor(target, evidence)
     # Only count the actual private argument fields, not a guessed serialized
     # provider prompt. No raw target label, passage or verdict is retained.
+    measurement.note_facet(target)
     return _measure_callback(measurement, "semantic_witness",
         _text_chars(target.label) + _text_chars(evidence.text),
         assessor, target, evidence)
 
 
-def note_semantic_reuse(coordinator):
+def note_semantic_reuse(coordinator, target=None):
     measurement = _SCOPE.get()
     if measurement is not None and measurement.coordinator is coordinator:
         measurement._semantic_reused += 1
+        measurement.note_facet(target, reused=True)
 
 
 def observe_completed_round(measurement, *, coordinator, fetched, record, evaluator):
@@ -221,6 +306,8 @@ def observe_completed_round(measurement, *, coordinator, fetched, record, evalua
                 "scope": "exact_same_request_completed_prior_round",
                 "provider_llm_calls": None, "prompt_tokens": None,
             }, sort_keys=True, separators=(",", ":")))
+        measurement.observe_facets(evaluator=evaluator, number=number, mode=mode,
+                                   call_delta=call_delta, reused=reused)
         return DeepRoundFeedback(coordinator._constraints, record, mode, delta, reduction)
     except Exception:
         # Diagnostics may abstain; never replace a real result or failure.

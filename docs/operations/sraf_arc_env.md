@@ -323,3 +323,6 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 
 
 混合查詢執行：既有私有 facet_terms opt-in 須同時滿足 focus/expand scope，Admission Gate 由可信缺口及合法映射產生不可變擴展詞位置；adapter 僅接受已核准 plan，重驗分割及 scope。單一 PIT 的既有 builder 只以來源缺口詞填入 syn_terms，其餘詞取得 A5 單一 2.0 加權，所有詞保留既有 all_terms，日期、實體、索引、驗證門檻及預算不變。執行前撤銷混合權限回 Baseline；舊回覆保留既有單策略。實際回執 a5_a6_mixed 表示聯合觀測，不是各策略因果歸因；已知零語意增益且零缺口改善避免直接重複混合組合。未新增正式啟用或實機品質主張。
+
+
+個別面向觀測（既有 SRAF_ARC_DEEP_RESOURCE_METRICS shadow）：`SRAF_ARC_DEEP_FACET_OUTCOME` 在可信完整評估及 checkpoint 成功後，依同一請求 evaluator 固定零起始 target_position（含 entity）記錄每面向新增去重語意證據／來源、兩類缺口減量及剩餘量、實際 semantic callback attempts、positive verdict reuse。位置非跨請求 ID；不輸出標籤、內容、摘要、來源 ID 或公用 audit。ES、Planner、整輪耗時仍屬共享成本，使用原 round outcome，不將其拆攤至各面向或把混合觀測歸因於 A5/A6。單一證據可支持多面向，面向增益不可相加當作全域唯一增益。首輪從 pristine 評估器零支持與實際門檻計算；缺失／不一致時停止面向側車觀測而不影響既有回饋或檢索。無新增 ES/LLM 呼叫；尚不以此改變策略或停止規則。
