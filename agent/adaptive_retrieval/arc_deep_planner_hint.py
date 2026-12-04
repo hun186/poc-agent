@@ -43,7 +43,7 @@ class DeepRoundFeedback:
                 or type(latest) is not RoundEvidenceSummary
                 or not latest.request_wide or latest.result_incomplete
                 or type(self.mode) is not str
-                or self.mode not in ("baseline", "a2_expand", "a5_focus", "a6_expand")
+                or self.mode not in ("baseline", "a2_expand", "a5_focus", "a6_expand", "a5_a6_mixed")
                 or type(self.gains) is not tuple or len(self.gains) != 5
                 or any(type(n) is not int or not 0 <= n <= 16384 for n in self.gains)
                 or self.gains[0] != latest.newly_verified_evidence
@@ -275,3 +275,11 @@ def pressure_query_mode_for_targets(hint, constraints, latest, target_aspects):
         if selected_source_only_targets(target_aspects, latest, positions):
             return "expand"
     return mode
+
+
+def mixed_pressure_repeat_allowed(hint, constraints, latest):
+    """A mixed round has one observed joint outcome, no arm attribution."""
+    if type(hint) is not DeepPlannerHint or not hint_scope_enabled():
+        return False
+    data = hint.payload_for(constraints, latest)
+    return data is not None and not _avoid_repeat(data, "a5_a6_mixed")

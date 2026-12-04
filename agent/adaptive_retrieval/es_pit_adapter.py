@@ -20,7 +20,7 @@ from agent.es.query_body import build_main_query_body
 from .contracts import QueryConstraints
 from .coordinator import AdaptiveRequestCoordinator
 from .es_page_fence import PageFenceError, RoundESPageFence
-from .planner import BoundNextRoundPlan, _list_of_terms
+from .planner import BoundNextRoundPlan, _list_of_terms, mixed_term_partitions
 from .arc_deep_resource_metrics import measured_es_call
 from .arc_deep_planner_hint import (candidate_expansion_scope_enabled,
                                     pressure_query_scope_enabled, PRESSURE_QUERY_MODES)
@@ -118,12 +118,23 @@ def _query(
     page_size: int,
     _arc_candidate_expansion: bool = False,
     _arc_pressure_query: str = "none",
+    _arc_mixed_expand_terms: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     # Do not accept a plan's own DSL, indexes, dates, or scope fields.
     # The existing query builder creates nested Event/Timeline date candidate
     # clauses; canonical evidence verification must still enforce exact dates.
     query_terms = list(constraints.original_core_terms)
     all_terms = query_terms + list(optional_terms)
+    # Mixed mode partitions existing terms, never invents a new query or
+    # changes the mandatory filters. Each term still participates in the
+    # legacy all_terms candidate clauses.
+    if (type(_arc_mixed_expand_terms) is not tuple
+            or (_arc_mixed_expand_terms and (
+                _arc_pressure_query != "focus" or _arc_candidate_expansion
+                or not set(_arc_mixed_expand_terms) < set(optional_terms)
+                or len(set(_arc_mixed_expand_terms)) != len(_arc_mixed_expand_terms)))):
+        raise LiveRoundESFailure("invalid_mixed_term_partition")
+    focus_terms = tuple(t for t in optional_terms if t not in _arc_mixed_expand_terms)
     if not query_terms and not constraints.question.strip():
         raise LiveRoundESFailure("missing_trusted_query_terms")
     body = build_main_query_body(
@@ -137,8 +148,8 @@ def _query(
         effective_terms=all_terms, core_terms=query_terms,
         # Reuse existing OR synonym candidate clauses. These terms are NOT
         # verified aliases or canonical keyword-group membership.
-        syn_terms=list(optional_terms) if (_arc_candidate_expansion is True
-                                          or _arc_pressure_query == "expand") else [],
+        syn_terms=(list(optional_terms) if (_arc_candidate_expansion is True
+                    or _arc_pressure_query == "expand") else list(_arc_mixed_expand_terms)),
         all_terms=all_terms,
         original_question=constraints.question,
     )
@@ -171,7 +182,7 @@ def _query(
     if _arc_pressure_query == "focus":
         body["query"]["function_score"]["functions"].append({
             "filter": {"bool": {"should": [
-                _required_entity_filter(term) for term in optional_terms
+                _required_entity_filter(term) for term in focus_terms
             ], "minimum_should_match": 1}},
             "weight": 2.0,
         })
@@ -237,6 +248,7 @@ def search_fenced_es_round(
     round_number = coordinator.safe_progress()["round"]
     expand = False
     pressure = "none"
+    mixed_expand_terms = ()
     if plan is None:
         if round_number != 1:
             raise LiveRoundESFailure("missing_next_round_strategy")
@@ -269,6 +281,21 @@ def search_fenced_es_round(
                     and constraints.keyword_policy == "flexible"
                     and pressure_query_scope_enabled(plan._arc_pressure_query)):
                 pressure = plan._arc_pressure_query
+            if type(plan._arc_mixed_expand_positions) is not tuple:
+                raise ValueError("invalid_mixed_term_partition")
+            if plan._arc_mixed_expand_positions:
+                history = coordinator.history
+                if not history or history[-1].number != round_number - 1:
+                    raise ValueError("invalid_mixed_term_partition")
+                partition, _ = mixed_term_partitions(plan, history[-1])
+                if (pressure == "focus"
+                        and coordinator._planner._arc_deep_facet_terms_enabled is True
+                        and pressure_query_scope_enabled("expand")):
+                    mixed_expand_terms = partition
+                else:
+                    # Never reinterpret a revoked mixed partition as an
+                    # all-term focus bonus; preserve ordinary candidate terms.
+                    pressure = "none"
         except Exception:
             raise LiveRoundESFailure("untrusted_next_round_strategy") from None
 
@@ -284,6 +311,7 @@ def search_fenced_es_round(
             page_size=page_size,
             **({"_arc_candidate_expansion": True} if expand else {}),
             **({"_arc_pressure_query": pressure} if pressure != "none" else {}),
+            **({"_arc_mixed_expand_terms": mixed_expand_terms} if mixed_expand_terms else {}),
         )
     except Exception:
         raise LiveRoundESFailure("invalid_es_query_builder") from None
@@ -336,8 +364,8 @@ def search_fenced_es_round(
             if fence.submit_page(ticket, response):
                 result = FencedESRound(
                     hits=fence.take_complete_hits(), audit=fence.safe_audit(),
-                    _arc_applied_strategy=("a2_expand" if expand else
-                        "a5_focus" if pressure == "focus" else
+                    _arc_applied_strategy=("a5_a6_mixed" if mixed_expand_terms else
+                        "a2_expand" if expand else "a5_focus" if pressure == "focus" else
                         "a6_expand" if pressure == "expand" else "baseline"))
                 if frequency_binding is not None:
                     frequency_groups = tuple(frozenset(g) for g in coordinator._groups)

@@ -1490,3 +1490,85 @@ def test_arc_mixed_facet_strategy_reaches_actual_es_query(monkeypatch, caplog, c
     assert _round_outcomes(caplog)[1]["applied_strategy"] == {
         "expand": "a6_expand", "focus": "a5_focus", "none": "baseline"}[expected]
     assert budget.snapshot().remaining_es_calls == 20
+
+
+@pytest.mark.parametrize("case", ["mixed", "reverse", "legacy", "revoked_before_query"])
+def test_arc_same_round_mixed_query_compiles_separate_term_partitions(monkeypatch, caplog, case):
+    from dataclasses import replace
+    from agent.adaptive_retrieval.es_pit_adapter import _query, _required_entity_filter
+    from agent.adaptive_retrieval import es_pit_adapter
+    from agent.es.query_body import build_main_query_body
+    for flag in ("MODE", "STRATEGY", "TIGHTEN", "RELAX", "DEEP_RESOURCE_METRICS"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "shadow")
+    for flag in ("GROUP_FREQUENCY", "DEEP_FREQUENCY", "REVIEW_DEEP"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "off")
+    monkeypatch.setenv("SRAF_TOPIC_MATCH_ADAPTIVE", "off")
+    monkeypatch.setenv("SRAF_EVIDENCE_RESCUE", "0")
+    _, old, _, budget, _, _ = _setup()
+    scope = replace(old, question="主題：甲軸\n" + old.question,
+                    original_core_terms=("甲軸", "乙軸", "丙軸", "丁軸"))
+    prompts, built = [], []
+    terms = ("外交斡旋", "產業衝擊")
+    if case == "reverse":
+        terms = tuple(reversed(terms))
+    def builder(**kwargs):
+        built.append(kwargs)
+        return build_main_query_body(**kwargs)
+    monkeypatch.setattr(es_pit_adapter, "build_main_query_body", builder)
+    def planner(prompt, *, system_prompt):
+        prompts.append(json.loads(prompt.split("\n", 1)[1]))
+        obj = {"action": "search", "reason_code": "COVERAGE_GAP",
+               "optional_terms": list(terms), "target_aspects": ["外交回應", "經濟影響"]}
+        if case != "legacy":
+            obj["facet_term_positions"] = [1, 0] if case == "reverse" else [0, 1]
+        return json.dumps(obj)
+    c = AdaptiveRequestCoordinator(constraints=scope,
+        term_groups=(("甲軸",), ("乙軸",), ("丙軸",), ("丁軸",)),
+        effective_terms=("甲軸", "乙軸", "丙軸", "丁軸"),
+        budget=budget, planner=AdaptiveRetrievalPlanner(planner,
+            _arc_deep_hint_enabled=True, _arc_deep_pressure_query_enabled=True,
+            _arc_deep_facet_terms_enabled=True))
+    if case == "revoked_before_query":
+        original = AdaptiveRequestCoordinator.plan_next_round
+        def revoke(self):
+            admission = original(self)
+            monkeypatch.setenv("SRAF_ARC_RELAX", "off")
+            return admission
+        monkeypatch.setattr(AdaptiveRequestCoordinator, "plan_next_round", revoke)
+    ev = RequestWideCoverageEvaluator(constraints=scope, target_aspects=("外交回應", "經濟影響"))
+    hits = []
+    for i in range(24):
+        hit = _verified_page("FIRST" + str(i))["hits"]["hits"][0]
+        for j, row in enumerate(hit["_source"]["multidim_event_json"][0]["evidence_snippets"]):
+            row["text"] = ("甲軸乙軸丙軸丁軸" if i < 12 else "甲軸乙軸丙軸") + f"資料{i}-{j}" + ("外交支持" if i == 0 else "")
+        hits.append(hit)
+    es = FakeES(_page(hits), _page(_verified_page("A")["hits"]["hits"] + _verified_page("B")["hits"]["hits"]))
+    def assessor(target, passage):
+        return (c.safe_progress()["round"] == 2 or target.kind == "entity"
+                or (target.label == "外交回應" and "外交支持" in passage.text))
+    result = _run(c, scope, ev, es, assessor=assessor)
+    assert result.progress["termination"] == "SUFFICIENT"
+    assert len(prompts) == 1 and len(es.searches) == 2 and len(built) == 2
+    mixed = case in ("mixed", "reverse")
+    assert built[1]["syn_terms"] == (["外交斡旋"] if mixed else [])
+    assert built[1]["all_terms"] == list(scope.original_core_terms) + list(terms)
+    actual = es.searches[1]["body"]["query"]["function_score"]
+    baseline = _query(scope, optional_terms=terms, page_size=50)["query"]["function_score"]
+    assert actual["query"]["bool"]["filter"] == baseline["query"]["bool"]["filter"]
+    assert actual["query"]["bool"]["minimum_should_match"] == baseline["query"]["bool"]["minimum_should_match"]
+    if mixed:
+        assert actual["functions"] == baseline["functions"] + [{
+            "filter": {"bool": {"should": [_required_entity_filter("產業衝擊")], "minimum_should_match": 1}},
+            "weight": 2.0}]
+        assert actual["query"] != baseline["query"]
+    elif case == "legacy":
+        assert actual == _query(scope, optional_terms=terms, page_size=50,
+                                _arc_pressure_query="focus")["query"]["function_score"]
+    else:
+        assert actual == baseline
+    outcome = _round_outcomes(caplog)[1]
+    assert outcome["applied_strategy"] == ("a5_a6_mixed" if mixed else
+        "a5_focus" if case == "legacy" else "baseline")
+    assert outcome["planner_callback_attempts"] == 1
+    assert budget.snapshot().remaining_es_calls == 20
+    assert [kind for kind, _ in es.calls] == ["open", "search", "close"] * 2

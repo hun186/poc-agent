@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 from .contracts import QueryConstraints, RoundEvidenceSummary
 from .planner import (
     AdaptiveRetrievalPlanner, BoundNextRoundPlan,
-    bind_next_round_plan, facet_terms_eligible,
+    bind_next_round_plan, facet_terms_eligible, mixed_term_partitions,
 )
 from .request_budget import RequestAdmissionBudget
 from .arc_deep_planner_hint import (DeepPlannerHint, candidate_expansion_advised,
@@ -159,6 +159,17 @@ def propose_budgeted_next_round(
         bound = bind_next_round_plan(
             constraints=constraints, history=history, decision=decision,
         )
+        if bound._arc_facet_term_positions:
+            # Server-owned classification from the same trusted facet gaps.
+            latest = history[-1]
+            source_positions = source_only_pressure_positions(hint, constraints, latest)
+            if facet_terms_eligible(hint, constraints, latest, bound.target_aspects, source_positions):
+                positions = tuple(i for i, facet in enumerate(bound._arc_facet_term_positions)
+                    if latest.missing_aspects.index(bound.target_aspects[facet]) in source_positions)
+                bound = replace(bound, _arc_mixed_expand_positions=positions)
+                mixed_term_partitions(bound, latest)
+            else:
+                bound = replace(bound, _arc_facet_term_positions=())
     except Exception:
         return stop("UNTRUSTED_NEXT_ROUND_SCOPE")
     if not budget.admit("round"):

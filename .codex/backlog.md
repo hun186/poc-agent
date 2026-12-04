@@ -69,3 +69,5 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 - [ ] Verify #650 downstream admission correction through exact-head budget and synthetic actual query regression; only then advance simultaneous mixed-facet strategy. Live same-snapshot quality/resources remain open.
 
 - [ ] Mixed facet term contract candidate: validate exact-head parser/binding/admission, prompt-cap/default parity and revocation. Next implement a single bounded PIT query using independently partitioned expansion/focus terms, end-to-end actual DSL and truthful combined strategy feedback before any live pilot. No additional forced calls or live promotion.
+
+- [ ] Mixed query execution candidate: exact-head CI/formal review, synthetic query and resource parity, revocation, receipt and no-repeat; follow with per-facet marginal benefit/resource measurement and fixed-snapshot live A/B. No live promotion.

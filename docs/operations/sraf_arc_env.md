@@ -320,3 +320,6 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 
 
 私有 `_arc_deep_facet_terms_enabled` 契約（預設 False，須既有 pressure opt-in）：只有原 focus prompt 已呈現混合缺口 source-only alternative 時，才額外允許模型在原四欄 JSON 的 search 回覆中提供 `facet_term_positions`。每個可選詞對應一個所選面向的零起始位置（最多 8 詞／5 面向），所有所選面向均須有詞，拒絕布林、越界、歧義、未知標籤及未允許欄位；舊四欄回覆仍合法。重新核對已呈現的兩種策略資格及 admission，撤銷時捨棄對應，不額外呼叫。對應只作私有候選意圖，不是語意證明或執行授權；本階段 ES adapter 仍執行原單策略，尚無混合 DSL、正式啟用或實機品質驗收。
+
+
+混合查詢執行：既有私有 facet_terms opt-in 須同時滿足 focus/expand scope，Admission Gate 由可信缺口及合法映射產生不可變擴展詞位置；adapter 僅接受已核准 plan，重驗分割及 scope。單一 PIT 的既有 builder 只以來源缺口詞填入 syn_terms，其餘詞取得 A5 單一 2.0 加權，所有詞保留既有 all_terms，日期、實體、索引、驗證門檻及預算不變。執行前撤銷混合權限回 Baseline；舊回覆保留既有單策略。實際回執 a5_a6_mixed 表示聯合觀測，不是各策略因果歸因；已知零語意增益且零缺口改善避免直接重複混合組合。未新增正式啟用或實機品質主張。
