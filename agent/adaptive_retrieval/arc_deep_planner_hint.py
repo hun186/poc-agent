@@ -54,8 +54,13 @@ class DeepRoundFeedback:
                     (type(self.deficit_reduction) is not int
                      or not 0 <= self.deficit_reduction <= 240))):
             return None
+        # Canonical parser admission is not semantic support. A large
+        # candidate expansion can add rows/sources while making no progress
+        # toward any verified entity or aspect. Suppress only an immediate
+        # repeat of that optional strategy, not the ordinary next round.
+        # Unknown deficit reduction and partial facet progress must abstain.
         stalled = (latest.number >= 2 and self.mode != "baseline"
-                   and not any(self.gains) and self.deficit_reduction == 0)
+                   and not any(self.gains[2:]) and self.deficit_reduction == 0)
         return {"scope": "observed_previous_round_not_causal",
                 "applied_strategy": self.mode,
                 "new_canonical_evidence": self.gains[0],
