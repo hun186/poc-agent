@@ -71,3 +71,5 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 - [ ] Mixed facet term contract candidate: validate exact-head parser/binding/admission, prompt-cap/default parity and revocation. Next implement a single bounded PIT query using independently partitioned expansion/focus terms, end-to-end actual DSL and truthful combined strategy feedback before any live pilot. No additional forced calls or live promotion.
 
 - [ ] Mixed query execution candidate: exact-head CI/formal review, synthetic query and resource parity, revocation, receipt and no-repeat; follow with per-facet marginal benefit/resource measurement and fixed-snapshot live A/B. No live promotion.
+
+- [ ] Per-target marginal gain/callback cost observation candidate: exact-head CI/review and synthetic mixed/uneven/reuse/checkpoint parity. Follow with bounded request-local strategy feedback incorporating per-target deficit reduction and shared measured resource cost; distinguish observed association from counterfactual improvement. Fixed-snapshot live A/B remains open.
