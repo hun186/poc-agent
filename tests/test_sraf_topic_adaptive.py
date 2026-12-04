@@ -2134,3 +2134,68 @@ def test_a9_private_batch_runner_preserves_entered_and_unentered(monkeypatch, tm
     assert last_failed["status"] == "REVIEW_BUNDLE_CREATED"
     assert last_failed["saved_incomplete"] == 1 and not calls
     assert _read_private(tmp_path / "all_failed" / "review" / "selection_labels.json") is None
+
+    # Inspect real saved runner outputs without invoking another provider.
+    import shutil
+    from agent.es.evidence_core import arc_a9_batch_inspection as inspection
+
+    calls.clear()
+    all_saved = inspection.inspect_private_batch(tmp_path / "complete")
+    assert all_saved["status"] == "ALL_RESULTS_SAVED"
+    assert all_saved["planned"] == all_saved["completed"] == all_saved["saved_results"] == 2
+    assert all_saved["manifest_present_and_matched"] and all_saved["review_directory_present"]
+    partial = inspection.inspect_private_batch(tmp_path / "stopped")
+    assert partial["status"] == "BLOCKED_PARTIAL_BATCH"
+    assert partial["completed"] == partial["incomplete"] == partial["unentered"] == 1
+    assert partial["entered_unknown"] == 0
+    assert partial["saved_results_only_resources"]["by_mode"]["nonzero_heuristic"]["declared_attempts"] == 2
+    unknown = inspection.inspect_private_batch(tmp_path / "interrupted")
+    assert unknown["entered_unknown"] == 1 and unknown["unentered"] == 2
+    assert unknown["saved_results_only_resources"] is None
+    failed = inspection.inspect_private_batch(tmp_path / "all_failed")
+    assert failed["all_planned_results_saved"] and failed["incomplete"] == 1
+    assert failed["completed"] == 0
+    assert all_saved["production_authorized"] is False
+    assert first_digest not in json.dumps(all_saved)
+
+    # Simulate loss of the final manifest/review assembly, not of case results.
+    recovered = tmp_path / "recover_source"
+    shutil.copytree(tmp_path / "complete", recovered)
+    (recovered / "manifest.json").unlink()
+    shutil.rmtree(recovered / "review")
+    assert inspection.inspect_private_batch(recovered)["all_planned_results_saved"]
+    new_review = tmp_path / "rebuilt"
+    assert inspection.main(["rebuild", str(recovered), str(new_review)]) == 0
+    for name in _FILES:
+        assert _read_private(new_review / name) == _read_private(tmp_path / "complete" / "review" / name)
+    assert not (recovered / "review").exists()
+    assert inspection.main(["rebuild", str(recovered), str(new_review)]) == 2
+    assert inspection.main(["rebuild", str(recovered), str(recovered / "new")]) == 2
+    assert inspection.main(["rebuild", str(tmp_path / "stopped"), str(tmp_path / "partial")]) == 2
+    assert not (tmp_path / "partial").exists()
+
+    # Corrupt, orphaned, out-of-order, or substituted private records fail closed.
+    for scenario in ("orphan", "wrong_digest", "bad_json", "unexpected",
+                     "wrong_manifest", "symlink", "public", "later_after_failure"):
+        root = tmp_path / ("invalid-" + scenario)
+        shutil.copytree(tmp_path / ("stopped" if scenario == "later_after_failure" else "complete"), root)
+        if scenario == "orphan":
+            (root / "entered-001.json").unlink()
+        elif scenario == "wrong_digest":
+            marker = root / "entered-001.json"
+            marker.write_text(json.dumps({"fixture_digest": "0" * 64, "state": "dispatch_intent"}))
+        elif scenario == "bad_json":
+            (root / "result-001.json").write_text("{")
+        elif scenario == "unexpected":
+            (root / "result-003.json").touch()
+        elif scenario == "wrong_manifest":
+            (root / "manifest.json").write_text("{}")
+        elif scenario == "symlink":
+            (root / "result-001.json").unlink()
+            (root / "result-001.json").symlink_to(tmp_path / "complete" / "result-001.json")
+        elif scenario == "public":
+            (root / "result-001.json").chmod(0o644)
+        else:
+            (root / "entered-003.json").write_text("{}")
+        assert inspection.inspect_private_batch(root) is None, scenario
+    assert not calls
