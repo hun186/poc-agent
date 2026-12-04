@@ -179,13 +179,17 @@ def execute_single_frozen_query(
         audit = result.audit
         if (type(result) is not FencedESRound
                 or type(result._arc_applied_strategy) is not str
-                or result._arc_applied_strategy not in ("baseline", "a2_expand", "a5_focus", "a6_expand")
+                or result._arc_applied_strategy not in ("baseline", "a2_expand", "a5_focus", "a6_expand", "a5_a6_mixed")
                 or (result._arc_applied_strategy != "baseline" and (
                     plan.next_round_plan is None
                     or (result._arc_applied_strategy == "a2_expand"
                         and plan.next_round_plan._arc_candidate_expansion is not True)
                     or (result._arc_applied_strategy == "a5_focus"
-                        and plan.next_round_plan._arc_pressure_query != "focus")
+                        and (plan.next_round_plan._arc_pressure_query != "focus"
+                             or bool(plan.next_round_plan._arc_mixed_expand_positions)))
+                    or (result._arc_applied_strategy == "a5_a6_mixed"
+                        and (plan.next_round_plan._arc_pressure_query != "focus"
+                             or not plan.next_round_plan._arc_mixed_expand_positions))
                     or (result._arc_applied_strategy == "a6_expand"
                         and plan.next_round_plan._arc_pressure_query != "expand")))
                 or type(audit) is not dict

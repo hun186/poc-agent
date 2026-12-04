@@ -318,6 +318,7 @@ def test_arc_mixed_facet_term_mapping_crosses_budget_gate_once(monkeypatch, revo
         budget=b, planner=planner, _arc_hint=hint)
     assert result.approved and result.plan.constraints is scope
     assert result.plan._arc_facet_term_positions == (() if revoked else (0, 1))
+    assert result.plan._arc_mixed_expand_positions == (() if revoked else (0,))
     assert result.plan._arc_pressure_query == "focus"
     assert calls == [1] and b.rounds_started == 3
     assert b.snapshot().remaining_planner_calls == 1

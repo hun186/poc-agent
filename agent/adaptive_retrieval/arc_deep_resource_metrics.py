@@ -156,7 +156,7 @@ def observe_completed_round(measurement, *, coordinator, fetched, record, evalua
                 or number != fetched.round_number or not 1 <= number <= 8
                 or fetched.query_plan_complete is not True
                 or type(mode) is not str
-                or mode not in ("baseline", "a2_expand", "a5_focus", "a6_expand")
+                or mode not in ("baseline", "a2_expand", "a5_focus", "a6_expand", "a5_a6_mixed")
                 or not record.request_wide or record.result_incomplete
                 or audit["round"] != number or audit["failed_closed"] is not False
                 or audit["request_wide_attested"] is not True

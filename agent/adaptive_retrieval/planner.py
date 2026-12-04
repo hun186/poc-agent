@@ -15,7 +15,7 @@ from typing import Callable
 from .arc_deep_planner_hint import (DeepPlannerHint, hint_scope_enabled,
                                     candidate_expansion_advised, pressure_query_mode, pressure_query_targets_missing,
                                     PRESSURE_QUERY_MODES, source_only_pressure_positions,
-                                    selected_source_only_targets)
+                                    selected_source_only_targets, mixed_pressure_repeat_allowed)
 from .arc_deep_resource_metrics import measured_planner_callback
 from .contracts import (
     BudgetSnapshot, QueryConstraints, RoundEvidenceSummary, _bounded_text,
@@ -112,6 +112,7 @@ def _validate_facet_term_positions(positions, terms, aspects, latest):
 def facet_terms_eligible(hint, constraints, latest, aspects, source_positions):
     """Both strategy families must still apply to unambiguous selected facets."""
     return (bool(source_positions)
+            and mixed_pressure_repeat_allowed(hint, constraints, latest)
             and pressure_query_mode(hint, constraints, latest) == "focus"
             and source_positions == source_only_pressure_positions(hint, constraints, latest)
             and pressure_query_targets_missing(aspects, latest)
@@ -227,7 +228,8 @@ def _build_prompt(
                             "goal": "若本輪僅選這些面向，使用有利於補查不同獨立來源的替代語意詞；"
                                     "若同時選其他面向，維持原 focus 策略。"
                         }
-                        if _arc_facet_terms is True:
+                        if (_arc_facet_terms is True and mixed_pressure_repeat_allowed(
+                                _arc_hint, constraints, history[-1])):
                             advisory["pressure_query_guidance"]["facet_term_contract"] = {
                                 "field": "facet_term_positions",
                                 "scope": "mixed_selected_facets_only",
@@ -403,6 +405,30 @@ class BoundNextRoundPlan:
     _arc_candidate_expansion: bool = field(default=False, repr=False)
     _arc_pressure_query: str = field(default="none", repr=False)
     _arc_facet_term_positions: tuple[int, ...] = field(default=(), repr=False)
+    # Admission-only partition of term positions, never model JSON.
+    _arc_mixed_expand_positions: tuple[int, ...] = field(default=(), repr=False)
+
+
+def mixed_term_partitions(plan, latest):
+    """Validate the immutable admitted partition before compiling any DSL."""
+    positions = plan._arc_mixed_expand_positions
+    if type(positions) is not tuple:
+        raise ValueError("invalid_mixed_term_partition")
+    if not positions:
+        return (), ()
+    terms, aspects = plan.optional_terms, plan.target_aspects
+    mapping = _validate_facet_term_positions(plan._arc_facet_term_positions,
+                                            terms, aspects, latest)
+    if (plan._arc_pressure_query != "focus" or plan._arc_candidate_expansion
+            or not 0 < len(positions) < len(terms)
+            or any(type(i) is not int or not 0 <= i < len(terms) for i in positions)
+            or positions != tuple(sorted(set(positions)))):
+        raise ValueError("invalid_mixed_term_partition")
+    expand_facets = {mapping[i] for i in positions}
+    if positions != tuple(i for i, facet in enumerate(mapping) if facet in expand_facets):
+        raise ValueError("invalid_mixed_term_partition")
+    return (tuple(t for i, t in enumerate(terms) if i in positions),
+            tuple(t for i, t in enumerate(terms) if i not in positions))
 
 
 def bind_next_round_plan(
