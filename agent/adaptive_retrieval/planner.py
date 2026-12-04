@@ -41,6 +41,17 @@ search 必須有非空 optional_terms 與 target_aspects；其他 action 兩欄�
 禁止在 JSON 中包含任何日期、範圍、index、權限、ES 指令或額外欄位。
 """
 
+# Only used when the exact mixed-facet alternative was shown in the prompt.
+_FACET_TERMS_SYSTEM = ADAPTIVE_PLANNER_SYSTEM.replace(
+    "JSON 必須且只能包含 action, reason_code, optional_terms, target_aspects：",
+    "JSON 必須包含 action, reason_code, optional_terms, target_aspects；"
+    "search 且同時選擇來源缺口與其他面向時，可額外提供 facet_term_positions："
+    "與 optional_terms 等長的整數陣列，每個整數為該詞對應 target_aspects 的零起始位置，"
+    "每個選中面向至少有一詞，不得新增任何其他欄位。"
+).replace("禁止在 JSON 中包含任何日期、範圍、index、權限、ES 指令或額外欄位。",
+          "禁止在 JSON 中包含任何日期、範圍、index、權限、ES 指令或未允許欄位。")
+
+
 _ACTION_REASON = {
     "search": {"COVERAGE_GAP"},
     "stop": {"SUFFICIENT", "NO_EXPECTED_GAIN"},
@@ -58,6 +69,9 @@ class PlannerDecision:
     # Server-generated only, never accepted from the model JSON.
     _arc_candidate_expansion: bool = field(default=False, repr=False)
     _arc_pressure_query: str = field(default="none", repr=False)
+
+    # Private model-proposed association; validated, not semantic proof.
+    _arc_facet_term_positions: tuple[int, ...] = field(default=(), repr=False)
 
     @property
     def should_search(self) -> bool:
@@ -82,13 +96,38 @@ def _list_of_terms(value: object, *, limit: int, max_chars: int) -> tuple[str, .
     return tuple(result)
 
 
-def _validate_proposal(raw: object, *, prior_terms: set[str]) -> PlannerDecision:
+def _validate_facet_term_positions(positions, terms, aspects, latest):
+    """Exact bounded partition; no new terms, targets or model-selected modes."""
+    if (type(positions) is not tuple or not positions
+            or not 2 <= len(aspects) <= 5 or len(terms) > 8
+            or len(positions) != len(terms)
+            or any(type(i) is not int or not 0 <= i < len(aspects) for i in positions)
+            or set(positions) != set(range(len(aspects)))
+            or not pressure_query_targets_missing(aspects, latest)
+            or any(latest.missing_aspects.count(label) != 1 for label in aspects)):
+        raise ValueError("invalid_facet_term_positions")
+    return positions
+
+
+def facet_terms_eligible(hint, constraints, latest, aspects, source_positions):
+    """Both strategy families must still apply to unambiguous selected facets."""
+    return (bool(source_positions)
+            and pressure_query_mode(hint, constraints, latest) == "focus"
+            and source_positions == source_only_pressure_positions(hint, constraints, latest)
+            and pressure_query_targets_missing(aspects, latest)
+            and all(latest.missing_aspects.count(label) == 1 for label in aspects)
+            and any(latest.missing_aspects.index(label) in source_positions for label in aspects)
+            and any(latest.missing_aspects.index(label) not in source_positions for label in aspects))
+
+
+def _validate_proposal(raw: object, *, prior_terms: set[str],
+                       _facet_latest=None) -> PlannerDecision:
     if type(raw) is not str or len(raw) > 4096:
         raise ValueError("invalid_adaptive_response")
     obj = json.loads(raw)
-    if type(obj) is not dict or set(obj) != {
-        "action", "reason_code", "optional_terms", "target_aspects"
-    }:
+    keys = {"action", "reason_code", "optional_terms", "target_aspects"}
+    if type(obj) is not dict or (set(obj) != keys and not (
+            _facet_latest is not None and set(obj) == keys | {"facet_term_positions"})):
         raise ValueError("invalid_adaptive_proposal")
     action = obj["action"]
     reason = obj["reason_code"]
@@ -96,6 +135,13 @@ def _validate_proposal(raw: object, *, prior_terms: set[str]) -> PlannerDecision
         raise ValueError("invalid_adaptive_proposal")
     optional_terms = _list_of_terms(obj["optional_terms"], limit=8, max_chars=100)
     aspects = _list_of_terms(obj["target_aspects"], limit=5, max_chars=120)
+    positions = ()
+    if "facet_term_positions" in obj:
+        raw_positions = obj["facet_term_positions"]
+        if action != "search" or type(raw_positions) is not list:
+            raise ValueError("invalid_facet_term_positions")
+        positions = _validate_facet_term_positions(tuple(raw_positions),
+                                                   optional_terms, aspects, _facet_latest)
     if action != "search":
         if optional_terms or aspects:
             raise ValueError("invalid_adaptive_proposal")
@@ -105,7 +151,7 @@ def _validate_proposal(raw: object, *, prior_terms: set[str]) -> PlannerDecision
         return _stop("NO_NEW_QUERY_PLAN")
     return PlannerDecision(
         action=action, reason_code=reason, optional_terms=optional_terms,
-        target_aspects=aspects,
+        target_aspects=aspects, _arc_facet_term_positions=positions,
     )
 
 
@@ -113,6 +159,7 @@ def _build_prompt(
     constraints: QueryConstraints,
     history: tuple[RoundEvidenceSummary, ...],
     *, _arc_hint=None, _arc_candidate_expansion=False, _arc_pressure_query="none",
+    _arc_facet_terms=False,
 ) -> str:
     # A deliberately bounded, structured summary, not raw source snippets,
     # full ES results, document IDs or arbitrary previous model messages.
@@ -180,6 +227,14 @@ def _build_prompt(
                             "goal": "若本輪僅選這些面向，使用有利於補查不同獨立來源的替代語意詞；"
                                     "若同時選其他面向，維持原 focus 策略。"
                         }
+                        if _arc_facet_terms is True:
+                            advisory["pressure_query_guidance"]["facet_term_contract"] = {
+                                "field": "facet_term_positions",
+                                "scope": "mixed_selected_facets_only",
+                                "index_base": 0,
+                                "max_terms": 8,
+                                "max_targets": 5,
+                            }
             payload["arc_advisory_read_only"] = advisory
             expanded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
             # Never lose an otherwise admissible baseline prompt just to
@@ -201,7 +256,8 @@ class AdaptiveRetrievalPlanner:
                  _arc_deep_hint_enabled: bool = False,
                  _arc_deep_candidate_expansion_enabled: bool = False,
                  _arc_deep_pressure_query_enabled: bool = False,
-                 _arc_deep_feedback_enabled: bool = False):
+                 _arc_deep_feedback_enabled: bool = False,
+                 _arc_deep_facet_terms_enabled: bool = False):
         if not callable(llm_call):
             raise ValueError("invalid_adaptive_llm")
         if type(max_rounds) is not int or not 2 <= max_rounds <= 32:
@@ -223,6 +279,10 @@ class AdaptiveRetrievalPlanner:
                 or (_arc_deep_feedback_enabled and not _arc_deep_hint_enabled)):
             raise ValueError("invalid_arc_feedback_pilot")
         self._arc_deep_feedback_enabled = _arc_deep_feedback_enabled
+        if (type(_arc_deep_facet_terms_enabled) is not bool
+                or (_arc_deep_facet_terms_enabled and not _arc_deep_pressure_query_enabled)):
+            raise ValueError("invalid_arc_facet_terms_pilot")
+        self._arc_deep_facet_terms_enabled = _arc_deep_facet_terms_enabled
 
     def propose_next(
         self,
@@ -271,13 +331,15 @@ class AdaptiveRetrievalPlanner:
                         if self._arc_deep_pressure_query_enabled is True and not expand else "none")
             prompt = _build_prompt(constraints, history, _arc_hint=hint,
                                    **({"_arc_candidate_expansion": True} if expand else {}),
-                                   **({"_arc_pressure_query": pressure} if pressure != "none" else {}))
+                                   **({"_arc_pressure_query": pressure} if pressure != "none" else {}),
+                                   **({"_arc_facet_terms": True} if self._arc_deep_facet_terms_enabled else {}))
             # If the prompt cap discarded the advisory, never apply the
             # expansion to an ordinary model proposal.
             if expand:
                 advisory = json.loads(prompt.split("\n", 1)[1]).get("arc_advisory_read_only", {})
                 expand = "candidate_expansion_guidance" in advisory
             source_only = ()
+            facet_contract = False
             if pressure != "none":
                 advisory = json.loads(prompt.split("\n", 1)[1]).get("arc_advisory_read_only", {})
                 guidance = advisory.get("pressure_query_guidance", {})
@@ -289,11 +351,20 @@ class AdaptiveRetrievalPlanner:
                     if (positions and alternative.get("mode") == "expand"
                             and alternative.get("missing_aspect_positions") == list(positions)):
                         source_only = positions
-            output = measured_planner_callback(self, prompt, system_prompt=ADAPTIVE_PLANNER_SYSTEM)
+                        facet_contract = (self._arc_deep_facet_terms_enabled is True
+                            and guidance.get("facet_term_contract", {}).get("field") == "facet_term_positions")
+            output = measured_planner_callback(self, prompt,
+                system_prompt=_FACET_TERMS_SYSTEM if facet_contract else ADAPTIVE_PLANNER_SYSTEM)
             prior = {
                 term.casefold() for entry in history for term in entry.search_terms
             }
-            decision = _validate_proposal(output, prior_terms=prior)
+            decision = _validate_proposal(output, prior_terms=prior,
+                                          _facet_latest=latest if facet_contract else None)
+            if decision._arc_facet_term_positions and not facet_terms_eligible(
+                    hint, constraints, latest, decision.target_aspects, source_only):
+                # A valid association is advisory only; revocation or an
+                # inapplicable selection discards it without extra calls.
+                decision = replace(decision, _arc_facet_term_positions=())
             if (expand and decision.should_search
                     and candidate_expansion_advised(hint, constraints, latest)):
                 decision = replace(decision, _arc_candidate_expansion=True)
@@ -308,6 +379,8 @@ class AdaptiveRetrievalPlanner:
                     selected = ("expand" if source_only == source_only_pressure_positions(
                         hint, constraints, latest) else "none")
                 decision = replace(decision, _arc_pressure_query=selected)
+            if decision._arc_facet_term_positions and decision._arc_pressure_query != "focus":
+                decision = replace(decision, _arc_facet_term_positions=())
             return decision
         except Exception:
             # Do not expose raw exception, provider output, or private question.
@@ -329,6 +402,7 @@ class BoundNextRoundPlan:
     target_aspects: tuple[str, ...]
     _arc_candidate_expansion: bool = field(default=False, repr=False)
     _arc_pressure_query: str = field(default="none", repr=False)
+    _arc_facet_term_positions: tuple[int, ...] = field(default=(), repr=False)
 
 
 def bind_next_round_plan(
@@ -363,6 +437,13 @@ def bind_next_round_plan(
     aspects = _list_of_terms(list(decision.target_aspects), limit=5, max_chars=120)
     if not terms or not aspects:
         raise ValueError("invalid_next_round_decision")
+    positions = decision._arc_facet_term_positions
+    if type(positions) is not tuple:
+        raise ValueError("invalid_facet_term_positions")
+    if positions:
+        if decision._arc_pressure_query != "focus" or decision._arc_candidate_expansion:
+            raise ValueError("invalid_facet_term_positions")
+        _validate_facet_term_positions(positions, terms, aspects, history[-1])
     used = {t.casefold() for item in history for t in item.search_terms}
     if all(t.casefold() in used for t in terms):
         raise ValueError("unchanged_next_round_query")
@@ -371,4 +452,5 @@ def bind_next_round_plan(
         optional_terms=terms, target_aspects=aspects,
         _arc_candidate_expansion=decision._arc_candidate_expansion,
         _arc_pressure_query=decision._arc_pressure_query,
+        _arc_facet_term_positions=positions,
     )

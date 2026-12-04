@@ -470,3 +470,81 @@ def test_arc_mixed_deficits_bind_strategy_to_selected_facets(monkeypatch, target
     bound = bind_next_round_plan(constraints=scope, history=(round1(), latest), decision=decision)
     assert bound.constraints is scope
     assert bound._arc_pressure_query == expected
+
+
+def _mixed_facet_contract_fixture(monkeypatch):
+    from dataclasses import replace
+    from agent.adaptive_retrieval.arc_deep_planner_hint import DeepPlannerHint
+    from agent.adaptive_retrieval.arc_deep_local_advisory import LocalPressureAdvisory
+    for flag in ("MODE", "STRATEGY", "TIGHTEN", "RELAX"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "shadow")
+    scope = make_scope()
+    latest = replace(round1(), number=2, verified_evidence=50, known_sources=12,
+                     missing_aspects=("各國外交回應", "其他影響"))
+    hint = DeepPlannerHint(scope, latest, "inspect_high_volume_coverage_gap", 24, 48, 2, 1,
+        missing_target_deficits=((0, 1), (2, 0)),
+        pressure_advisory=LocalPressureAdvisory(
+            high=(48,), retained=(("all_text_axes", 24, 12),)))
+    return scope, (round1(), latest), hint
+
+
+@pytest.mark.parametrize("case,raw_positions,expected", [
+    ("pilot", [0, 1], (0, 1)),
+    ("reverse", [1, 0], (1, 0)),
+    ("legacy", None, ()),
+    ("revoked", [0, 1], ()),
+    ("default", [0, 1], None),
+    ("wrong_length", [0], None),
+    ("missing_target", [0, 0], None),
+    ("out_of_range", [0, 2], None),
+    ("negative", [0, -1], None),
+    ("bool", [False, 1], None),
+    ("string", ["0", 1], None),
+    ("unknown_target", [0, 1], None),
+])
+def test_arc_mixed_facet_term_contract_is_bounded_and_opt_in(
+        monkeypatch, case, raw_positions, expected):
+    scope, history, hint = _mixed_facet_contract_fixture(monkeypatch)
+    calls = []
+    def llm(prompt, *, system_prompt):
+        calls.append((json.loads(prompt.split("\n", 1)[1]), system_prompt))
+        if case == "revoked":
+            monkeypatch.setenv("SRAF_ARC_RELAX", "off")
+        extras = {} if case == "legacy" else {"facet_term_positions": raw_positions}
+        return response(terms=["外交聲明", "產業反應"],
+            aspects=["各國外交回應", "未知面向" if case == "unknown_target" else "其他影響"],
+            **extras)
+    planner = AdaptiveRetrievalPlanner(llm, _arc_deep_hint_enabled=True,
+        _arc_deep_pressure_query_enabled=True, _arc_deep_facet_terms_enabled=case != "default")
+    decision = planner.propose_next(constraints=scope, history=history,
+                                   budget=budget(), _arc_hint=hint)
+    assert len(calls) == 1
+    guidance = calls[0][0]["arc_advisory_read_only"]["pressure_query_guidance"]
+    assert ("facet_term_contract" in guidance) == (case != "default")
+    assert ("facet_term_positions" in calls[0][1]) == (case != "default")
+    if expected is None:
+        assert not decision.should_search and decision.reason_code == "PLANNER_FAILED_CLOSED"
+    else:
+        assert decision.should_search
+        assert decision._arc_facet_term_positions == expected
+        bound = bind_next_round_plan(constraints=scope, history=history, decision=decision)
+        assert bound._arc_facet_term_positions == expected
+        assert bound.constraints is scope and bound.optional_terms == ("外交聲明", "產業反應")
+        assert bound._arc_pressure_query == "focus"
+
+
+def test_arc_facet_terms_cannot_bypass_constructor_or_bound_plan_validation(monkeypatch):
+    from dataclasses import replace
+    scope, history, _ = _mixed_facet_contract_fixture(monkeypatch)
+    with pytest.raises(ValueError, match="invalid_arc_facet_terms_pilot"):
+        AdaptiveRetrievalPlanner(lambda *a, **k: "", _arc_deep_facet_terms_enabled=True)
+    decision = PlannerDecision("search", "COVERAGE_GAP", ("外交聲明", "產業反應"),
+        ("各國外交回應", "其他影響"), _arc_pressure_query="focus",
+        _arc_facet_term_positions=(0, 1))
+    for bad in ((0, 0), (0, True), (0, 2), [0, 1]):
+        with pytest.raises(ValueError, match="invalid_facet_term_positions"):
+            bind_next_round_plan(constraints=scope, history=history,
+                                 decision=replace(decision, _arc_facet_term_positions=bad))
+    with pytest.raises(ValueError, match="invalid_facet_term_positions"):
+        bind_next_round_plan(constraints=scope, history=history,
+                             decision=replace(decision, _arc_pressure_query="none"))

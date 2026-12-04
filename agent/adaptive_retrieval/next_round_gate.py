@@ -13,11 +13,11 @@ from dataclasses import dataclass, replace
 from .contracts import QueryConstraints, RoundEvidenceSummary
 from .planner import (
     AdaptiveRetrievalPlanner, BoundNextRoundPlan,
-    bind_next_round_plan,
+    bind_next_round_plan, facet_terms_eligible,
 )
 from .request_budget import RequestAdmissionBudget
 from .arc_deep_planner_hint import (DeepPlannerHint, candidate_expansion_advised,
-                                    pressure_query_mode_for_targets)
+                                    pressure_query_mode_for_targets, source_only_pressure_positions)
 
 
 _REASONS = frozenset((
@@ -149,6 +149,13 @@ def propose_budgeted_next_round(
                          hint, constraints, history[-1], decision.target_aspects
                      ) != decision._arc_pressure_query)):
             decision = replace(decision, _arc_pressure_query="none")
+        if decision._arc_facet_term_positions and (
+                planner._arc_deep_facet_terms_enabled is not True
+                or decision._arc_pressure_query != "focus"
+                or not facet_terms_eligible(hint, constraints, history[-1],
+                    decision.target_aspects, source_only_pressure_positions(
+                        hint, constraints, history[-1]))):
+            decision = replace(decision, _arc_facet_term_positions=())
         bound = bind_next_round_plan(
             constraints=constraints, history=history, decision=decision,
         )

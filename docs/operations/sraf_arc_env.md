@@ -317,3 +317,6 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 
 
 #650 後續整合修正：正式 next-round admission gate 必須重新核對已選面向的策略，而非僅用舊的全域 pressure mode；並與 planner 一致處理 feedback opt-out。來源缺口替代策略保留已核准的單輪單策略及原查詢限制。新增 budget gate 與完整 synthetic PIT→語意評估→規劃→admission→實際 DSL 回歸；尚待 CI，非實機驗收。
+
+
+私有 `_arc_deep_facet_terms_enabled` 契約（預設 False，須既有 pressure opt-in）：只有原 focus prompt 已呈現混合缺口 source-only alternative 時，才額外允許模型在原四欄 JSON 的 search 回覆中提供 `facet_term_positions`。每個可選詞對應一個所選面向的零起始位置（最多 8 詞／5 面向），所有所選面向均須有詞，拒絕布林、越界、歧義、未知標籤及未允許欄位；舊四欄回覆仍合法。重新核對已呈現的兩種策略資格及 admission，撤銷時捨棄對應，不額外呼叫。對應只作私有候選意圖，不是語意證明或執行授權；本階段 ES adapter 仍執行原單策略，尚無混合 DSL、正式啟用或實機品質驗收。

@@ -67,3 +67,5 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 - [ ] Mixed-gap selected-facet strategy candidate: validate exact pre-advertised alternative, post-callback scope, mixed/unknown labels, and opt-in parity; actual same-snapshot source novelty and per-facet quality remain open. Simultaneous within-round allocation remains separate.
 
 - [ ] Verify #650 downstream admission correction through exact-head budget and synthetic actual query regression; only then advance simultaneous mixed-facet strategy. Live same-snapshot quality/resources remain open.
+
+- [ ] Mixed facet term contract candidate: validate exact-head parser/binding/admission, prompt-cap/default parity and revocation. Next implement a single bounded PIT query using independently partitioned expansion/focus terms, end-to-end actual DSL and truthful combined strategy feedback before any live pilot. No additional forced calls or live promotion.
