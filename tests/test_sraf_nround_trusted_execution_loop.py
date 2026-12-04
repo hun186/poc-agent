@@ -685,6 +685,97 @@ def test_arc_feedback_zero_global_gain_does_not_hide_partial_facet_progress(monk
     assert feedback.payload_for(scope, replace(latest)) is None
 
 
+@pytest.mark.parametrize("mode", ["a2_expand", "a5_focus", "a6_expand", "baseline"])
+@pytest.mark.parametrize("semantic,reduction,expected", [
+    ((0, 0, 0), 0, True),
+    ((0, 0, 0), None, False),
+    ((0, 0, 0), 1, False),
+    ((1, 0, 0), 0, False),
+    ((1, 1, 0), 0, False),
+    ((0, 0, 1), 0, False),
+])
+def test_arc_feedback_canonical_gain_is_not_semantic_marginal_gain(
+        monkeypatch, mode, semantic, reduction, expected):
+    from dataclasses import replace
+    from agent.adaptive_retrieval.arc_deep_planner_hint import DeepRoundFeedback
+    from test_sraf_adaptive_planner_contract import make_scope, round1
+    monkeypatch.setenv("SRAF_ARC_MODE", "shadow")
+    monkeypatch.setenv("SRAF_ARC_STRATEGY", "shadow")
+    monkeypatch.setenv("SRAF_ARC_DEEP_RESOURCE_METRICS", "shadow")
+    scope = make_scope()
+    latest = replace(round1(new=2), number=2, verified_evidence=4, known_sources=2)
+    feedback = DeepRoundFeedback(scope, latest, mode, (2, 1, *semantic), reduction)
+    data = feedback.payload_for(scope, latest)
+    assert data["new_canonical_evidence"] == 2
+    assert data["new_canonical_sources"] == 1
+    assert data["avoid_immediate_repeat"] is (expected and mode != "baseline")
+    assert feedback.payload_for(replace(scope), latest) is None
+    assert feedback.payload_for(scope, replace(latest, result_incomplete=True)) is None
+
+
+@pytest.mark.parametrize("feedback_enabled", [True, False])
+def test_arc_deep_semantic_stall_switches_actual_next_query_without_extra_rounds(
+        monkeypatch, caplog, feedback_enabled):
+    from agent.adaptive_retrieval.es_pit_adapter import _query
+    monkeypatch.setenv("SRAF_ARC_MODE", "shadow")
+    monkeypatch.setenv("SRAF_ARC_STRATEGY", "shadow")
+    monkeypatch.setenv("SRAF_ARC_DEEP_RESOURCE_METRICS", "shadow")
+    monkeypatch.setenv("SRAF_ARC_RELAX", "shadow")
+    for flag in ("GROUP_FREQUENCY", "TIGHTEN", "BILINGUAL", "DEEP_FREQUENCY", "REVIEW_DEEP"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "off")
+    monkeypatch.setenv("SRAF_TOPIC_MATCH_ADAPTIVE", "off")
+    monkeypatch.setenv("SRAF_EVIDENCE_RESCUE", "0")
+    _, scope, _, budget, _, _ = _setup()
+    prompts = []
+    terms = ["外交斡旋", "外交聲明"]
+
+    def planner(prompt, *, system_prompt):
+        prompts.append(json.loads(prompt.split("\\n", 1)[1]))
+        return json.dumps({"action": "search", "reason_code": "COVERAGE_GAP",
+                           "optional_terms": [terms[len(prompts) - 1]],
+                           "target_aspects": ["外交回應"]})
+
+    c = AdaptiveRequestCoordinator(constraints=scope,
+        term_groups=(("甲軸",), ("乙軸",), ("丙軸",)),
+        effective_terms=("甲軸", "乙軸", "丙軸"), budget=budget,
+        planner=AdaptiveRetrievalPlanner(planner, _arc_deep_hint_enabled=True,
+            _arc_deep_pressure_query_enabled=True,
+            _arc_deep_feedback_enabled=feedback_enabled))
+    ev = RequestWideCoverageEvaluator(constraints=scope, target_aspects=("外交回應",))
+    first = _verified_page("FIRST1", count=4)["hits"]["hits"] + _verified_page("FIRST2", count=4)["hits"]["hits"]
+    final = _verified_page("FINAL1")["hits"]["hits"] + _verified_page("FINAL2")["hits"]["hits"]
+    es = FakeES(_page(first), _verified_page("IRRELEVANT"), _page(final))
+
+    def assessor(target, private):
+        number = c.safe_progress()["round"]
+        return number == 3 or (number == 1 and target.kind == "entity")
+
+    result = _run(c, scope, ev, es, assessor=assessor)
+    assert result.progress["termination"] == "SUFFICIENT"
+    assert len(prompts) == 2 and len(es.searches) == 3
+    assert prompts[0]["arc_advisory_read_only"]["pressure_query_guidance"]["mode"] == "expand"
+    outcome = _round_outcomes(caplog)
+    assert [r["applied_strategy"] for r in outcome] == [
+        "baseline", "a6_expand", "baseline" if feedback_enabled else "a6_expand"]
+    assert outcome[1]["new_canonical_evidence"] > 0
+    assert outcome[1]["new_canonical_sources"] > 0
+    assert outcome[1]["new_semantically_supported_evidence"] == 0
+    assert outcome[1]["new_semantically_supported_sources"] == 0
+    assert outcome[1]["newly_covered_targets"] == 0
+    advisory = prompts[1]["arc_advisory_read_only"]
+    if feedback_enabled:
+        assert advisory["previous_round_outcome"]["target_deficit_reduction"] == 0
+        assert advisory["previous_round_outcome"]["avoid_immediate_repeat"] is True
+        assert "pressure_query_guidance" not in advisory
+    else:
+        assert "previous_round_outcome" not in advisory
+        assert advisory["pressure_query_guidance"]["mode"] == "expand"
+    expected = _query(scope, optional_terms=(terms[1],), page_size=50,
+                      _arc_candidate_expansion=not feedback_enabled)
+    assert es.searches[2]["body"]["query"]["function_score"] == expected["query"]["function_score"]
+    assert budget.snapshot().remaining_es_calls == 18
+
+
 def _reuse_records(caplog):
     return [json.loads(row.getMessage().split("SRAF_ARC_DEEP_SEMANTIC_REUSE=", 1)[1])
             for row in caplog.records
