@@ -1650,3 +1650,34 @@ def test_arc_facet_outcomes_count_real_gains_and_callback_cost_without_labels(mo
     assert aspect["positive_verdicts_reused"] == (2 if case == "reuse" else 0)
     assert len(calls) == 8 and budget.snapshot().remaining_es_calls == 20
     assert "target_position" not in json.dumps(result.safe_audit())
+
+
+@pytest.mark.parametrize("case", ["pilot", "default", "metrics_off"])
+def test_arc_facet_feedback_reaches_next_planner_from_completed_round(monkeypatch, caplog, case):
+    for flag in ("MODE", "STRATEGY"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "shadow")
+    monkeypatch.setenv("SRAF_ARC_DEEP_RESOURCE_METRICS", "off" if case == "metrics_off" else "shadow")
+    for flag in ("GROUP_FREQUENCY", "DEEP_FREQUENCY", "REVIEW_DEEP"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "off")
+    c, scope, ev, budget, _, _ = _setup()
+    prompts = []
+    def planner(prompt, *, system_prompt):
+        prompts.append(json.loads(prompt.split("\n", 1)[1]))
+        return json.dumps({"action": "search", "reason_code": "COVERAGE_GAP",
+            "optional_terms": ["外交聲明"], "target_aspects": ["外交回應"]})
+    c._planner = AdaptiveRetrievalPlanner(planner, _arc_deep_hint_enabled=True,
+        _arc_deep_feedback_enabled=True, _arc_deep_facet_feedback_enabled=case != "default")
+    es = FakeES(_verified_page("A"), _verified_page("B"))
+    result = _run(c, scope, ev, es)
+    assert result.progress["termination"] == "SUFFICIENT"
+    assert len(prompts) == 1 and len(es.searches) == 2
+    data = prompts[0]["arc_advisory_read_only"].get("facet_marginal_feedback")
+    if case == "pilot":
+        assert [row["missing_aspect_position"] for row in data["missing_aspects"]] == [0, 1]
+        assert all(row["observed_signal"] == "deficit_progress" for row in data["missing_aspects"])
+        assert data["shared_round_cost"]["semantic_callback_attempts"] == 4
+        assert data["shared_round_cost"]["es_sdk_attempts"] == 3
+    else:
+        assert data is None
+    assert budget.snapshot().remaining_es_calls == 20
+    assert "facet_marginal_feedback" not in json.dumps(result.safe_audit())

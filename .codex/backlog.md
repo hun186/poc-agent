@@ -73,3 +73,5 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 - [ ] Mixed query execution candidate: exact-head CI/formal review, synthetic query and resource parity, revocation, receipt and no-repeat; follow with per-facet marginal benefit/resource measurement and fixed-snapshot live A/B. No live promotion.
 
 - [ ] Per-target marginal gain/callback cost observation candidate: exact-head CI/review and synthetic mixed/uneven/reuse/checkpoint parity. Follow with bounded request-local strategy feedback incorporating per-target deficit reduction and shared measured resource cost; distinguish observed association from counterfactual improvement. Fixed-snapshot live A/B remains open.
+
+- [ ] Validate private facet marginal feedback candidate via exact-head CI/review, malformed/stale/disabled parity and completed-round-to-planner path. Follow with bounded resource-aware stop/strategy switch policy only when trusted observation and existing authorization permit; fixed-snapshot live A/B remains open.

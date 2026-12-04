@@ -548,3 +548,55 @@ def test_arc_facet_terms_cannot_bypass_constructor_or_bound_plan_validation(monk
     with pytest.raises(ValueError, match="invalid_facet_term_positions"):
         bind_next_round_plan(constraints=scope, history=history,
                              decision=replace(decision, _arc_pressure_query="none"))
+
+
+@pytest.mark.parametrize("case", ["pilot", "default", "metrics_off", "wrong_round",
+    "wrong_scope", "bad_counts", "bad_deficits", "bad_cost", "duplicate_label"])
+def test_arc_facet_marginal_feedback_only_valid_exact_missing_targets(monkeypatch, case):
+    from dataclasses import replace
+    from agent.adaptive_retrieval.arc_deep_planner_hint import DeepRoundFeedback
+    scope, history, hint = _mixed_facet_contract_fixture(monkeypatch)
+    monkeypatch.setenv("SRAF_ARC_DEEP_RESOURCE_METRICS", "off" if case == "metrics_off" else "shadow")
+    latest = history[-1]
+    rows = ((1, 0, 0, 0, 0, 1, 3, 0), (0, 0, 0, 0, 2, 0, 4, 0))
+    feedback = DeepRoundFeedback(scope, latest, "a5_a6_mixed", (2, 1, 1, 0, 0), 0,
+                                 missing_facet_outcomes=rows, shared_cost=(3, 1, 7, 20))
+    if case == "wrong_round":
+        feedback = replace(feedback, record=replace(latest))
+    elif case == "wrong_scope":
+        feedback = replace(feedback, constraints=replace(scope))
+    elif case == "bad_counts":
+        feedback = replace(feedback, missing_facet_outcomes=((True, *rows[0][1:]), rows[1]))
+    elif case == "bad_deficits":
+        feedback = replace(feedback, missing_facet_outcomes=(rows[1], rows[0]))
+    elif case == "bad_cost":
+        feedback = replace(feedback, shared_cost=(3, 1, 6, 20))
+    elif case == "duplicate_label":
+        latest = replace(latest, missing_aspects=("各國外交回應", "各國外交回應"))
+        history = (history[0], latest)
+        hint = replace(hint, _record=latest)
+        feedback = replace(feedback, record=latest)
+    hint = replace(hint, feedback=feedback)
+    prompts = []
+    def llm(prompt, *, system_prompt):
+        prompts.append(json.loads(prompt.split("\n", 1)[1]))
+        return response(terms=["外交聲明"], aspects=["各國外交回應"])
+    planner = AdaptiveRetrievalPlanner(llm, _arc_deep_hint_enabled=True,
+        _arc_deep_feedback_enabled=True, _arc_deep_facet_feedback_enabled=case != "default")
+    result = planner.propose_next(constraints=scope, history=history, budget=budget(), _arc_hint=hint)
+    assert result.should_search and len(prompts) == 1
+    advisory = prompts[0]["arc_advisory_read_only"]
+    assert ("facet_marginal_feedback" in advisory) == (case == "pilot")
+    if case == "pilot":
+        data = advisory["facet_marginal_feedback"]
+        assert [r["observed_signal"] for r in data["missing_aspects"]] == [
+            "support_without_deficit_reduction", "no_observed_gain_change_approach"]
+        assert data["shared_round_cost"]["semantic_callback_attempts"] == 7
+        assert data["next_round_budget_read_only"]["remaining_es_calls"] == 3
+        assert data["next_round_budget_read_only"]["retrieval_seconds_before_generation_reserve"] == 1200
+    assert "news_test" not in json.dumps(prompts)
+
+
+def test_arc_facet_feedback_requires_existing_feedback_opt_in():
+    with pytest.raises(ValueError, match="invalid_arc_facet_feedback_pilot"):
+        AdaptiveRetrievalPlanner(lambda *a, **k: "", _arc_deep_facet_feedback_enabled=True)

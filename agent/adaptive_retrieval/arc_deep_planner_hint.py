@@ -35,6 +35,58 @@ class DeepRoundFeedback:
     mode: str
     gains: tuple[int, ...]
     deficit_reduction: int | None
+    missing_facet_outcomes: tuple[tuple[int, ...], ...] = field(default=(), repr=False)
+    shared_cost: tuple[int, ...] = field(default=(), repr=False)
+
+    def facet_payload_for(self, constraints, latest, deficits):
+        """Bounded advisory only: exact current missing positions, no labels."""
+        if self.payload_for(constraints, latest) is None:
+            return None
+        rows, cost = self.missing_facet_outcomes, self.shared_cost
+        if (type(rows) is not tuple or not rows
+                or len(rows) != len(latest.missing_aspects)
+                or len(set(latest.missing_aspects)) != len(rows)
+                or type(deficits) is not tuple or len(deficits) != len(rows)
+                or type(cost) is not tuple or len(cost) != 4
+                or any(type(n) is not int or not 0 <= n <= cap
+                       for n, cap in zip(cost, (86400, 1, 86400, 86400000)))):
+            return None
+        output = []
+        for i, (row, deficit) in enumerate(zip(rows, deficits)):
+            if (type(row) is not tuple or len(row) != 8
+                    or any(type(n) is not int or not 0 <= n <= cap for n, cap in zip(
+                        row, (16384, 16384, 20, 10, 20, 10, 86400, 86400)))):
+                return None
+            e, s, er, sr, eg, sg, calls, reuse = row
+            if ((eg, sg) != deficit or not (eg or sg)
+                    or e > latest.verified_evidence or s > latest.known_sources
+                    or er > e or sr > s or er + eg > 20 or sr + sg > 10
+                    or e > calls + reuse or s > calls + reuse):
+                return None
+            if er or sr:
+                signal = "deficit_progress"
+            elif e or s:
+                signal = "support_without_deficit_reduction"
+            elif calls:
+                signal = "no_observed_gain_change_approach"
+            elif reuse:
+                signal = "reuse_only_no_new_gain"
+            else:
+                signal = "unobserved"
+            output.append({"missing_aspect_position": i,
+                "new_semantic_evidence": e, "new_semantic_sources": s,
+                "evidence_deficit_reduction": er, "source_deficit_reduction": sr,
+                "semantic_callback_attempts": calls, "positive_verdicts_reused": reuse,
+                "observed_signal": signal})
+        if (sum(row[6] for row in rows) > cost[2]
+                or (self.deficit_reduction is not None
+                    and sum(row[2] + row[3] for row in rows) > self.deficit_reduction)):
+            return None
+        return {"scope": "previous_joint_round_observation_not_causal_or_exclusion",
+                "missing_aspects": output,
+                "shared_round_cost": {"es_sdk_attempts": cost[0],
+                    "planner_callback_attempts": cost[1],
+                    "semantic_callback_attempts": cost[2], "elapsed_ms": cost[3]}}
 
     def payload_for(self, constraints, latest):
         if (not hint_scope_enabled()
