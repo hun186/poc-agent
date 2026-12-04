@@ -53,3 +53,13 @@ request attempts on successful capture. Preflight attempts are separate;
 no actual paired full-production latency or token usage is measured here.
 Both offline A6 arms replay the same frozen single response. Live private
 TLS/mapping/load and human labeling have not been verified by Hosted CI.
+
+## Prepare a private A9 batch from saved captures
+
+After an independently authorized capture on the private host, place the one-case capture JSON files in an owner-only POSIX directory. Create a private manifest in that directory with exactly policy (existing A9 acceptance policy), mode ("zero" or "nonzero"), and cases (each has capture, facet_names, min_evidence, min_sources). The capture field is a single explicit JSON filename alongside the manifest; no glob or directory traversal. Use distinct manifests per mode.
+
+```bash
+python -m agent.es.evidence_core.arc_a9_capture_plan PRIVATE_CAPTURE_MANIFEST.json NEW_PRIVATE_PLAN.json
+```
+
+The input and output parent directories must be owner-only; input files owner-only regular files, no symlinks, output exclusive 0600. Each selected file must be the existing one-case capture list. Preflight checks exhausted primary response, existing nonzero pilot or zero-pool eligibility, exact batch metadata/digest uniqueness and 2 MiB aggregate plan bound. Any ineligible case blocks the whole plan and returns counts without silently selecting successful cases; malformed input returns a sanitized error. The resulting plan is directly compatible with the existing trusted Python batch runner. No network/LLM invocation, grant, actual replay parity, same-snapshot/identity attestation or production activation. This is not an actual production request capture. The operator must independently select representative cases, confirm authorization, and later perform actual paired replay. Existing narrow eligibility may reject large real retrievals; do not weaken it to force an experiment through.
