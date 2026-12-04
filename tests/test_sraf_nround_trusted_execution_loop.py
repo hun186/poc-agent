@@ -730,7 +730,7 @@ def test_arc_deep_semantic_stall_switches_actual_next_query_without_extra_rounds
     terms = ["外交斡旋", "外交聲明"]
 
     def planner(prompt, *, system_prompt):
-        prompts.append(json.loads(prompt.split("\\n", 1)[1]))
+        prompts.append(json.loads(prompt.split("\n", 1)[1]))
         return json.dumps({"action": "search", "reason_code": "COVERAGE_GAP",
                            "optional_terms": [terms[len(prompts) - 1]],
                            "target_aspects": ["外交回應"]})
