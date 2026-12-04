@@ -422,3 +422,51 @@ def test_arc_pressure_prioritizes_source_only_deficit_over_local_volume(
     bound = bind_next_round_plan(constraints=scope, history=(round1(), latest), decision=decision)
     assert bound.constraints is scope
     assert bound._arc_pressure_query == expected
+
+
+@pytest.mark.parametrize("targets,case,expected", [
+    (["各國外交回應"], "pilot", "expand"),
+    (["其他影響"], "pilot", "focus"),
+    (["各國外交回應", "其他影響"], "pilot", "focus"),
+    (["未知面向"], "pilot", "none"),
+    (["各國外交回應"], "revoked", "none"),
+    (["各國外交回應"], "off", "focus"),
+    (["各國外交回應"], "stalled", "focus"),
+    (["各國外交回應"], "default", "none"),
+])
+def test_arc_mixed_deficits_bind_strategy_to_selected_facets(monkeypatch, targets, case, expected):
+    from dataclasses import replace
+    from agent.adaptive_retrieval.arc_deep_planner_hint import DeepPlannerHint, DeepRoundFeedback
+    from agent.adaptive_retrieval.arc_deep_local_advisory import LocalPressureAdvisory
+    for flag in ("MODE", "STRATEGY", "TIGHTEN", "DEEP_RESOURCE_METRICS"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "shadow")
+    monkeypatch.setenv("SRAF_ARC_RELAX", "off" if case == "off" else "shadow")
+    scope = make_scope()
+    latest = replace(round1(), number=2, verified_evidence=50, known_sources=12,
+                     missing_aspects=("各國外交回應", "其他影響"))
+    feedback = DeepRoundFeedback(scope, latest, "a6_expand", (2, 1, 0, 0, 0), 0) if case == "stalled" else None
+    hint = DeepPlannerHint(scope, latest, "inspect_high_volume_coverage_gap", 24, 48, 2, 1,
+        missing_target_deficits=((0, 1), (2, 0)),
+        pressure_advisory=LocalPressureAdvisory(
+            high=(48,), retained=(("all_text_axes", 24, 12),)), feedback=feedback)
+    prompts = []
+    def llm(prompt, *, system_prompt):
+        prompts.append(json.loads(prompt.split("\n", 1)[1]))
+        if case == "revoked":
+            monkeypatch.setenv("SRAF_ARC_RELAX", "off")
+        return response(terms=["外交聲明"], aspects=targets)
+    planner = AdaptiveRetrievalPlanner(llm, _arc_deep_hint_enabled=True,
+        _arc_deep_pressure_query_enabled=case != "default", _arc_deep_feedback_enabled=True)
+    decision = planner.propose_next(constraints=scope,
+        history=(round1(), latest), budget=budget(), _arc_hint=hint)
+    assert decision.should_search and decision._arc_pressure_query == expected
+    assert len(prompts) == 1
+    guidance = prompts[0]["arc_advisory_read_only"].get("pressure_query_guidance", {})
+    if case in ("pilot", "revoked"):
+        assert guidance["source_only_alternative"]["missing_aspect_positions"] == [0]
+        assert guidance["source_only_alternative"]["mode"] == "expand"
+    else:
+        assert "source_only_alternative" not in guidance
+    bound = bind_next_round_plan(constraints=scope, history=(round1(), latest), decision=decision)
+    assert bound.constraints is scope
+    assert bound._arc_pressure_query == expected

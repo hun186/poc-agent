@@ -14,7 +14,7 @@ from typing import Callable
 
 from .arc_deep_planner_hint import (DeepPlannerHint, hint_scope_enabled,
                                     candidate_expansion_advised, pressure_query_mode, pressure_query_targets_missing,
-                                    PRESSURE_QUERY_MODES)
+                                    PRESSURE_QUERY_MODES, source_only_pressure_positions)
 from .arc_deep_resource_metrics import measured_planner_callback
 from .contracts import (
     BudgetSnapshot, QueryConstraints, RoundEvidenceSummary, _bounded_text,
@@ -170,6 +170,15 @@ def _build_prompt(
                              "以與原主題及缺漏面向相符的替代寫法補查候選；"
                              "優先填補各面向的證據／獨立來源缺口，不降低證據驗證門檻。")}
                 advisory["pressure_query_guidance"]["target_rule"] = "target_aspects 僅選目前 missing_aspects 的原始標籤"
+                if _arc_pressure_query == "focus":
+                    positions = source_only_pressure_positions(_arc_hint, constraints, history[-1])
+                    if positions and len(positions) < len(history[-1].missing_aspects):
+                        advisory["pressure_query_guidance"]["source_only_alternative"] = {
+                            "missing_aspect_positions": list(positions),
+                            "mode": "expand",
+                            "goal": "若本輪僅選這些面向，使用有利於補查不同獨立來源的替代語意詞；"
+                                    "若同時選其他面向，維持原 focus 策略。"
+                        }
             payload["arc_advisory_read_only"] = advisory
             expanded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
             # Never lose an otherwise admissible baseline prompt just to
@@ -267,10 +276,18 @@ class AdaptiveRetrievalPlanner:
             if expand:
                 advisory = json.loads(prompt.split("\n", 1)[1]).get("arc_advisory_read_only", {})
                 expand = "candidate_expansion_guidance" in advisory
+            source_only = ()
             if pressure != "none":
                 advisory = json.loads(prompt.split("\n", 1)[1]).get("arc_advisory_read_only", {})
-                if advisory.get("pressure_query_guidance", {}).get("mode") != pressure:
+                guidance = advisory.get("pressure_query_guidance", {})
+                if guidance.get("mode") != pressure:
                     pressure = "none"
+                elif pressure == "focus":
+                    alternative = guidance.get("source_only_alternative", {})
+                    positions = source_only_pressure_positions(hint, constraints, latest)
+                    if (positions and alternative.get("mode") == "expand"
+                            and alternative.get("missing_aspect_positions") == list(positions)):
+                        source_only = positions
             output = measured_planner_callback(self, prompt, system_prompt=ADAPTIVE_PLANNER_SYSTEM)
             prior = {
                 term.casefold() for entry in history for term in entry.search_terms
@@ -282,7 +299,17 @@ class AdaptiveRetrievalPlanner:
             if (pressure != "none" and decision.should_search
                     and pressure_query_targets_missing(decision.target_aspects, latest)
                     and pressure_query_mode(hint, constraints, latest) == pressure):
-                decision = replace(decision, _arc_pressure_query=pressure)
+                selected = pressure
+                if source_only and all(
+                    label in tuple(latest.missing_aspects[i] for i in source_only)
+                    for label in decision.target_aspects
+                ):
+                    # The model saw the alternative before proposing terms.
+                    # Revalidate it after the callback; if revoked, use only
+                    # the baseline instead of interpreting expand terms as focus.
+                    selected = ("expand" if source_only == source_only_pressure_positions(
+                        hint, constraints, latest) else "none")
+                decision = replace(decision, _arc_pressure_query=selected)
             return decision
         except Exception:
             # Do not expose raw exception, provider output, or private question.
