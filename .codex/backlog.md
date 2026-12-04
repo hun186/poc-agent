@@ -65,3 +65,5 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 - [ ] Source-only semantic deficit priority candidate: exercise planner contract for source-only versus evidence/mixed/unknown deficits, disabled expansion and #648 stall; compare actual source novelty and per-facet support in private fixed-snapshot acceptance before promotion.
 
 - [ ] Mixed-gap selected-facet strategy candidate: validate exact pre-advertised alternative, post-callback scope, mixed/unknown labels, and opt-in parity; actual same-snapshot source novelty and per-facet quality remain open. Simultaneous within-round allocation remains separate.
+
+- [ ] Verify #650 downstream admission correction through exact-head budget and synthetic actual query regression; only then advance simultaneous mixed-facet strategy. Live same-snapshot quality/resources remain open.

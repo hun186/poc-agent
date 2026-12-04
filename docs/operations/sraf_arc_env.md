@@ -314,3 +314,6 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 
 
 混合面向缺口：若原 pressure 策略為 focus，且已驗證缺口中包含可獨立選擇的僅欠來源面向，既有 planner prompt 會附上該面向位置及 expand 替代策略。模型仍只提交原有 target_aspects/optional_terms；僅當所選標籤全屬已呈現的來源缺口面向，且呼叫後重新檢查原 focus 與 expand scope/feedback，才綁定 expand。混合選擇維持 focus，未知標籤、prompt cap、撤銷保留 baseline；沒有新增 ES/LLM 呼叫、DSL 或證據放寬。仍是單輪單策略，不是同輪多策略並行，真實品質待驗。
+
+
+#650 後續整合修正：正式 next-round admission gate 必須重新核對已選面向的策略，而非僅用舊的全域 pressure mode；並與 planner 一致處理 feedback opt-out。來源缺口替代策略保留已核准的單輪單策略及原查詢限制。新增 budget gate 與完整 synthetic PIT→語意評估→規劃→admission→實際 DSL 回歸；尚待 CI，非實機驗收。

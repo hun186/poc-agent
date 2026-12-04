@@ -128,3 +128,5 @@
 - With complete semantic facet deficits, if every missing facet has zero evidence deficit but a positive independent-source deficit, prioritize existing opt-in candidate expansion over a local high-volume focus signal. Preserve original priority for mixed/unknown deficits and when expansion is disabled or immediately stalled. This is a bounded strategy heuristic, not new-source targeting or proof of gain; no authority or default change.
 
 - Mixed-deficit pressure choice: use the same existing admitted planner call and exact facet positions to offer a source-only expansion alternative to focus. Only all-selected source-only labels may bind that alternative after fresh scope and feedback validation; otherwise preserve focus or baseline on revocation. Single strategy per round remains; no new caller authority, query DSL, or verified evidence change.
+
+- Revalidate selected-facet strategy consistently at next-round admission, not global pressure mode alone; use same opt-in/feedback scope as planner. Ambiguous label shared by source-only and other targets is not eligible for the alternative. No widening of hard constraints or additional call allocation.
