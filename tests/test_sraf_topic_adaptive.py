@@ -2199,3 +2199,81 @@ def test_a9_private_batch_runner_preserves_entered_and_unentered(monkeypatch, tm
             (root / "entered-003.json").write_text("{}")
         assert inspection.inspect_private_batch(root) is None, scenario
     assert not calls
+
+def test_a9_capture_plan_from_saved_primary_capture(monkeypatch, tmp_path, capsys):
+    import copy
+    import os
+    import pytest
+    from agent.es.evidence_core import arc_a9_capture_plan as capture_plan
+    from agent.es.evidence_core.arc_a9_isolated_replay import _read_private
+
+    if os.name != "posix":
+        pytest.skip("private POSIX file boundary")
+    tmp_path.chmod(0o700)
+    _, fixture, _ = _a9_frozen_report_fixture(monkeypatch)
+    policy = {"minimum_cases": 1, "min_full_precision_delta_bps": 0,
+              "min_top20_precision_delta_bps": 0, "min_net_relevant_gain": 0,
+              "max_elapsed_increase_ms": 0, "max_es_call_increase": 0,
+              "max_llm_call_increase": 0, "max_prompt_token_increase": 0,
+              "max_completion_token_increase": 0}
+
+    def save(name, value):
+        path = tmp_path / name
+        path.write_text(json.dumps(value), encoding="utf-8")
+        path.chmod(0o600)
+        return path
+
+    def entry(name):
+        return {"capture": name, "facet_names": ["政策"],
+                "min_evidence": 1, "min_sources": 1}
+
+    save("capture.json", [fixture])
+    manifest = {"policy": policy, "mode": "nonzero", "cases": [entry("capture.json")]}
+    source = save("manifest.json", manifest)
+    target = tmp_path / "plan.json"
+    capsys.readouterr()
+    assert capture_plan.main([str(source), str(target)]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "READY_FOR_PRIVATE_REPLAY" and result["eligible"] == 1
+    assert result["replay_parity_proven"] is result["production_authorized"] is False
+    assert "PRIVATE-QUERY" not in json.dumps(result)
+    assert _read_private(target) == {"policy": policy, "mode": "nonzero",
+        "cases": [{"fixture": fixture, "facet_names": ["政策"],
+                   "min_evidence": 1, "min_sources": 1}]}
+    assert target.stat().st_mode & 0o077 == 0
+    assert capture_plan.main([str(source), str(target)]) == 2
+    assert not capsys.readouterr().out
+
+    # An eligible zero pool is separately prepared, not mixed into nonzero.
+    zero = _zero_baseline_fixture()
+    save("zero.json", [zero])
+    zero_manifest = {**manifest, "mode": "zero", "cases": [entry("zero.json")]}
+    plan, result = capture_plan.prepare_capture_plan(zero_manifest, tmp_path)
+    assert plan is not None and result["eligible"] == 1
+    assert plan["cases"][0]["fixture"] == zero
+
+    # Truncated response blocks the entire plan, without silently dropping it.
+    truncated = copy.deepcopy(fixture)
+    truncated["response"]["hits"]["total"]["value"] = 2
+    save("truncated.json", [truncated])
+    blocked = {**manifest, "cases": [entry("capture.json"), entry("truncated.json")]}
+    source = save("blocked.json", blocked)
+    capsys.readouterr()
+    assert capture_plan.main([str(source), str(tmp_path / "blocked-plan.json")]) == 2
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "BLOCKED" and result["eligible"] == result["ineligible"] == 1
+    assert not (tmp_path / "blocked-plan.json").exists()
+    save("duplicate.json", [fixture])
+    assert capture_plan.prepare_capture_plan(
+        {**manifest, "cases": [entry("capture.json"), entry("duplicate.json")]}, tmp_path) is None
+    assert capture_plan.prepare_capture_plan(
+        {**manifest, "cases": [entry("../capture.json")]}, tmp_path) is None
+    link = tmp_path / "link.json"
+    link.symlink_to(tmp_path / "capture.json")
+    source = save("link-manifest.json", {**manifest, "cases": [entry("link.json")]})
+    assert capture_plan.main([str(source), str(tmp_path / "link-plan.json")]) == 2
+    assert not (tmp_path / "link-plan.json").exists()
+    (tmp_path / "capture.json").chmod(0o644)
+    source = save("public-manifest.json", manifest)
+    assert capture_plan.main([str(source), str(tmp_path / "public-plan.json")]) == 2
+    assert not (tmp_path / "public-plan.json").exists()
