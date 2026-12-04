@@ -205,6 +205,19 @@ def pressure_query_mode(hint, constraints, latest):
     data = hint.payload_for(constraints, latest)
     if not data or not latest.missing_aspects:
         return "none"
+    # When every known missing facet already has enough semantic evidence
+    # but lacks independent sources, prioritize candidate breadth rather
+    # than a local high-volume ranking signal. This is a search heuristic,
+    # not a guarantee of finding distinct sources or admitting evidence.
+    deficits = data.get("missing_aspect_deficits", ())
+    if (data["candidate_sources"] > 0
+            and data["cumulative_semantically_supported_evidence"] > 0
+            and deficits
+            and all(d["additional_evidence_needed"] == 0
+                    and d["additional_distinct_sources_needed"] > 0 for d in deficits)
+            and pressure_query_scope_enabled("expand")
+            and not _avoid_repeat(data, "a6_expand")):
+        return "expand"
     if ("local_tightening_counterfactual" in data
             and pressure_query_scope_enabled("focus")
             and not _avoid_repeat(data, "a5_focus")):

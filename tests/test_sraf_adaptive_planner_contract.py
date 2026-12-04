@@ -374,3 +374,51 @@ def test_arc_pilot_malformed_facet_deficits_abstain_without_extra_call(monkeypat
         constraints=scope, history=(latest,), budget=budget(), _arc_hint=hint)
     assert result.should_search
     assert len(calls) == 1 and "arc_advisory_read_only" not in calls[0]
+
+
+
+@pytest.mark.parametrize("deficits,relax,stalled,expected", [
+    (((0, 1),), "shadow", False, "expand"),
+    (((1, 0),), "shadow", False, "focus"),
+    (((1, 1),), "shadow", False, "focus"),
+    ((), "shadow", False, "focus"),
+    (((0, 1),), "off", False, "focus"),
+    (((0, 1),), "shadow", True, "focus"),
+])
+def test_arc_pressure_prioritizes_source_only_deficit_over_local_volume(
+        monkeypatch, deficits, relax, stalled, expected):
+    from dataclasses import replace
+    from agent.adaptive_retrieval.arc_deep_planner_hint import (
+        DeepPlannerHint, DeepRoundFeedback, pressure_query_mode,
+    )
+    from agent.adaptive_retrieval.arc_deep_local_advisory import LocalPressureAdvisory
+    for flag in ("MODE", "STRATEGY", "TIGHTEN", "DEEP_RESOURCE_METRICS"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "shadow")
+    monkeypatch.setenv("SRAF_ARC_RELAX", relax)
+    scope = make_scope()
+    latest = replace(round1(), number=2, verified_evidence=50, known_sources=12)
+    feedback = DeepRoundFeedback(scope, latest, "a6_expand", (2, 1, 0, 0, 0), 0) if stalled else None
+    hint = DeepPlannerHint(
+        scope, latest, "inspect_high_volume_coverage_gap", 24, 48, 2, 1,
+        missing_target_deficits=deficits,
+        pressure_advisory=LocalPressureAdvisory(
+            high=(48,), retained=(("all_text_axes", 24, 12),)),
+        feedback=feedback)
+    assert pressure_query_mode(hint, scope, latest) == expected
+    assert pressure_query_mode(hint, replace(scope), latest) == "none"
+    prompts = []
+
+    def llm(prompt, *, system_prompt):
+        prompts.append(json.loads(prompt.split("\n", 1)[1]))
+        return response(terms=["外交聲明"], aspects=["各國外交回應"])
+
+    planner = AdaptiveRetrievalPlanner(llm, _arc_deep_hint_enabled=True,
+        _arc_deep_pressure_query_enabled=True, _arc_deep_feedback_enabled=True)
+    decision = planner.propose_next(constraints=scope,
+        history=(round1(), latest), budget=budget(), _arc_hint=hint)
+    assert decision.should_search and decision._arc_pressure_query == expected
+    assert len(prompts) == 1
+    assert prompts[0]["arc_advisory_read_only"]["pressure_query_guidance"]["mode"] == expected
+    bound = bind_next_round_plan(constraints=scope, history=(round1(), latest), decision=decision)
+    assert bound.constraints is scope
+    assert bound._arc_pressure_query == expected
