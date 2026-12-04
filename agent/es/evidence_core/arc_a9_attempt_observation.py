@@ -15,6 +15,21 @@ from .arc_facet_review_packet import _encoded
 from .arc_relax_replay import _MAX_CASE_BYTES
 
 
+def _freeze_case(case, mode):
+    if type(case) is not dict or mode not in ("zero", "nonzero"):
+        return None
+    try:
+        raw = (_encoded(case) if mode == "zero" else
+               json.dumps(case, ensure_ascii=False, sort_keys=True,
+                          separators=(",", ":"), allow_nan=False).encode("utf-8"))
+        if not 0 < len(raw) <= _MAX_CASE_BYTES:
+            return None
+        frozen = json.loads(raw)
+        return frozen, hashlib.sha256(raw).hexdigest()
+    except (TypeError, ValueError, RecursionError, UnicodeError):
+        return None
+
+
 def observe_frozen_attempt(case, *, mode, authorize, report_call, deadline,
                            authorize_a6=None, assess_a6=None):
     """Return a private pair (or None) and a count-only observation.
@@ -33,16 +48,10 @@ def observe_frozen_attempt(case, *, mode, authorize, report_call, deadline,
             or (mode == "zero" and authorize_a6 is None)):
         return None
     started = time.monotonic_ns()
-    try:
-        raw = (_encoded(case) if mode == "zero" else
-               json.dumps(case, ensure_ascii=False, sort_keys=True,
-                          separators=(",", ":"), allow_nan=False).encode("utf-8"))
-        if not 0 < len(raw) <= _MAX_CASE_BYTES:
-            return None
-        frozen = json.loads(raw)
-        digest = hashlib.sha256(raw).hexdigest()
-    except (TypeError, ValueError, RecursionError, UnicodeError):
+    prepared = _freeze_case(case, mode)
+    if prepared is None:
         return None
+    frozen, digest = prepared
 
     report_attempts = semantic_attempts = 0
 

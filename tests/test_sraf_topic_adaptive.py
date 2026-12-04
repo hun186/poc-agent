@@ -2057,3 +2057,80 @@ def test_a9_private_bundle_prepares_and_evaluates_saved_attempts(monkeypatch, tm
     link.symlink_to(source)
     assert bundle.main(["prepare", str(link), str(tmp_path / "linked")]) == 2
     assert not (tmp_path / "linked").exists()
+
+def test_a9_private_batch_runner_preserves_entered_and_unentered(monkeypatch, tmp_path):
+    import copy
+    import os
+    import pytest
+    from agent.es.evidence_core import arc_a9_batch_runner as batch
+    from agent.es.evidence_core.arc_a9_review_bundle import _FILES
+    from agent.es.evidence_core.arc_a9_isolated_replay import _read_private
+
+    if os.name != "posix":
+        pytest.skip("private POSIX file boundary")
+    _, fixture, deadline = _a9_frozen_report_fixture(monkeypatch)
+    policy = {"minimum_cases": 1, "min_full_precision_delta_bps": 0,
+              "min_top20_precision_delta_bps": 0, "min_net_relevant_gain": 0,
+              "max_elapsed_increase_ms": 0, "max_es_call_increase": 0,
+              "max_llm_call_increase": 0, "max_prompt_token_increase": 0,
+              "max_completion_token_increase": 0}
+    entry = {"fixture": fixture, "facet_names": ["政策"],
+             "min_evidence": 1, "min_sources": 1}
+    second = {**entry, "fixture": {**fixture, "query": "PRIVATE-QUERY-2"}}
+    third = {**entry, "fixture": {**fixture, "query": "PRIVATE-QUERY-3"}}
+    plan = {"policy": policy, "mode": "nonzero", "cases": [entry, second, third]}
+    calls = []
+
+    def generate(*a, **kw):
+        calls.append(kw)
+        return "合成測試報告 [1]"
+
+    def execute(spec, folder, auth, report=generate):
+        return batch.run_private_batch(spec, tmp_path / folder, authorize=auth,
+                                       report_call=report, deadline=deadline)
+
+    # Every result is generated through the existing real isolated pair path.
+    successful = execute({**plan, "cases": [entry, second]}, "complete", lambda **kw: True)
+    assert successful["status"] == "REVIEW_BUNDLE_CREATED"
+    assert successful["planned"] == successful["saved_results"] == successful["completed"] == 2
+    assert len(calls) == 4
+    root = tmp_path / "complete"
+    manifest = _read_private(root / "manifest.json")
+    assert len(manifest["attempts"]) == 2
+    assert all((root / "review" / name).is_file() for name in _FILES)
+    assert (root / "plan.json").stat().st_mode & 0o077 == 0
+    assert execute(plan, "complete", lambda **kw: True) is None
+    assert len(calls) == 4
+
+    calls.clear()
+    first_digest = batch._freeze_case(fixture, "nonzero")[1]
+    stopped = execute(plan, "stopped", lambda **kw: kw["fixture_digest"] == first_digest)
+    assert stopped["status"] == "STOPPED_INCOMPLETE_ATTEMPT"
+    assert stopped["completed"] == stopped["saved_incomplete"] == stopped["unentered"] == 1
+    assert len(calls) == 2
+    root = tmp_path / "stopped"
+    assert _read_private(root / "result-002.json")["pair"] is None
+    assert not (root / "entered-003.json").exists()
+    assert not (root / "review").exists()
+    assert len(_read_private(root / "plan.json")["cases"]) == 3
+
+    def interrupt(*a, **kw):
+        raise KeyboardInterrupt
+
+    unknown = execute(plan, "interrupted", lambda **kw: True, interrupt)
+    assert unknown["status"] == "INTERRUPTED"
+    assert unknown["entered_without_saved_result"] == 1 and unknown["unentered"] == 2
+    root = tmp_path / "interrupted"
+    assert (root / "entered-001.json").is_file() and not (root / "result-001.json").exists()
+
+    for i, invalid in enumerate(({**plan, "cases": [entry, entry]},
+                                 {**plan, "cases": [entry, {**second, "facet_names": []}]},
+                                 {**plan, "mode": "zero"})):
+        assert execute(invalid, "bad-%s" % i, lambda **kw: True) is None
+        assert not (tmp_path / ("bad-%s" % i)).exists()
+
+    calls.clear()
+    last_failed = execute({**plan, "cases": [entry]}, "all_failed", lambda **kw: False)
+    assert last_failed["status"] == "REVIEW_BUNDLE_CREATED"
+    assert last_failed["saved_incomplete"] == 1 and not calls
+    assert _read_private(tmp_path / "all_failed" / "review" / "selection_labels.json") is None
