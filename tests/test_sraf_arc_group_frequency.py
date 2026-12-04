@@ -2153,3 +2153,520 @@ def test_a9_human_review_cli_private_output_no_overwrite(tmp_path, capsys):
     for sentinel in ("LOCAL_DOC", "LOCAL_NOTE", "fixed question", "input_digest"):
         assert sentinel not in logs.out and sentinel not in logs.err
     assert "LOCAL_NOTE" not in output.read_text()
+
+
+def _a9_chat_review_manifest(tmp_path):
+    from agent.arc_ordinary_resource_metrics import OrdinaryResourceMeasurement
+    manifest = _a9_capture_bundle_manifest(tmp_path)
+    manifest["facet_names"] = [["停火", "醫療"]]
+    case = manifest["cases"][0]
+    for arm in ("baseline", "candidate"):
+        case["resources"][arm] = {"status": "completed", "elapsed_ms": None,
+                                  "es_calls": None, "llm_calls": None,
+                                  "prompt_tokens": None, "completion_tokens": None}
+    measure = OrdinaryResourceMeasurement()
+    measure.attempt("ollama_chat")
+    measure.attempt("a6_semantic_https")
+    measure.usage({"done": True, "prompt_eval_count": 12, "eval_count": 3})
+    name = "candidate-observation.json"
+    (tmp_path / name).write_text(json.dumps(measure.seal("returned")))
+    case["candidate"]["observation"] = name
+    return manifest
+
+
+def test_a9_chat_review_packet_reuses_bundle_and_single_file_reads(tmp_path):
+    from collections import Counter
+    from agent.es.evidence_core.arc_chat_review_packet import (
+        prepare_chat_review_packet, evaluate_chat_review_packet)
+    from agent.es.evidence_core.arc_relax_annotation_cli import _load
+    manifest = _a9_chat_review_manifest(tmp_path)
+    reads = Counter()
+
+    def load(path):
+        reads[path.name] += 1
+        return _load(path)
+
+    packet = prepare_chat_review_packet(manifest, tmp_path, load=load)
+    assert len(reads) == 4 and set(reads.values()) == {1}
+    assert packet["schema"] == "sraf_arc_chat_human_review_v1"
+    assert {r["text"] for r in packet["cases"][0]["rows"]} == {
+        "LOCAL_NOTE_X_472", "LOCAL_NOTE_Y_573"}
+    raw = json.dumps(packet)
+    for secret in ("LOCAL_DOC_ALPHA", "PRIVATE_SIGNED_URL", "LOSSY_OUTER_CONTEXT",
+                   "baseline_rank", "candidate_rank", "adapter_attempts",
+                   "candidate-observation.json"):
+        assert secret not in raw
+    reads.clear()
+    result = evaluate_chat_review_packet(manifest, _a9_label_human_packet(packet),
+                                         tmp_path, load=load)
+    assert len(reads) == 4 and set(reads.values()) == {1}
+    assert result["observation_schema"] == "sraf_arc_ordinary_resource_v2"
+    counts = result["adapter_comparison"]["all_attempts"]["llm_adapter_attempts"]
+    assert counts["baseline_total"] == 1 and counts["candidate_total"] == 2
+    assert result["coverage"]["candidate"]["prompt_partial_records"] == 1
+    assert result["acceptance"]["status"] == "INCOMPLETE"
+    assert result["complete_transport_totals"] is False
+    assert result["production_authorized"] is False
+
+
+@pytest.mark.parametrize("kind", ["sidecar", "response", "model", "facet", "missing_labels",
+                                  "modified_text", "swapped_arms", "mixed_schema", "missing_record"])
+def test_a9_chat_review_rejects_changed_capture_or_labels(tmp_path, kind):
+    from agent.es.evidence_core.arc_chat_review_packet import (
+        prepare_chat_review_packet, evaluate_chat_review_packet)
+    manifest = _a9_chat_review_manifest(tmp_path)
+    packet = _a9_label_human_packet(prepare_chat_review_packet(manifest, tmp_path))
+    case = manifest["cases"][0]
+    if kind in ("sidecar", "mixed_schema"):
+        path = tmp_path / case["candidate"]["observation"]
+        record = json.loads(path.read_text())
+        if kind == "sidecar":
+            record["elapsed_ms"] += 1
+        else:
+            record["schema"] = "sraf_arc_ordinary_resource_v1"
+            del record["adapter_attempts"]["a6_semantic_https"]
+            del record["adapter_attempts"]["a8_semantic_https"]
+        path.write_text(json.dumps(record))
+    elif kind in ("response", "model"):
+        path = tmp_path / case["candidate"]["response"]
+        response = json.loads(path.read_text())
+        if kind == "model":
+            response["model"] = "different"
+        else:
+            response["usage"]["prompt_tokens"] = 99
+        path.write_text(json.dumps(response))
+    elif kind == "facet":
+        manifest["facet_names"][0][0] = "不同面向"
+    elif kind == "missing_labels":
+        packet["cases"][0]["rows"][0]["gold"] = None
+    elif kind == "modified_text":
+        packet["cases"][0]["rows"][0]["text"] += " changed"
+    elif kind == "swapped_arms":
+        case["baseline"], case["candidate"] = case["candidate"], case["baseline"]
+    else:
+        case["candidate"]["observation"] = None
+    assert evaluate_chat_review_packet(manifest, packet, tmp_path) is None
+
+
+def test_a9_chat_review_cli_privacy_and_missing_observation(tmp_path, capsys):
+    from agent.es.evidence_core.arc_chat_review_packet import main
+    manifest = _a9_chat_review_manifest(tmp_path)
+    manifest["cases"][0]["candidate"]["observation"] = None
+    source, packet, labeled = (tmp_path / n for n in
+                               ("manifest.json", "packet.json", "labeled.json"))
+    source.write_text(json.dumps(manifest))
+    assert main(["prepare", str(source), str(packet)]) == 0
+    original = packet.read_bytes()
+    assert main(["prepare", str(source), str(packet)]) == 2
+    assert packet.read_bytes() == original
+    labeled.write_text(json.dumps(_a9_label_human_packet(json.loads(original))))
+    capsys.readouterr()
+    assert main(["evaluate", str(source), str(labeled)]) == 0
+    out = capsys.readouterr().out
+    assert json.loads(out)["result"]["coverage"]["candidate"]["missing_records"] == 1
+    for secret in ("LOCAL_DOC", "LOCAL_NOTE", "fixed question", "input_digest", "references"):
+        assert secret not in out
+
+
+def test_a9_chat_review_combined_input_bound(tmp_path, monkeypatch):
+    from agent.es.evidence_core import arc_chat_review_packet as review
+    manifest = _a9_chat_review_manifest(tmp_path)
+    monkeypatch.setattr(review, "MAX_FILE_BYTES", len(review._encoded(manifest)) + 1)
+    with pytest.raises(ValueError, match="combined_input_size"):
+        review.prepare_chat_review_packet(manifest, tmp_path)
+
+
+def _a9_frozen_review_data():
+    reports = _a9_report_pair()
+    case = reports["cases"][0]
+    pair = {"schema": "sraf_arc_a9_frozen_report_pair_v1",
+            "scope": "isolated_frozen_legacy_builder_then_private_report_synthesis",
+            "fixture_digest": "a" * 64, "model": "synthetic",
+            "candidate_policy": "frozen_ordinary_a6_dual_verdict_callback",
+            "semantic_callback_attempts": 1, "semantic_provider_calls": None,
+            "semantic_prompt_tokens": None, "semantic_completion_tokens": None,
+            "reports": {arm: case[arm] for arm in ("baseline", "candidate")},
+            "synthesis_observations": {
+                arm: {"elapsed_ms": elapsed, "report_callback_attempts": 1,
+                      "provider_calls": None, "prompt_tokens": None, "completion_tokens": None}
+                for arm, elapsed in (("baseline", 12), ("candidate", 17))},
+            "live_retrieval": False, "complete_transport_totals": False,
+            "production_authorized": False}
+    return {"policy": reports["policy"], "cases": [{
+        "pair": pair, "facet_names": ["停火", "醫療"],
+        "min_evidence": 1, "min_sources": 1}]}
+
+
+def test_a9_frozen_review_preserves_scope_and_unknown_full_resources():
+    from agent.es.evidence_core.arc_a9_frozen_review import prepare_frozen_review, evaluate_frozen_review
+    data = _a9_frozen_review_data()
+    packet = prepare_frozen_review(data)
+    assert packet["schema"] == "sraf_arc_a9_frozen_review_v1"
+    assert "fixture_digest" not in json.dumps(packet)
+    result = evaluate_frozen_review(data, _a9_label_human_packet(packet))
+    assert result is not None
+    assert result["acceptance"]["status"] == "INCOMPLETE"
+    assert result["synthesis_only_elapsed_ms"]["baseline_total"] == 12
+    assert result["synthesis_only_elapsed_ms"]["candidate_total"] == 17
+    assert result["semantic_callback_attempts"] == 1
+    resources = result["acceptance"]["selection_resource_screen"]["resources"]
+    assert all(row["paired_cases"] == 0 for row in resources["all_attempts"].values())
+    assert result["production_authorized"] is False
+    assert result["complete_transport_totals"] is False
+
+
+@pytest.mark.parametrize("kind", ["mode", "reused_fixture", "provider", "semantic_count",
+                                  "production", "elapsed", "changed_pair", "missing_labels",
+                                  "question", "mixed_models", "mixed_policy"])
+def test_a9_frozen_review_rejects_invalid_or_changed_pair(kind):
+    import copy
+    from agent.es.evidence_core.arc_a9_frozen_review import prepare_frozen_review, evaluate_frozen_review
+    data = _a9_frozen_review_data()
+    packet = _a9_label_human_packet(prepare_frozen_review(data))
+    pair = data["cases"][0]["pair"]
+    if kind == "mode":
+        pair["candidate_policy"] = "live"
+    elif kind in ("reused_fixture", "mixed_models", "mixed_policy"):
+        extra = copy.deepcopy(data["cases"][0])
+        if kind != "reused_fixture":
+            extra["pair"]["fixture_digest"] = "b" * 64
+        if kind == "mixed_models":
+            extra["pair"]["model"] = "different"
+        if kind == "mixed_policy":
+            extra["pair"]["candidate_policy"] = "offline_heuristic_not_live_semantic_a6"
+            for k in list(extra["pair"]):
+                if k.startswith("semantic_"):
+                    del extra["pair"][k]
+        data["cases"].append(extra)
+    elif kind == "provider":
+        pair["synthesis_observations"]["candidate"]["provider_calls"] = 1
+    elif kind == "semantic_count":
+        pair["semantic_callback_attempts"] = True
+    elif kind == "production":
+        pair["production_authorized"] = True
+    elif kind == "elapsed":
+        pair["synthesis_observations"]["candidate"]["elapsed_ms"] = -1
+    elif kind == "changed_pair":
+        pair["synthesis_observations"]["candidate"]["elapsed_ms"] += 1
+    elif kind == "missing_labels":
+        packet["cases"][0]["rows"][0]["gold"] = None
+    else:
+        pair["reports"]["candidate"]["question"] = "changed"
+    assert evaluate_frozen_review(data, packet) is None
+
+
+def test_a9_frozen_review_cli_exclusive_output_and_legacy(tmp_path, capsys):
+    from agent.es.evidence_core.arc_a9_frozen_review import main
+    data = _a9_frozen_review_data()
+    pair = data["cases"][0]["pair"]
+    pair["candidate_policy"] = "offline_heuristic_not_live_semantic_a6"
+    for key in list(pair):
+        if key.startswith("semantic_"):
+            del pair[key]
+    source, packet, labeled = (tmp_path / n for n in ("source.json", "packet.json", "labels.json"))
+    source.write_text(json.dumps(data))
+    assert main(["prepare", str(source), str(packet)]) == 0
+    original = packet.read_bytes()
+    assert main(["prepare", str(source), str(packet)]) == 2
+    assert packet.read_bytes() == original
+    labeled.write_text(json.dumps(_a9_label_human_packet(json.loads(original))))
+    capsys.readouterr()
+    assert main(["evaluate", str(source), str(labeled)]) == 0
+    out = capsys.readouterr().out
+    assert json.loads(out)["result"]["semantic_callback_attempts"] is None
+    assert not any(s in out for s in ("LOCAL_NOTE", "LOCAL_DOC", "fixed question", "input_digest"))
+
+
+def _ordinary_zero_pool_case():
+    return {"question": "主題：美國\n請分析政策及出口管制",
+            "query": "美國 政策 出口管制",
+            "groups": [["美國"], ["政策"], ["出口管制"]],
+            "date_from": "2023-08-24", "date_to": "2023-08-24",
+            "response": {"timed_out": False,
+                         "_shards": {"total": 1, "successful": 1, "failed": 0},
+                         "hits": {"total": {"relation": "eq", "value": 2},
+                                  "hits": [
+                                      _hit(["美國 政策"], uuid="PRIVATE-A", docid="1"),
+                                      _hit(["美國 出口管制"], uuid="PRIVATE-B", docid="2")]}}}
+
+
+def test_ordinary_zero_pool_counts_all_facets_without_selecting_or_egress():
+    from agent.es.evidence_core.arc_ordinary_zero_pool import diagnose_zero_pool
+    case = _ordinary_zero_pool_case()
+    record = diagnose_zero_pool(case)
+    assert record["status"] == "pool_eligible_for_future_review"
+    assert record["strict_count"] == 0 and record["candidate_rows"] == 2
+    assert record["candidate_documents"] == 2 and record["missing_facets"] == 0
+    assert record["facets"] == [{"group_ordinal": 2, "rows": 1, "documents": 1},
+                                {"group_ordinal": 3, "rows": 1, "documents": 1}]
+    assert record["production_authorized"] is False
+    assert not any(v in json.dumps(record, ensure_ascii=False)
+                   for v in ("PRIVATE-", "美國", "政策", "news_a", "2023-08-24"))
+
+
+@pytest.mark.parametrize("kind,expected", [
+    ("duplicate_uuid", "pool_insufficient"),
+    ("missing_facet", "pool_insufficient"),
+    ("wrong_date", "pool_insufficient"),
+    ("unlinked", "pool_insufficient"),
+    ("no_anchor", "no_trusted_anchor"),
+    ("overlapping_groups", "ambiguous_groups"),
+    ("nonzero", "strict_nonzero"),
+    ("lower_bound", "primary_not_exhausted_or_bounded"),
+    ("partial", "primary_not_exhausted_or_bounded"),
+    ("duplicate_id", "source_scope_unverified"),
+    ("mixed_index", "source_scope_unverified"),
+    ("too_many_rows", "parser_scope_unverified"),
+])
+def test_ordinary_zero_pool_rejects_ineligible_or_ambiguous_samples(kind, expected):
+    from agent.es.evidence_core.arc_ordinary_zero_pool import diagnose_zero_pool
+    case = _ordinary_zero_pool_case()
+    response = case["response"]
+    rows = response["hits"]["hits"]
+    if kind == "duplicate_uuid":
+        rows[1]["_source"]["uuid"] = rows[0]["_source"]["uuid"]
+    elif kind == "missing_facet":
+        rows[1] = _hit(["美國 政策"], uuid="PRIVATE-B", docid="2")
+    elif kind == "wrong_date":
+        rows[1] = _hit(["美國 出口管制"], uuid="PRIVATE-B", docid="2", date="2023-09-24")
+    elif kind == "unlinked":
+        rows[1]["_source"]["multidim_event_json"][0]["evidence_snippets"][0]["event_ids"] = ["missing"]
+    elif kind == "no_anchor":
+        case["question"] = "分析相關政策"
+    elif kind == "overlapping_groups":
+        case["groups"][2].append("政策")
+    elif kind == "nonzero":
+        rows[0] = _hit(["美國 政策 出口管制"], uuid="PRIVATE-A", docid="1")
+    elif kind == "lower_bound":
+        response["hits"]["total"]["relation"] = "gte"
+    elif kind == "partial":
+        response["timed_out"] = True
+    elif kind == "duplicate_id":
+        rows[1]["_id"] = rows[0]["_id"]
+    elif kind == "mixed_index":
+        rows[1]["_index"] = "other"
+    else:
+        rows[1] = _hit(["美國 出口管制 " + str(i) for i in range(9)],
+                       uuid="PRIVATE-B", docid="2")
+    result = diagnose_zero_pool(case)
+    assert result["status"] == expected
+    assert result["production_authorized"] is False
+
+
+def test_ordinary_zero_pool_never_spends_active_request_budget():
+    from agent.es.evidence_core.arc_ordinary_zero_pool import diagnose_zero_pool
+    from agent.es.arc_request_budget import ArcRequestBudget, ArcUnits, bind_arc_budget
+    budget = ArcRequestBudget()
+    with bind_arc_budget((budget, 1)):
+        assert diagnose_zero_pool(_ordinary_zero_pool_case())["status"] == "active_budget_unsupported"
+        assert budget.snapshot()[0] == ArcUnits()
+
+
+def _approve_zero_review(packet):
+    for row in packet["rows"]:
+        row.update(entity=True, facet=True)
+    return packet
+
+
+def test_ordinary_zero_review_requires_post_verdict_facet_coverage_and_diversity():
+    from agent.es.evidence_core.arc_ordinary_zero_review import prepare_zero_review, evaluate_zero_review
+    case = _ordinary_zero_pool_case()
+    packet = prepare_zero_review(case)
+    assert packet["required_facets"] == [2, 3]
+    assert [r["group_ordinal"] for r in packet["rows"]] == [2, 3]
+    assert evaluate_zero_review(case, packet) is None
+    packet = _approve_zero_review(packet)
+    result = evaluate_zero_review(case, packet)
+    assert result["status"] == "coverage_sufficient"
+    assert result["approved_rows"] == result["approved_documents"] == 2
+    assert result["missing_facets"] == 0
+    assert result["production_authorized"] is result["live_fallback_changed"] is False
+    assert not any(v in json.dumps(result, ensure_ascii=False)
+                   for v in ("PRIVATE-", "美國", "政策", "news_a", "2023-08-24"))
+    for entity, facet in ((False, True), (True, False), (False, False)):
+        packet["rows"][1].update(entity=entity, facet=facet)
+        result = evaluate_zero_review(case, packet)
+        assert result["status"] == "coverage_insufficient"
+        assert result["missing_facets"] == 1 and result["approved_rows"] == 1
+
+
+def test_ordinary_zero_review_balances_skewed_pool_before_spending_extra_slots():
+    from agent.es.evidence_core.arc_ordinary_zero_review import prepare_zero_review, evaluate_zero_review
+    case = _ordinary_zero_pool_case()
+    rows = case["response"]["hits"]["hits"]
+    # Ten documents on the first facet; one on the second. The rare
+    # facet must survive regardless of input order and slot limit.
+    rows[:] = [_hit(["美國 政策 " + str(i)], uuid="PRIVATE-" + str(i), docid=str(i))
+               for i in range(10)] + [_hit(["美國 出口管制"], uuid="PRIVATE-B", docid="b")]
+    case["response"]["hits"]["total"]["value"] = len(rows)
+    packet = prepare_zero_review(case)
+    assert len(packet["rows"]) == 8
+    assert [r["group_ordinal"] for r in packet["rows"][:2]] == [2, 3]
+    packet = _approve_zero_review(packet)
+    packet["rows"][1]["facet"] = False
+    result = evaluate_zero_review(case, packet)
+    assert result["approved_rows"] == 7
+    assert result["missing_facets"] == 1
+    assert result["status"] == "coverage_insufficient"
+
+
+def test_ordinary_zero_review_all_facets_on_one_approved_document_not_sufficient():
+    from agent.es.evidence_core.arc_ordinary_zero_review import prepare_zero_review, evaluate_zero_review
+    case = _ordinary_zero_pool_case()
+    rows = case["response"]["hits"]["hits"]
+    rows.append(_hit(["美國 出口管制"], uuid="PRIVATE-A", docid="3"))
+    case["response"]["hits"]["total"]["value"] = len(rows)
+    packet = _approve_zero_review(prepare_zero_review(case))
+    first = packet["rows"][0]["source_group"]
+    for row in packet["rows"]:
+        row["entity"] = row["source_group"] == first
+    result = evaluate_zero_review(case, packet)
+    assert result["missing_facets"] == 0
+    assert result["approved_documents"] == 1
+    assert result["status"] == "coverage_insufficient"
+
+
+@pytest.mark.parametrize("kind", ["digest", "source", "date", "text", "group", "ordinal",
+                                  "missing", "extra", "boolean", "fixture", "order"])
+def test_ordinary_zero_review_rejects_changed_or_incomplete_verdict_packet(kind):
+    from agent.es.evidence_core.arc_ordinary_zero_review import prepare_zero_review, evaluate_zero_review
+    case = _ordinary_zero_pool_case()
+    packet = _approve_zero_review(prepare_zero_review(case))
+    row = packet["rows"][0]
+    if kind == "digest":
+        packet["input_digest"] = "wrong"
+    elif kind == "source":
+        row["source_id"] = "other"
+    elif kind == "date":
+        row["matched_event_time_candidates"] = []
+    elif kind == "text":
+        row["text"] += " changed"
+    elif kind == "group":
+        row["source_group"] = True
+    elif kind == "ordinal":
+        row["ordinal"] = 2
+    elif kind == "missing":
+        packet["rows"].pop()
+    elif kind == "extra":
+        packet["rows"].append(dict(row))
+    elif kind == "boolean":
+        row["entity"] = 1
+    elif kind == "fixture":
+        case["query"] += " changed"
+    else:
+        packet["rows"].reverse()
+    assert evaluate_zero_review(case, packet) is None
+
+
+def test_ordinary_zero_executor_returns_only_canonical_approved_rows():
+    import time
+    from agent.es.evidence_core.arc_ordinary_zero_execution import run_zero_review, FrozenZeroBatch
+    from agent.es.evidence_core.arc_ordinary_zero_review import prepare_zero_review
+    from agent.es.arc_request_budget import current_arc_budget, ArcUnits
+    case = _ordinary_zero_pool_case()
+    packet = prepare_zero_review(case)
+    grants, calls = [], []
+    def authorize(**kw):
+        grants.append(kw)
+        return True
+    def assess(batch):
+        assert type(batch) is FrozenZeroBatch
+        assert batch.fixture_digest == packet["input_digest"]
+        assert batch.index == "news_a" and batch.entity_axis == 0
+        assert batch.question == case["question"]
+        assert [p.source_id for p in batch.passages] == ["1", "2"]
+        assert [p.facet_axis for p in batch.passages] == [1, 2]
+        budget, ordinal = current_arc_budget()
+        assert ordinal == 1
+        assert budget.snapshot()[0] == ArcUnits(llm_calls=1)
+        calls.append(batch)
+        # Original mutable fixture is not the trusted frozen snapshot.
+        case["response"]["hits"]["hits"][0]["_source"]["uuid"] = "TAMPERED"
+        return ((2, True, True), (1, True, True))
+    result = run_zero_review(case, authorize=authorize, assess=assess,
+                             deadline=time.monotonic() + 120)
+    assert result is not None
+    assert len(calls) == 1 and len(grants) == 3
+    assert all(g["task"] == "offline_zero_strict_dual_verdict" and g["batch"] is calls[0]
+               for g in grants)
+    assert result["review"]["status"] == "coverage_sufficient"
+    rows = result["candidate_evidence"]
+    assert [r["uuid"] for r in rows] == ["PRIVATE-A", "PRIVATE-B"]
+    assert [r["text"] for r in rows] == ["美國 政策", "美國 出口管制"]
+    assert [r["__sraf_source_hit_ordinal"] for r in rows] == [0, 1]
+    assert all(r["weak_evidence"] is True and r["match_policy"] == "adaptive_two_axis"
+               and r["group_hits"] == 2 and r["match_scope"] == "text"
+               and r["matched_event_time_candidates"] for r in rows)
+    assert result["semantic_callback_attempts"] == 1
+    assert result["semantic_provider_calls"] is result["semantic_prompt_tokens"] is None
+    assert result["production_authorized"] is result["live_fallback_changed"] is False
+    assert current_arc_budget() is None
+
+
+def test_ordinary_zero_executor_valid_negative_has_no_candidate_evidence():
+    import time
+    from agent.es.evidence_core.arc_ordinary_zero_execution import run_zero_review
+    for verdict in ((False, True), (True, False), (False, False)):
+        result = run_zero_review(_ordinary_zero_pool_case(), authorize=lambda **kw: True,
+            assess=lambda batch: ((1, True, True), (2, *verdict)),
+            deadline=time.monotonic() + 120)
+        assert result["review"]["status"] == "coverage_insufficient"
+        assert result["review"]["approved_rows"] == 1
+        assert result["candidate_evidence"] == []
+
+
+@pytest.mark.parametrize("kind,expected_calls", [
+    ("denied", 0), ("revoked", 1), ("final_revoked", 1),
+    ("bad_bool", 1), ("duplicate", 1), ("missing", 1),
+    ("exception", 1), ("expired", 0), ("short_window", 0),
+    ("ineligible", 0), ("acceptance", 0), ("sealed_budget", 1),
+])
+def test_ordinary_zero_executor_invalid_or_unauthorized_never_returns_evidence(monkeypatch, kind, expected_calls):
+    import time
+    from agent.es.evidence_core import arc_ordinary_zero_execution as execution
+    from agent.es.arc_request_budget import current_arc_budget
+    case = _ordinary_zero_pool_case()
+    grants, calls = [], []
+    def authorize(**kw):
+        grants.append(kw)
+        return not (kind == "denied" or (kind == "revoked" and len(grants) >= 2)
+                    or (kind == "final_revoked" and len(grants) >= 3))
+    def assess(batch):
+        calls.append(batch)
+        if kind == "bad_bool":
+            return ((1, True, 1), (2, True, True))
+        if kind == "duplicate":
+            return ((1, True, True), (1, True, True))
+        if kind == "missing":
+            return ((1, True, True),)
+        if kind == "exception":
+            raise RuntimeError("PRIVATE-CALLBACK-ERROR")
+        if kind == "sealed_budget":
+            current_arc_budget()[0].seal()
+        return ((1, True, True), (2, True, True))
+    deadline = time.monotonic() + 120
+    if kind == "expired":
+        deadline = 0
+    elif kind == "short_window":
+        deadline = time.monotonic() + 5
+    elif kind == "ineligible":
+        case["response"]["timed_out"] = True
+    elif kind == "acceptance":
+        monkeypatch.setattr(execution, "requirement_acceptance_active", lambda: True)
+    assert execution.run_zero_review(case, authorize=authorize, assess=assess,
+                                    deadline=deadline) is None
+    assert len(calls) == expected_calls
+    assert current_arc_budget() is None
+
+
+def test_ordinary_zero_executor_preserves_existing_request_budget():
+    import time
+    from agent.es.evidence_core.arc_ordinary_zero_execution import run_zero_review
+    from agent.es.arc_request_budget import ArcRequestBudget, ArcUnits, bind_arc_budget
+    def forbidden(*args, **kwargs):
+        pytest.fail("existing request scope must not be used by offline experiment")
+    budget = ArcRequestBudget()
+    with bind_arc_budget((budget, 1)):
+        assert run_zero_review(_ordinary_zero_pool_case(), authorize=forbidden,
+                               assess=forbidden, deadline=time.monotonic() + 120) is None
+        assert budget.snapshot()[0] == ArcUnits()

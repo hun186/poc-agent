@@ -149,9 +149,15 @@ def _generate_report_from_payload(
     nround_progress: Dict[str, Any] | None = None,
     report_call: Callable[..., str] | None = None,
     nround_report_model_id: str | None = None,
+    _a9_frozen_replay: bool = False,
 ) -> Dict[str, Any]:
     """Shared synthesis only; caller owns retrieval and its authorization."""
     nround = nround_progress is not None
+    if type(_a9_frozen_replay) is not bool or (nround and _a9_frozen_replay):
+        raise ValueError("frozen_replay_scope_invalid")
+    restricted = nround or _a9_frozen_replay
+    if _a9_frozen_replay and not callable(report_call):
+        raise ValueError("frozen_replay_report_call_required")
     if nround and not callable(report_call):
         raise ValueError("nround_report_call_required")
     if nround_report_model_id is not None and (
@@ -211,7 +217,7 @@ def _generate_report_from_payload(
 
     # 你可以用環境變數控管給 LLM 的最大片段數
     MAX_EV_FOR_LLM = int(os.getenv("REPORT_MAX_EVIDENCE_SNIPS", "120"))
-    if nround:
+    if restricted:
         MAX_EV_FOR_LLM = min(120, MAX_EV_FOR_LLM)
         if MAX_EV_FOR_LLM < 1:
             raise ValueError("nround_report_evidence_limit_invalid")
@@ -308,7 +314,7 @@ def _generate_report_from_payload(
             payload.get("time_range", {}).get("date_from"),
             payload.get("time_range", {}).get("date_to"),
         ],
-        **({} if nround else {"agg": compress_stats(payload.get("stats") or {})}),
+        **({} if restricted else {"agg": compress_stats(payload.get("stats") or {})}),
         **({"search_status": search_quality} if search_quality else {}),
         #"ev": compress_evidence(payload.get("evidence_snippets") or []),
         "ev": compress_evidence(picked_for_llm, max_samples=MAX_EV_FOR_LLM),
@@ -379,7 +385,7 @@ def _generate_report_from_payload(
         packed = pack_ev_for_llm(
             ev_compact,
             refined_question or payload.get("question") or "",
-            mode="rules" if nround else os.getenv("REPORT_EV_FIELD_SELECTOR_MODE", "rules"),
+            mode="rules" if restricted else os.getenv("REPORT_EV_FIELD_SELECTOR_MODE", "rules"),
             call_llm_fn=call_llm,
             llm_model=os.getenv("REPORT_FIELD_SELECTOR_MODEL_ID") or REPORT_MODEL_ID,
             llm_timeout=float(os.getenv("REPORT_FIELD_SELECTOR_TIMEOUT", "60")),
@@ -433,7 +439,7 @@ def _generate_report_from_payload(
         original_question, compressed_for_llm["ev"],
         call_llm_fn=call_llm,
         model=os.getenv("REPORT_EVIDENCE_REVIEW_MODEL_ID") or REPORT_MODEL_ID,
-        **({"mode": "off"} if nround else {}),
+        **({"mode": "off"} if restricted else {}),
     )
     if evidence_review["status"] == "applied":
         allowed_refs = {row["ref_no"] for row in reviewed_rows}
@@ -490,7 +496,7 @@ def _generate_report_from_payload(
         em["llm_user_prompt_chars"] = len(user_prompt)  # ★ 可選但很實用
     #ev_for_llm = ev_compact
     ev_for_llm = compressed_for_llm["ev"]  # ★ 改成真的送進去那份
-    if nround and (not ev_for_llm or any(
+    if restricted and (not ev_for_llm or any(
         type(row.get("note")) is not str or not row["note"].strip(" …\t\r\n")
         for row in ev_for_llm
     )):
@@ -542,12 +548,14 @@ def _generate_report_from_payload(
     with log_duration("[report] call_llm(report)",
         extra={"model_id": report_model_id, "timeout_sec": REPORT_LLM_TIMEOUT},
     ):
-        report_text = (report_call if nround else call_llm)(
+        report_text = (report_call if restricted else call_llm)(
             user_prompt,
             system_prompt=(REPORT_SYSTEM_PROMPT + "\n本次是多輪檢索的已驗證片段分析，"
                            "未提供整體 agg 統計；不得推論全資料庫事件總量、"
                            "月季分布或未檢出事件不存在。"
-                           if nround else REPORT_SYSTEM_PROMPT),
+                           if nround else REPORT_SYSTEM_PROMPT + "\n本次僅為固定證據離線策略比較，未提供全資料庫統計；"
+                           "不得推論事件總量、月季分布或未檢出事件不存在。"
+                           if _a9_frozen_replay else REPORT_SYSTEM_PROMPT),
             extra_params={"options": {}},
             # 可用 REPORT_LLM_TIMEOUT（或舊名 REPORT_TIMEOUT）延長大型報告生成等待秒數
             timeout=REPORT_LLM_TIMEOUT,
@@ -584,6 +592,8 @@ def _generate_report_from_payload(
             "未取得全資料庫完整統計，語意覆核及來源編號檢查不等於事實核實。"
             "\n\n" + report_text
         )
+    if _a9_frozen_replay:
+        report_text = "⚠️ 固定證據離線策略比較；未執行即時檢索，不代表完整事件統計。\n\n" + report_text
     if search_quality:
         # LLM models can ignore search_status; ensure answer/DOCX always
         # prominently qualifies partial data as non-exhaustive.
@@ -639,6 +649,8 @@ def _generate_report_from_payload(
 
     if nround:
         reasoning = "本報告根據多輪檢索中經日期、主題與語意覆核的實際送入片段分析；未提供全資料庫統計。"
+    if _a9_frozen_replay:
+        reasoning = "本報告僅供固定證據策略比較；未執行即時檢索或全資料庫統計。"
 
     # ★ used_uuids：也從 ev_compact 算，確保跟 LLM 實際用的一致
     used_uuids: List[str] = []

@@ -218,6 +218,95 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 
 輸入為 `{"reports": <prepare-reports 的原始 paired fixture>, "facet_names": [["面向一", "面向二"], ...]}`，每案面向名稱數須與 facet_count 一致。使用 `python -m agent.es.evidence_core.arc_facet_review_packet prepare PRIVATE_INPUT.json PRIVATE_PACKET.json` 取得兩組實際引用聯集的原文、日期、Event 日期候選、來源群組編號及明確面向；不含 arm/rank、來源 ID 或資源數值。請人工填完 `gold` (relevant/uncertain/unrelated)、`direct_anchor`、`strong` (JSON bool)、`facet_gold` (supports/not_support/uncertain)，其他欄位勿修改。`python -m agent.es.evidence_core.arc_facet_review_packet apply PRIVATE_INPUT.json LABELED_PACKET.json PRIVATE_ANNOTATION.json` 重建原始註解，檢查來源 digest、完整 immutable 欄位與所有標籤後才回填原始 rank/resource；再用既有 facet annotation evaluate。JSON canonical input/output 限 2MiB，拒絕覆寫；stdout 僅計數。原文仍是私有資料，請用私人目錄/ACL，不上傳 Git、CI 或共享空間。排序是固定不顯示策略的輔助，不是完整雙盲；不證明資料快照、真實標籤品質或最終報告事實正確性。此工具不執行模型或正式策略。
 
-## 普通 A6 伺服器端私有 Owner／Egress policy
+## A9 Chat 報告、資源及人工標註整合
 
-`api.services.sraf_ordinary_a6_policy.bind_direct_ordinary_a6_policy` 僅供已完成伺服器驗證的 direct user bearer 請求使用，必須由可信呼叫端提供原始問句、明確日期範圍、期限及獨立的 live grant resolver。`OrdinaryA6OwnerGrant` 明列帳號世代、單一具體 Index、最多 128 個 ES 文件 ID 及精確 HTTPS endpoint/model/TLS CA；不能由 Deep/A8 grant、模型或 HTTP JSON 推導。每次語意傳輸授權重新解析簽章憑證、驗證 expiry、帳號 active、role、token version、denylist 與相同 grant；拒絕同秒建立帳號/簽發的不明確世代、service/delegated、錯誤來源及目的端。原 bearer 僅限私有請求記憶體，不送模型、不寫檔。無新 env、API、正式 grant resolver 或部署。撤銷仍非硬性取消進行中的 HTTP；實際配置、獨立驗收與端到端 A/B 尚待完成。
+使用既有 `prepare-chat-observations` manifest（policy、cases，每案 baseline/candidate 各指定 response 與 observation 本地檔名或 null），另加頂層 `facet_names`，每案與 facet_count 一致。執行 `python -m agent.es.evidence_core.arc_chat_review_packet prepare PRIVATE_MANIFEST.json PRIVATE_PACKET.json`，人工填完 packet 既有四種標籤欄位，再執行 `python -m agent.es.evidence_core.arc_chat_review_packet evaluate PRIVATE_MANIFEST.json LABELED_PACKET.json`。每次執行只讀取各指定檔案一次，重用已驗證的內層 SRA_REPORT 引用、資源 schema、原始排名及人工標籤檢查。packet digest 綁定 manifest 與所有已解碼 JSON 內容；修改 sidecar、交換 arm、改動問題/面向/原文均拒絕原 packet。stdout 只輸出彙總結果，未量測維持 null，不將 v1/v2 混用或推算完整成本。manifest 加所有已解碼檔案 canonical 編碼合計限 2 MiB；大資料分批。輸入、packet 須置於私人目錄，輸出拒絕覆寫。僅是本地人工驗收流程，不執行 Chat API、ES、LLM 或正式策略；digest 不證明同快照或同一次真實執行。
+
+## A9 固定證據報告生成比較（私有 Python 介面）
+
+`arc_a9_frozen_report_pair.run_frozen_report_pair(case, authorize=..., report_call=..., deadline=...)` 使用既有 frozen first-primary case，明確 ARC off、legacy adaptive off、rescue off。先以兩個隔離子程序重放原始嚴格與舊版離線 A6 候選，要求實際 Builder/Refill 與預期證據完全一致，再走真正報告選擇、壓縮、rules 欄位選擇、報告合成及引用稽核；不提供 aggregate 統計、不進行額外欄位模型或 evidence review。可信呼叫端須獨立授權兩組確切 prompt/system prompt/model/fixture digest 與實際目的端，並提供受控 report_call，禁止重試及逾時後使用結果。前後與最終重驗授權，任一失敗不交付半組報告。回傳私有內層 reports 可供既有 A9 report fixture/人工標註使用；僅觀測 synthesis elapsed 及 callback attempt，不推算 provider calls/tokens。此為 legacy heuristic counterfactual，並非正式 A6 語意批准、即時 ES 或完整 Data Agent；無預設 transport、CLI、正式設定或公開入口。現有 deadline 檢查為協作式，不保證取消進行中 IO。私有模型端實際生成及同快照 A/B 尚待驗收。
+
+## A9 固定證據雙重語意判斷比較（私有 Python 介面）
+
+既有 `run_frozen_report_pair` 可同時傳入 `authorize_a6(batch=..., fixture_digest=...)` 與 `assess_a6(batch)`，兩者缺一拒絕。先通過原有隔離 heuristic parity，再重放 canonical strict 並逐列確認等於隔離 baseline；使用正式 ordinary A6 同輪選擇核心，限制同具體 Index、同保留來源與一組雙布林 verdict。完整有效的負面判斷可形成相同證據的有效比較；拒絕、撤銷、格式不符或未完成的語意驗證不交付 A/B，不回退到 heuristic candidate。原始報告生成授權仍獨立；候選臂在 prompt 授權成功後、模型 callback 前重驗相同語意 batch grant，最終再次確認語意 grant。回傳額外 semantic_callback_attempts，不將 callback 次數冒充 provider calls 或 Token。此模式仍受既有離線 heuristic parity 適用範圍限制，沒有偽造 ES Receipt、實際 HTTPS/Owner policy、CLI、公開 API 或正式啟用；真實目的端授權、傳輸、逾時及用量需由可信呼叫端負責。
+
+### A9 固定報告配對直接人工驗收
+
+將保存的 `run_frozen_report_pair` 回傳資料放入本地 JSON：頂層 policy（既有 A9 policy）、cases；每案 pair、facet_names、min_evidence、min_sources。`python -m agent.es.evidence_core.arc_a9_frozen_review prepare PRIVATE_PAIRS.json PRIVATE_PACKET.json`；完成既有標籤後 `python -m agent.es.evidence_core.arc_a9_frozen_review evaluate PRIVATE_PAIRS.json LABELED_PACKET.json`。拒絕同批重複 fixture_digest、混用模型及候選模式、配對內容改動；標註包不顯示策略/rank。完整資源欄一律 null，不把報告合成 elapsed 或 callback attempts 當完整檢索成本；另列 synthesis_only_elapsed_ms 及 callback 數。只能評估成功配對，失敗嘗試須另記；私有目錄、2 MiB canonical 上限、拒絕覆寫。Digest 不代表已證明同快照或真實模型，無正式啟用權限。
+
+### A9 報告正文事實支持人工驗收
+
+對包含完整 answer 的既有本地 `{reports: ..., facet_names: ...}` 人工驗收來源，執行 `python -m agent.es.evidence_core.arc_report_factuality_review prepare PRIVATE_REPORTS.json PRIVATE_PACKET.json`。每案兩份報告隱藏明示策略歸屬，保留正文、引用編號/文字/日期及面向。人工逐一列出所有實質事實主張 `claims`（每項 quote 為正文原句或精確片段、verdict 為 supported/unsupported/contradicted/uncertain、refs 為該報告實際引用編號，支持或矛盾至少一個引用）；各面向 facet_adequacy=adequate/partial/missing/uncertain，完成後 review_complete=true。`python -m agent.es.evidence_core.arc_report_factuality_review evaluate PRIVATE_REPORTS.json LABELED_PACKET.json` 僅輸出彙總：候選不支持/矛盾或面向退化、缺漏即 BLOCKED，未確定或無主張清單等 INCOMPLETE。原文及引用不許改動，digest 只防意外混用。無自動抽取、完整主張清單證明或外部真實性證明，NO_FLAGGED_REGRESSION 非正式啟用許可。僅私有目錄，2 MiB canonical 限制，勿上傳實際內容。
+
+### 普通 A6 零嚴格證據候選池離線診斷
+
+私有 Python `agent.es.evidence_core.arc_ordinary_zero_pool.diagnose_zero_pool(case)` 接受既有 frozen replay fixture。單一具體 index、完整成功且 eq total=returned、最大128 hits、128 parsed rows、每 hit 8 rows、131072 chars；重放 canonical strict，非零即不屬此診斷。明確主體及互斥 3–8 群組，候選必須正文直接支持主體、恰二軸且 Event linkage 完整、日期相符。每一非主體群組至少一候選且全池至少兩個 canonical UUID，才回報 pool_eligible_for_future_review。僅輸出計數與 ordinal，不回傳原文或 ID，不呼叫 ES/LLM，不更改 legacy fallback，不以 UUID 差異冒充來源獨立性，也不證明語意支持。正式接管及獨立 egress 權限仍待開發/驗收。
+
+### 普通 A6 零嚴格證據驗證後覆蓋率（離線）
+
+私有 Python `arc_ordinary_zero_review.prepare_zero_review(case)` 重用 #624 資格檢查，先每個必要面向一段、偏好尚未使用的 UUID，剩餘名額輪替，總上限八段。回傳私有 packet（含 source_id、原文、Event linkage），須留在可信操作環境，不自動傳送模型。由獨立驗證來源完整填入每列 entity/facet JSON bool；`evaluate_zero_review(case, labeled)` 重建原資料及精確 packet，拒絕修改、不完整或錯誤型別。只有兩項皆 true 的段落計入；所有必要面向及至少兩個不同已批准 UUID 才為 coverage_sufficient，否則 coverage_insufficient。輸出僅計數，沒有選出/發布 Evidence 或改變正式備援，digest 非授權、外部真實性或同快照證明；不代表可正式啟用。
+
+### 普通 A6 零嚴格證據離線語意執行
+
+`arc_ordinary_zero_execution.run_zero_review(case, authorize=..., assess=..., deadline=...)` 重用 #625 精確 packet 與驗證後覆蓋率，傳入獨立 `FrozenZeroBatch` 與 task `offline_zero_strict_dual_verdict`。可信呼叫端須自行確認實際 caller/source/model/destination 授權、撤銷及傳輸逾時/禁止重試；不沿用一般 A6/A8 grant。`assess(batch)` 回傳每段恰一次 `(ordinal, entity_bool, facet_bool)` tuple。隔離一次 optional model reservation；准入至少25秒，前後及最終重驗。完整語意判斷但覆蓋不足，回傳有效 coverage_insufficient、空 candidate_evidence；不合法/拒絕/撤銷/逾時回傳 None。覆蓋合格才回傳私有 canonical 弱證據（保留來源 ordinal），不得當作正式報告 Evidence 或接管 legacy fallback。無預設模型/HTTPS 入口、正式 API、權限或 rollout；實際 Provider calls/tokens 維持未知。
+
+### A9 零嚴格證據舊備援 Baseline
+
+私有 Python `arc_a9_zero_baseline.replay_zero_baseline(case, deadline=...)` 使用 #625 同一凍結資料及 packet digest，在獨立 sanitized worker 中執行原有 Builder/Refill、保留實際 legacy relaxed 證據與私有來源 ordinal，拒絕不合格或異常 worker 結果。零 strict 不等同空 baseline：可能包含未直接命中必要主體的兩軸證據，須如實保留供比較。worker elapsed 包含子程序啟動/驗證/IPC，不等同整體報告時間。此為離線 legacy comparator，不是實際正式環境驗收，無 ES/LLM 呼叫或策略變更；私有結果勿上傳。
+
+
+### A9 零嚴格證據舊新策略報告配對
+
+`arc_a9_zero_strict_report_pair.run_zero_strict_report_pair(case, authorize=..., report_call=..., authorize_a6=..., assess_a6=..., deadline=...)` 將 #627 的實際 legacy 零嚴格 Builder/Refill 證據與 #626 凍結 ordinary 雙判斷候選接成報告配對；兩臂使用同一凍結輸入與 review digest，並各自走現有報告 Evidence 選取、打包、合成及引用稽核。語意 batch 授權與每臂確切 prompt/system/model/目的端報告授權分開。候選臂在 prompt 授權成功後、呼叫報告模型前重驗原本的語意 batch 授權，交付配對前再核對兩種授權；任一失效不回傳部分配對。
+
+完整但 coverage_insufficient 的負面判斷，會讓候選臂走標準「無有效 Evidence」停答，且不呼叫報告模型；這是有效候選結果，不把舊備援偽造為空。拒絕、撤權、格式錯誤、逾時或設定漂移則不產生配對。此介面只有可信呼叫端 callback，沒有預設傳輸、CLI、公開 API、即時 ES、同快照證明、完整 Provider 用量或正式授權。#628 已合併：8/8 Hosted workflows、Changed-line Secret Scan PASS、Codex Review clean、零未解 threads。實機私有 A/B、報告正文人工事實性評估及獨立核准的即時傳輸仍未驗收。
+
+### 零嚴格 A/B 配對的人工品質與正文事實性驗收
+
+#628 的 `run_zero_strict_report_pair` 輸出可放入既有 `arc_a9_frozen_review` 輸入的 `pair` 欄，並沿用相同 policy、facet_names、min_evidence、min_sources。此品質標註仍會把沒有候選 Evidence 的 coverage_insufficient 視為候選臂零引用，低於 min_evidence 的情況由現有評估呈現為覆蓋不足；不把這個有效停答改成報告成功。
+
+正文事實性 CLI 可直接讀取同一份私有配對 JSON。執行 `python -m agent.es.evidence_core.arc_report_factuality_review prepare PRIVATE_PAIRS.json PRIVATE_PACKET.json`，填完人工標註後，用 `evaluate PRIVATE_PAIRS.json LABELED_PACKET.json` 核對。兩步須使用同一份完整配對，連同原始中繼資料比對。既有 `{reports, facet_names}` 格式亦可使用。coverage_insufficient 候選可保留零引用的標準停答供人工評估；reviewer 應依實際輸出將面向標為 missing/partial 等，不能把零主張記錄解讀為真實性通過。兩個工具仍只產生離線人工標註／摘要，不證明完整主張盤點、外部真實性、同快照或正式啟用。#630 已合併，8/8 Hosted workflows、Changed-line Secret Scan PASS、Codex Review clean、零未解 threads；實際人工標註與私有 A/B 仍待完成。
+
+### A9 已宣告嘗試清冊（離線）
+
+保存的 frozen pair batch 可選擇加入頂層 `attempts`，每筆只包含 `fixture_digest`（64 位小寫 SHA-256）及 `status`（`completed` 或 `incomplete`）。每個凍結 fixture 只記一個預定嘗試，完成清冊必須與保存的成功配對一一對應；撤權、逾時、無配對等失敗保留為 incomplete，不偽造空報告。清冊含任何 incomplete 時兩種人工驗收皆 BLOCKED，品質、合成耗時及 callback 統計仍只代表完成配對。標註 digest 綁定整個清冊；修改清冊須重新準備標註。舊版不含清冊仍可讀，attempt_inventory 顯示 not_recorded，總嘗試及失敗數為 null，不能宣稱零失敗。清冊由操作者提供，不能證明未漏列或同快照，尚未支援同 fixture 重試或完全無成功配對的人工標註；無正式啟用權限。
+
+### A9 單次 frozen pair 實際觀測
+
+私有 Python 介面 `arc_a9_attempt_observation.observe_frozen_attempt(case, mode="zero"|"nonzero", authorize=..., report_call=..., deadline=..., authorize_a6=..., assess_a6=...)` 包裝既有兩條配對路徑；不改原授權、callback 或 pair schema。回傳 pair（失敗為 None）、可納入 #635 清冊的 attempt 及 observation。完整配對父程序 wall-clock 包含輸入凍結、Builder/Refill、語意驗證、報告生成及授權檢查；記錄實際抵達報告/語意 callback 邊界的次數，包含失敗、撤權和逾時前的嘗試。合法零嚴格不足仍是 completed，不偽造候選報告模型呼叫。Provider calls、prompt/completion tokens 一律 null；不推定完整傳輸、每臂延遲或同快照，無正式啟用或新外傳權限。輸入不具可編碼的有界 fixture 身分或模式/回呼設定無效時回傳 None，不代表一個已執行實驗。操作者仍需保存失敗清冊及私有觀測，不宣稱清冊自動完整。
+
+### A9 跨案例完整配對資源統計（離線）
+
+`python -m agent.es.evidence_core.arc_a9_attempt_summary PRIVATE_ATTEMPT_OBSERVATIONS.json` 接收 JSON 物件，頂層 `attempts` 為 #635 一次每 fixture 的清冊，`observations` 為 #636 回傳結果去除 pair 後的 `{"attempt": ..., "observation": ...}` 陣列。每筆清冊須有且僅有一筆相同 digest/status 的觀測；拒絕重複、漏列、計數或 scope 不合法及假造 provider 數值。支援最多 32 筆，包含全部失敗批次。只輸出整體與 zero_semantic/nonzero_semantic/nonzero_heuristic 分層的宣告嘗試數、完成/未完成數、比例及全部/完成/未完成子集之整次配對 elapsed_ms、report/semantic callback 次數 total/p50/p95（nearest-rank）；空子集為 null 而非零。輸出不含 digest 或報告，不推定每臂資源、同快照、完整清冊、Provider tokens 或正式授權；與人工品質驗收分開，不取代完整資源閘門。
+
+### A9 Callback Adapter 與 provider 回傳用量觀測（離線）
+
+`arc_a9_attempt_observation.observe_frozen_attempt_with_adapters(...)` 在原單次實驗觀測之外附加 `adapter_observation`，沿用 OrdinaryResourceMeasurement，在 semantic、baseline_report、candidate_report 三個已進入的 callback 內獨立綁定並封存既有 Adapter 計數器。未進入的 callback 為 null；進入但沒有 instrumented POST 不代表沒有 Provider 呼叫。回傳/異常均保存既有 POST 嘗試次數及 Ollama 回傳 done envelope 中實際存在的 prompt_eval_count/eval_count（含已觀測筆數和合計）；缺欄位或失敗不補零。零嚴格有效停答不產生 candidate callback。授權、傳輸、無重試及原 pair/observation schema 不變，不新設 endpoint 或權限，不輸出 prompt、URL 或 exception。拒絕嵌套既有 collector，避免截走外層量測。這是 callback-local adapter 觀測，非整個 arm、完整 wire totals 或實際帳務成本；另存 sidecar，不將它混入 #637 v1 統計輸入。無正式啟用權限。
+
+### A9 跨案例 Callback Adapter 用量統計
+
+`python -m agent.es.evidence_core.arc_a9_adapter_summary PRIVATE_ADAPTER_OBSERVATIONS.json` 接收與 #637 相同的 attempts 清冊，observations 每列為 #638 回傳結果去除 pair 後的 attempt、observation、adapter_observation。沿用 #637 一一核對及既有 v2 Adapter schema 驗證，已進入的 slot 必須有觀測，未進入的必須 null，拒絕已完成卻 raised 及 raised 後仍進入下一 callback。統計整體與三種模式下全部／完成／未完成嘗試之三個 callback slot：已進入、未進入、raised、無觀測 LLM adapter、實際 adapter 次數、每種 Token 欄位之 known/missing attempts、覆蓋率、含部分觀測的合計，以及僅對有完整 adapter usage 的 callback 記錄計算 total/P50/P95。零值實測有效，沒有已知用量為 null。覆蓋率分母只含已觀測 LLM adapters，不能證明所有 Provider 呼叫均受觀測；不將完整 callback 用量視為完整 arm cost，不推定帳務、來源、實驗清冊完整性或同快照。私有 sidecar 不寫入 Git/CI/log；CLI 只輸出統計。
+
+### A9 成對 Callback 資源差異（離線）
+
+`python -m agent.es.evidence_core.arc_a9_paired_adapter_comparison PRIVATE_ADAPTER_OBSERVATIONS.json` 重用 #639 清冊及 sidecar 驗證與原 paired resource 算術。依模式分層，不混算。只對 completed 配對做兩種比較：(1) 兩個 report callback 均已進入的 report-only；(2) baseline report vs candidate semantic + 已進入的 candidate report，合法零嚴格停答只納入後者，不虛構報告呼叫。未完成實驗排除於 paired delta，但完整保留於附帶 #639 統計。每個 metric 只使用雙邊可觀測樣本，Token 須每個已進入 slot 之 instrumented LLM usage 都完整且至少有一個觀測，否則該側 null；不因無 Adapter 紀錄而假設零 Token。輸出 paired_cases、missing、total、delta、相對差異及 p50/p95。這是 callback elapsed 合計與 adapter 次數/用量，不是完整 arm elapsed、Provider 帳務、同快照證明或正式啟用依據，不改 acceptance。
+
+### A9 同批品質／事實性／Callback 資源綜合審查
+
+`python -m agent.es.evidence_core.arc_a9_joint_review PRIVATE_PAIRS.json SELECTION_LABELS.json FACTUALITY_LABELS.json PRIVATE_ADAPTER_OBSERVATIONS.json` 直接重新計算既有人工選取／面向、正文事實性和成對 callback 資源評估，不接受預先計算的摘要。兩份人工標註均綁原始 batch；要求原始批次包含 #635 清冊，與 #639/#640 sidecar 清冊 digest/status 完全對應，含失敗嘗試；全批次模式一致且 completed pair 之 report/semantic callback 次數對應。無法驗證同一真實執行捕捉身分，操作者仍需保管私有資料。任一既有品質或事實性 blocker 或未完成嘗試則 BLOCKED，其餘仍 INCOMPLETE（完整策略資源及同快照未證明）；局部 callback 用量絕不填入完整資源閘門、不產生綜合分數或正式啟用權限。無新增外部 IO；CLI 只輸出統計。
+
+### A9 已保存實驗結果自動組裝私有驗收包
+
+`python -m agent.es.evidence_core.arc_a9_review_bundle prepare PRIVATE_MANIFEST.json NEW_PRIVATE_DIR`：manifest 頂層 policy、attempts、cases，每案 result 為 #638 原始完整回傳（pair/attempt/observation/adapter_observation），另有 facet_names、min_evidence、min_sources。使用獨立宣告清冊，拒絕缺列、重複、模式不一致、完成狀態與 pair 不一致；全部失敗亦保留資源統計。先驗證所有資料及每檔 2 MiB 上限，再建立新目錄四份固定 JSON：pairs.json、adapter_observations.json、selection_labels.json、factuality_labels.json。僅交付兩份標註檔予審查人員，不提供原始 strategy/pair（非雙盲證明）；全部失敗標註為 null。完成標註後 `python -m agent.es.evidence_core.arc_a9_review_bundle evaluate PRIVATE_DIR` 直接呼叫 #641，全部失敗則 BLOCKED 且品質結果 null。POSIX owner-only regular files/no final symlink，owner-only 新目錄、拒絕覆寫，信任操作者本機父目錄，不宣稱對抗惡意並行檔案系統；失敗可能留下部分輸出，使用新目錄重做、不自動刪除。CLI stdout 僅計數或統計，原始資料勿上傳 Git/CI。無實機 ES 或模型呼叫、無授權／部署變更。
+
+### A9 私有批次執行（可信 Python 呼叫端）
+
+`arc_a9_batch_runner.run_private_batch(plan, directory, authorize=..., report_call=..., deadline=..., authorize_a6=..., assess_a6=...)` 使用既有 #638 observer、隔離 replay 與 #642 review bundle。plan 頂層 policy、mode（zero/nonzero）、cases（每案 fixture、facet_names、min_evidence、min_sources），最多 32 筆、整份 plan 與輸出各檔 2 MiB；先核對格式、digest 唯一性及標註條件，非預先保證 replay 資格。零嚴格必須提供獨立語意授權及 callback；所有原有逐 prompt／semantic grant 檢查保留。整批使用同一 absolute monotonic deadline，禁止自動重試或 resume、配置漂移／逾時／第一筆未完成即停止。先建立 owner-only 新目錄及 plan.json（清冊 digest 與標註條件），每次先寫 entered-NNN.json（dispatch intent，非 Provider receipt），回傳後寫 result-NNN.json；entered 無 result 表示未知，不能補零。僅全部計畫都有保存結果時組裝 manifest.json 與 review/ 四檔；最後一案失敗仍保留，全部失敗標註 null。中斷或檔案錯誤保留原資料，無自動刪除、覆寫、續跑、完整 crash/power-loss 原子性或擷取身分證明。POSIX 0600/0700、可信本機父目錄，檔案 fsync。回傳 count-only 狀態，無預設模型 transport、網路 CLI、ES live retrieval、權限提升或部署。尚須獨立可信實機 caller、完整端到端成本與同快照驗證。
+
+### A9 中斷後唯讀檢查與驗收包重建
+
+`python -m agent.es.evidence_core.arc_a9_batch_inspection inspect PRIVATE_BATCH_DIR`：只在操作者確認批次程序已停止、可信本機目錄不再被修改時使用。核對 #643 plan、連續 dispatch intent／result prefix、digest／模式／狀態／模型及 callback sidecar，拒絕 orphan、後續跳號、未知檔名、損壞 JSON、非私有檔案及不一致 manifest。分別輸出 completed、incomplete、entered_unknown、unentered；已保存結果之資源統計明確為 saved-results-only，不將未知或未執行補成零成本。所有計畫結果均保存時可用 `python -m agent.es.evidence_core.arc_a9_batch_inspection rebuild PRIVATE_BATCH_DIR NEW_PRIVATE_REVIEW_DIR` 重新組裝四份 #642 驗收檔，禁止輸出至來源目錄內、禁止覆寫，不變更原有標註檔；若原 manifest 存在必須一致。部分批次不可重建成完整驗收包，全部失敗仍保留 BLOCKED 品質結果。既有 review 只檢查目錄存在／權限，未驗證其標註內容；重建需重新標註或由操作員另行使用原標註。無模型、ES 或自動續跑；非交易恢復、惡意檔案系統或同快照證明。每檔 2 MiB 上限及 POSIX owner-only/no final symlink 不變。
+
+## 普通 A6 伺服器端私有 Owner／Egress policy（#614 候選）
+
+`api.services.sraf_ordinary_a6_policy.bind_direct_ordinary_a6_policy` 僅供已完成伺服器驗證的 direct user bearer 請求使用，必須由可信呼叫端提供原始問句、明確日期範圍、期限及獨立的 live grant resolver。`OrdinaryA6OwnerGrant` 明列帳號世代、單一具體 Index、最多 128 個 ES 文件 ID 及精確 HTTPS endpoint/model/TLS CA；不能由 Deep/A8 grant、模型或 HTTP JSON 推導。每次語意傳輸授權重新解析簽章憑證、驗證 expiry、帳號 active、role、token version、denylist 與相同 grant；拒絕同秒建立帳號/簽發的不明確世代、service/delegated、錯誤來源及目的端。原 bearer 僅限私有請求記憶體，不送模型、不寫檔。無新 env、API、正式 grant resolver 或部署。撤銷仍非硬性取消進行中的 HTTP；實際配置、獨立驗收與端到端 A/B 尚待完成。合併需獨立正式安全審查與完整驗收，並非授予實機傳輸權限。
