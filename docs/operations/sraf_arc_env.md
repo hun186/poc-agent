@@ -311,3 +311,6 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 
 
 既有 Deep pressure query 私有 Pilot：當完整且同一 request/round 的語意面向缺口均為「證據數已達標、僅欠獨立來源」，且已有語意支持及候選來源，優先使用既有 A6 candidate expansion，而非僅因局部高量樣本優先 A5 focus。仍須 RELAX shadow、既有明確 opt-in、相同缺漏標籤及前後 admission；#648 已判定 A6 無邊際增益或 RELAX 關閉時保留原策略選擇。混合缺口／未知缺口沿用原流程。這不是來源排除條件、語意證據放寬或新來源保證；無新增呼叫或預設啟用，實機品質與成本待驗。
+
+
+混合面向缺口：若原 pressure 策略為 focus，且已驗證缺口中包含可獨立選擇的僅欠來源面向，既有 planner prompt 會附上該面向位置及 expand 替代策略。模型仍只提交原有 target_aspects/optional_terms；僅當所選標籤全屬已呈現的來源缺口面向，且呼叫後重新檢查原 focus 與 expand scope/feedback，才綁定 expand。混合選擇維持 focus，未知標籤、prompt cap、撤銷保留 baseline；沒有新增 ES/LLM 呼叫、DSL 或證據放寬。仍是單輪單策略，不是同輪多策略並行，真實品質待驗。

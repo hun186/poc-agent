@@ -198,6 +198,22 @@ def _avoid_repeat(payload, mode):
             and outcome.get("avoid_immediate_repeat") is True)
 
 
+def source_only_pressure_positions(hint, constraints, latest):
+    """Positions in the exact missing-aspects list, not model-owned labels."""
+    if type(hint) is not DeepPlannerHint or not hint_scope_enabled():
+        return ()
+    data = hint.payload_for(constraints, latest)
+    if (not data or not data["candidate_sources"]
+            or not data["cumulative_semantically_supported_evidence"]
+            or not pressure_query_scope_enabled("expand")
+            or _avoid_repeat(data, "a6_expand")):
+        return ()
+    return tuple(d["missing_aspect_position"]
+                 for d in data.get("missing_aspect_deficits", ())
+                 if d["additional_evidence_needed"] == 0
+                 and d["additional_distinct_sources_needed"] > 0)
+
+
 def pressure_query_mode(hint, constraints, latest):
     """Choose one bounded candidate strategy from the exact prior assessment."""
     if type(hint) is not DeepPlannerHint or not hint_scope_enabled():
@@ -209,14 +225,8 @@ def pressure_query_mode(hint, constraints, latest):
     # but lacks independent sources, prioritize candidate breadth rather
     # than a local high-volume ranking signal. This is a search heuristic,
     # not a guarantee of finding distinct sources or admitting evidence.
-    deficits = data.get("missing_aspect_deficits", ())
-    if (data["candidate_sources"] > 0
-            and data["cumulative_semantically_supported_evidence"] > 0
-            and deficits
-            and all(d["additional_evidence_needed"] == 0
-                    and d["additional_distinct_sources_needed"] > 0 for d in deficits)
-            and pressure_query_scope_enabled("expand")
-            and not _avoid_repeat(data, "a6_expand")):
+    source_only = source_only_pressure_positions(hint, constraints, latest)
+    if source_only and len(source_only) == len(latest.missing_aspects):
         return "expand"
     if ("local_tightening_counterfactual" in data
             and pressure_query_scope_enabled("focus")
