@@ -69,7 +69,7 @@ class DeepRetrievalMeasurement:
             # Never infer attribution from equal labels or unknown objects.
             self._facet_evaluator = None
 
-    def observe_facets(self, *, evaluator, number, mode, call_delta, reused):
+    def observe_facets(self, *, evaluator, number, mode, call_delta, reused, record):
         """Observe the same committed round; costs are not arm attribution."""
         if self._facet_evaluator is not evaluator:
             return
@@ -116,6 +116,19 @@ class DeepRetrievalMeasurement:
                 "provider_llm_calls": None, "prompt_tokens": None,
                 "completion_tokens": None,
             }, sort_keys=True, separators=(",", ":")))
+            # Project only still-missing targets, preserving exact evaluator
+            # order and checking the ledger labels; never expose target IDs.
+            missing = tuple(i for i, row in enumerate(rows)
+                            if row["remaining_evidence_deficit"] or row["remaining_source_deficit"])
+            if (tuple(self._facet_targets[i].label for i in missing) != record.missing_aspects
+                    or len(set(record.missing_aspects)) != len(missing)):
+                return ()
+            return tuple(tuple(rows[i][key] for key in (
+                "new_semantic_evidence", "new_semantic_sources",
+                "evidence_deficit_reduction", "source_deficit_reduction",
+                "remaining_evidence_deficit", "remaining_source_deficit",
+                "semantic_callback_attempts", "positive_verdicts_reused",
+            )) for i in missing)
         except Exception:
             # No stale comparison after a missing or inconsistent round.
             self._facet_evaluator = None
@@ -306,9 +319,12 @@ def observe_completed_round(measurement, *, coordinator, fetched, record, evalua
                 "scope": "exact_same_request_completed_prior_round",
                 "provider_llm_calls": None, "prompt_tokens": None,
             }, sort_keys=True, separators=(",", ":")))
-        measurement.observe_facets(evaluator=evaluator, number=number, mode=mode,
-                                   call_delta=call_delta, reused=reused)
-        return DeepRoundFeedback(coordinator._constraints, record, mode, delta, reduction)
+        facets = measurement.observe_facets(evaluator=evaluator, number=number, mode=mode,
+                                   call_delta=call_delta, reused=reused, record=record)
+        return DeepRoundFeedback(coordinator._constraints, record, mode, delta, reduction,
+            missing_facet_outcomes=facets or (),
+            shared_cost=(sum(attempts.values()), call_delta[0], call_delta[1],
+                         result["elapsed_ms_including_prior_planner"]) if facets else ())
     except Exception:
         # Diagnostics may abstain; never replace a real result or failure.
         return

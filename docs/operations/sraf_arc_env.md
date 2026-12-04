@@ -326,3 +326,6 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 
 
 個別面向觀測（既有 SRAF_ARC_DEEP_RESOURCE_METRICS shadow）：`SRAF_ARC_DEEP_FACET_OUTCOME` 在可信完整評估及 checkpoint 成功後，依同一請求 evaluator 固定零起始 target_position（含 entity）記錄每面向新增去重語意證據／來源、兩類缺口減量及剩餘量、實際 semantic callback attempts、positive verdict reuse。位置非跨請求 ID；不輸出標籤、內容、摘要、來源 ID 或公用 audit。ES、Planner、整輪耗時仍屬共享成本，使用原 round outcome，不將其拆攤至各面向或把混合觀測歸因於 A5/A6。單一證據可支持多面向，面向增益不可相加當作全域唯一增益。首輪從 pristine 評估器零支持與實際門檻計算；缺失／不一致時停止面向側車觀測而不影響既有回饋或檢索。無新增 ES/LLM 呼叫；尚不以此改變策略或停止規則。
+
+
+個別面向邊際回饋：新增私有 `_arc_deep_facet_feedback_enabled`（預設 False、須既有 feedback opt-in），僅對已完成 checkpoint 的精確同請求回饋，將仍缺漏面向的去重支持增益、缺口縮減及 callback/reuse 計數依當前 missing_aspects 位置提供 Planner；不回傳已滿足面向或原始標籤、拒絕歧義與不一致數值。區分實際缺口改善、支持增加但未縮減缺口、已花費無增益、僅重用、未觀測；共享 ES/Planner/整輪成本不分攤，附只讀下一輪資源快照。僅供原已核准 Planner call 自主調整優先順序，不強制剔除面向或新增呼叫；超出既有 prompt cap 時先捨棄此側車，保留舊 ARC advisory。無正式啟用或實機成本效益主張。
