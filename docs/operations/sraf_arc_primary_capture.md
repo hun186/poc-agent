@@ -63,3 +63,32 @@ python -m agent.es.evidence_core.arc_a9_capture_plan PRIVATE_CAPTURE_MANIFEST.js
 ```
 
 The input and output parent directories must be owner-only; input files owner-only regular files, no symlinks, output exclusive 0600. Each selected file must be the existing one-case capture list. Preflight checks exhausted primary response, existing nonzero pilot or zero-pool eligibility, exact batch metadata/digest uniqueness and 2 MiB aggregate plan bound. Any ineligible case blocks the whole plan and returns counts without silently selecting successful cases; malformed input returns a sanitized error. The resulting plan is directly compatible with the existing trusted Python batch runner. No network/LLM invocation, grant, actual replay parity, same-snapshot/identity attestation or production activation. This is not an actual production request capture. The operator must independently select representative cases, confirm authorization, and later perform actual paired replay. Existing narrow eligibility may reject large real retrievals; do not weaken it to force an experiment through.
+
+## Candidate: private A9 explicit HTTPS integration (not enabled)
+
+The private Python interface `arc_a9_private_https.run_private_https_batch`
+is a security-sensitive candidate. It composes the existing saved-capture plan,
+zero/nonzero frozen semantic runners, actual report synthesis and adapter
+measurements. It accepts two explicit immutable `PrivateA9Destination`
+values (private/loopback numeric IPv4 HTTPS /api/chat, exact model, explicit
+CA PEM bytes) and two independently trusted live egress callbacks. Report
+policy receives task, fixture digest, exact arm/prompt/system/model,
+destination and exact outgoing request bytes; semantic policy receives
+distinct task, fixture digest, complete immutable source batch, destination
+and exact outgoing bytes. Callers must independently validate the actual
+identity, document scope, destination and revocation; no automatic grant
+or policy implementation exists. The module does not read credentials or
+ambient provider URLs, use proxies, redirects, retries, HTTP fallback,
+compression, DNS, or change rollout flags. Each semantic attempt uses one
+bounded POST with 512 prediction tokens; report synthesis uses 4096 and
+the established REPORT_MODEL_ID. Strict TLS with provided CA, private
+directory output, repeated pre/post/final authorization and bounded body
+sizes; socket timeout and cooperative deadline are not hard cancellation.
+Adapter counts and provider-reported token fields are observations, not full
+transport totals. Do not instantiate or run this candidate on real sources
+before independent security review, explicit applicable merge approval and
+separate operator authorization. Synthetic transport regression is not real
+TLS or provider acceptance. #614 remains independently blocked; this does
+not wire its policy into a public service or grant production egress.
+
+Candidate report dispatch also requires rechecking the identical completed semantic task, immutable batch, fixture digest and request bytes after the final independent report-policy callback. A revocation at that boundary blocks candidate transmission itself, rather than merely discarding a returned result. This is a cooperative pre-dispatch check, not an atomic multi-policy/transport transaction or a guarantee of cancellation after bytes leave the host.

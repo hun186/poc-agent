@@ -2277,3 +2277,176 @@ def test_a9_capture_plan_from_saved_primary_capture(monkeypatch, tmp_path, capsy
     source = save("public-manifest.json", manifest)
     assert capture_plan.main([str(source), str(tmp_path / "public-plan.json")]) == 2
     assert not (tmp_path / "public-plan.json").exists()
+
+def test_a9_private_https_candidate_uses_real_frozen_runner_with_synthetic_transport(monkeypatch, tmp_path):
+    import io
+    import os
+    import ssl
+    import time
+    import pytest
+    from agent.es.evidence_core import arc_a9_private_https as private
+    from agent.es.evidence_core.arc_a9_isolated_replay import _read_private
+
+    if os.name != "posix":
+        pytest.skip("private POSIX boundary")
+    _, fixture, deadline = _a9_frozen_report_fixture(monkeypatch)
+    policy = {"minimum_cases": 1, "min_full_precision_delta_bps": 0,
+              "min_top20_precision_delta_bps": 0, "min_net_relevant_gain": 0,
+              "max_elapsed_increase_ms": 0, "max_es_call_increase": 0,
+              "max_llm_call_increase": 0, "max_prompt_token_increase": 0,
+              "max_completion_token_increase": 0}
+    report = private.PrivateA9Destination("https://127.0.0.1:11443/api/chat",
+                                         private.REPORT_MODEL_ID, "synthetic-ca")
+    semantic = private.PrivateA9Destination("https://127.0.0.1:11444/api/chat",
+                                           "synthetic-semantic", "synthetic-ca")
+    context = ssl.create_default_context()
+    contexts, calls, grants = [], [], []
+    behavior = {"status": 200, "encoding": "identity", "done": True}
+
+    def build_context(*, cadata):
+        assert cadata == "synthetic-ca"
+        contexts.append(cadata)
+        return context
+
+    class Response:
+        def __init__(self, data):
+            self.raw = io.BytesIO(data)
+            self.status = behavior["status"]
+        def getheader(self, name, default=None):
+            return behavior["encoding"] if name == "Content-Encoding" else default
+        def read(self, size):
+            assert self.status == 200 and behavior["encoding"] == "identity"
+            return self.raw.read(size)
+
+    class Connection:
+        def __init__(self, host, port, *, timeout, context):
+            assert host == "127.0.0.1" and port in (11443, 11444)
+            assert 0 < timeout <= 8 and context.check_hostname
+            self.port = port
+        def request(self, method, path, *, body, headers):
+            assert method == "POST" and path == "/api/chat"
+            assert headers["Accept-Encoding"] == "identity"
+            assert (self.port, body) in [(g["destination"].endpoint.endswith(":11444/api/chat")
+                                        and 11444 or 11443, g["request_body"]) for g in grants]
+            data = json.loads(body)
+            calls.append((self.port, data))
+            assert data["stream"] is False
+            if self.port == 11444:
+                assert data["options"]["num_predict"] == 512
+                passages = json.loads(data["messages"][1]["content"])["passages"]
+                content = json.dumps([{"ordinal": p["ordinal"], "entity": True, "facet": True}
+                                      for p in passages])
+            else:
+                assert data["model"] == private.REPORT_MODEL_ID
+                assert data["options"]["num_predict"] == 4096
+                content = "合成測試報告 [1]"
+            self.response = Response(json.dumps({"done": behavior["done"],
+                "message": {"role": "assistant", "content": content},
+                "prompt_eval_count": 12, "eval_count": 7}).encode())
+        def getresponse(self):
+            return self.response
+        def close(self):
+            pass
+
+    monkeypatch.setattr(private.ssl, "create_default_context", build_context)
+    monkeypatch.setattr(private.http.client, "HTTPSConnection", Connection)
+
+    def grant(**kw):
+        grants.append(kw)
+        return True
+
+    def run(folder, mode="nonzero", case=fixture, sem_grant=grant, rep_grant=grant):
+        plan = {"policy": policy, "mode": mode, "cases": [
+            {"fixture": case, "facet_names": ["政策"], "min_evidence": 1, "min_sources": 1}]}
+        return private.run_private_https_batch(plan, tmp_path / folder,
+            report_destination=report, semantic_destination=semantic,
+            check_report_egress=rep_grant, check_semantic_egress=sem_grant,
+            deadline=time.monotonic() + 120)
+
+    for mode, case in (("nonzero", fixture), ("zero", _zero_baseline_fixture())):
+        calls.clear()
+        grants.clear()
+        result = run(mode, mode, case)
+        assert result["status"] == "REVIEW_BUNDLE_CREATED" and result["completed"] == 1
+        assert [port for port, _ in calls] == [11444, 11443, 11443]
+        observed = _read_private(tmp_path / mode / "result-001.json")
+        slots = observed["adapter_observation"]["callbacks"]
+        for slot in slots.values():
+            assert slot["ollama_reported_usage"]["prompt_eval_count"]["observed_sum"] == 12
+            assert slot["ollama_reported_usage"]["eval_count"]["observed_sum"] == 7
+        assert slots["semantic"]["adapter_attempts"]["a6_semantic_https"] == 1
+        assert slots["baseline_report"]["adapter_attempts"]["ollama_chat"] == 1
+        assert observed["pair"]["production_authorized"] is False
+        assert all("source_id" not in json.loads(data["messages"][1]["content"])
+                   for port, data in calls if port == 11444)
+
+    calls.clear()
+    denied = run("denied", sem_grant=lambda **kw: False)
+    assert denied["completed"] == 0 and not calls
+    calls.clear()
+    denied = run("report-denied", rep_grant=lambda **kw: False)
+    assert denied["completed"] == 0 and [port for port, _ in calls] == [11444]
+
+    # Refuse a redirect without consuming its body or attempting another call.
+    calls.clear()
+    behavior["status"] = 302
+    invalid = run("redirect")
+    assert invalid["completed"] == 0 and len(calls) == 1
+    behavior["status"] = 200
+    calls.clear()
+    behavior["encoding"] = "gzip"
+    invalid = run("compressed")
+    assert invalid["completed"] == 0 and len(calls) == 1
+    behavior["encoding"] = "identity"
+    calls.clear()
+    behavior["done"] = False
+    invalid = run("not-done")
+    assert invalid["completed"] == 0 and len(calls) == 1
+    behavior["done"] = True
+
+    calls.clear()
+    def revoked(**kw):
+        grants.append(kw)
+        return not calls
+    invalid = run("revoked-after-dispatch", sem_grant=revoked)
+    assert invalid["completed"] == 0 and len(calls) == 1
+
+    # P1: the last report-policy callback can revoke semantic permission
+    # after the pair runner checked it. Assert no candidate POST.
+    for mode, case in (("nonzero", fixture), ("zero", _zero_baseline_fixture())):
+        calls.clear()
+        grants.clear()
+        state = {"semantic_live": True, "candidate_checks": 0}
+
+        def semantic_live(**kw):
+            grants.append(kw)
+            return state["semantic_live"]
+
+        def report_revokes_semantic(**kw):
+            grants.append(kw)
+            if kw["arm"] == "candidate":
+                state["candidate_checks"] += 1
+                if state["candidate_checks"] == 2:
+                    state["semantic_live"] = False
+            return True
+
+        invalid = run("candidate-revoked-" + mode, mode, case,
+                      sem_grant=semantic_live, rep_grant=report_revokes_semantic)
+        assert state["candidate_checks"] == 2 and not state["semantic_live"]
+        assert invalid["completed"] == 0 and invalid["saved_incomplete"] == 1
+        assert [port for port, _ in calls] == [11444, 11443]
+        saved = _read_private(tmp_path / ("candidate-revoked-" + mode) / "result-001.json")
+        assert saved["pair"] is None
+        slots = saved["adapter_observation"]["callbacks"]
+        assert slots["candidate_report"]["adapter_attempts"]["ollama_chat"] == 0
+        assert slots["candidate_report"]["outcome"] == "raised"
+        assert slots["baseline_report"]["adapter_attempts"]["ollama_chat"] == 1
+        assert slots["semantic"]["adapter_attempts"]["a6_semantic_https"] == 1
+
+    for endpoint in ("http://127.0.0.1:11443/api/chat",
+                     "https://example.invalid:11443/api/chat",
+                     "https://8.8.8.8:11443/api/chat",
+                     "https://127.0.0.1:11443/api/chat?x=1",
+                     "https://user@127.0.0.1:11443/api/chat"):
+        with pytest.raises(ValueError):
+            private.PrivateA9Destination(endpoint, "model", "synthetic-ca")
