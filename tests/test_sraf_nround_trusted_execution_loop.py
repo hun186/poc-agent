@@ -1681,3 +1681,38 @@ def test_arc_facet_feedback_reaches_next_planner_from_completed_round(monkeypatc
         assert data is None
     assert budget.snapshot().remaining_es_calls == 20
     assert "facet_marginal_feedback" not in json.dumps(result.safe_audit())
+
+
+@pytest.mark.parametrize("case", ["pilot", "default", "no_gain", "third_zero", "metrics_off"])
+def test_arc_semantic_stall_rescue_uses_actual_reassessment_not_new_canonical_rows(monkeypatch, caplog, case):
+    for flag in ("MODE", "STRATEGY"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "shadow")
+    monkeypatch.setenv("SRAF_ARC_DEEP_RESOURCE_METRICS", "off" if case == "metrics_off" else "shadow")
+    for flag in ("GROUP_FREQUENCY", "DEEP_FREQUENCY", "REVIEW_DEEP"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "off")
+    c, scope, ev, budget, _, _ = _setup()
+    calls = []
+    terms = ("外交聲明", "國際回應", "外交斡旋")
+    def planner(prompt, *, system_prompt):
+        calls.append(json.loads(prompt.split("\n", 1)[1]))
+        return json.dumps({"action": "search", "reason_code": "COVERAGE_GAP",
+            "optional_terms": [terms[len(calls) - 1]], "target_aspects": ["外交回應"]})
+    c._planner = AdaptiveRetrievalPlanner(planner, _arc_deep_hint_enabled=True,
+        _arc_deep_feedback_enabled=True, _arc_deep_facet_feedback_enabled=True,
+        _arc_deep_semantic_stop_enabled=case != "default")
+    es = FakeES(*[_verified_page("A") for _ in range(3)],
+                _verified_page("A" if case == "third_zero" else "B"))
+    def assessor(target, evidence):
+        return (target.kind == "entity"
+                or (case != "no_gain" and c.safe_progress()["round"] >= 3))
+    result = _run(c, scope, ev, es, assessor=assessor)
+    rescued = case in ("pilot", "third_zero")
+    assert len(calls) == (3 if rescued else 2)
+    assert len(es.searches) == (4 if rescued else 3)
+    assert [row.newly_verified_evidence for row in c.history[:3]] == [2, 0, 0]
+    assert result.progress["termination"] == ("SUFFICIENT" if case == "pilot" else "DIMINISHING_RETURNS")
+    if rescued:
+        feedback = calls[2]["arc_advisory_read_only"]["facet_marginal_feedback"]
+        assert any(row["observed_signal"] == "deficit_progress" for row in feedback["missing_aspects"])
+        assert _round_outcomes(caplog)[2]["new_canonical_evidence"] == 0
+    assert budget.snapshot().remaining_es_calls == (16 if rescued else 18)

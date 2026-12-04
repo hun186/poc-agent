@@ -323,3 +323,34 @@ def test_arc_mixed_facet_term_mapping_crosses_budget_gate_once(monkeypatch, revo
     assert calls == [1] and b.rounds_started == 3
     assert b.snapshot().remaining_planner_calls == 1
     assert "facet_term_positions" not in json.dumps(result.safe_audit())
+
+
+@pytest.mark.parametrize("case", ["pilot", "default", "no_gain", "one_slot",
+                                  "revoked", "late_es", "last_planner_slot"])
+def test_arc_semantic_stall_rescue_gate_charges_only_one_existing_slot(monkeypatch, case):
+    from test_sraf_adaptive_planner_contract import _semantic_stall_fixture
+    scope, history, hint = _semantic_stall_fixture(monkeypatch,
+        reduction=0 if case == "no_gain" else 1)
+    b, _ = _budget(max_rounds=4, max_planner_calls=1 if case == "last_planner_slot" else 2,
+                   max_es_calls=1 if case == "one_slot" else 2)
+    for _ in history:
+        assert b.admit("round")
+    calls = []
+    def llm(*args, **kwargs):
+        calls.append(1)
+        if case == "revoked":
+            monkeypatch.setenv("SRAF_ARC_STRATEGY", "off")
+        if case == "late_es":
+            assert b.admit("es")
+        return response(terms=["不同補查詞"], aspects=["各國外交回應"])
+    planner = AdaptiveRetrievalPlanner(llm, _arc_deep_hint_enabled=True,
+        _arc_deep_feedback_enabled=True, _arc_deep_facet_feedback_enabled=True,
+        _arc_deep_semantic_stop_enabled=case != "default")
+    result = propose_budgeted_next_round(constraints=scope, history=history,
+        budget=b, planner=planner, _arc_hint=hint)
+    assert result.approved == (case in ("pilot", "last_planner_slot"))
+    assert len(calls) == int(case in ("pilot", "revoked", "late_es", "last_planner_slot"))
+    assert b.rounds_started == (4 if result.approved else 3)
+    assert b.snapshot().remaining_planner_calls == (1 if case == "last_planner_slot" else 2) - len(calls)
+    if not result.approved:
+        assert result.reason == ("LATE_BUDGET_EXHAUSTED" if case == "late_es" else "DIMINISHING_RETURNS")
