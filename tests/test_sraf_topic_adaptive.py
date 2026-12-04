@@ -2411,6 +2411,38 @@ def test_a9_private_https_candidate_uses_real_frozen_runner_with_synthetic_trans
     invalid = run("revoked-after-dispatch", sem_grant=revoked)
     assert invalid["completed"] == 0 and len(calls) == 1
 
+    # P1: the last report-policy callback can revoke semantic permission
+    # after the pair runner checked it. Assert no candidate POST.
+    for mode, case in (("nonzero", fixture), ("zero", _zero_baseline_fixture())):
+        calls.clear()
+        grants.clear()
+        state = {"semantic_live": True, "candidate_checks": 0}
+
+        def semantic_live(**kw):
+            grants.append(kw)
+            return state["semantic_live"]
+
+        def report_revokes_semantic(**kw):
+            grants.append(kw)
+            if kw["arm"] == "candidate":
+                state["candidate_checks"] += 1
+                if state["candidate_checks"] == 2:
+                    state["semantic_live"] = False
+            return True
+
+        invalid = run("candidate-revoked-" + mode, mode, case,
+                      sem_grant=semantic_live, rep_grant=report_revokes_semantic)
+        assert state["candidate_checks"] == 2 and not state["semantic_live"]
+        assert invalid["completed"] == 0 and invalid["saved_incomplete"] == 1
+        assert [port for port, _ in calls] == [11444, 11443]
+        saved = _read_private(tmp_path / ("candidate-revoked-" + mode) / "result-001.json")
+        assert saved["pair"] is None
+        slots = saved["adapter_observation"]["callbacks"]
+        assert slots["candidate_report"]["adapter_attempts"]["ollama_chat"] == 0
+        assert slots["candidate_report"]["outcome"] == "raised"
+        assert slots["baseline_report"]["adapter_attempts"]["ollama_chat"] == 1
+        assert slots["semantic"]["adapter_attempts"]["a6_semantic_https"] == 1
+
     for endpoint in ("http://127.0.0.1:11443/api/chat",
                      "https://example.invalid:11443/api/chat",
                      "https://8.8.8.8:11443/api/chat",

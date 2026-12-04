@@ -232,6 +232,7 @@ def run_private_https_batch(plan, directory, *, report_destination,
         return None
     config = _config()
     report_attempts, semantic_attempts = {}, {}
+    completed_semantic = {}
     report_pending = semantic_pending = None
 
     def live():
@@ -275,6 +276,14 @@ def run_private_https_batch(plan, directory, *, report_destination,
                 or system_prompt != grant["system_prompt"] or model != grant["model"]
                 or not report_granted(grant, body)):
             raise ValueError("private_report_denied")
+        # The independent report policy may change live semantic permission.
+        # Recheck the same completed semantic grant after that callback.
+        if grant["arm"] == "candidate":
+            semantic_grant = completed_semantic.get(grant["fixture_digest"])
+            if semantic_grant is None or not semantic_granted(*semantic_grant):
+                raise ValueError("private_candidate_semantic_denied")
+        if not live():
+            raise ValueError("private_report_denied")
         report_attempts[key] = hashlib.sha256(body).digest()
         answer = _post(report_destination, report_context, body, deadline=deadline,
                        timeout=timeout, semantic=False)
@@ -304,9 +313,12 @@ def run_private_https_batch(plan, directory, *, report_destination,
             if payload is None:
                 return False
             body = _body(semantic_destination, _SYSTEM, payload, semantic=True)
-            if (fixture_digest in semantic_attempts and
-                    semantic_attempts[fixture_digest] != hashlib.sha256(body).digest()):
-                return False
+            if fixture_digest in semantic_attempts:
+                fixed = completed_semantic.get(fixture_digest)
+                if (fixed is None or fixed[0] != task or fixed[1] is not batch
+                        or fixed[2] != fixture_digest or fixed[3] != body
+                        or semantic_attempts[fixture_digest] != hashlib.sha256(body).digest()):
+                    return False
             if not semantic_granted(task, batch, fixture_digest, body):
                 return False
             if fixture_digest not in semantic_attempts:
@@ -331,8 +343,12 @@ def run_private_https_batch(plan, directory, *, report_destination,
                        timeout=15, semantic=True)
         if not semantic_granted(task, batch, digest, body):
             return None
-        return (_zero_verdicts(answer, len(batch.passages)) if mode == "zero"
-                else _verdicts(answer, len(batch.passages)))
+        verdicts = (_zero_verdicts(answer, len(batch.passages)) if mode == "zero"
+                    else _verdicts(answer, len(batch.passages)))
+        if verdicts is None:
+            return None
+        completed_semantic[digest] = (task, batch, digest, body)
+        return verdicts
 
     return run_private_batch(plan, directory, authorize=authorize, report_call=report_call,
                              authorize_a6=authorize_a6, assess_a6=assess_a6, deadline=deadline)

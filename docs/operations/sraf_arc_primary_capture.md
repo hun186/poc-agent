@@ -90,3 +90,5 @@ before independent security review, explicit applicable merge approval and
 separate operator authorization. Synthetic transport regression is not real
 TLS or provider acceptance. #614 remains independently blocked; this does
 not wire its policy into a public service or grant production egress.
+
+Candidate report dispatch also requires rechecking the identical completed semantic task, immutable batch, fixture digest and request bytes after the final independent report-policy callback. A revocation at that boundary blocks candidate transmission itself, rather than merely discarding a returned result. This is a cooperative pre-dispatch check, not an atomic multi-policy/transport transaction or a guarantee of cancellation after bytes leave the host.
