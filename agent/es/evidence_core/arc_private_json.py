@@ -43,19 +43,23 @@ def _private_directory(path):
 
 
 
-def _read_private(path):
+def _read_private_bytes(path, *, allow_empty=False):
     if os.name != "posix" or not hasattr(os, "O_NOFOLLOW"):
         raise ValueError("private_input_unsupported")
     fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     with os.fdopen(fd, "rb") as stream:
         info = os.fstat(stream.fileno())
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
-                or info.st_mode & 0o077 or not 0 < info.st_size <= _MAX_PRIVATE_BYTES):
+                or info.st_mode & 0o077 or not (0 if allow_empty else 1) <= info.st_size <= _MAX_PRIVATE_BYTES):
             raise ValueError("private_input_required")
         raw = stream.read(_MAX_PRIVATE_BYTES + 1)
-    if not 0 < len(raw) <= _MAX_PRIVATE_BYTES:
+    if not (0 if allow_empty else 1) <= len(raw) <= _MAX_PRIVATE_BYTES:
         raise ValueError("input_size")
-    return json.loads(raw, object_pairs_hook=_unique_pairs)
+    return raw
+
+
+def _read_private(path):
+    return json.loads(_read_private_bytes(path), object_pairs_hook=_unique_pairs)
 
 
 

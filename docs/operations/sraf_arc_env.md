@@ -378,3 +378,12 @@ A6 選擇性語意資源配置：私有 coordinator `_arc_deep_a6_conditional_se
 3. 在每次**獨立核准**且隔離的實際執行之前，`enter PRIVATE_DIR ORDINAL baseline|candidate` 寫入 dispatch intent。此標記不執行或核准任何 provider IO。
 4. 個別擷取原有 safe_audit 與 count-only resource/callback/round JSON。產生私有 packet，exact keys `binding`（完整複製該次 entered-001-baseline.json 等 marker）、`observation`（#666 單 arm exact shape）；使用 `record PRIVATE_DIR ORDINAL ARM PRIVATE_PACKET.json` 驗證同計畫、同案例、同 arm 並一次寫入。缺測保持 null；不得把別次執行紀錄貼上新 binding。完整返回須通過 #666 對帳。工具不自動擷取混合日誌、不證明來源身分。
 5. `inspect PRIVATE_DIR` 輸出純 aggregate；無 intent 視為**清冊中未記錄進入**，有 intent 無結果視為 unknown，已保存 raised/unknown 仍保留獨立成本。禁止額外檔案、孤立結果、重複寫入、異批次 binding、損壞或不私有檔案。全部保存不代表全部成功或真正執行；未完成清冊也不遺漏案例。結果不含 digest、run_id、路徑、題目或原文。所有實機操作、同快照證明、provider 成本及人工報告事實性驗收均另行核准；勿把私有檔案放入 Git/CI。
+
+## 多輪 A/B 單次隔離計數日誌匯入（候選）
+
+新增 `python -m agent.adaptive_retrieval.arc_deep_pair_journal record-log PRIVATE_DIR ORDINAL ARM PRIVATE_CAPTURE.json PRIVATE_LOG.txt`，取代手工拆解三類 JSON 並組裝 observation。僅匯入已獨立授權執行後的離線檔案，不會執行或重跑檢索。
+
+- 操作者在事前 enter 後，獨占隔離單次執行，從 logger `sraf.arc.deep_retrieval_resource` 選取三個 exact prefix：`SRAF_ARC_DEEP_ROUND_OUTCOME=`、`SRAF_ARC_DEEP_RETRIEVAL_RESOURCE=`、`SRAF_ARC_DEEP_CALLBACK_RESOURCE=`。以 message-only 原始格式保存 UTF-8，每筆一完整 LF/CRLF 行，保留順序，其他 facet/reuse/應用日誌不可混入。不支援全域混合 log 或自動來源辨識；不要將原始問題、模型回覆、例外文字放入檔案。
+- 私有 capture metadata exact keys：`schema=sraf_arc_deep_isolated_log_capture_v1`、`binding`（該 arm 完整 intent marker）、`attempt_state`（returned/raised/unknown）、`result`（實際 returned safe_audit；其他狀態 null）、`log_sha256`（原始 log bytes 的 SHA-256 lowercase hex）。例如本地用 Python hashlib.sha256(Path(...).read_bytes()).hexdigest() 計算；不得為其他次 log 重新貼上 binding。metadata 與 log 檔案須 owner-only POSIX regular files，不可 symlink，大小各至多 2 MiB。
+- 拒絕 hash mismatch、額外/重複/截斷/錯序/非 UTF-8 行、重複 JSON key、錯誤 arm/批次 binding、超出 8 輪或 10 筆訊息。正常 returned 必須有完整真實 safe_audit、round/resource/callback 對帳；raised/unknown 可保留已觀測的連續輪次及單側資源，缺測 null，空 log 不視為零成本。拒絕覆寫，失敗不建立有效 observation。原有 record/inspect 仍可用。
+- 成功僅保存 #666 validated count-only packet，不保存原始 log 到 journal；stdout/stderr 僅狀態，不列私有內容。hash/清冊只是操作員宣告的內容綁定，不能證明單次捕捉來源、實際同 ES 快照、provider IO、報告品質或授權。所有實機驗收仍獨立核准。

@@ -2354,6 +2354,8 @@ def test_deep_paired_eval_reads_real_loop_observations_and_includes_stopped_cost
     for flag in ("GROUP_FREQUENCY", "DEEP_FREQUENCY", "REVIEW_DEEP", "BILINGUAL", "TIGHTEN", "RELAX"):
         monkeypatch.setenv("SRAF_ARC_" + flag, "off")
 
+    logs = {}
+
     def run_arm(case):
         caplog.clear()
         c, scope, ev, _, _, _ = _setup(max_rounds=1 if case == "bounded" else 8)
@@ -2372,6 +2374,12 @@ def test_deep_paired_eval_reads_real_loop_observations_and_includes_stopped_cost
             state = "raised"
         else:
             result = _run(c, scope, ev, es).safe_audit()
+
+        prefixes = ("SRAF_ARC_DEEP_ROUND_OUTCOME=", "SRAF_ARC_DEEP_RETRIEVAL_RESOURCE=",
+                    "SRAF_ARC_DEEP_CALLBACK_RESOURCE=")
+        logs[case] = "".join(rec.message + "\n" for rec in caplog.records
+                             if rec.name == "sraf.arc.deep_retrieval_resource"
+                             and rec.message.startswith(prefixes)).encode("utf-8")
 
         def record(prefix):
             rows = [json.loads(rec.message.split("=", 1)[1]) for rec in caplog.records
@@ -2638,3 +2646,62 @@ def test_deep_paired_eval_reads_real_loop_observations_and_includes_stopped_cost
         "INVALID_OR_UNREADABLE_JOURNAL_OR_WRITE_FAILED")
     assert cold("record", cold_dir, 1, "baseline", private_packet, expected=2)["status"] == (
         "INVALID_OR_UNREADABLE_JOURNAL_OR_WRITE_FAILED")
+
+    # Use the actual emitted messages rather than rebuilding JSON records.
+    from agent.adaptive_retrieval.arc_deep_log_capture import prepare_log_packet
+    from agent.adaptive_retrieval.arc_deep_pair_journal import record_log
+    capture_dir = tmp_path / "capture-journal"
+    prepare_journal(manifest, capture_dir)
+
+    def capture_for(directory, ordinal, arm, name, observation):
+        binding = packet(directory, ordinal, arm, observation)["binding"]
+        return {"schema": "sraf_arc_deep_isolated_log_capture_v1", "binding": binding,
+                "attempt_state": observation["attempt_state"], "result": observation["result"],
+                "log_sha256": hashlib.sha256(logs[name]).hexdigest()}
+
+    enter_attempt(capture_dir, 1, "baseline")
+    enter_attempt(capture_dir, 1, "candidate")
+    enter_attempt(capture_dir, 2, "baseline")
+    enter_attempt(capture_dir, 2, "candidate")
+    good = capture_for(capture_dir, 1, "baseline", "sufficient", sufficient)
+    raw = logs["sufficient"]
+    assert prepare_log_packet(good, raw, 2)["observation"] == sufficient
+    with pytest.raises(ValueError):
+        record_log(capture_dir, 1, "candidate", good, raw)
+    with pytest.raises(ValueError):
+        record_log(capture_dir, 1, "baseline", good, raw + b"\n")
+    lines = raw.splitlines(keepends=True)
+    for invalid in (raw + raw, raw[:-1], b"PRIVATE_DOC\n" + raw,
+                    b"\xff\n" + raw, b"".join(lines[1:]),
+                    b"".join(reversed(lines)), raw + lines[-1],
+                    raw.replace(b'"round":1', b'"round":1,"round":1', 1)):
+        assert invalid != raw
+        malformed = dict(good, log_sha256=hashlib.sha256(invalid).hexdigest())
+        with pytest.raises((ValueError, UnicodeError)):
+            record_log(capture_dir, 1, "baseline", malformed, invalid)
+    assert inspect_journal(capture_dir)["saved_observations"] == 0
+    record_log(capture_dir, 1, "baseline", good, raw)
+    with pytest.raises(FileExistsError):
+        record_log(capture_dir, 1, "baseline", good, raw)
+    candidate = capture_for(capture_dir, 1, "candidate", "bounded", bounded)
+    metadata_path = tmp_path / "PRIVATE_capture.json"
+    log_path = tmp_path / "PRIVATE_count_log.txt"
+    metadata_path.write_text(json.dumps(candidate), encoding="utf-8")
+    log_path.write_bytes(logs["bounded"])
+    metadata_path.chmod(0o600)
+    log_path.chmod(0o600)
+    assert cold("record-log", capture_dir, 1, "candidate", metadata_path, log_path)["status"] == (
+        "PRIVATE_LOG_OBSERVATION_SAVED")
+    failed = capture_for(capture_dir, 2, "baseline", "raised", raised)
+    record_log(capture_dir, 2, "baseline", failed, logs["raised"])
+    unknown = capture_for(capture_dir, 2, "candidate", "raised", raised)
+    unknown.update(attempt_state="unknown", log_sha256=hashlib.sha256(b"").hexdigest())
+    record_log(capture_dir, 2, "candidate", unknown, b"")
+    summary = inspect_journal(capture_dir)
+    assert summary["all_observations_saved"]
+    assert summary["evaluation"]["state_transitions"]["sufficient"]["bounded_stop"] == 1
+    assert summary["evaluation"]["state_transitions"]["raised"]["unknown"] == 1
+    assert summary["evaluation"]["both_returned_observed_cases"] == 1
+    assert summary["evaluation"]["all_attempt_resources"]["es_sdk_attempts"]["missing_candidate"] == 1
+    assert summary["capture_identity_proven"] is False
+    assert summary["same_snapshot_attested"] is False
