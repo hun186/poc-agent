@@ -3173,3 +3173,103 @@ def test_cooperative_policy_revoked_after_pit_blocks_semantic_and_commit(monkeyp
     assert len(c.history) == 1 and calls == [1]
     assert all("聯合國聲明" not in text for text in assessed)
     assert not c.safe_progress()["ready_for_external_report_generation"]
+
+
+def test_cooperative_removal_of_old_term_requires_no_invented_term(monkeypatch):
+    from agent.adaptive_retrieval import es_pit_adapter, trusted_execution_loop
+    monkeypatch.setenv("SRAF_ARC_MODE", "off")
+
+    def remove_obsolete(p):
+        p.update(replacement_core_terms=["甲軸"], optional_terms=["乙軸"],
+                 replacement_term_groups=[["甲軸"], ["乙軸"]])
+
+    c, scope, ev, budget, calls, _ = _setup(
+        cooperative=True, proposal_transform=remove_obsolete)
+    compiled, filtered, assessed = [], [], []
+    query = es_pit_adapter.build_main_query_body
+    grant = trusted_execution_loop.prepare_private_semantic_grant
+
+    def capture_query(**kw):
+        compiled.append(tuple(kw["effective_terms"]))
+        return query(**kw)
+
+    def capture_grant(**kw):
+        filtered.append(tuple(frozenset(g) for g in kw["term_groups"]))
+        return grant(**kw)
+
+    monkeypatch.setattr(es_pit_adapter, "build_main_query_body", capture_query)
+    monkeypatch.setattr(trusted_execution_loop, "prepare_private_semantic_grant", capture_grant)
+    new = canonical_hit(2, "PRIVATE_DOC_WITHOUT_C", inner=False)
+    new["sort"] = [5.0, 100, "new"]
+    for i, snippet in enumerate(new["_source"]["multidim_event_json"][0]["evidence_snippets"]):
+        snippet["text"] = f"甲軸乙軸外交回應第{i}筆"
+
+    def assess(target, passage):
+        assessed.append(passage.text)
+        return True
+
+    es = FakeES(_verified_page("A"), _page([new]))
+    result = _run(c, scope, ev, es, assessor=assess)
+    assert compiled == [scope.original_core_terms, ("甲軸", "乙軸")]
+    assert filtered[-1] == (frozenset(("甲軸",)), frozenset(("乙軸",)))
+    assert any("外交回應" in text and "丙軸" not in text for text in assessed)
+    assert c.history[-1].coverage_sufficient
+    assert c.history[-1].known_sources == 2
+    assert len(result.rounds) == 2 and calls == [1]
+    assert budget.snapshot().remaining_es_calls == 20
+    assert len(c._executed_lexical) == 2
+    assert all(e.record is record for e, record in zip(c._executed_lexical, c.history))
+
+
+def test_cooperative_regrouping_allowed_but_reordered_duplicate_stops(monkeypatch):
+    monkeypatch.setenv("SRAF_ARC_MODE", "off")
+    proposals = []
+
+    def propose(p):
+        proposals.append(1)
+        p.update(replacement_core_terms=["甲軸"], optional_terms=["乙軸", "丙軸"])
+        if len(proposals) == 1:
+            p["replacement_term_groups"] = [["甲軸"], ["乙軸"], ["丙軸"]]
+        elif len(proposals) == 2:
+            p["replacement_term_groups"] = [["甲軸"], ["乙軸", "丙軸"]]
+        else:
+            p["optional_terms"] = ["丙軸", "乙軸"]
+            p["replacement_term_groups"] = [["丙軸", "乙軸"], ["甲軸"]]
+
+    c, scope, ev, budget, calls, _ = _setup(cooperative=True, proposal_transform=propose)
+    es = FakeES(_verified_page("A"), _verified_page("B"), _verified_page("C"))
+    # Keep the aspect unresolved while allowing canonical evidence to accrue.
+    result = _run(c, scope, ev, es, assessor=lambda target, passage: target.kind == "entity")
+    assert len(result.rounds) == len(es.searches) == len(c.history) == 3
+    assert calls == [1, 1, 1] and budget.rounds_started == 3
+    assert c.safe_progress()["termination"] == "NO_NEW_QUERY_PLAN"
+    assert c._executed_lexical[1].core == c._executed_lexical[2].core
+    assert c._executed_lexical[1].optional == c._executed_lexical[2].optional
+    assert c._executed_lexical[1].groups != c._executed_lexical[2].groups
+    assert not c.safe_progress()["ready_for_external_report_generation"]
+
+
+def test_cooperative_novelty_rechecks_exact_ledger_and_repeated_strategy(monkeypatch):
+    from dataclasses import replace
+    from agent.adaptive_retrieval.planner import (
+        PlannerDecision, _CooperativeLexical, bind_next_round_plan,
+    )
+    monkeypatch.setenv("SRAF_ARC_MODE", "off")
+    c, scope, ev, _, _, _ = _setup(cooperative=True)
+    _run(c, scope, ev, FakeES(_verified_page("A"), _cooperative_page()))
+    # A synthetic unresolved ledger entry is used only to exercise the binder.
+    # Preserve the exact entry association in the history supplied to it.
+    unresolved = replace(c.history[-1], coverage_sufficient=False,
+                         missing_aspects=("外交回應",))
+    history = (c.history[0], unresolved)
+    executed = (c._executed_lexical[0],
+                replace(c._executed_lexical[1], record=unresolved))
+    e = executed[-1]
+    decision = PlannerDecision("search", "COVERAGE_GAP", e.optional, ("外交回應",),
+                               _cooperative_lexical=_CooperativeLexical(e.core, e.groups))
+    with pytest.raises(ValueError, match="invalid_cooperative_history"):
+        bind_next_round_plan(constraints=scope, history=history, decision=decision,
+                             _cooperative_enabled=True, _executed_lexical=c._executed_lexical)
+    with pytest.raises(ValueError, match="unchanged_next_round_query"):
+        bind_next_round_plan(constraints=scope, history=history, decision=decision,
+                             _cooperative_enabled=True, _executed_lexical=executed)
