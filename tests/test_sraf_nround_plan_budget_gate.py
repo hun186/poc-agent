@@ -478,13 +478,16 @@ def test_history_cost_choice_compares_verified_gains_and_counted_resources(monke
     from agent.adaptive_retrieval.arc_deep_planner_hint import DeepRoundFeedback
     scope, history, hint = _strategy_switch_fixture(monkeypatch, "pilot")
     prev = hint.prior_strategy_hints[0]
-    # Contract fixtures: both show positive support, same missing-target
-    # positions and valid shared costs. This is not a real retrieval A/B.
-    rows = ((1, 0, 0, 0, 1, 1, 2, 0), (0, 0, 0, 0, 2, 0, 2, 0))
-    prev = replace(prev, feedback=DeepRoundFeedback(scope, history[-2], "a5_focus",
-        (48, 11, 1, 0, 0), 0, missing_facet_outcomes=rows, shared_cost=(4, 1, 8, 100)))
-    new_rows = rows
+    history = (replace(history[0], missing_aspects=history[-1].missing_aspects), *history[1:])
+    # Positive evidence gain necessarily reduces a positive evidence gap.
+    # A5: 3 -> 2; A6: 2 -> 1. Target membership remains unchanged.
+    rows = ((1, 0, 1, 0, 2, 1, 2, 0), (0, 0, 0, 0, 2, 0, 2, 0))
+    prev = replace(prev, missing_target_deficits=((2, 1), (2, 0)),
+        feedback=DeepRoundFeedback(scope, history[-2], "a5_focus",
+        (48, 11, 1, 0, 0), 1, missing_facet_outcomes=rows, shared_cost=(4, 1, 8, 100)))
+    new_rows = ((1, 0, 1, 0, 1, 1, 2, 0), rows[1])
     new_gains = (48, 12, 1, 0, 0)
+    reduction = 1
     cost = (3, 1, 4, 80)
     if case in ("equal_cost", "elapsed_only"):
         cost = (4, 1, 8, 10 if case == "elapsed_only" else 100)
@@ -493,13 +496,14 @@ def test_history_cost_choice_compares_verified_gains_and_counted_resources(monke
     elif case in ("lower_gain", "no_facet_gain"):
         new_rows = ((0, 0, 0, 0, 1, 1, 2, 0), rows[1])
         new_gains = (48, 12, 0 if case == "lower_gain" else 1, 0, 0)
+        reduction = 0
     elif case == "unobserved_facet":
-        new_rows = (rows[0], (0, 0, 0, 0, 2, 0, 0, 0))
+        new_rows = (new_rows[0], (0, 0, 0, 0, 2, 0, 0, 0))
     elif case == "stale":
         prev = replace(prev, _record=replace(history[-2]))
     hint = replace(hint, prior_strategy_hints=(prev,), feedback=DeepRoundFeedback(
         scope, history[-1], "a5_a6_mixed" if case == "mixed" else "a6_expand",
-        new_gains, 0, missing_facet_outcomes=new_rows, shared_cost=cost))
+        new_gains, reduction, missing_facet_outcomes=new_rows, shared_cost=cost))
     calls = []
     def llm(prompt, *, system_prompt):
         calls.append(json.loads(prompt.split("\n", 1)[1]))
@@ -518,6 +522,7 @@ def test_history_cost_choice_compares_verified_gains_and_counted_resources(monke
         budget=b, planner=planner, _arc_hint=hint)
     assert result.approved and len(calls) == 1
     preferred = case in ("dominates", "revoked")
+    assert ("strategy_cost_comparison" in calls[0]["arc_advisory_read_only"]) == preferred
     assert calls[0]["arc_advisory_read_only"]["pressure_query_guidance"]["mode"] == (
         "expand" if preferred else "focus")
     assert result.plan._arc_pressure_query == ("expand" if case == "dominates"

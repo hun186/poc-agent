@@ -501,52 +501,83 @@ def history_pressure_switch(constraints, history, hint):
         return False
 
 
-def history_pressure_cost_preference(constraints, history, hint):
-    """Conservative observed Pareto preference, not a prediction or causal A/B.
+def history_pressure_cost_comparison(constraints, history, hint):
+    """Compare adjacent positive transitions of the same still-missing targets.
 
-    Compare only the latest independently observed A5 and A6 outcomes in
-    the validated same-gap window. Require both to show measured support
-    on a still-missing facet, all those facets actually assessed, no
-    decrease on any gain dimension, and no increase on counted resources.
-    Elapsed milliseconds are reported but cannot alone win the comparison.
-    A mixed round is never split into individual arms.
+    Post-round deficits need not be equal: positive verified support reduces
+    them. Require exact record identities, unchanged target membership,
+    observed assessment of every target, and reconstructed pre/post gaps.
+    The first round's starting gaps are derived from its measured reductions;
+    the second must start exactly where the first ended. This is an observed
+    sequential comparison, not a fixed-snapshot causal estimate.
     """
     try:
-        if not _history_pressure_alternative_eligible(constraints, history, hint):
-            return False
-        memory = strategy_history_payload(constraints, history, hint)
-        if memory is None:
-            return False
-        modes = ("a5_focus", "a6_expand")
-        latest = {row["strategy"]: row for row in memory["rounds"]
-                  if row["strategy"] in modes}
-        if (set(latest) != set(modes)
-                or any(latest[mode]["signal"] != "observed_progress" for mode in modes)):
-            return False
-        hints = (*hint.prior_strategy_hints, hint)
-        by_round = {record.number: (record, prior) for record, prior in
-                    zip(history[-len(hints):], hints)}
-        gains, costs = [], []
-        for mode in modes:
-            row = latest[mode]
-            record, prior = by_round[row["round"]]
+        if (type(history) is not tuple or not 3 <= len(history) <= 32
+                or any(type(record) is not RoundEvidenceSummary
+                       or record.number != i + 1 or not record.request_wide
+                       or record.result_incomplete for i, record in enumerate(history))
+                or type(hint) is not DeepPlannerHint
+                or type(hint.prior_strategy_hints) is not tuple
+                or not 1 <= len(hint.prior_strategy_hints) <= 2
+                or not _history_pressure_alternative_eligible(constraints, history, hint)):
+            return None
+        records = history[-2:]
+        if not (history[-3].missing_aspects == records[0].missing_aspects
+                == records[1].missing_aspects):
+            return None
+        rows = []
+        for record, prior in zip(records, (hint.prior_strategy_hints[-1], hint)):
+            row = strategy_history_observation(constraints, record, prior)
+            if (row is None or row["strategy"] not in ("a5_focus", "a6_expand")
+                    or row["signal"] != "observed_progress"
+                    or row["newly_covered_targets"] != 0):
+                return None
             facets = prior.feedback.facet_payload_for(
                 constraints, record, prior.missing_target_deficits)
-            if (facets is None or any(item["semantic_callback_attempts"] < 1
-                                      for item in facets["missing_aspects"])):
-                return False
-            facet_gains = tuple(item[key] for item in facets["missing_aspects"]
-                for key in ("new_semantic_evidence", "new_semantic_sources",
-                            "evidence_deficit_reduction", "source_deficit_reduction"))
-            if not any(facet_gains):
-                return False
-            gains.append(tuple(row[key] for key in ("new_semantic_evidence",
-                "new_semantic_sources", "newly_covered_targets", "deficit_reduction"))
-                + facet_gains)
-            costs.append(tuple(row["shared_round_cost"][key] for key in (
-                "es_sdk_attempts", "planner_callback_attempts", "semantic_callback_attempts")))
-        return (all(a <= b for a, b in zip(gains[0], gains[1]))
-                and all(a >= b for a, b in zip(costs[0], costs[1]))
-                and any(a > b for a, b in zip(costs[0], costs[1])))
+            if facets is None:
+                return None
+            before, after, facet_gains = [], [], []
+            for item, (eg, sg) in zip(facets["missing_aspects"], prior.missing_target_deficits):
+                e, s, er, sr = (item[key] for key in ("new_semantic_evidence",
+                    "new_semantic_sources", "evidence_deficit_reduction", "source_deficit_reduction"))
+                # An unsatisfied count cannot gain support without reducing
+                # its gap. No saturated evidence facet or newly satisfied
+                # target may enter this comparison.
+                if (item["semantic_callback_attempts"] < 1 or eg <= 0 or e != er
+                        or (sg > 0 and s != sr)):
+                    return None
+                before.append((eg + er, sg + sr))
+                after.append((eg, sg))
+                facet_gains.append((e, s, er, sr))
+            if (not any(gain[2] for gain in facet_gains)
+                    or sum(gain[2] + gain[3] for gain in facet_gains) != row["deficit_reduction"]):
+                return None
+            rows.append({**row, "before_gaps": before, "after_gaps": after,
+                         "facet_gains": facet_gains})
+        if (rows[0]["after_gaps"] != rows[1]["before_gaps"]
+                or {row["strategy"] for row in rows} != {"a5_focus", "a6_expand"}):
+            return None
+        a5, a6 = sorted(rows, key=lambda row: row["strategy"])
+        gain_keys = ("new_semantic_evidence", "new_semantic_sources",
+                     "newly_covered_targets", "deficit_reduction")
+        cost_keys = ("es_sdk_attempts", "planner_callback_attempts", "semantic_callback_attempts")
+        gains = [tuple(row[key] for key in gain_keys)
+                 + tuple(value for group in row["facet_gains"] for value in group)
+                 for row in (a5, a6)]
+        costs = [tuple(row["shared_round_cost"][key] for key in cost_keys)
+                 for row in (a5, a6)]
+        if not (all(a <= b for a, b in zip(*gains))
+                and all(a >= b for a, b in zip(*costs))
+                and any(a > b for a, b in zip(*costs))):
+            return None
+        # Position-only numeric context: do not pass raw targets or terms.
+        return {"scope": "adjacent_same_targets_changing_gaps_not_causal",
+                "rounds": rows, "preferred_strategy": "a6_expand",
+                "guidance": "同一組尚缺目標的連續實測進展及計數成本比較；缺口已變動，非固定快照因果比較。"
+                            "不可增加預算、排除面向或降低證據門檻。"}
     except Exception:
-        return False
+        return None
+
+
+def history_pressure_cost_preference(constraints, history, hint):
+    return history_pressure_cost_comparison(constraints, history, hint) is not None
