@@ -3246,7 +3246,12 @@ def test_cooperative_regrouping_allowed_but_reordered_duplicate_stops(monkeypatc
     assert c._executed_lexical[1].core == c._executed_lexical[2].core
     assert c._executed_lexical[1].optional == c._executed_lexical[2].optional
     assert c._executed_lexical[1].groups != c._executed_lexical[2].groups
-    assert not c.safe_progress()["ready_for_external_report_generation"]
+    # An ordinary novelty stop is a recoverable bounded stop, not a
+    # validation failure or an assertion of complete semantic coverage.
+    assert c.safe_progress()["ready_for_external_report_generation"] is True
+    assert not c.history[-1].coverage_sufficient
+    assert "外交回應" in c.history[-1].missing_aspects
+    assert result.progress["termination"] == "NO_NEW_QUERY_PLAN"
 
 
 def test_cooperative_novelty_rechecks_exact_ledger_and_repeated_strategy(monkeypatch):
