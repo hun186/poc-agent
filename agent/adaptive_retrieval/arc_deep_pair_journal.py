@@ -14,11 +14,12 @@ import uuid
 from pathlib import Path
 
 from agent.es.evidence_core.arc_private_json import (
-    _encoded, _private_directory, _read_private, _write_new,
+    _encoded, _private_directory, _read_private, _read_private_bytes, _write_new,
 )
 from agent.es.evidence_core.arc_relax_annotation_cli import _emit
 from agent.es.evidence_core.arc_semantic_eval import MAX_CASES
 from .arc_deep_paired_eval import _arm, _shape, evaluate_deep_pairs
+from .arc_deep_log_capture import prepare_log_packet
 
 _ARMS = ("baseline", "candidate")
 _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
@@ -29,7 +30,8 @@ _SCHEMA = "sraf_arc_deep_private_plan_v1"
 _USAGE = ("python -m agent.adaptive_retrieval.arc_deep_pair_journal "
           "prepare PRIVATE_MANIFEST.json NEW_PRIVATE_DIR | "
           "enter PRIVATE_DIR ORDINAL ARM | "
-          "record PRIVATE_DIR ORDINAL ARM PRIVATE_PACKET.json | inspect PRIVATE_DIR")
+          "record PRIVATE_DIR ORDINAL ARM PRIVATE_PACKET.json | "
+          "record-log PRIVATE_DIR ORDINAL ARM PRIVATE_CAPTURE.json PRIVATE_LOG.txt | inspect PRIVATE_DIR")
 
 
 def _require(condition):
@@ -172,6 +174,16 @@ def record_observation(directory, ordinal, arm, packet):
     _write_new(result, packet)
 
 
+def record_log(directory, ordinal, arm, capture, raw):
+    """Validate a bound isolated log and save its count-only packet once."""
+    directory = Path(directory)
+    plan = _plan(directory)
+    binding = _binding(plan, ordinal, arm)
+    _require(type(capture) is dict and _matches(capture.get("binding"), binding))
+    packet = prepare_log_packet(capture, raw, plan["cases"][ordinal - 1]["required_targets"])
+    record_observation(directory, ordinal, arm, packet)
+
+
 def inspect_journal(directory):
     """Count-only evaluation of all declared arms, including missing records."""
     directory = Path(directory)
@@ -186,6 +198,7 @@ def main(argv=None):
     valid = ((len(args) == 3 and args[0] == "prepare")
              or (len(args) == 4 and args[0] == "enter")
              or (len(args) == 5 and args[0] == "record")
+             or (len(args) == 6 and args[0] == "record-log")
              or (len(args) == 2 and args[0] == "inspect"))
     if not valid:
         _emit({"status": "INVALID_ARGUMENTS", "usage": _USAGE}, sys.stderr)
@@ -203,9 +216,13 @@ def main(argv=None):
             if action == "enter":
                 enter_attempt(args[1], ordinal, args[3])
                 output = {"status": "DISPATCH_INTENT_RECORDED_NOT_DISPATCHED"}
-            else:
+            elif action == "record":
                 record_observation(args[1], ordinal, args[3], _read_private(Path(args[4])))
                 output = {"status": "PRIVATE_OBSERVATION_SAVED"}
+            else:
+                record_log(args[1], ordinal, args[3], _read_private(Path(args[4])),
+                           _read_private_bytes(Path(args[5]), allow_empty=True))
+                output = {"status": "PRIVATE_LOG_OBSERVATION_SAVED"}
     except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
         _emit({"status": "INVALID_OR_UNREADABLE_JOURNAL_OR_WRITE_FAILED"}, sys.stderr)
         return 2
