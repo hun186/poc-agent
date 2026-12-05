@@ -71,3 +71,7 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - #656 CI-only correction VERIFIED MERGED at `d6f5abab637cf2ac763d37a1a10a2f022a751feb` with 83 passed/2 warnings and pip check clean. Production dependency closure remains unverified. Semantic stagnation needs representative private A/B before activation.
 
 - #672 both arms retrieved all18 but semantic sources6; fixed literal topic groups omit original synonym/script prep. Cannot attribute attrition to production Evidence Builder before full shared preparation and report E2E. Deep scope compiler bounded grammar and some latest planner/coordinator flags not connected to AdaptiveJobRuntime; integration gap documented in docs/operations/sraf_intelligent_retrieval_architecture.md. No real provider/production validation.
+
+- P1 integration blocker: existing deep planner transport expects JSON-only planning and request admission currently requires a round before planner call; do not borrow its budget or silently use ordinary TOPIC_LLM_URL for pre-round preparation. Explicit transport seam alone does not verify trusted transport suitability, original CodeAgent parity, immutable scope/term adoption, actual runtime receipts or full report. Those remain open; no live provider tests.
+
+- #675 formal P2 finding: outer JSON validation alone did not reject malformed nested response values. Candidate strict explicit-path validation and regressions submitted; ordinary cleanup retained. Resolution requires exact-head CI and fresh formal review, not the initial passing checks.

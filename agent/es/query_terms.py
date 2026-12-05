@@ -4,7 +4,7 @@ import json
 import logging
 import re
 import textwrap
-from typing import List, Dict, Tuple
+from typing import Callable, List, Dict, Tuple
 from agent.llm_utils.ollama_client import call_llm
 from agent.es.synonyms import (
     expand_manual_terms,
@@ -67,7 +67,7 @@ def _parse_explicit_core_terms_query(q: str) -> List[str] | None:
 
 # ===== LLM：抽主題詞 =====
 
-def extract_topic_terms_llm(q: str) -> List[str]:
+def extract_topic_terms_llm(q: str, *, model_call: Callable[..., str] | None = None) -> List[str]:
     """
     通用關鍵字萃取器：
     使用 LLM 從自然語言查詢中抽取「重要主題詞 / 關鍵詞」，
@@ -80,8 +80,9 @@ def extract_topic_terms_llm(q: str) -> List[str]:
     if not q:
         return []
 
-    # 視為「有沒有啟用這個功能」的總開關
-    if not os.getenv("TOPIC_LLM_URL"):
+    # Explicit trusted callers supply their own transport and authorization.
+    # The ordinary path retains its existing environment gate.
+    if model_call is None and not os.getenv("TOPIC_LLM_URL"):
         return []
 
     system_prompt = textwrap.dedent("""
@@ -116,13 +117,17 @@ def extract_topic_terms_llm(q: str) -> List[str]:
     """).strip()
 
     try:
-        raw = call_llm(user_prompt, system_prompt=system_prompt)
-        if not raw:
+        raw = (call_llm if model_call is None else model_call)(user_prompt, system_prompt=system_prompt)
+        if not raw and model_call is None:
             return []
 
         data = json.loads(raw)
         if not isinstance(data, list):
+            if model_call is not None:
+                raise ValueError("invalid_topic_response")
             return []
+        if model_call is not None and any(type(x) is not str for x in data):
+            raise ValueError("invalid_topic_response")
 
         out: List[str] = []
         for x in data:
@@ -134,10 +139,13 @@ def extract_topic_terms_llm(q: str) -> List[str]:
         #print("out in _extract_topic_terms_llm", out)
         return out
     except Exception as e:
+        if model_call is not None:
+            raise
         print(f"[ES tools] LLM topic extractor 失敗：{e}")
         return []
 
-def expand_synonyms_grouped_llm(q: str, core_terms: List[str]) -> Dict[str, List[str]]:
+def expand_synonyms_grouped_llm(q: str, core_terms: List[str], *,
+                                model_call: Callable[..., str] | None = None) -> Dict[str, List[str]]:
     """
     用既有 LLM 呼叫依完整 query context，針對核心詞產生等價或近等價
     名稱變體，並合併真正等價的語意軸。
@@ -151,7 +159,7 @@ def expand_synonyms_grouped_llm(q: str, core_terms: List[str]) -> Dict[str, List
     if not q or not core_terms:
         return {}
 
-    if not os.getenv("TOPIC_LLM_URL"):
+    if model_call is None and not os.getenv("TOPIC_LLM_URL"):
         return {}
 
     core_list = ", ".join(f'"{t}"' for t in core_terms)
@@ -231,13 +239,20 @@ def expand_synonyms_grouped_llm(q: str, core_terms: List[str]) -> Dict[str, List
     """).strip()
 
     try:
-        raw = call_llm(user_prompt, system_prompt=system_prompt)
-        if not raw:
+        raw = (call_llm if model_call is None else model_call)(user_prompt, system_prompt=system_prompt)
+        if not raw and model_call is None:
             return {}
 
         data = json.loads(raw)
         if not isinstance(data, dict):
+            if model_call is not None:
+                raise ValueError("invalid_synonym_response")
             return {}
+        if model_call is not None and any(
+            type(v) is not list or any(type(x) is not str for x in v)
+            for v in data.values()
+        ):
+            raise ValueError("invalid_synonym_response")
 
         # Python 端只做「防呆 + 清洗」
         final: Dict[str, List[str]] = {}
@@ -279,6 +294,8 @@ def expand_synonyms_grouped_llm(q: str, core_terms: List[str]) -> Dict[str, List
         return filtered
 
     except Exception as e:
+        if model_call is not None:
+            raise
         print(f"[ES tools] LLM grouped synonym expander 失敗：{e}")
         return {}
 
@@ -324,7 +341,7 @@ def extract_topic_terms_rules(q: str) -> List[str]:
     return [t for t in terms if t not in stop]
 
 
-def compute_effective_terms(q: str) -> Tuple[
+def compute_effective_terms(q: str, *, model_call: Callable[..., str] | None = None) -> Tuple[
     List[str], Dict[str, List[str]], bool, List[str], List[str], List[set[str]]
 ]:
     """
@@ -335,7 +352,14 @@ def compute_effective_terms(q: str) -> Tuple[
     - manual_terms_in_q
     - effective_terms
     - term_groups（list[set]）
+
+    A trusted internal caller may explicitly supply one model transport for
+    both existing preparation prompts. The caller owns scope, admission budget,
+    timeout and revocation. No ordinary environment transport is used in that
+    case; transport errors propagate rather than silently falling back.
     """
+    if model_call is not None and not callable(model_call):
+        raise ValueError("invalid_query_preparation_transport")
     q = (q or "").strip()
     if not q:
         return [], {}, False, [], [], []
@@ -348,7 +372,9 @@ def compute_effective_terms(q: str) -> Tuple[
         llm_terms_raw = explicit_core_terms
     else:
         keyword_extraction_input = _build_keyword_extraction_input(q)
-        llm_terms_raw = extract_topic_terms_llm(keyword_extraction_input)
+        llm_terms_raw = (extract_topic_terms_llm(keyword_extraction_input)
+                         if model_call is None else
+                         extract_topic_terms_llm(keyword_extraction_input, model_call=model_call))
     llm_terms: List[str] = []
     seen: set[str] = set()
     for t in llm_terms_raw:
@@ -393,7 +419,9 @@ def compute_effective_terms(q: str) -> Tuple[
         return [], {}, is_manual_entity_query, manual_terms_in_q, [], []
 
     # 5) LLM 做 group 同義詞
-    raw_grouped = expand_synonyms_grouped_llm(q, ordered_core_candidates) or {}
+    raw_grouped = (expand_synonyms_grouped_llm(q, ordered_core_candidates)
+                   if model_call is None else
+                   expand_synonyms_grouped_llm(q, ordered_core_candidates, model_call=model_call)) or {}
 
     grouped_synonyms: Dict[str, List[str]] = {}
     for k, syns in raw_grouped.items():
