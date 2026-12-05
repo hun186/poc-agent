@@ -107,6 +107,7 @@ def prepare_private_semantic_grant(
     _pair_assessor=None,
     _arc_semantic_rank_enabled: bool = False,
     _arc_deep_a6_scope=None,
+    _arc_a6_conditional_scope=None,
 ) -> CanonicalSemanticGrant:
     """Produce witnesses bound to canonical source+text, not arbitrary ES hits.
 
@@ -124,6 +125,8 @@ def prepare_private_semantic_grant(
             or not callable(assessor)
             or (_pair_assessor is not None and not callable(_pair_assessor))
             or type(_arc_semantic_rank_enabled) is not bool
+            or (_arc_a6_conditional_scope is not None and (
+                not callable(_arc_a6_conditional_scope) or _arc_deep_a6_scope is None))
             or type(complete) is not bool or not complete
             or type(max_semantic_checks) is not int
             or not 1 <= max_semantic_checks <= 2048):
@@ -169,10 +172,21 @@ def prepare_private_semantic_grant(
                 or len(a6_pairs) > (MAX_FACET_ADD if plan is not None else 2)):
             raise ValueError("invalid_private_a6_targets")
 
-        def check_pair(pair):
+        def check_pair(pair, *, intended=None):
             private = captured[pair]
             approved_indices = set()
-            for index, target in enumerate(targets):
+            # Only dynamic A6 candidates have an existing exact mandatory
+            # entity + intended-facet AND gate. For a rejected candidate no
+            # other positive verdict can authorize any witness. Strict and
+            # low-count A6 paths retain their original full assessment.
+            conditional = (intended is not None and _arc_a6_conditional_scope is not None
+                           and _arc_a6_conditional_scope() is True and a6_scope_live())
+            required = (*sorted(entities), intended) if conditional else ()
+            order = (*required, *(i for i in range(len(targets)) if i not in required))
+            for index in order:
+                if conditional and not a6_scope_live():
+                    raise ValueError("a6_current_support_revoked")
+                target = targets[index]
                 # Private trusted-loop hook receives ONLY a freshly canonical
                 # source/evidence pair and exact current target/passage.
                 approved = (assessor(target, private) if _pair_assessor is None
@@ -181,6 +195,14 @@ def prepare_private_semantic_grant(
                     raise ValueError("untrusted_semantic_verdict")
                 if approved:
                     approved_indices.add(index)
+                elif index in required:
+                    if not a6_scope_live():
+                        raise ValueError("a6_current_support_revoked")
+                    if _arc_a6_conditional_scope() is True:
+                        # The existing AND gate will reject this candidate;
+                        # skip only callbacks incapable of changing that gate.
+                        # No fabricated negative verdict or accepted witness.
+                        return approved_indices
             return approved_indices
 
         def accept_pair(pair, indices):
@@ -269,7 +291,7 @@ def prepare_private_semantic_grant(
                     not novel_source(item[0], item[1]),
                     item[1], item[0]))
                 del pending[pair]
-                indices = check_pair(pair)
+                indices = check_pair(pair, intended=index)
                 a6_tested += 1
                 tested_per_target[index] += 1
                 if not a6_scope_live():
