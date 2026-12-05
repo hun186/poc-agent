@@ -396,3 +396,13 @@ A6 選擇性語意資源配置：私有 coordinator `_arc_deep_a6_conditional_se
 
 單次呼叫既有 trusted loop，一個明確傳入、與該 coordinator 身分綁定的 single-use count sink，直接取得既有 round/resource/callback payload；不監聽全域 logger，不收其他 request 或 nested loop，仍保留原日誌。不另存原始日志或內容。正常返回以實際 safe_audit 對帳；執行失敗保留有效成本，正常返回缺測降為 unknown；無法對帳或未存檔則 intent 保留，不可補跑同 marker。只回傳 count-only 狀態；不回傳報告或私有證據。不能證明真實同快照、provider token、因果效益或正式上線授權；實機仍須獨立核准。
 
+
+## 固定案例 A/B 整批私人驗收（候選）
+
+新增內部入口 `agent.adaptive_retrieval.arc_deep_pair_batch.run_journaled_batch(directory, attempts=..., authorize=..., deadline=...)`。使用 #667 已初始化且無任何 intent 的清冊；attempts 為 `{(case_ordinal, "baseline"|"candidate"): run_trusted_nround kwargs}`，必須完整包含每個預先聲明案例的兩臂，最多 32 組。所有 runtime objects 由受信任操作者事先明確提供，不會建立 SDK client、取得 grant、修改 flag、呼叫任意 factory 或預設模型。每臂使用獨立 coordinator/evaluator/budget/planner。
+
+事前比較每對本地 immutable constraints、required targets 及覆蓋門檻、初始群組/詞、設定預算上限/期間/reserve、authorized indexes、snippet query、執行輪次/頁數/語意檢查/timeout 設定。此為**部分本地條件等價性檢查**，不證明實際資料快照、真實模型/版本、cache、provider、授權、剩餘時間或策略差異只有預期項目；操作者須另外確定這些共同條件，預建 request budget 會隨真實時間消耗。
+
+依案例序號奇數 A→B、偶數 B→A，順序執行 #669，降低固定臂順序偏差，不宣稱隨機雙盲。deadline 是同一 monotonic clock 的絕對新執行 admission 上限，在授權前後再查，不會取消已在途 SDK/provider，也不能取代原本 request deadline、硬 IO timeout 或 scope/egress/lease fence。每次仍由獨立 authorize 回呼明確核准兩次，無額外執行權限。
+
+正常 sufficient 或 recoverable bounded stop 可以繼續，raised/unknown/other terminal、deny/revoke、journal error 或 admission deadline 即停止，不自動重試或續跑；未進入與失敗均保留清冊分母。回傳 aggregate-only inspection；損壞紀錄使 inspection=null 而非假成功。操作員應先以既有 tools/sraf_deep_local_preflight.py --check 做唯讀配置快檢，再另行核准真實 pilot；先選少量具有明確缺口/低證據/多來源的代表案例，保留實際共同資料集證據及獨立人工品質標註。此候選未執行實機、未接 Worker/HTTP/Word，未宣稱 provider token 或正式部署授權。
