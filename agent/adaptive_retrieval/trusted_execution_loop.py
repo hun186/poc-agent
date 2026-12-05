@@ -250,6 +250,8 @@ def run_trusted_nround(
                 attested = attest_whole_query_scope(frozen, fetched)
             if attested is not True:
                 raise TrustedNroundExecutionError("query_scope_not_attested")
+            if coordinator._active_lexical_strategy(frozen.round_number, next_plan) is not lexical_strategy:
+                raise TrustedNroundExecutionError("lexical_strategy_changed")
             if (coordinator.safe_progress()["phase"] != "SEARCHING"
                     or coordinator.safe_progress()["round"] != frozen.round_number):
                 raise TrustedNroundExecutionError("query_scope_changed")
@@ -298,6 +300,8 @@ def run_trusted_nround(
                                budget.generation_reserve_seconds):
                         raise TrustedNroundExecutionError(
                             "semantic_authorization_expired")
+                if coordinator._active_lexical_strategy(frozen.round_number, next_plan) is not lexical_strategy:
+                    raise TrustedNroundExecutionError("lexical_strategy_changed")
                 key = None
                 if pair is not None and reuse_enabled():
                     # Include all exact private assessor input fields, not only
@@ -327,6 +331,8 @@ def run_trusted_nround(
                            budget.generation_reserve_seconds):
                     raise TrustedNroundExecutionError(
                         "semantic_callback_expired")
+                if coordinator._active_lexical_strategy(frozen.round_number, next_plan) is not lexical_strategy:
+                    raise TrustedNroundExecutionError("lexical_strategy_changed")
                 if key is not None:
                     if not reuse_enabled():
                         positive_semantic_keys.clear()
