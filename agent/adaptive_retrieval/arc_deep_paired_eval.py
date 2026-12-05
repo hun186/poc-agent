@@ -22,6 +22,15 @@ _GAINS = ("new_canonical_evidence", "new_canonical_sources",
           "new_semantically_supported_evidence", "new_semantically_supported_sources",
           "newly_covered_targets")
 _LIMIT = 10**12
+# A final callback is possible only on paths that reach the planner.
+_FINAL_CALLBACK_REQUIRED = frozenset((
+    "NO_NEW_QUERY_PLAN", "DATE_PARSE_SUSPECTED", "LATE_BUDGET_EXHAUSTED",
+    "UNTRUSTED_NEXT_ROUND_SCOPE",
+))
+_FINAL_CALLBACK_OPTIONAL = frozenset((
+    "NO_EXPECTED_GAIN", "DIMINISHING_RETURNS", "PLANNER_FAILED_CLOSED",
+    "CANCELLED",
+))
 _USAGE = "python -m agent.adaptive_retrieval.arc_deep_paired_eval PRIVATE_CASE_OBSERVATIONS.json"
 
 
@@ -96,7 +105,11 @@ def _rounds(rows, targets):
             and remaining > 0
             and remaining - row["remaining_targets"] == row["newly_covered_targets"]
             and _counts(row["es_attempts_by_kind"], _KINDS)
-            and _count(row["planner_callback_attempts"], 1)
+            and type(row["planner_callback_attempts"]) is int
+            and row["planner_callback_attempts"] == (0 if number == 1 else 1)
+            and row["es_attempts_by_kind"]["pit_open"] == 1
+            and row["es_attempts_by_kind"]["pit_close"] == 1
+            and row["es_attempts_by_kind"]["canonical_page"] >= 1
             and _count(row["semantic_callback_attempts"])
             and _count(row["elapsed_ms_including_prior_planner"])
             and all(row[k] is None for k in ("provider_llm_calls", "prompt_tokens", "completion_tokens")))
@@ -156,14 +169,23 @@ def _arm(arm, targets):
                  and result["word_generated"] is False and result["live_acceptance"] == "NOT_TESTED")
         reason = result["terminal_reason"]
         sufficient = reason == "SUFFICIENT"
+        planner_counts = cb["planner"]
+        terminal_calls = planner_counts["attempted"] - planner
+        # A later committed round requires a returned planner proposal.
+        permitted = ((1,) if reason in _FINAL_CALLBACK_REQUIRED else
+                     (0, 1) if reason in _FINAL_CALLBACK_OPTIONAL else (0,))
+        _require(terminal_calls in permitted
+                 and planner_counts["returned"] >= planner
+                 and (planner_counts["raised"] == 0 or reason in (
+                      "PLANNER_FAILED_CLOSED", "CANCELLED"))
+                 and result["pages_completed"] == es["canonical_page"]
+                 and result["es_calls_admitted_this_round"] ==
+                     rows[-1]["es_attempts_by_kind"]["canonical_page"] + 1)
         _require(sufficient == (remaining == 0)
                  and m["status"] == ("completed" if sufficient else
                     "cancelled" if reason == "CANCELLED" else "failed")
                  and es == resource["es_attempts_by_kind"]
-                 and semantic == cb["semantic_witness"]["attempted"]
-                 # A final stop proposal may be purchased after the last
-                 # committed round. It still belongs to total consumption.
-                 and 0 <= cb["planner"]["attempted"] - planner <= 1)
+                 and semantic == cb["semantic_witness"]["attempted"])
         state = ("sufficient" if sufficient else "bounded_stop"
                  if reason in _RECOVERABLE_REPORT_STOPS else "other_terminal")
         coverage = {"remaining_targets": remaining,
@@ -183,13 +205,18 @@ def _summary(pairs, keys):
         a = [p[0][key] for p in pairs]
         b = [p[1][key] for p in pairs]
         paired = [(x, y) for x, y in zip(a, b) if x is not None and y is not None]
-        left, right = [x for x, _ in paired], [y for _, y in paired]
+        left = [x for x in a if x is not None]
+        right = [y for y in b if y is not None]
+        paired_left = [x for x, _ in paired]
         delta = [y - x for x, y in paired]
         n = len(paired)
         output[key] = {"paired_cases": n, "missing_baseline": a.count(None),
             "missing_candidate": b.count(None),
-            "baseline_total": sum(left) if n else None, "candidate_total": sum(right) if n else None,
-            "delta_total": sum(delta) if n else None, "relative_delta": _ratio(sum(delta), sum(left)),
+            "observed_baseline_cases": len(left), "observed_candidate_cases": len(right),
+            "baseline_total": sum(left) if left else None,
+            "candidate_total": sum(right) if right else None,
+            "delta_total": sum(delta) if n else None,
+            "relative_delta": _ratio(sum(delta), sum(paired_left)) if n else None,
             "baseline_p50": _nearest_rank(left, 50), "candidate_p50": _nearest_rank(right, 50),
             "baseline_p95": _nearest_rank(left, 95), "candidate_p95": _nearest_rank(right, 95),
             "candidate_higher_cases": sum(d > 0 for d in delta),

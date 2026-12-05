@@ -2402,13 +2402,37 @@ def test_deep_paired_eval_reads_real_loop_observations_and_includes_stopped_cost
     assert report["all_attempt_resources"]["es_sdk_attempts"]["paired_cases"] == 3
     assert report["all_attempt_resources"]["es_sdk_attempts"]["missing_candidate"] == 1
     assert report["all_attempt_resources"]["planner_callbacks"]["candidate_total"] == 2
+    resources = report["all_attempt_resources"]["es_sdk_attempts"]
+    assert resources["observed_baseline_cases"] == 4
+    assert resources["observed_candidate_cases"] == 3
+    assert resources["baseline_total"] == sum(
+        case["baseline"]["resource"]["measurement"]["es_calls"] for case in cases)
+    assert resources["delta_total"] == sum(
+        case["candidate"]["resource"]["measurement"]["es_calls"] -
+        case["baseline"]["resource"]["measurement"]["es_calls"]
+        for case in cases if case["candidate"]["resource"] is not None)
+    for reverse in (False, True):
+        left, right = (unentered, sufficient) if reverse else (sufficient, unentered)
+        single = evaluate_deep_pairs([{"case_ordinal": 1, "required_targets": 2,
+                                      "baseline": left, "candidate": right}])
+        row = single["all_attempt_resources"]["es_sdk_attempts"]
+        observed, missing = ("candidate", "baseline") if reverse else ("baseline", "candidate")
+        assert row[observed + "_total"] == sufficient["resource"]["measurement"]["es_calls"]
+        assert row[observed + "_p50"] == row[observed + "_total"]
+        assert row[observed + "_p95"] == row[observed + "_total"]
+        assert row[missing + "_total"] is None
+        assert row["paired_cases"] == 0 and row["delta_total"] is None
+        assert row["relative_delta"] is None
     assert report["both_returned_coverage"]["remaining_targets"]["delta_total"] == 4
     assert report["both_sufficient_resources"]["semantic_callbacks"]["delta_total"] == 0
     assert report["provider_llm_calls"] is None and not report["same_snapshot_attested"]
     # A terminal planner call counts even when it did not buy another round.
     assert stopped["callbacks"]["callbacks"]["planner"]["attempted"] == 1
     assert sum(row["planner_callback_attempts"] for row in stopped["rounds"]) == 0
-    for change in ("duplicate", "missing_round", "false_success", "negative", "mismatch", "unknown_key"):
+    for change in ("duplicate", "missing_round", "false_success", "negative", "mismatch",
+                   "unknown_key", "missing_planner", "extra_planner", "first_planner",
+                   "raised_planner", "pages", "admissions", "pit_open", "pit_close",
+                   "empty_page", "extra_bounded_planner"):
         malformed = deepcopy(cases)
         if change == "duplicate":
             malformed[1]["case_ordinal"] = 1
@@ -2420,8 +2444,36 @@ def test_deep_paired_eval_reads_real_loop_observations_and_includes_stopped_cost
             malformed[0]["baseline"]["resource"]["measurement"]["es_calls"] = -1
         elif change == "mismatch":
             malformed[0]["baseline"]["callbacks"]["callbacks"]["planner"]["attempted"] += 1
-        else:
+        elif change == "unknown_key":
             malformed[0]["baseline"]["rounds"][0]["raw_text"] = "PRIVATE"
+        elif change in ("missing_planner", "extra_planner", "first_planner", "raised_planner",
+                        "extra_bounded_planner"):
+            arm = malformed[0]["candidate" if change == "extra_bounded_planner" else "baseline"]
+            planner = arm["callbacks"]["callbacks"]["planner"]
+            if change == "missing_planner":
+                arm["rounds"][1]["planner_callback_attempts"] = 0
+                planner["attempted"] = planner["returned"] = 0
+            elif change == "first_planner":
+                arm["rounds"][0]["planner_callback_attempts"] = 1
+                arm["rounds"][1]["planner_callback_attempts"] = 0
+            elif change == "raised_planner":
+                planner["returned"] = 0
+                planner["raised"] = 1
+            else:
+                planner["attempted"] += 1
+                planner["returned"] += 1
+        elif change in ("pages", "admissions"):
+            malformed[0]["baseline"]["result"][
+                "pages_completed" if change == "pages" else "es_calls_admitted_this_round"] = (
+                    99999 if change == "pages" else 0)
+        else:
+            kind = "canonical_page" if change == "empty_page" else change
+            arm = malformed[0]["baseline"]
+            arm["rounds"][0]["es_attempts_by_kind"][kind] -= 1
+            arm["resource"]["es_attempts_by_kind"][kind] -= 1
+            arm["resource"]["measurement"]["es_calls"] -= 1
+            if change == "empty_page":
+                arm["result"]["pages_completed"] -= 1
         assert evaluate_deep_pairs(malformed) is None
     # An observed failed arm is not counted as a paired zero-cost attempt;
     # if both sides have data it contributes to all-attempt resources.
