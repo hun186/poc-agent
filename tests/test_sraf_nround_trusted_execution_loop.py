@@ -1935,3 +1935,94 @@ def test_arc_history_switch_compiles_actual_es_query_and_preserves_resources(mon
     assert budget.snapshot().remaining_planner_calls == 3
     assert [kind for kind, _ in es.calls] == ["open", "search", "close"] * 4
     assert "strategy_memory" not in json.dumps(result.safe_audit())
+
+
+@pytest.mark.parametrize("case", ["pilot", "default", "revoked_before_query"])
+def test_arc_cost_choice_uses_real_positive_deficit_transitions(monkeypatch, caplog, case):
+    from dataclasses import replace
+    from agent.adaptive_retrieval.es_pit_adapter import _query
+    for flag in ("MODE", "STRATEGY", "TIGHTEN", "RELAX", "DEEP_RESOURCE_METRICS"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "shadow")
+    for flag in ("GROUP_FREQUENCY", "DEEP_FREQUENCY", "REVIEW_DEEP", "BILINGUAL"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "off")
+    monkeypatch.setenv("SRAF_TOPIC_MATCH_ADAPTIVE", "off")
+    monkeypatch.setenv("SRAF_EVIDENCE_RESCUE", "0")
+    _, old, _, budget, _, _ = _setup()
+    scope = replace(old, question="主題：甲軸\n" + old.question,
+                    original_core_terms=("甲軸", "乙軸", "丙軸", "丁軸"))
+    prompts, admissions = [], []
+    terms = ("外交聲明", "國際回應", "外交斡旋")
+    def planner(prompt, *, system_prompt):
+        prompts.append(json.loads(prompt.split("\n", 1)[1]))
+        return json.dumps({"action": "search", "reason_code": "COVERAGE_GAP",
+            "optional_terms": [terms[len(prompts) - 1]], "target_aspects": ["外交回應"]})
+    c = AdaptiveRequestCoordinator(constraints=scope,
+        term_groups=(("甲軸",), ("乙軸",), ("丙軸",), ("丁軸",)),
+        effective_terms=("甲軸", "乙軸", "丙軸", "丁軸"), budget=budget,
+        planner=AdaptiveRetrievalPlanner(planner, _arc_deep_hint_enabled=True,
+            _arc_deep_pressure_query_enabled=True, _arc_deep_feedback_enabled=True,
+            _arc_deep_facet_feedback_enabled=True, _arc_deep_strategy_memory_enabled=True,
+            _arc_deep_strategy_switch_enabled=True, _arc_deep_cost_choice_enabled=case != "default"))
+    ev = RequestWideCoverageEvaluator(constraints=scope, target_aspects=("外交回應",),
+        min_evidence_per_target=4, min_sources_per_target=2)
+    original = AdaptiveRequestCoordinator.plan_next_round
+    def inspect_admission(self):
+        admission = original(self)
+        admissions.append(admission)
+        if (case == "revoked_before_query" and admission.approved
+                and admission.plan._arc_history_cost_choice):
+            self._planner._arc_deep_cost_choice_enabled = False
+        return admission
+    monkeypatch.setattr(AdaptiveRequestCoordinator, "plan_next_round", inspect_admission)
+
+    def high_page(prefix, count, *, diverse):
+        hits = []
+        for i in range(count):
+            hit = _verified_page(prefix + str(i))["hits"]["hits"][0]
+            for j, row in enumerate(hit["_source"]["multidim_event_json"][0]["evidence_snippets"]):
+                row["text"] = ("甲軸乙軸丙軸丁軸" if not diverse or i < count // 2
+                               else "甲軸乙軸丙軸") + f"{prefix}資料{i}-{j}"
+                if prefix in ("SECOND", "THIRD") and i == j == 0:
+                    row["text"] += "外交支持"
+            hits.append(hit)
+        return _page(hits)
+    # Round 2 is high-volume but uniform: no useful tightening counterfactual.
+    # Round 3 has fewer callbacks and a selective four-axis sample again.
+    es = FakeES(high_page("FIRST", 24, diverse=True),
+                high_page("SECOND", 30, diverse=False),
+                high_page("THIRD", 24, diverse=True),
+                _page(_verified_page("FINAL1")["hits"]["hits"]
+                      + _verified_page("FINAL2")["hits"]["hits"]))
+    def assessor(target, passage):
+        number = c.safe_progress()["round"]
+        return (number == 4 or (number == 1 and target.kind == "entity")
+                or (number in (2, 3) and target.kind == "aspect" and "外交支持" in passage.text))
+    result = _run(c, scope, ev, es, assessor=assessor)
+    assert result.progress["termination"] == "SUFFICIENT"
+    assert len(prompts) == len(admissions) == 3 and len(es.searches) == 4
+    assert [a.plan._arc_history_cost_choice for a in admissions] == [
+        False, False, case != "default"]
+    assert [p["arc_advisory_read_only"]["pressure_query_guidance"]["mode"]
+            for p in prompts] == ["focus", "expand", "focus" if case == "default" else "expand"]
+    advisory = prompts[-1]["arc_advisory_read_only"]
+    assert "strategy_memory" not in advisory  # different post-round gaps
+    assert ("strategy_cost_comparison" in advisory) == (case != "default")
+    if case != "default":
+        rows = advisory["strategy_cost_comparison"]["rounds"]
+        assert [row["before_gaps"] for row in rows] == [[[4, 2]], [[3, 1]]]
+        assert [row["after_gaps"] for row in rows] == [[[3, 1]], [[2, 0]]]
+        assert [row["deficit_reduction"] for row in rows] == [2, 2]
+        assert rows[1]["shared_round_cost"]["semantic_callback_attempts"] < rows[0]["shared_round_cost"]["semantic_callback_attempts"]
+    mode = {"pilot": "expand", "default": "focus", "revoked_before_query": "none"}[case]
+    actual = es.searches[-1]["body"]["query"]["function_score"]
+    assert actual == _query(scope, optional_terms=(terms[-1],), page_size=50,
+                            _arc_pressure_query=mode)["query"]["function_score"]
+    baseline = _query(scope, optional_terms=(terms[-1],), page_size=50)["query"]["function_score"]
+    assert actual["query"]["bool"]["filter"] == baseline["query"]["bool"]["filter"]
+    outcomes = _round_outcomes(caplog)
+    assert [row["applied_strategy"] for row in outcomes] == [
+        "baseline", "a5_focus", "a6_expand", {"expand": "a6_expand", "focus": "a5_focus", "none": "baseline"}[mode]]
+    assert budget.snapshot().remaining_es_calls == 16
+    assert budget.snapshot().remaining_planner_calls == 3
+    assert c._arc_strategy_history == ()
+    assert "strategy_cost_comparison" not in json.dumps(result.safe_audit())

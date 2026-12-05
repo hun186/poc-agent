@@ -158,8 +158,10 @@ def propose_budgeted_next_round(
         if decision._arc_history_switch:
             if (decision._arc_pressure_query != "expand"
                     or not pressure_query_targets_missing(decision.target_aspects, history[-1])
-                    or not planner.history_pressure_switch_allowed(constraints, history, hint)):
-                decision = replace(decision, _arc_pressure_query="none", _arc_history_switch=False)
+                    or planner.history_pressure_choice_reason(constraints, history, hint) != (
+                        "cost_preference" if decision._arc_history_cost_choice else "zero_gain")):
+                decision = replace(decision, _arc_pressure_query="none", _arc_history_switch=False,
+                                   _arc_history_cost_choice=False)
         elif (decision._arc_pressure_query in ("focus", "expand")
                 and (planner._arc_deep_pressure_query_enabled is not True
                      or pressure_query_mode_for_targets(

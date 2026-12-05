@@ -89,3 +89,7 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 - #658 strategy memory code acceptance verified; actual private comparison remains open. [ ] Verify bounded history-based pressure switch candidate on exact-head CI/review: current eligible strategy, observed-zero vs unobserved, stale/positive/revoked/cap cases, original hard scope and same resource use. Follow with executable-loop strategy-switch evidence and resource-aware choice.
 
 - #659 bounded history preference code accepted. [ ] Verify actual synthetic loop path for A5 zero followed by A6 observation, same-gap memory, fourth-round compiled DSL and revoke after admission. Test fixed pages, not causal quality A/B. Next broaden eligible strategy choices and integrate resource utility without increasing hard caps.
+
+- #660 full synthetic loop accepted; live A/B still open. [ ] Verify comparative pressure utility candidate exact-head CI/review, dominance/default/equal/tradeoff/missing/stale/mixed/revocation cases. Same-gap positive facet observations may be sparse; measure applicability before any broader ranking or promotion. Next reconcile stagnation stopping with eligible alternative opportunity and resource allocation.
+
+- [ ] #661 P1 correction exact-head CI/review and evaluator-driven positive-path, same targets with evolving deficits, cost-specific revocation; do not merge based on shape-valid fabricated counts alone.

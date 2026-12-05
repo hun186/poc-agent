@@ -468,3 +468,72 @@ def test_observed_strategy_switch_is_bounded_and_shared_with_admission(monkeypat
 def test_strategy_switch_requires_memory_and_pressure_opt_in():
     with pytest.raises(ValueError, match="invalid_arc_strategy_switch_pilot"):
         AdaptiveRetrievalPlanner(lambda *a, **k: "", _arc_deep_strategy_switch_enabled=True)
+
+
+@pytest.mark.parametrize("case", ["dominates", "default", "equal_cost", "higher_cost",
+                                  "lower_gain", "elapsed_only", "mixed", "unobserved_facet",
+                                  "revoked", "no_facet_gain", "stale"])
+def test_history_cost_choice_compares_verified_gains_and_counted_resources(monkeypatch, case):
+    from dataclasses import replace
+    from agent.adaptive_retrieval.arc_deep_planner_hint import DeepRoundFeedback
+    scope, history, hint = _strategy_switch_fixture(monkeypatch, "pilot")
+    prev = hint.prior_strategy_hints[0]
+    history = (replace(history[0], missing_aspects=history[-1].missing_aspects), *history[1:])
+    # Positive evidence gain necessarily reduces a positive evidence gap.
+    # A5: 3 -> 2; A6: 2 -> 1. Target membership remains unchanged.
+    rows = ((1, 0, 1, 0, 2, 1, 2, 0), (0, 0, 0, 0, 2, 0, 2, 0))
+    prev = replace(prev, missing_target_deficits=((2, 1), (2, 0)),
+        feedback=DeepRoundFeedback(scope, history[-2], "a5_focus",
+        (48, 11, 1, 0, 0), 1, missing_facet_outcomes=rows, shared_cost=(4, 1, 8, 100)))
+    new_rows = ((1, 0, 1, 0, 1, 1, 2, 0), rows[1])
+    new_gains = (48, 12, 1, 0, 0)
+    reduction = 1
+    cost = (3, 1, 4, 80)
+    if case in ("equal_cost", "elapsed_only"):
+        cost = (4, 1, 8, 10 if case == "elapsed_only" else 100)
+    elif case == "higher_cost":
+        cost = (5, 1, 4, 10)
+    elif case in ("lower_gain", "no_facet_gain"):
+        new_rows = ((0, 0, 0, 0, 1, 1, 2, 0), rows[1])
+        new_gains = (48, 12, 0 if case == "lower_gain" else 1, 0, 0)
+        reduction = 0
+    elif case == "unobserved_facet":
+        new_rows = (new_rows[0], (0, 0, 0, 0, 2, 0, 0, 0))
+    elif case == "stale":
+        prev = replace(prev, _record=replace(history[-2]))
+    hint = replace(hint, prior_strategy_hints=(prev,), feedback=DeepRoundFeedback(
+        scope, history[-1], "a5_a6_mixed" if case == "mixed" else "a6_expand",
+        new_gains, reduction, missing_facet_outcomes=new_rows, shared_cost=cost))
+    calls = []
+    def llm(prompt, *, system_prompt):
+        calls.append(json.loads(prompt.split("\n", 1)[1]))
+        if case == "revoked":
+            planner._arc_deep_cost_choice_enabled = False
+        return response(terms=["新外交補查"], aspects=["其他影響"])
+    planner = AdaptiveRetrievalPlanner(llm, _arc_deep_hint_enabled=True,
+        _arc_deep_pressure_query_enabled=True, _arc_deep_feedback_enabled=True,
+        _arc_deep_facet_feedback_enabled=True, _arc_deep_strategy_memory_enabled=True,
+        _arc_deep_strategy_switch_enabled=True, _arc_deep_cost_choice_enabled=case != "default")
+    b, _ = _budget(max_rounds=5)
+    for _ in history:
+        assert b.admit("round")
+    before = b.snapshot()
+    result = propose_budgeted_next_round(constraints=scope, history=history,
+        budget=b, planner=planner, _arc_hint=hint)
+    assert result.approved and len(calls) == 1
+    preferred = case in ("dominates", "revoked")
+    assert ("strategy_cost_comparison" in calls[0]["arc_advisory_read_only"]) == preferred
+    assert calls[0]["arc_advisory_read_only"]["pressure_query_guidance"]["mode"] == (
+        "expand" if preferred else "focus")
+    assert result.plan._arc_pressure_query == ("expand" if case == "dominates"
+        else "none" if case == "revoked" else "focus")
+    assert result.plan._arc_history_cost_choice is (case == "dominates")
+    assert result.plan._arc_history_switch is (case == "dominates")
+    assert result.plan.constraints is scope
+    assert b.snapshot().remaining_es_calls == before.remaining_es_calls
+    assert b.snapshot().remaining_planner_calls == before.remaining_planner_calls - 1
+
+
+def test_history_cost_choice_requires_existing_switch_opt_in():
+    with pytest.raises(ValueError, match="invalid_arc_cost_choice_pilot"):
+        AdaptiveRetrievalPlanner(lambda *a, **k: "", _arc_deep_cost_choice_enabled=True)
