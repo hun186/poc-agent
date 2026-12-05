@@ -93,3 +93,5 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 - #660 full synthetic loop accepted; live A/B still open. [ ] Verify comparative pressure utility candidate exact-head CI/review, dominance/default/equal/tradeoff/missing/stale/mixed/revocation cases. Same-gap positive facet observations may be sparse; measure applicability before any broader ranking or promotion. Next reconcile stagnation stopping with eligible alternative opportunity and resource allocation.
 
 - [ ] #661 P1 correction exact-head CI/review and evaluator-driven positive-path, same targets with evolving deficits, cost-specific revocation; do not merge based on shape-valid fabricated counts alone.
+
+- #661 P1 and evaluator-driven positive comparison code acceptance verified; live A/B open. [ ] Validate stagnation reconsideration candidate exact-head CI/review: one request-local opportunity, not-observed eligible alternative, both-observed/default/capped/one ES slot/withdrawal/no gain/model stop, prompt cap and gate. Next resource-aware allocation and real applicability; do not overstate not-observed as never executed outside bounded window.
