@@ -17,7 +17,7 @@ from .arc_deep_planner_hint import (DeepPlannerHint, DeepRoundFeedback, hint_sco
                                     PRESSURE_QUERY_MODES, source_only_pressure_positions,
                                     selected_source_only_targets, mixed_pressure_repeat_allowed,
                                     strategy_history_payload, history_pressure_switch,
-                                    history_switch_scope_enabled)
+                                    history_switch_scope_enabled, history_pressure_cost_preference)
 from .arc_deep_resource_metrics import measured_planner_callback
 from .contracts import (
     BudgetSnapshot, QueryConstraints, RoundEvidenceSummary, _bounded_text,
@@ -75,6 +75,7 @@ class PlannerDecision:
     # Private model-proposed association; validated, not semantic proof.
     _arc_facet_term_positions: tuple[int, ...] = field(default=(), repr=False)
     _arc_history_switch: bool = field(default=False, repr=False)
+    _arc_history_cost_choice: bool = field(default=False, repr=False)
 
     @property
     def should_search(self) -> bool:
@@ -301,7 +302,8 @@ class AdaptiveRetrievalPlanner:
                  _arc_deep_semantic_stop_enabled: bool = False,
                  _arc_deep_semantic_stagnation_enabled: bool = False,
                  _arc_deep_strategy_memory_enabled: bool = False,
-                 _arc_deep_strategy_switch_enabled: bool = False):
+                 _arc_deep_strategy_switch_enabled: bool = False,
+                 _arc_deep_cost_choice_enabled: bool = False):
         if not callable(llm_call):
             raise ValueError("invalid_adaptive_llm")
         if type(max_rounds) is not int or not 2 <= max_rounds <= 32:
@@ -348,6 +350,21 @@ class AdaptiveRetrievalPlanner:
                     and _arc_deep_pressure_query_enabled))):
             raise ValueError("invalid_arc_strategy_switch_pilot")
         self._arc_deep_strategy_switch_enabled = _arc_deep_strategy_switch_enabled
+        if (type(_arc_deep_cost_choice_enabled) is not bool
+                or (_arc_deep_cost_choice_enabled and not _arc_deep_strategy_switch_enabled)):
+            raise ValueError("invalid_arc_cost_choice_pilot")
+        self._arc_deep_cost_choice_enabled = _arc_deep_cost_choice_enabled
+
+    def history_cost_choice_scope_active(self):
+        return (self._arc_deep_cost_choice_enabled is True and self.history_switch_scope_active())
+
+    def history_pressure_choice_reason(self, constraints, history, hint):
+        if self.history_pressure_switch_allowed(constraints, history, hint):
+            return "zero_gain"
+        if (self.history_cost_choice_scope_active()
+                and history_pressure_cost_preference(constraints, history, hint)):
+            return "cost_preference"
+        return None
 
     def history_switch_scope_active(self):
         return (self._arc_deep_strategy_switch_enabled is True
@@ -444,8 +461,9 @@ class AdaptiveRetrievalPlanner:
                       and candidate_expansion_advised(hint, constraints, latest))
             pressure = (pressure_query_mode(hint, constraints, latest)
                         if self._arc_deep_pressure_query_enabled is True and not expand else "none")
-            switched = (pressure == "focus" and
-                        self.history_pressure_switch_allowed(constraints, history, hint))
+            choice_reason = (self.history_pressure_choice_reason(constraints, history, hint)
+                             if pressure == "focus" else None)
+            switched = choice_reason is not None
 
             def build_prompt(mode):
                 return _build_prompt(constraints, history, _arc_hint=hint,
@@ -461,7 +479,7 @@ class AdaptiveRetrievalPlanner:
                 advisory = json.loads(prompt.split("\n", 1)[1]).get("arc_advisory_read_only", {})
                 if ("strategy_memory" in advisory
                         and advisory.get("pressure_query_guidance", {}).get("mode") == "expand"
-                        and self.history_pressure_switch_allowed(constraints, history, hint)):
+                        and self.history_pressure_choice_reason(constraints, history, hint) == choice_reason):
                     pressure = "expand"
                 else:
                     # If memory was dropped by the cap, preserve the original
@@ -518,8 +536,9 @@ class AdaptiveRetrievalPlanner:
                 decision = replace(decision, _arc_candidate_expansion=True)
             if (switched and pressure == "expand" and decision.should_search
                     and pressure_query_targets_missing(decision.target_aspects, latest)
-                    and self.history_pressure_switch_allowed(constraints, history, hint)):
-                decision = replace(decision, _arc_pressure_query="expand", _arc_history_switch=True)
+                    and self.history_pressure_choice_reason(constraints, history, hint) == choice_reason):
+                decision = replace(decision, _arc_pressure_query="expand", _arc_history_switch=True,
+                    _arc_history_cost_choice=choice_reason == "cost_preference")
             elif (not switched and pressure != "none" and decision.should_search
                     and pressure_query_targets_missing(decision.target_aspects, latest)
                     and pressure_query_mode(hint, constraints, latest) == pressure):
@@ -558,6 +577,7 @@ class BoundNextRoundPlan:
     # Admission-only partition of term positions, never model JSON.
     _arc_mixed_expand_positions: tuple[int, ...] = field(default=(), repr=False)
     _arc_history_switch: bool = field(default=False, repr=False)
+    _arc_history_cost_choice: bool = field(default=False, repr=False)
 
 
 def mixed_term_partitions(plan, latest):
@@ -607,6 +627,8 @@ def bind_next_round_plan(
             or type(decision._arc_pressure_query) is not str
             or decision._arc_pressure_query not in PRESSURE_QUERY_MODES
             or type(decision._arc_history_switch) is not bool
+            or type(decision._arc_history_cost_choice) is not bool
+            or (decision._arc_history_cost_choice and not decision._arc_history_switch)
             or (decision._arc_history_switch and (decision._arc_pressure_query != "expand"
                 or decision._arc_facet_term_positions))
             or (decision._arc_candidate_expansion and decision._arc_pressure_query != "none")):
@@ -634,4 +656,5 @@ def bind_next_round_plan(
         _arc_pressure_query=decision._arc_pressure_query,
         _arc_facet_term_positions=positions,
         _arc_history_switch=decision._arc_history_switch,
+        _arc_history_cost_choice=decision._arc_history_cost_choice,
     )

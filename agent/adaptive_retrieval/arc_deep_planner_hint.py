@@ -463,6 +463,24 @@ def history_switch_scope_enabled():
             and arc_shadow_enabled("SRAF_ARC_DEEP_RESOURCE_METRICS"))
 
 
+def _history_pressure_alternative_eligible(constraints, history, hint):
+    """Both existing pressure modes must be eligible; preserve mixed/source-only."""
+    if not history_switch_scope_enabled():
+        return False
+    latest = history[-1]
+    data = hint.payload_for(constraints, latest)
+    return (data is not None
+            and pressure_query_mode(hint, constraints, latest) == "focus"
+            and not source_only_pressure_positions(hint, constraints, latest)
+            and bool(hint.missing_target_deficits)
+            and all(e > 0 for e, _s in hint.missing_target_deficits)
+            and not _avoid_repeat(data, "a6_expand")
+            and ("local_relaxation_counterfactual" in data
+                 or (data["candidate_sources"] > 0
+                     and (data["canonical_evidence_this_round"] == 0
+                          or data["cumulative_semantically_supported_evidence"] > 0))))
+
+
 def history_pressure_switch(constraints, history, hint):
     """Prefer independently eligible A6 over A5 on verified same-gap history.
 
@@ -476,19 +494,59 @@ def history_pressure_switch(constraints, history, hint):
         memory = strategy_history_payload(constraints, history, hint)
         if memory is None:
             return False
-        latest = history[-1]
-        data = hint.payload_for(constraints, latest)
         zeros = memory["recent_zero_gain_strategy_classes"]
-        return (data is not None
-                and "a5_focus" in zeros and "a6_expand" not in zeros
-                and pressure_query_mode(hint, constraints, latest) == "focus"
-                and not source_only_pressure_positions(hint, constraints, latest)
-                and bool(hint.missing_target_deficits)
-                and all(e > 0 for e, _s in hint.missing_target_deficits)
-                and not _avoid_repeat(data, "a6_expand")
-                and ("local_relaxation_counterfactual" in data
-                     or (data["candidate_sources"] > 0
-                         and (data["canonical_evidence_this_round"] == 0
-                              or data["cumulative_semantically_supported_evidence"] > 0))))
+        return ("a5_focus" in zeros and "a6_expand" not in zeros
+                and _history_pressure_alternative_eligible(constraints, history, hint))
+    except Exception:
+        return False
+
+
+def history_pressure_cost_preference(constraints, history, hint):
+    """Conservative observed Pareto preference, not a prediction or causal A/B.
+
+    Compare only the latest independently observed A5 and A6 outcomes in
+    the validated same-gap window. Require both to show measured support
+    on a still-missing facet, all those facets actually assessed, no
+    decrease on any gain dimension, and no increase on counted resources.
+    Elapsed milliseconds are reported but cannot alone win the comparison.
+    A mixed round is never split into individual arms.
+    """
+    try:
+        if not _history_pressure_alternative_eligible(constraints, history, hint):
+            return False
+        memory = strategy_history_payload(constraints, history, hint)
+        if memory is None:
+            return False
+        modes = ("a5_focus", "a6_expand")
+        latest = {row["strategy"]: row for row in memory["rounds"]
+                  if row["strategy"] in modes}
+        if (set(latest) != set(modes)
+                or any(latest[mode]["signal"] != "observed_progress" for mode in modes)):
+            return False
+        hints = (*hint.prior_strategy_hints, hint)
+        by_round = {record.number: (record, prior) for record, prior in
+                    zip(history[-len(hints):], hints)}
+        gains, costs = [], []
+        for mode in modes:
+            row = latest[mode]
+            record, prior = by_round[row["round"]]
+            facets = prior.feedback.facet_payload_for(
+                constraints, record, prior.missing_target_deficits)
+            if (facets is None or any(item["semantic_callback_attempts"] < 1
+                                      for item in facets["missing_aspects"])):
+                return False
+            facet_gains = tuple(item[key] for item in facets["missing_aspects"]
+                for key in ("new_semantic_evidence", "new_semantic_sources",
+                            "evidence_deficit_reduction", "source_deficit_reduction"))
+            if not any(facet_gains):
+                return False
+            gains.append(tuple(row[key] for key in ("new_semantic_evidence",
+                "new_semantic_sources", "newly_covered_targets", "deficit_reduction"))
+                + facet_gains)
+            costs.append(tuple(row["shared_round_cost"][key] for key in (
+                "es_sdk_attempts", "planner_callback_attempts", "semantic_callback_attempts")))
+        return (all(a <= b for a, b in zip(gains[0], gains[1]))
+                and all(a >= b for a, b in zip(costs[0], costs[1]))
+                and any(a > b for a, b in zip(costs[0], costs[1])))
     except Exception:
         return False
