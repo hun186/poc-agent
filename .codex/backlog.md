@@ -85,3 +85,5 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 - [ ] #657 P2 correction: verify exact-head CI/formal review and capped request (3 rounds) vs planner cap (8) termination parity, without spending extra planner slot. Maintain original resource reason and shared atomic claim predicate.
 
 - #657 P2 and semantic stagnation code acceptance verified; private live A/B still open. [ ] Validate strategy memory candidate exact-head CI/review, adjacency/bounded window, same-gap and unknown/revoked/default parity. Next evaluate authorized strategy switching using actual outcomes, not permanent class exclusion or causal attribution.
+
+- #658 strategy memory code acceptance verified; actual private comparison remains open. [ ] Verify bounded history-based pressure switch candidate on exact-head CI/review: current eligible strategy, observed-zero vs unobserved, stale/positive/revoked/cap cases, original hard scope and same resource use. Follow with executable-loop strategy-switch evidence and resource-aware choice.

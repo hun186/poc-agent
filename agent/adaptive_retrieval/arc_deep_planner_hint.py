@@ -455,3 +455,40 @@ def strategy_history_payload(constraints, history, current):
                             "不可排除必要面向、放寬原始限制或增加預算。"}
     except Exception:
         return None
+
+
+def history_switch_scope_enabled():
+    return (pressure_query_scope_enabled("focus")
+            and pressure_query_scope_enabled("expand")
+            and arc_shadow_enabled("SRAF_ARC_DEEP_RESOURCE_METRICS"))
+
+
+def history_pressure_switch(constraints, history, hint):
+    """Prefer independently eligible A6 over A5 on verified same-gap history.
+
+    Preserve source-only/mixed selection, legacy immediate-repeat protection,
+    and the existing A6 eligibility test. A mixed outcome never counts as
+    failure of either individual class. This is not a causal comparison.
+    """
+    try:
+        if not history_switch_scope_enabled():
+            return False
+        memory = strategy_history_payload(constraints, history, hint)
+        if memory is None:
+            return False
+        latest = history[-1]
+        data = hint.payload_for(constraints, latest)
+        zeros = memory["recent_zero_gain_strategy_classes"]
+        return (data is not None
+                and "a5_focus" in zeros and "a6_expand" not in zeros
+                and pressure_query_mode(hint, constraints, latest) == "focus"
+                and not source_only_pressure_positions(hint, constraints, latest)
+                and bool(hint.missing_target_deficits)
+                and all(e > 0 for e, _s in hint.missing_target_deficits)
+                and not _avoid_repeat(data, "a6_expand")
+                and ("local_relaxation_counterfactual" in data
+                     or (data["candidate_sources"] > 0
+                         and (data["canonical_evidence_this_round"] == 0
+                              or data["cumulative_semantically_supported_evidence"] > 0))))
+    except Exception:
+        return False

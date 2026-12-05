@@ -341,3 +341,6 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 
 
 跨輪策略記憶：私有 `_arc_deep_strategy_memory_enabled` 預設 False、依賴 facet feedback。僅同一請求、相鄰已完成且缺口相同的最近最多三輪（第 2 輪起）已驗證策略類型、語意增益及共享成本；至少兩輪才提供 sidecar，缺失／未評估／僅重用零增益中斷視窗，正增益覆蓋同類型較舊零增益。保留原提示詞上限，優先原 advisory 與 facet feedback；僅供既有 Planner 呼叫參考，不強制轉換或增加預算，不把混合拆分歸因。終止清除，不對外發布或持久化。
+
+
+跨輪策略轉換：私有 `_arc_deep_strategy_switch_enabled` 預設 False，須策略記憶及既有 pressure-query opt-in。當同一缺口有效歷史中 A5 focus 最近零增益、A6 expand 未觀測零增益，且當前原策略仍偏 A5、A6 本身亦符合既有 eligibility、所有缺漏面向均有證據缺口，才改為既有 A6 方向。保留來源專用／混合策略及立即重複防護；記憶被 prompt cap 捨棄則沿用舊提示。Planner 回呼及 Admission Gate 重驗，已核准 plan 在 ES 編譯前重驗相關旗標，撤銷回普通候選詞，不重新呼叫模型。只影響原預算內候選查詢，不降低證據驗證門檻、不宣稱比較因果效益。
