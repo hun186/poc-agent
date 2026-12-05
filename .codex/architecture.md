@@ -163,3 +163,5 @@
 
 - `arc_a9_zero_strict_report_pair` composes the existing isolated legacy zero-strict Builder/Refill replay, frozen ordinary dual-verdict semantic executor, and the established report selection/synthesis/citation audit path. The report pair is private and callback-authorized; it has no retrieval, provider default, CLI, public endpoint, or production activation.
 - A complete negative coverage verdict is preserved as the candidate arm's standard no-evidence abstention, with zero candidate report-model calls. Invalid, incomplete, denied, revoked, or changed-config experiments return no pair. Baseline and candidate report grants remain separate from the semantic grant.
+
+- Deep A/B operator observer candidate composes existing private journal and trusted loop via explicitly passed single-use measurement capture bound to coordinator identity. The measurement records only existing aggregate round/resource/callback payloads; nested/other measurement does not attach to it. Existing log path/default behavior retained. Caller supplies independently authorized full runtime parameters; no new public API, configuration default, report path or production worker wiring.
