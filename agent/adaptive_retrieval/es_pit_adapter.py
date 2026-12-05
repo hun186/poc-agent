@@ -127,6 +127,7 @@ def _query(
     if _lexical_strategy is not None and (
             type(_lexical_strategy) is not _RoundLexicalStrategy
             or _lexical_strategy.constraints is not constraints
+            or _lexical_strategy.core_terms != constraints.original_core_terms
             or _lexical_strategy.optional_terms != optional_terms):
         raise LiveRoundESFailure("untrusted_round_lexical_strategy")
     query_terms = list(constraints.original_core_terms if _lexical_strategy is None
