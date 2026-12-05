@@ -24,7 +24,7 @@ from .evidence_ledger import (
     _es_source_keys,
 )
 from .next_round_gate import NextRoundAdmission, propose_budgeted_next_round
-from .planner import BoundNextRoundPlan, _validate_cooperative_lexical
+from .planner import BoundNextRoundPlan, _validate_cooperative_lexical, _ExecutedLexical
 from .planner import AdaptiveRetrievalPlanner
 from .request_budget import RequestAdmissionBudget
 from .arc_deep_strategy_shadow import observe_deep_strategy, capture_deep_planner_hint
@@ -127,6 +127,8 @@ class AdaptiveRequestCoordinator:
         )
         self._budget = budget
         self._planner = planner
+        self._cooperative_requested = planner._cooperative_lexical_enabled is True
+        self._executed_lexical: tuple[_ExecutedLexical, ...] = ()
         self._arc_deep_semantic_reuse_enabled = _arc_deep_semantic_reuse_enabled
         self._arc_deep_semantic_rank_enabled = _arc_deep_semantic_rank_enabled
         self._arc_deep_report_tighten_enabled = _arc_deep_report_tighten_enabled
@@ -169,9 +171,7 @@ class AdaptiveRequestCoordinator:
         return self._lexical_strategy.history_terms
 
     def _lexical_policy_active(self) -> bool:
-        plan = self._lexical_strategy.approved_plan
-        return (plan is None or plan._cooperative_lexical is None
-                or self._planner._cooperative_lexical_enabled is True)
+        return self._cooperative_requested == (self._planner._cooperative_lexical_enabled is True)
 
     def _active_lexical_strategy(
         self, round_number: int, plan: BoundNextRoundPlan | None,
@@ -452,6 +452,12 @@ class AdaptiveRequestCoordinator:
                     coverage_sufficient=coverage_sufficient,
                     request_wide_attested=request_wide_attested,
                 )
+                if self._cooperative_requested:
+                    self._executed_lexical += (_ExecutedLexical(
+                        record, strategy.core_terms, strategy.optional_terms,
+                        tuple(tuple(sorted(g)) for g in strategy.term_groups),
+                        strategy.effective_terms,
+                    ),)
                 # Capture before publishing ASSESSED, from this exact ledger
                 # record and the real evaluator, not from logs or a model.
                 self._arc_hint = None
@@ -506,6 +512,11 @@ class AdaptiveRequestCoordinator:
                     round_number=self._round,
                 )
             history = self._ledger.history
+            if not self._lexical_policy_active():
+                self._terminate_locked("UNTRUSTED_NEXT_ROUND_SCOPE")
+                return NextRoundAdmission(approved=False, reason="UNTRUSTED_NEXT_ROUND_SCOPE",
+                                          round_number=min(32, self._round + 1))
+            executed = self._executed_lexical
             hint, self._arc_hint = self._arc_hint, None
             previous, self._arc_previous_feedback_hint = self._arc_previous_feedback_hint, None
             prior, self._arc_strategy_history = self._arc_strategy_history, ()
@@ -551,6 +562,7 @@ class AdaptiveRequestCoordinator:
             admission = propose_budgeted_next_round(
                 constraints=self._constraints, history=history,
                 budget=self._budget, planner=self._planner,
+                **({"_executed_lexical": executed} if self._cooperative_requested else {}),
                 **({"_arc_hint": hint} if hint is not None else {}),
                 **({"_arc_stagnation_reconsideration": reconsideration}
                    if reconsideration is not None else {}),
