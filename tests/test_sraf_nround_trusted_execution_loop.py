@@ -2493,3 +2493,99 @@ def test_deep_paired_eval_reads_real_loop_observations_and_includes_stopped_cost
     assert main([str(source)]) == 2
     out = capsys.readouterr()
     assert out.out == "" and "PRIVATE_BAD" not in out.err
+
+    # Reuse the actual loop-derived records for the private plan journal.
+    import os
+    import hashlib
+    if os.name != "posix" or not hasattr(os, "O_NOFOLLOW"):
+        return
+    from agent.adaptive_retrieval.arc_deep_pair_journal import (
+        prepare_journal, enter_attempt, record_observation, inspect_journal,
+        main as journal_main,
+    )
+    def digest(s):
+        return hashlib.sha256(s.encode("ascii")).hexdigest()
+
+    manifest = {"schema": "sraf_arc_deep_private_plan_v1",
+                "snapshot_digest": digest("snapshot"),
+                "common_config_digest": digest("common"),
+                "baseline_policy_digest": digest("baseline"),
+                "candidate_policy_digest": digest("candidate"),
+                "cases": [{"case_ordinal": i, "case_digest": digest(str(i)),
+                           "required_targets": 2} for i in range(1, 3)]}
+    directory = tmp_path / "journal"
+    invalid = deepcopy(manifest)
+    invalid["cases"][1]["case_digest"] = invalid["cases"][0]["case_digest"]
+    with pytest.raises(ValueError):
+        prepare_journal(invalid, directory)
+    assert not directory.exists()
+    prepare_journal(manifest, directory)
+    with pytest.raises(FileExistsError):
+        prepare_journal(manifest, directory)
+    summary = inspect_journal(directory)
+    assert summary["no_recorded_intent"] == 4
+    assert summary["evaluation"]["state_transitions"]["unentered"]["unentered"] == 2
+
+    def packet(directory, ordinal, arm, observation):
+        marker = directory / ("entered-%03d-%s.json" % (ordinal, arm))
+        return {"binding": json.loads(marker.read_text()), "observation": observation}
+
+    enter_attempt(directory, 1, "baseline")
+    enter_attempt(directory, 1, "candidate")
+    enter_attempt(directory, 2, "baseline")
+    with pytest.raises(FileExistsError):
+        enter_attempt(directory, 1, "baseline")
+    p = packet(directory, 1, "baseline", sufficient)
+    with pytest.raises(ValueError):
+        record_observation(directory, 1, "candidate", p)
+    other = tmp_path / "other-journal"
+    prepare_journal(manifest, other)
+    enter_attempt(other, 1, "baseline")
+    with pytest.raises(ValueError):
+        record_observation(other, 1, "baseline", p)
+    wrong = deepcopy(p)
+    wrong["binding"]["case_ordinal"] = True
+    with pytest.raises(ValueError):
+        record_observation(directory, 1, "baseline", wrong)
+    record_observation(directory, 1, "baseline", p)
+    with pytest.raises(FileExistsError):
+        record_observation(directory, 1, "baseline", p)
+    record_observation(directory, 2, "baseline", packet(directory, 2, "baseline", raised))
+    summary = inspect_journal(directory)
+    assert summary["declared_attempts"] == 4
+    assert summary["dispatch_intents"] == 3
+    assert summary["saved_observations"] == 2
+    assert summary["intent_without_observation"] == 1
+    assert summary["no_recorded_intent"] == 1
+    assert not summary["all_observations_saved"]
+    assert not summary["same_snapshot_attested"]
+    matrix = summary["evaluation"]["state_transitions"]
+    assert matrix["sufficient"]["unknown"] == 1
+    assert matrix["raised"]["unentered"] == 1
+    assert summary["evaluation"]["all_attempt_resources"]["es_sdk_attempts"]["observed_baseline_cases"] == 2
+    record_observation(directory, 1, "candidate", packet(directory, 1, "candidate", bounded))
+    enter_attempt(directory, 2, "candidate")
+    record_observation(directory, 2, "candidate", packet(directory, 2, "candidate", sufficient))
+    summary = inspect_journal(directory)
+    assert summary["all_observations_saved"]
+    assert summary["evaluation"]["both_returned_observed_cases"] == 1
+    assert summary["evaluation"]["state_transitions"]["sufficient"]["bounded_stop"] == 1
+    assert journal_main(["inspect", str(directory)]) == 0
+    out = capsys.readouterr()
+    assert json.loads(out.out)["result"] == summary
+    assert "plan_digest" not in out.out and "case_digest" not in out.out
+    assert out.err == ""
+    extra = directory / "PRIVATE_unplanned.json"
+    extra.write_text("{}")
+    assert journal_main(["inspect", str(directory)]) == 2
+    out = capsys.readouterr()
+    assert "PRIVATE_" not in out.err and out.out == ""
+    extra.unlink()
+    marker = directory / "entered-001-baseline.json"
+    marker.chmod(0o644)
+    assert journal_main(["inspect", str(directory)]) == 2
+    capsys.readouterr()
+    marker.chmod(0o600)
+    marker.unlink()
+    assert journal_main(["inspect", str(directory)]) == 2
+    capsys.readouterr()
