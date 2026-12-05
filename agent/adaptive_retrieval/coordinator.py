@@ -28,7 +28,8 @@ from .planner import BoundNextRoundPlan
 from .planner import AdaptiveRetrievalPlanner
 from .request_budget import RequestAdmissionBudget
 from .arc_deep_strategy_shadow import observe_deep_strategy, capture_deep_planner_hint
-from .arc_deep_planner_hint import hint_scope_enabled, DeepRoundFeedback, DeepPlannerHint
+from .arc_deep_planner_hint import (hint_scope_enabled, DeepRoundFeedback, DeepPlannerHint,
+                                    verified_semantic_stagnation)
 
 
 _PHASES = frozenset((
@@ -105,6 +106,7 @@ class AdaptiveRequestCoordinator:
         self._arc_deep_evidence_relax_enabled = _arc_deep_evidence_relax_enabled
         self._ledger = RequestWideEvidenceLedger()
         self._arc_hint = None
+        self._arc_previous_feedback_hint = None
         self._lock = Lock()
         self._phase = "CREATED"
         self._terminal_reason = "NONE"
@@ -126,6 +128,7 @@ class AdaptiveRequestCoordinator:
 
     def _terminate_locked(self, reason: str) -> None:
         self._arc_hint = None
+        self._arc_previous_feedback_hint = None
         self._phase = "TERMINAL"
         self._approved_plan = None
         self._terminal_reason = (
@@ -424,6 +427,25 @@ class AdaptiveRequestCoordinator:
                 )
             history = self._ledger.history
             hint, self._arc_hint = self._arc_hint, None
+            previous, self._arc_previous_feedback_hint = self._arc_previous_feedback_hint, None
+            if (self._planner._arc_deep_semantic_stagnation_enabled is True
+                    and self._planner._arc_deep_semantic_stop_enabled is True
+                    and self._planner._arc_deep_facet_feedback_enabled is True
+                    and self._planner._arc_deep_feedback_enabled is True
+                    and self._planner._arc_deep_hint_enabled is True):
+                # Retain only the previous planning boundary, never skip a gap.
+                snapshot = self._budget.snapshot()
+                if (self._constraints.keyword_policy == "flexible"
+                        and self._budget.rounds_started == len(history)
+                        and len(history) < self._planner.max_rounds
+                        and snapshot.remaining_es_calls >= 1
+                        and snapshot.remaining_planner_calls >= 1
+                        and snapshot.remaining_seconds > snapshot.generation_reserve_seconds
+                        and verified_semantic_stagnation(self._constraints, history, previous, hint)):
+                    self._terminate_locked("NO_EXPECTED_GAIN")
+                    return NextRoundAdmission(approved=False, reason="NO_EXPECTED_GAIN",
+                                              round_number=min(32, len(history) + 1))
+                self._arc_previous_feedback_hint = hint
             self._phase = "PLANNING"
         try:
             admission = propose_budgeted_next_round(

@@ -335,3 +335,40 @@ def mixed_pressure_repeat_allowed(hint, constraints, latest):
         return False
     data = hint.payload_for(constraints, latest)
     return data is not None and not _avoid_repeat(data, "a5_a6_mixed")
+
+
+def verified_semantic_stagnation(constraints, history, previous, current):
+    """Two adjacent, complete positive-canonical rounds with measured zero gain.
+
+    Unknown, reuse-only, revoked or mismatched feedback abstains. This is a
+    heuristic, not proof future searches cannot help.
+    """
+    try:
+        if (not hint_scope_enabled()
+                or type(history) is not tuple or len(history) < 3
+                or any(type(row) is not RoundEvidenceSummary or row.number != i + 1
+                       or not row.request_wide or row.result_incomplete
+                       for i, row in enumerate(history))
+                or type(previous) is not DeepPlannerHint or type(current) is not DeepPlannerHint
+                or history[-2].missing_aspects != history[-1].missing_aspects
+                or previous.missing_target_deficits != current.missing_target_deficits):
+            return False
+        for hint, record in zip((previous, current), history[-2:]):
+            if (record.newly_verified_evidence <= 0
+                    or hint.payload_for(constraints, record) is None
+                    or type(hint.feedback) is not DeepRoundFeedback):
+                return False
+            outcome = hint.feedback.payload_for(constraints, record)
+            facets = hint.feedback.facet_payload_for(constraints, record, hint.missing_target_deficits)
+            if (outcome is None or facets is None
+                    or outcome["target_deficit_reduction"] != 0
+                    or any(outcome[k] for k in ("new_semantic_evidence", "new_semantic_sources",
+                                                "newly_covered_targets"))
+                    or facets["shared_round_cost"]["es_sdk_attempts"] < 2
+                    or facets["shared_round_cost"]["planner_callback_attempts"] != 1
+                    or any(row["observed_signal"] != "no_observed_gain_change_approach"
+                           for row in facets["missing_aspects"])):
+                return False
+        return True
+    except Exception:
+        return False
