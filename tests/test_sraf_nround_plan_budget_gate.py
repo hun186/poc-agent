@@ -391,3 +391,80 @@ def test_next_strategy_availability_preserves_existing_resource_denials(case):
     assert not b.next_strategy_available(1)
     assert not b.claim_next_strategy(1)
     assert b.snapshot() == before
+
+
+def _strategy_switch_fixture(monkeypatch, case):
+    from dataclasses import replace
+    from test_sraf_adaptive_planner_contract import _mixed_facet_contract_fixture
+    from agent.adaptive_retrieval.arc_deep_planner_hint import DeepRoundFeedback
+    scope, initial, hint = _mixed_facet_contract_fixture(monkeypatch)
+    monkeypatch.setenv("SRAF_ARC_DEEP_RESOURCE_METRICS", "shadow")
+    second = replace(initial[-1], newly_verified_evidence=48)
+    third = replace(second, number=3, verified_evidence=98, known_sources=24,
+                    search_terms=("第三輪補查",))
+    deficits = ((0, 1), (2, 0)) if case == "source_only" else ((1, 1), (2, 0))
+    rows = tuple((0, 0, 0, 0, e, s, 1, 0) for e, s in deficits)
+    previous = replace(hint, _record=second, missing_target_deficits=deficits,
+        feedback=DeepRoundFeedback(scope, second, "a5_focus", (48, 11, 0, 0, 0), 0,
+            missing_facet_outcomes=rows, shared_cost=(3, 1, 2, 20)))
+    mode = "a6_expand" if case == "both_zero" else "a5_focus" if case == "new_progress" else "baseline"
+    gains = (48, 12, 1, 0, 0) if case == "new_progress" else (48, 12, 0, 0, 0)
+    if case == "new_progress":
+        rows = ((1, *rows[0][1:]), rows[1])
+    feedback = DeepRoundFeedback(scope, third, mode, gains, 0,
+        missing_facet_outcomes=rows, shared_cost=(3, 1, 2, 20))
+    if case == "stale":
+        previous = replace(previous, _record=replace(second))
+    current = replace(hint, _record=third, missing_target_deficits=deficits,
+                      feedback=feedback, prior_strategy_hints=(previous,))
+    return scope, (initial[0], second, third), current
+
+
+@pytest.mark.parametrize("case", ["pilot", "default", "both_zero", "stale",
+                                  "source_only", "new_progress", "revoked", "memory_dropped"])
+def test_observed_strategy_switch_is_bounded_and_shared_with_admission(monkeypatch, case):
+    import agent.adaptive_retrieval.planner as planner_module
+    scope, history, hint = _strategy_switch_fixture(monkeypatch, case)
+    calls = []
+    if case == "memory_dropped":
+        original = planner_module._build_prompt
+
+        def omit_memory(*args, **kwargs):
+            result = original(*args, **kwargs)
+            prefix, body = result.split("\n", 1)
+            payload = json.loads(body)
+            payload.get("arc_advisory_read_only", {}).pop("strategy_memory", None)
+            return prefix + "\n" + json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+        monkeypatch.setattr(planner_module, "_build_prompt", omit_memory)
+    def llm(prompt, *, system_prompt):
+        calls.append(json.loads(prompt.split("\n", 1)[1]))
+        if case == "revoked":
+            monkeypatch.setenv("SRAF_ARC_DEEP_RESOURCE_METRICS", "off")
+        return response(terms=["新外交補查"], aspects=["其他影響"])
+    planner = AdaptiveRetrievalPlanner(llm, _arc_deep_hint_enabled=True,
+        _arc_deep_pressure_query_enabled=True, _arc_deep_feedback_enabled=True,
+        _arc_deep_facet_feedback_enabled=True, _arc_deep_strategy_memory_enabled=True,
+        _arc_deep_strategy_switch_enabled=case != "default")
+    b, _ = _budget(max_rounds=5)
+    for _ in history:
+        assert b.admit("round")
+    before = b.snapshot()
+    result = propose_budgeted_next_round(constraints=scope, history=history,
+        budget=b, planner=planner, _arc_hint=hint)
+    assert result.approved and len(calls) == 1
+    switched = case in ("pilot", "revoked")
+    guidance = calls[0]["arc_advisory_read_only"]["pressure_query_guidance"]
+    assert guidance["mode"] == ("expand" if switched else "focus")
+    assert result.plan._arc_pressure_query == ("expand" if case == "pilot"
+                                                else "none" if case == "revoked" else "focus")
+    assert result.plan._arc_history_switch is (case == "pilot")
+    assert result.plan.constraints is scope
+    assert b.snapshot().remaining_planner_calls == before.remaining_planner_calls - 1
+    assert b.snapshot().remaining_es_calls == before.remaining_es_calls
+    assert b.rounds_started == 4
+    assert "strategy_memory" not in json.dumps(result.safe_audit())
+
+
+def test_strategy_switch_requires_memory_and_pressure_opt_in():
+    with pytest.raises(ValueError, match="invalid_arc_strategy_switch_pilot"):
+        AdaptiveRetrievalPlanner(lambda *a, **k: "", _arc_deep_strategy_switch_enabled=True)

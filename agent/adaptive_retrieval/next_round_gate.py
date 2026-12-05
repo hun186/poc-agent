@@ -17,7 +17,8 @@ from .planner import (
 )
 from .request_budget import RequestAdmissionBudget
 from .arc_deep_planner_hint import (DeepPlannerHint, candidate_expansion_advised,
-                                    pressure_query_mode_for_targets, source_only_pressure_positions)
+                                    pressure_query_mode_for_targets, source_only_pressure_positions,
+                                    pressure_query_targets_missing)
 
 
 _REASONS = frozenset((
@@ -154,7 +155,12 @@ def propose_budgeted_next_round(
                      or not candidate_expansion_advised(hint, constraints, history[-1]))):
             # Revoked pilot: retain the ordinary validated terms only.
             decision = replace(decision, _arc_candidate_expansion=False)
-        if (decision._arc_pressure_query in ("focus", "expand")
+        if decision._arc_history_switch:
+            if (decision._arc_pressure_query != "expand"
+                    or not pressure_query_targets_missing(decision.target_aspects, history[-1])
+                    or not planner.history_pressure_switch_allowed(constraints, history, hint)):
+                decision = replace(decision, _arc_pressure_query="none", _arc_history_switch=False)
+        elif (decision._arc_pressure_query in ("focus", "expand")
                 and (planner._arc_deep_pressure_query_enabled is not True
                      or pressure_query_mode_for_targets(
                          hint, constraints, history[-1], decision.target_aspects

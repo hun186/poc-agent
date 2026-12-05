@@ -261,6 +261,9 @@ def search_fenced_es_round(
                 or type(plan._arc_candidate_expansion) is not bool
                 or type(plan._arc_pressure_query) is not str
                 or plan._arc_pressure_query not in PRESSURE_QUERY_MODES
+                or type(plan._arc_history_switch) is not bool
+                or (plan._arc_history_switch and (plan._arc_pressure_query != "expand"
+                    or plan._arc_facet_term_positions or plan._arc_mixed_expand_positions))
                 or (plan._arc_candidate_expansion and plan._arc_pressure_query != "none")
                 or round_number < 2):
             raise LiveRoundESFailure("untrusted_next_round_strategy")
@@ -281,6 +284,10 @@ def search_fenced_es_round(
                     and constraints.keyword_policy == "flexible"
                     and pressure_query_scope_enabled(plan._arc_pressure_query)):
                 pressure = plan._arc_pressure_query
+            if plan._arc_history_switch and not coordinator._planner.history_switch_scope_active():
+                # Revoked history-based preference does not become a focus
+                # query with expand-generated terms. Keep ordinary terms only.
+                pressure = "none"
             if type(plan._arc_mixed_expand_positions) is not tuple:
                 raise ValueError("invalid_mixed_term_partition")
             if plan._arc_mixed_expand_positions:
