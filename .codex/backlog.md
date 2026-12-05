@@ -81,3 +81,5 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 - [ ] #656 CI compatibility correction: verify the new exact HEAD across all applicable checks and formal review, with all 83 operator E2E tests passing. Track upstream FastAPI/OpenTelemetry logging API compatibility and independently validate a reproducible production dependency lock; CI-only constraint does not resolve runtime installation or release security acceptance.
 
 - [ ] Validate adjacent semantic stagnation candidate exact-head CI/review, positive canonical growth but zero semantic gain, default/gain/revoked/unknown parity. Next compare distinct strategies and measured resource utility; private fixed-snapshot A/B still open. #656 operator CI correction verified (83 passed); production dependency closure remains open.
+
+- [ ] #657 P2 correction: verify exact-head CI/formal review and capped request (3 rounds) vs planner cap (8) termination parity, without spending extra planner slot. Maintain original resource reason and shared atomic claim predicate.

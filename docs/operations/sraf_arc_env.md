@@ -335,3 +335,6 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 
 
 連續語意停滯：私有 `_arc_deep_semantic_stagnation_enabled` 預設 False，須既有 semantic stop／facet feedback opt-in。相鄰兩個已完成同請求輪次均有 canonical 新增、已知全域語意支持與缺口縮減為零、缺漏面向及缺口不變、每個缺漏面向均實際評估無增益，且有實測 ES／Planner 成本，才於 Coordinator 下一 Planner slot 前以 NO_EXPECTED_GAIN 停止。缺失、重用而未評估、正增益、撤銷及未啟用保留舊流程；只保留上一輪私有 hint，終止清除。非因果品質證明；不改變覆蓋標準、報告權限、API 或預算。
+
+
+語意停滯前置資源判斷：新增唯讀 `next_strategy_available`，與原本扣除 Planner slot 的原子 claim 共用鎖內條件，包含 request round cap、既有 claim、ES／Planner 配額及時鐘。若已無下一輪資格，維持原資源停損原因，不歸功於語意策略；唯讀判斷不是新的執行授權。

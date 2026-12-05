@@ -441,7 +441,8 @@ class AdaptiveRequestCoordinator:
                         and snapshot.remaining_es_calls >= 1
                         and snapshot.remaining_planner_calls >= 1
                         and snapshot.remaining_seconds > snapshot.generation_reserve_seconds
-                        and verified_semantic_stagnation(self._constraints, history, previous, hint)):
+                        and verified_semantic_stagnation(self._constraints, history, previous, hint)
+                        and self._budget.next_strategy_available(len(history))):
                     self._terminate_locked("NO_EXPECTED_GAIN")
                     return NextRoundAdmission(approved=False, reason="NO_EXPECTED_GAIN",
                                               round_number=min(32, len(history) + 1))
