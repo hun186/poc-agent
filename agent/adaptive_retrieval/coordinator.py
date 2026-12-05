@@ -165,6 +165,10 @@ class AdaptiveRequestCoordinator:
     def _effective(self) -> list[str]:
         return list(self._lexical_strategy.effective_terms)
 
+    @property
+    def _search_terms(self) -> tuple[str, ...]:
+        return self._lexical_strategy.history_terms
+
     def _active_lexical_strategy(
         self, round_number: int, plan: BoundNextRoundPlan | None,
     ) -> _RoundLexicalStrategy:
