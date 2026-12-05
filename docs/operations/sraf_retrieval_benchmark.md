@@ -19,3 +19,13 @@ python -m tools.sraf_retrieval_benchmark --run-isolated --documents 1000 --seed 
 ```
 
 CI 輸出 aggregate JSON，無索引內容或 provider 傳輸。此階段未使用正式 ES、LLM 或 API。後續重用 #666–670，接入實際兩組多輪策略、獨立 ground-truth 語意 callback、固定策略/預算配置，並擴充跨語言、混合日期、來源重複與困難案例；再另行核准真實 LLM 與真實業務評估。不得將本診斷結果當作 B 策略的總體效益。
+
+## 受控真實多輪 A/B（第二階段候選）
+
+加入 `--multi-round` 時，在固定查詢診斷後重用同一已封鎖寫入的合成 ES 索引，直接經 #670 batch → #669 observer → 現有 trusted N-round loop；每臂建立獨立 planner/coordinator/evaluator/budget。每輪使用真實 PIT/完整分頁與 Evidence Builder；不以固定 top-k 裁切來假裝完整資料。每題兩個 targets（原始實體、主題面向），各需四筆證據與四個文件來源；上限四輪、80 ES admission、三次規劃、每輪最多 512 語意檢查。此上限非 provider 實際成本。
+
+- A：原有智慧多輪，仍依據歷史缺口規劃新詞、語意確認及停損。
+- B：同一引擎與共同預算，額外 opt-in 指定 ARC hint/expansion/pressure/feedback/semantic stop/stagnation/memory/switch/cost choice/reconsideration、語意正向重用、放寬與 conditional witness。輸出政策旗標及每輪實際策略；啟用不表示每個分支必定觸發。
+- 兩臂使用完全相同的 history-aware proposal callback，根據 missing_aspects、先前 search_terms 依序選尚未使用的預先定義詞彙；不讀取 truth 或文件 ID，也不調用 LLM。這隔離部分策略機制差異，不評估真實模型規劃能力。
+- 獨立 semantic oracle 按手工標註原文 exact text + linked event date + target 判定，不讀取 arm。v1 每文件一段，正例文字唯一；此為受控合成正確答案而非自然語意模型。檢查實際被 attestor 接收的來源及已提交語意來源數，輸出語意召回率、策略、成本、狀態及 #666 aggregate。無效／失敗／缺測保留，不得轉成零或強制 B 勝出。
+- 依 #670 交替執行次序；各輪各自 PIT，共同 write-blocked index 不等同所有臂共用同一 PIT。沒有正式資料、真實模型、provider token 或部署。CI 要求三組雙臂可比較，若失敗會輸出實際部分 receipt 並非零退出；實際收益可為零或負。暫存 journal 自動移除，不提交生成資料。

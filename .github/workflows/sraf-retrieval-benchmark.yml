@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'tools/sraf_benchmark_corpus.py'
+      - 'tools/sraf_benchmark_multiround.py'
+      - 'agent/adaptive_retrieval/**'
       - 'tools/sraf_retrieval_benchmark.py'
       - 'tests/test_sraf_retrieval_benchmark.py'
       - 'agent/es/mock_es_client.py'
@@ -53,7 +55,7 @@ jobs:
           exit 1
       - name: Real ES synthetic corpus retrieval diagnostics
         run: |
-          python -m tools.sraf_retrieval_benchmark --run-isolated --documents 1000 --seed 42 --top-k 10
+          python -m tools.sraf_retrieval_benchmark --run-isolated --documents 1000 --seed 42 --top-k 10 --multi-round
       - name: Remove disposable ES container
         if: always()
         run: docker rm -f sraf-benchmark-es || true

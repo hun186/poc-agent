@@ -47,3 +47,46 @@ def test_metrics_measure_actual_ids_including_zero_matches():
     assert metrics(["x"], {"a"})["recall"] == 0
     with pytest.raises(ValueError):
         metrics(["a", "a"], {"a"})
+
+
+def test_controlled_planner_reacts_to_observed_history_without_truth():
+    import json
+    from tools.sraf_benchmark_multiround import proposal_callback
+    _, cases, _ = generate_corpus(100, 42)
+    c = cases[0]
+    propose = proposal_callback(c)
+    history = [{"search_terms": list(c.core_terms), "missing_aspects": [c.entity]}]
+    def call():
+        return json.loads(propose("history\n" + json.dumps({"prior_rounds": history}),
+                                  system_prompt="test"))
+    first = call()
+    assert first["optional_terms"] == [c.expansion[0]]
+    assert first["target_aspects"] == [c.entity]
+    history.append({"search_terms": [c.expansion[0]], "missing_aspects": [" ".join(c.core_terms)]})
+    assert call()["optional_terms"] == [c.expansion[1]]
+    history.append({"search_terms": [c.expansion[1]], "missing_aspects": [c.entity]})
+    assert call()["action"] == "stop"
+    history.pop()
+    history[-1]["missing_aspects"] = []
+    assert call()["action"] == "stop"
+
+
+def test_truth_oracle_uses_independent_exact_text_linked_date_and_target():
+    from types import SimpleNamespace
+    from tools.sraf_benchmark_multiround import truth_assessor
+    docs, cases, _ = generate_corpus(100, 42)
+    c = cases[0]
+    facet = " ".join(c.core_terms)
+    assess = truth_assessor(c, docs, facet)
+    positive = next(d for d in docs if d["uuid"] in c.relevant)
+    wrong = next(d for d in docs if d["uuid"] in c.wrong_date)
+    def passage(d):
+        return SimpleNamespace(text=d["rawInfo"]["content"],
+                               date_iso=d["multidim_event_json"][0]["Event"][0]["time_iso"])
+    entity = SimpleNamespace(kind="entity", label=c.entity)
+    aspect = SimpleNamespace(kind="aspect", label=facet)
+    assert assess(entity, passage(positive))
+    assert assess(aspect, passage(positive))
+    assert not assess(entity, passage(wrong))
+    assert not assess(entity, SimpleNamespace(text="unlabelled passage", date_iso=c.date))
+    assert not assess(SimpleNamespace(kind="aspect", label="unrelated"), passage(positive))
