@@ -77,3 +77,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - #675 formal P2 finding: outer JSON validation alone did not reject malformed nested response values. Candidate strict explicit-path validation and regressions submitted; ordinary cleanup retained. Resolution requires exact-head CI and fresh formal review, not the initial passing checks.
 
 - P1 pre-round accounting candidate only. Still need bounded complete lexical result separated from immutable scope, suitable model response transport, independently authorized per-call egress/revocation and deadline checks, and actual Worker composition. No local/live tests; exact-head Hosted CI and independent Code Review pending. Do not infer call cancellation, provider token limits, runtime activation, or any new egress authority.
+
+- Guarded preparation candidate is not authority to adopt terms or alter admitted intent; private trusted caller must independently bind exact prompts to an authorized destination and no-retry transport. Actual transport/Worker integration, scope-preserving adoption and live receipts pending. No local/live tests; hosted exact-head CI and formal review required.
