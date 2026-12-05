@@ -27,7 +27,8 @@ class RequestAdmissionBudget:
     def __init__(
         self, *, total_seconds: int = 2400, generation_reserve_seconds: int = 600,
         max_rounds: int = 8, max_es_calls: int = 24,
-        max_planner_calls: int = 6, clock: Callable[[], float] = monotonic,
+        max_planner_calls: int = 6, max_preparation_calls: int = 0,
+        clock: Callable[[], float] = monotonic,
     ) -> None:
         if (type(total_seconds) is not int or not 1 <= total_seconds <= 86400
                 or type(generation_reserve_seconds) is not int
@@ -35,6 +36,8 @@ class RequestAdmissionBudget:
                 or type(max_rounds) is not int or not 1 <= max_rounds <= 32
                 or type(max_es_calls) is not int or not 1 <= max_es_calls <= 1000
                 or type(max_planner_calls) is not int or not 0 <= max_planner_calls <= 100
+                or type(max_preparation_calls) is not int or not 0 <= max_preparation_calls <= 2
+                or max_preparation_calls > max_planner_calls
                 or not callable(clock)):
             raise ValueError("invalid_request_admission_budget")
         self._clock = clock
@@ -45,6 +48,8 @@ class RequestAdmissionBudget:
         self._reserve = generation_reserve_seconds
         self._max = {"round": max_rounds, "es": max_es_calls, "planner": max_planner_calls}
         self._used = {"round": 0, "es": 0, "planner": 0}
+        self._max_preparation = max_preparation_calls
+        self._preparation_used = 0
         # Request-local, once-only claim for one completed Evidence history.
         # A strategy claim is nonrefundable, even if the planner fails.
         self._strategy_claimed_after = -1
@@ -74,6 +79,37 @@ class RequestAdmissionBudget:
                 return False
             self._used[kind] += 1
             return True
+
+    def claim_preparation_call(self) -> int:
+        """Reserve one original-query preparation call before the first round.
+
+        Default off. Charge the existing request-wide planner/model allowance
+        rather than adding model calls or manufacturing a round. Return a
+        whole-second transport timeout (capped at 60), or zero on denial.
+        Nonrefundable accounting only: a trusted sequential caller must
+        separately verify scope/egress, recheck policy and deadline after IO,
+        and finish preparation before starting the first round.
+        """
+        with self._lock:
+            try:
+                now = self._read_time()
+                remaining = int(self._retrieval_end - now)
+            except Exception:
+                return 0
+            if (now < self._start or remaining < 1
+                    or self._used["round"] != 0
+                    or self._report_generation_claimed
+                    or self._preparation_used >= self._max_preparation
+                    or self._used["planner"] >= self._max["planner"]):
+                return 0
+            self._preparation_used += 1
+            self._used["planner"] += 1
+            return min(remaining, 60)
+
+    @property
+    def preparation_calls_claimed(self) -> int:
+        with self._lock:
+            return self._preparation_used
 
     def admit_optional_es(self, round_number: int) -> bool:
         """Charge one nonessential ES call without consuming the last two slots.
