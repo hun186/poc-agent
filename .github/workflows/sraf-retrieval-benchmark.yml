@@ -1,0 +1,59 @@
+name: SRAF isolated real Elasticsearch retrieval benchmark
+
+on:
+  pull_request:
+    paths:
+      - 'tools/sraf_benchmark_corpus.py'
+      - 'tools/sraf_retrieval_benchmark.py'
+      - 'tests/test_sraf_retrieval_benchmark.py'
+      - 'agent/es/mock_es_client.py'
+      - 'agent/es/query_body.py'
+      - 'agent/es/evidence_core/**'
+      - 'agent/adaptive_retrieval/es_pit_adapter.py'
+      - '.github/workflows/sraf-retrieval-benchmark.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  isolated-real-es:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install project and pinned ES client
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt 'elasticsearch==8.17.2' 'pytest>=8,<10'
+      - name: Deterministic corpus and metric regression
+        run: python -m pytest -q tests/test_sraf_retrieval_benchmark.py
+      - name: Start disposable synthetic-only Elasticsearch on runner loopback
+        run: |
+          sudo sysctl -w vm.max_map_count=262144
+          docker run -d --rm --name sraf-benchmark-es \
+            -p 127.0.0.1:19200:9200 \
+            -e cluster.name=sraf-benchmark-ephemeral \
+            -e discovery.type=single-node \
+            -e xpack.security.enabled=false \
+            -e ES_JAVA_OPTS="-Xms1g -Xmx1g" \
+            docker.elastic.co/elasticsearch/elasticsearch:8.17.3
+          for attempt in $(seq 1 90); do
+            if curl --noproxy '*' --silent --fail --max-time 3 http://127.0.0.1:19200/ >/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          exit 1
+      - name: Real ES synthetic corpus retrieval diagnostics
+        run: |
+          python -m tools.sraf_retrieval_benchmark --run-isolated --documents 1000 --seed 42 --top-k 10
+      - name: Remove disposable ES container
+        if: always()
+        run: docker rm -f sraf-benchmark-es || true
