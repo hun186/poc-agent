@@ -2705,3 +2705,114 @@ def test_deep_paired_eval_reads_real_loop_observations_and_includes_stopped_cost
     assert summary["evaluation"]["all_attempt_resources"]["es_sdk_attempts"]["missing_candidate"] == 1
     assert summary["capture_identity_proven"] is False
     assert summary["same_snapshot_attested"] is False
+
+
+def test_journaled_attempt_direct_observation_is_request_local(monkeypatch, tmp_path, caplog):
+    import hashlib
+    import os
+    if os.name != "posix" or not hasattr(os, "O_NOFOLLOW"):
+        pytest.skip("private POSIX journal required")
+    from agent.adaptive_retrieval.arc_deep_attempt_observer import run_journaled_attempt
+    from agent.adaptive_retrieval.arc_deep_pair_journal import prepare_journal, inspect_journal
+    from agent.adaptive_retrieval.arc_deep_resource_metrics import DeepAttemptCapture
+    for flag in ("MODE", "STRATEGY", "DEEP_RESOURCE_METRICS"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "shadow")
+    for flag in ("GROUP_FREQUENCY", "DEEP_FREQUENCY", "REVIEW_DEEP", "BILINGUAL", "TIGHTEN", "RELAX"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "off")
+
+    def digest(value):
+        return hashlib.sha256(value.encode("ascii")).hexdigest()
+
+    directory = tmp_path / "direct-observation"
+    prepare_journal({"schema": "sraf_arc_deep_private_plan_v1",
+                     "snapshot_digest": digest("snapshot"),
+                     "common_config_digest": digest("common"),
+                     "baseline_policy_digest": digest("baseline"),
+                     "candidate_policy_digest": digest("candidate"),
+                     "cases": [{"case_ordinal": i, "case_digest": digest(str(i)),
+                                "required_targets": 2} for i in range(1, 4)]}, directory)
+
+    def args(*, assessor=None, max_rounds=8):
+        c, scope, ev, _, _, _ = _setup(max_rounds=max_rounds)
+        es = FakeES(_verified_page("A"), _verified_page("B"))
+        return dict(coordinator=c, constraints=scope, evaluator=ev,
+                    authorized_indexes=("news_test",), es_client=es,
+                    semantic_assessor=assessor if assessor is not None else (lambda *a: True),
+                    attest_whole_query_scope=lambda *a: True,
+                    query_for_snippet="甲軸乙軸丙軸")
+
+    denied = args()
+    assert run_journaled_attempt(directory, 1, "baseline", authorize=lambda *a: 1,
+                                  **denied)["status"] == "AUTHORIZATION_DENIED"
+    assert not denied["es_client"].calls
+    assert inspect_journal(directory)["dispatch_intents"] == 0
+
+    nested = args(max_rounds=1)
+    invoked = []
+
+    def outer_assessor(*unused):
+        if not invoked:
+            invoked.append(run_trusted_nround(**nested).safe_audit())
+        return True
+
+    outer = args(assessor=outer_assessor)
+    checks = []
+
+    def approve(binding, supplied):
+        assert binding["case_ordinal"] == 1 and binding["arm"] == "baseline"
+        assert supplied["coordinator"] is outer["coordinator"]
+        checks.append(True)
+        return True
+
+    caplog.clear()
+    assert run_journaled_attempt(directory, 1, "baseline", authorize=approve, **outer) == {
+        "status": "OBSERVATION_SAVED", "observation_saved": True, "attempt_state": "returned"}
+    assert len(checks) == 2 and len(invoked) == 1
+    assert len(nested["es_client"].calls) == 3
+    assert len(outer["es_client"].calls) == 6
+    saved = json.loads((directory / "result-001-baseline.json").read_text())["observation"]
+    assert saved["resource"]["measurement"]["es_calls"] == 6
+    assert len(saved["rounds"]) == 2
+    assert saved["result"]["terminal_reason"] == "SUFFICIENT"
+    assert "PRIVATE_" not in json.dumps(saved)
+    # A fresh coordinator cannot dispatch a second attempt under the same marker.
+    duplicate = args()
+    with pytest.raises(FileExistsError):
+        run_journaled_attempt(directory, 1, "baseline", authorize=lambda *a: True, **duplicate)
+    assert not duplicate["es_client"].calls
+    # A bounded returned result is saved as such, not sufficient.
+    bounded = args(max_rounds=1)
+    assert run_journaled_attempt(directory, 1, "candidate", authorize=lambda *a: True,
+                                  **bounded)["attempt_state"] == "returned"
+    # Denial immediately before dispatch leaves an unresolved intent.
+    revocation = iter((True, False))
+    revoked = args()
+    assert run_journaled_attempt(directory, 2, "baseline",
+                                  authorize=lambda *a: next(revocation), **revoked)["status"] == (
+                                      "AUTHORIZATION_REVOKED")
+    assert not revoked["es_client"].calls
+
+    def fail(*a):
+        raise RuntimeError("PRIVATE_PROVIDER_FAILURE")
+
+    failed = args(assessor=fail)
+    assert run_journaled_attempt(directory, 2, "candidate", authorize=lambda *a: True,
+                                  **failed)["attempt_state"] == "raised"
+    summary = inspect_journal(directory)
+    assert summary["dispatch_intents"] == 4
+    assert summary["saved_observations"] == 3
+    assert summary["evaluation"]["state_transitions"]["sufficient"]["bounded_stop"] == 1
+    assert summary["evaluation"]["state_transitions"]["unknown"]["raised"] == 1
+    assert summary["evaluation"]["all_attempt_resources"]["es_sdk_attempts"]["observed_candidate_cases"] == 2
+    assert not summary["same_snapshot_attested"] and not summary["production_authorized"]
+    disabled = args()
+    monkeypatch.setenv("SRAF_ARC_DEEP_RESOURCE_METRICS", "off")
+    with pytest.raises(ValueError):
+        run_journaled_attempt(directory, 3, "baseline", authorize=lambda *a: True, **disabled)
+    assert not disabled["es_client"].calls
+    assert inspect_journal(directory)["dispatch_intents"] == 4
+    # Wrong-coordinator or disabled capture cannot silently fall back to IO.
+    wrong_capture = DeepAttemptCapture(outer["coordinator"])
+    with pytest.raises(ValueError):
+        run_trusted_nround(**disabled, _observation_capture=wrong_capture)
+    assert not disabled["es_client"].calls

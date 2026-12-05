@@ -19,9 +19,25 @@ _KINDS = ("pit_open", "canonical_page", "optional_frequency", "pit_close")
 _SCOPE = ContextVar("sraf_deep_retrieval_measurement", default=None)
 
 
+class DeepAttemptCapture:
+    """Private, single-measurement count-only sink; no logging handler."""
+    def __init__(self, coordinator):
+        self._coordinator = coordinator
+        self._claimed = False
+        self.rounds = []
+        self.resource = None
+        self.callbacks = None
+
+    def _claim(self, coordinator):
+        if self._claimed or self._coordinator is not coordinator:
+            raise ValueError("invalid_deep_attempt_capture")
+        self._claimed = True
+
+
 class DeepRetrievalMeasurement:
-    def __init__(self, coordinator, evaluator=None):
+    def __init__(self, coordinator, evaluator=None, capture=None):
         self.coordinator = coordinator
+        self._capture = capture
         self._facet_evaluator = None
         self._facet_targets = ()
         self._facet_previous = ()
@@ -163,10 +179,14 @@ class DeepRetrievalMeasurement:
                 "completion_tokens": None}
 
 
-def begin_measurement(coordinator, *, evaluator=None):
+def begin_measurement(coordinator, *, evaluator=None, capture=None):
     # Always mask any outer measurement, including nested disabled scopes.
-    measurement = (DeepRetrievalMeasurement(coordinator, evaluator)
-                   if arc_shadow_enabled("SRAF_ARC_DEEP_RESOURCE_METRICS") else None)
+    enabled = arc_shadow_enabled("SRAF_ARC_DEEP_RESOURCE_METRICS")
+    if capture is not None:
+        if type(capture) is not DeepAttemptCapture or not enabled:
+            raise ValueError("invalid_deep_attempt_capture")
+        capture._claim(coordinator)
+    measurement = DeepRetrievalMeasurement(coordinator, evaluator, capture) if enabled else None
     return _SCOPE.set(measurement), measurement
 
 
@@ -174,14 +194,20 @@ def finish_measurement(token, measurement, status):
     _SCOPE.reset(token)
     if measurement is not None:
         try:
+            resource = measurement.report(status)
+            if measurement._capture is not None:
+                measurement._capture.resource = resource
             _LOG.warning("SRAF_ARC_DEEP_RETRIEVAL_RESOURCE=%s", json.dumps(
-                measurement.report(status), sort_keys=True, separators=(",", ":")))
+                resource, sort_keys=True, separators=(",", ":")))
         except Exception:
             # Observability must never replace the retrieval result/error.
             pass
         try:
+            callbacks = measurement.callback_report(status)
+            if measurement._capture is not None:
+                measurement._capture.callbacks = callbacks
             _LOG.warning("SRAF_ARC_DEEP_CALLBACK_RESOURCE=%s", json.dumps(
-                measurement.callback_report(status), sort_keys=True, separators=(",", ":")))
+                callbacks, sort_keys=True, separators=(",", ":")))
         except Exception:
             pass
 
@@ -319,6 +345,8 @@ def observe_completed_round(measurement, *, coordinator, fetched, record, evalua
         measurement._last_round_ns = now
         reused = measurement._semantic_reused - measurement._last_semantic_reused
         measurement._last_semantic_reused = measurement._semantic_reused
+        if measurement._capture is not None:
+            measurement._capture.rounds.append(dict(result, es_attempts_by_kind=dict(attempts)))
         _LOG.warning("SRAF_ARC_DEEP_ROUND_OUTCOME=%s", json.dumps(
             result, sort_keys=True, separators=(",", ":")))
         if coordinator._arc_deep_semantic_reuse_enabled is True:

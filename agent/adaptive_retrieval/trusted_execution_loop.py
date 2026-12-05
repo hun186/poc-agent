@@ -36,7 +36,7 @@ from .arc_deep_planner_hint import hint_scope_enabled
 from .planner import BoundNextRoundPlan
 from .private_semantic_binding import prepare_private_semantic_grant
 from .worker_scope_binding import WorkerScopeBinding
-from .arc_deep_resource_metrics import (begin_measurement, finish_measurement,
+from .arc_deep_resource_metrics import (DeepAttemptCapture, begin_measurement, finish_measurement,
                                         measured_semantic_callback,
                                         observe_completed_round, note_semantic_reuse)
 from .round_query_execution import (
@@ -95,6 +95,7 @@ def run_trusted_nround(
     request_timeout_seconds: int = 20,
     max_semantic_checks_per_round: int = 512,
     checkpoint_sink: Callable[[dict[str, object]], bool] | None = None,
+    _observation_capture: DeepAttemptCapture | None = None,
 ) -> TrustedNroundExecutionResult:
     """Execute bounded real client calls but NEVER claim independent RBAC.
 
@@ -196,7 +197,8 @@ def run_trusted_nround(
             coordinator.revoke_unpersisted_report_readiness()
             raise TrustedNroundExecutionError("nround_checkpoint_write_denied") from None
 
-    measurement_token, measurement = begin_measurement(coordinator, evaluator=evaluator)
+    measurement_token, measurement = begin_measurement(
+        coordinator, evaluator=evaluator, capture=_observation_capture)
     measurement_status = "failed"
     try:
         if not coordinator.start():

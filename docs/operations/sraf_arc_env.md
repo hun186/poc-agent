@@ -387,3 +387,12 @@ A6 選擇性語意資源配置：私有 coordinator `_arc_deep_a6_conditional_se
 - 私有 capture metadata exact keys：`schema=sraf_arc_deep_isolated_log_capture_v1`、`binding`（該 arm 完整 intent marker）、`attempt_state`（returned/raised/unknown）、`result`（實際 returned safe_audit；其他狀態 null）、`log_sha256`（原始 log bytes 的 SHA-256 lowercase hex）。例如本地用 Python hashlib.sha256(Path(...).read_bytes()).hexdigest() 計算；不得為其他次 log 重新貼上 binding。metadata 與 log 檔案須 owner-only POSIX regular files，不可 symlink，大小各至多 2 MiB。
 - 拒絕 hash mismatch、額外/重複/截斷/錯序/非 UTF-8 行、重複 JSON key、錯誤 arm/批次 binding、超出 8 輪或 10 筆訊息。正常 returned 必須有完整真實 safe_audit、round/resource/callback 對帳；raised/unknown 可保留已觀測的連續輪次及單側資源，缺測 null，空 log 不視為零成本。拒絕覆寫，失敗不建立有效 observation。原有 record/inspect 仍可用。
 - 成功僅保存 #666 validated count-only packet，不保存原始 log 到 journal；stdout/stderr 僅狀態，不列私有內容。hash/清冊只是操作員宣告的內容綁定，不能證明單次捕捉來源、實際同 ES 快照、provider IO、報告品質或授權。所有實機驗收仍獨立核准。
+
+## 多輪 A/B 單次受信任執行觀測（候選）
+
+程式內部入口 `agent.adaptive_retrieval.arc_deep_attempt_observer.run_journaled_attempt(directory, ordinal, arm, authorize=..., **loop_kwargs)` 供獨立驗收操作者使用，不接 API、Worker、正式報告或自動批次排程。操作者仍須提供現有 `run_trusted_nround` 的完整 coordinator、evaluator、constraints、ES client、語意 callback、全查詢範圍證明／job scope、預算及硬 IO deadline；不可由本工具取得授權或預設 provider。需已啟用既有 deep resource metrics；工具不修改環境旗標。事前固定同一案例與各 arm 配置，不能用宣告摘要當作實際快照證明。
+
+操作者提供獨立 `authorize(binding, loop_kwargs)`，須核准精確 attempt 與執行參數並回傳 literal True。寫 intent 前及寫入後、執行前各核對一次；拒絕前者無 intent，拒絕後者保留 unresolved intent。現有 scope/egress/lease、期限與原 loop checks 全保留，沒有替代權限。回呼信任邊界與被傳入物件皆由操作者掌控，不保證授權回呼正確。
+
+單次呼叫既有 trusted loop，一個明確傳入、與該 coordinator 身分綁定的 single-use count sink，直接取得既有 round/resource/callback payload；不監聽全域 logger，不收其他 request 或 nested loop，仍保留原日誌。不另存原始日志或內容。正常返回以實際 safe_audit 對帳；執行失敗保留有效成本，正常返回缺測降為 unknown；無法對帳或未存檔則 intent 保留，不可補跑同 marker。只回傳 count-only 狀態；不回傳報告或私有證據。不能證明真實同快照、provider token、因果效益或正式上線授權；實機仍須獨立核准。
+
