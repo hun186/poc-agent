@@ -44,7 +44,7 @@ def _complete(response):
              "incomplete_search")
 
 
-def run(documents, seed, top_k):
+def run(documents, seed, top_k, *, multi_round=False):
     # Never import report_agent or use application ES configuration.
     from elasticsearch import Elasticsearch, helpers
     from agent.es.mock_es_client import MAPPING, MOCK_INDEX
@@ -132,13 +132,18 @@ def run(documents, seed, top_k):
         finally:
             _require(client.close_point_in_time(id=pit).body["succeeded"] is True,
                      "pit_cleanup_failed")
+        paired = None
+        if multi_round:
+            from tools.sraf_benchmark_multiround import run_controlled_pairs
+            paired = run_controlled_pairs(client, index, docs, cases, digest)
         _require(client.count(index=index).body["count"] == documents, "final_count_mismatch")
     return {"schema": "sraf_retrieval_benchmark_query_diagnostics_v1",
             "corpus_version": VERSION, "corpus_digest": digest, "seed": seed,
             "documents": documents, "top_k": top_k, "server_version": SERVER_VERSION,
             "scope": "actual_es_fixed_query_diagnostics_not_multiround_ab",
             "same_read_only_pit_chain": True, "llm_executed": False,
-            "production_data": False, "cases": rows}
+            "production_data": False, "cases": rows,
+            **({"controlled_multiround": paired} if multi_round else {})}
 
 
 def main(argv=None):
@@ -147,6 +152,8 @@ def main(argv=None):
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--top-k", type=int, default=10)
     parser.add_argument("--run-isolated", action="store_true", required=True)
+    parser.add_argument("--multi-round", action="store_true",
+                        help="also run controlled actual multi-round paired experiment")
     args = parser.parse_args(argv)
     # Isolated process only; fix the query and builder environment so ambient
     # production feature flags cannot silently change the experiment.
@@ -156,7 +163,10 @@ def main(argv=None):
     os.environ.update(SRAF_ARC_MODE="off", SRAF_STRUCTURED_FIELD_EXPANSION="off",
                       SRA_REFERENCE_TEXT_FIELD="rawInfo.content")
     try:
-        print(json.dumps(run(args.documents, args.seed, args.top_k), sort_keys=True))
+        report = run(args.documents, args.seed, args.top_k, multi_round=args.multi_round)
+        print(json.dumps(report, sort_keys=True))
+        if args.multi_round and not report["controlled_multiround"]["all_attempts_comparable"]:
+            return 2
     except Exception as exc:
         # The corpus is synthetic, but avoid emitting arbitrary transport
         # payloads, config or endpoint details in CI.
