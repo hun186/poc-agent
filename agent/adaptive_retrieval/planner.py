@@ -288,7 +288,8 @@ class AdaptiveRetrievalPlanner:
                  _arc_deep_feedback_enabled: bool = False,
                  _arc_deep_facet_terms_enabled: bool = False,
                  _arc_deep_facet_feedback_enabled: bool = False,
-                 _arc_deep_semantic_stop_enabled: bool = False):
+                 _arc_deep_semantic_stop_enabled: bool = False,
+                 _arc_deep_semantic_stagnation_enabled: bool = False):
         if not callable(llm_call):
             raise ValueError("invalid_adaptive_llm")
         if type(max_rounds) is not int or not 2 <= max_rounds <= 32:
@@ -322,6 +323,10 @@ class AdaptiveRetrievalPlanner:
                 or (_arc_deep_semantic_stop_enabled and not _arc_deep_facet_feedback_enabled)):
             raise ValueError("invalid_arc_semantic_stop_pilot")
         self._arc_deep_semantic_stop_enabled = _arc_deep_semantic_stop_enabled
+        if (type(_arc_deep_semantic_stagnation_enabled) is not bool
+                or (_arc_deep_semantic_stagnation_enabled and not _arc_deep_semantic_stop_enabled)):
+            raise ValueError("invalid_arc_semantic_stagnation_pilot")
+        self._arc_deep_semantic_stagnation_enabled = _arc_deep_semantic_stagnation_enabled
 
     def semantic_stall_rescue_allowed(self, *, constraints, history, budget, hint):
         """At most one reconsideration per consecutive canonical-stall episode.

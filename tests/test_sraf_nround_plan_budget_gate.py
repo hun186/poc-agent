@@ -354,3 +354,40 @@ def test_arc_semantic_stall_rescue_gate_charges_only_one_existing_slot(monkeypat
     assert b.snapshot().remaining_planner_calls == (1 if case == "last_planner_slot" else 2) - len(calls)
     if not result.approved:
         assert result.reason == ("LATE_BUDGET_EXHAUSTED" if case == "late_es" else "DIMINISHING_RETURNS")
+
+
+def test_next_strategy_availability_is_readonly_and_matches_claim_fences():
+    now = [100.0]
+    b, _ = _budget(now, max_rounds=2, max_planner_calls=3, max_es_calls=3)
+    assert not b.next_strategy_available(1)
+    assert b.admit("round")
+    before = b.snapshot()
+    assert b.next_strategy_available(1)
+    assert b.next_strategy_available(1)
+    assert b.snapshot() == before
+    assert not b.next_strategy_available(2)
+    assert b.claim_next_strategy(1)
+    assert not b.next_strategy_available(1)
+    assert b.admit("round")
+    assert not b.next_strategy_available(2)
+    assert not b.claim_next_strategy(2)
+    assert b.snapshot().remaining_planner_calls == 2
+
+
+@pytest.mark.parametrize("case", ["time", "es", "planner", "clock_failure"])
+def test_next_strategy_availability_preserves_existing_resource_denials(case):
+    now = [100.0]
+    b, _ = _budget(now, max_es_calls=1, max_planner_calls=1)
+    assert b.admit("round")
+    if case == "time":
+        now[0] = 1900.0
+    elif case == "es":
+        assert b.admit("es")
+    elif case == "planner":
+        assert b.admit("planner")
+    else:
+        now[0] = float("nan")
+    before = b.snapshot()
+    assert not b.next_strategy_available(1)
+    assert not b.claim_next_strategy(1)
+    assert b.snapshot() == before

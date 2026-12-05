@@ -17,7 +17,7 @@ from test_sraf_nround_es_pit_adapter import FakeES, _page
 from test_sraf_shared_evidence_budget import _hit as canonical_hit, D0
 
 
-def _setup(*, max_es_calls=24):
+def _setup(*, max_es_calls=24, max_rounds=8):
     clock = [0.0]
     constraints = QueryConstraints(
         question="PRIVATE_請分析2023年甲軸乙軸丙軸與外交影響",
@@ -36,7 +36,7 @@ def _setup(*, max_es_calls=24):
             "target_aspects": ["外交回應"],
         }, ensure_ascii=False)
     budget = RequestAdmissionBudget(
-        clock=lambda: clock[0], max_es_calls=max_es_calls)
+        clock=lambda: clock[0], max_es_calls=max_es_calls, max_rounds=max_rounds)
     coordinator = AdaptiveRequestCoordinator(
         constraints=constraints,
         term_groups=(("甲軸",), ("乙軸",), ("丙軸",)),
@@ -1716,3 +1716,58 @@ def test_arc_semantic_stall_rescue_uses_actual_reassessment_not_new_canonical_ro
         assert any(row["observed_signal"] == "deficit_progress" for row in feedback["missing_aspects"])
         assert _round_outcomes(caplog)[2]["new_canonical_evidence"] == 0
     assert budget.snapshot().remaining_es_calls == (16 if rescued else 18)
+
+
+@pytest.mark.parametrize("case", ["pilot", "default", "gain", "metrics_off", "revoked",
+                                  "request_cap", "request_cap_default"])
+def test_arc_semantic_stagnation_stops_before_new_planner_despite_canonical_growth(monkeypatch, caplog, case):
+    for flag in ("MODE", "STRATEGY"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "shadow")
+    monkeypatch.setenv("SRAF_ARC_DEEP_RESOURCE_METRICS", "off" if case == "metrics_off" else "shadow")
+    for flag in ("GROUP_FREQUENCY", "DEEP_FREQUENCY", "REVIEW_DEEP"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "off")
+    capped = case.startswith("request_cap")
+    c, scope, ev, budget, _, _ = _setup(max_rounds=3 if capped else 8)
+    calls = []
+    terms = ("外交聲明", "國際回應", "外交斡旋")
+    def planner(prompt, *, system_prompt):
+        calls.append(json.loads(prompt.split("\n", 1)[1]))
+        return json.dumps({"action": "search", "reason_code": "COVERAGE_GAP",
+            "optional_terms": [terms[len(calls) - 1]], "target_aspects": ["外交回應"]})
+    c._planner = AdaptiveRetrievalPlanner(planner, _arc_deep_hint_enabled=True,
+        _arc_deep_feedback_enabled=True, _arc_deep_facet_feedback_enabled=True,
+        _arc_deep_semantic_stop_enabled=True, _arc_deep_semantic_stagnation_enabled=case not in ("default", "request_cap_default"))
+    fourth = _verified_page("D")["hits"]["hits"] + _verified_page("E")["hits"]["hits"]
+    es = FakeES(_verified_page("A"), _verified_page("B"), _verified_page("C"), _page(fourth))
+    def assessor(target, evidence):
+        number = c.safe_progress()["round"]
+        if case == "revoked" and number == 3:
+            monkeypatch.setenv("SRAF_ARC_STRATEGY", "off")
+        return (number == 4 or (number == 1 and target.kind == "entity")
+                or (case == "gain" and number == 3 and target.kind == "aspect"))
+    result = _run(c, scope, ev, es, assessor=assessor)
+    stopped = case == "pilot" or capped
+    assert len(calls) == (2 if stopped else 3)
+    assert len(es.searches) == (3 if stopped else 4)
+    assert [row.newly_verified_evidence for row in c.history[:3]] == [2, 2, 2]
+    expected = ("RESOURCE_BUDGET_EXHAUSTED" if capped else
+                "NO_EXPECTED_GAIN" if stopped else "SUFFICIENT")
+    assert result.progress["termination"] == expected
+    assert budget.snapshot().remaining_planner_calls == (4 if stopped else 3)
+    assert c.history[-1].coverage_sufficient is not stopped
+    assert budget.snapshot().remaining_es_calls == (18 if stopped else 16)
+    assert c._arc_previous_feedback_hint is None
+    if stopped:
+        outcomes = _round_outcomes(caplog)
+        assert len(outcomes) == 3
+        for row in outcomes[1:]:
+            assert row["new_canonical_evidence"] == 2
+            assert row["new_semantically_supported_evidence"] == 0
+            assert row["new_semantically_supported_sources"] == 0
+            assert row["newly_covered_targets"] == 0
+            assert row["semantic_callback_attempts"] > 0
+
+
+def test_arc_semantic_stagnation_requires_separate_opt_in():
+    with pytest.raises(ValueError, match="invalid_arc_semantic_stagnation_pilot"):
+        AdaptiveRetrievalPlanner(lambda *a, **k: "", _arc_deep_semantic_stagnation_enabled=True)

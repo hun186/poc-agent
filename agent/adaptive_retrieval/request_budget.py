@@ -136,20 +136,31 @@ class RequestAdmissionBudget:
         if type(completed_rounds) is not int or completed_rounds < 1:
             return False
         with self._lock:
-            try:
-                now = self._read_time()
-            except Exception:
-                return False
-            if (now < self._start or now >= self._retrieval_end
-                    or self._used["round"] != completed_rounds
-                    or self._strategy_claimed_after >= completed_rounds
-                    or self._used["round"] >= self._max["round"]
-                    or self._used["planner"] >= self._max["planner"]
-                    or self._used["es"] >= self._max["es"]):
+            if not self._next_strategy_available_locked(completed_rounds):
                 return False
             self._strategy_claimed_after = completed_rounds
             self._used["planner"] += 1
             return True
+
+    def _next_strategy_available_locked(self, completed_rounds: int) -> bool:
+        """Shared predicate; caller holds the budget lock."""
+        try:
+            now = self._read_time()
+        except Exception:
+            return False
+        return not (now < self._start or now >= self._retrieval_end
+                    or self._used["round"] != completed_rounds
+                    or self._strategy_claimed_after >= completed_rounds
+                    or self._used["round"] >= self._max["round"]
+                    or self._used["planner"] >= self._max["planner"]
+                    or self._used["es"] >= self._max["es"])
+
+    def next_strategy_available(self, completed_rounds: int) -> bool:
+        """Read-only attribution guard, not a claim or future IO authority."""
+        if type(completed_rounds) is not int or completed_rounds < 1:
+            return False
+        with self._lock:
+            return self._next_strategy_available_locked(completed_rounds)
 
     def claim_report_generation(self, completed_rounds: int) -> int:
         """Spend one nonrefundable report call; return remaining whole seconds.
