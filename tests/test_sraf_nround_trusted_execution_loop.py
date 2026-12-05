@@ -1937,8 +1937,9 @@ def test_arc_history_switch_compiles_actual_es_query_and_preserves_resources(mon
     assert "strategy_memory" not in json.dumps(result.safe_audit())
 
 
+@pytest.mark.parametrize("combined", [False, True])
 @pytest.mark.parametrize("case", ["pilot", "default", "revoked_before_query"])
-def test_arc_cost_choice_uses_real_positive_deficit_transitions(monkeypatch, caplog, case):
+def test_arc_cost_choice_uses_real_positive_deficit_transitions(monkeypatch, caplog, case, combined):
     from dataclasses import replace
     from agent.adaptive_retrieval.es_pit_adapter import _query
     for flag in ("MODE", "STRATEGY", "TIGHTEN", "RELAX", "DEEP_RESOURCE_METRICS"):
@@ -1962,7 +1963,10 @@ def test_arc_cost_choice_uses_real_positive_deficit_transitions(monkeypatch, cap
         planner=AdaptiveRetrievalPlanner(planner, _arc_deep_hint_enabled=True,
             _arc_deep_pressure_query_enabled=True, _arc_deep_feedback_enabled=True,
             _arc_deep_facet_feedback_enabled=True, _arc_deep_strategy_memory_enabled=True,
-            _arc_deep_strategy_switch_enabled=True, _arc_deep_cost_choice_enabled=case != "default"))
+            _arc_deep_strategy_switch_enabled=True, _arc_deep_cost_choice_enabled=case != "default",
+            _arc_deep_semantic_stop_enabled=combined,
+            _arc_deep_semantic_stagnation_enabled=combined,
+            _arc_deep_stagnation_reconsideration_enabled=combined))
     ev = RequestWideCoverageEvaluator(constraints=scope, target_aspects=("外交回應",),
         min_evidence_per_target=4, min_sources_per_target=2)
     original = AdaptiveRequestCoordinator.plan_next_round
@@ -2215,3 +2219,127 @@ def test_a6_conditional_semantics_requires_relax_opt_in():
         AdaptiveRequestCoordinator(constraints=scope, term_groups=(("甲軸",),),
             effective_terms=("甲軸",), budget=budget, planner=c._planner,
             _arc_deep_a6_conditional_semantics_enabled=True)
+
+
+@pytest.mark.parametrize("case", ["partial", "full", "round_cap", "checkpoint_denied",
+                                  "reuse", "revoke_conditional"])
+def test_arc_combined_stagnation_and_partial_observation_real_loop(monkeypatch, caplog, case):
+    """Same fixed pages, actual optional candidate omissions and planner decisions.
+
+    No fabricated feedback or forced coverage. Partial observation must not
+    spend the reconsideration latch or become a complete zero-gain history.
+    """
+    from dataclasses import replace
+    for flag in ("MODE", "STRATEGY", "TIGHTEN", "RELAX", "DEEP_RESOURCE_METRICS"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "shadow")
+    for flag in ("GROUP_FREQUENCY", "DEEP_FREQUENCY", "REVIEW_DEEP", "BILINGUAL"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "off")
+    monkeypatch.setenv("SRAF_EVIDENCE_RESCUE", "0")
+    monkeypatch.setenv("SRAF_TOPIC_MATCH_ADAPTIVE", "off")
+    monkeypatch.setenv("SRAF_EVIDENCE_SHARED_SOURCE_BUDGET", "0")
+    _, old, _, budget, _, _ = _setup(max_rounds=3 if case == "round_cap" else 8)
+    scope = replace(old, question="主題：甲軸\n" + old.question)
+    facets = ("乙軸", "丙軸")
+    prompts, assessments = [], []
+    terms = ("外交聲明", "國際回應", "外交斡旋")
+
+    def planner(prompt, *, system_prompt):
+        prompts.append(json.loads(prompt.split("\n", 1)[1]))
+        return json.dumps({"action": "search", "reason_code": "COVERAGE_GAP",
+            "optional_terms": [terms[len(prompts) - 1]], "target_aspects": list(facets)})
+
+    c = AdaptiveRequestCoordinator(constraints=scope,
+        term_groups=(("甲軸",), ("乙軸",), ("丙軸",)),
+        effective_terms=("甲軸", "乙軸", "丙軸"), budget=budget,
+        planner=AdaptiveRetrievalPlanner(planner, _arc_deep_hint_enabled=True,
+            _arc_deep_candidate_expansion_enabled=True, _arc_deep_pressure_query_enabled=True,
+            _arc_deep_feedback_enabled=True, _arc_deep_facet_terms_enabled=True,
+            _arc_deep_facet_feedback_enabled=True, _arc_deep_semantic_stop_enabled=True,
+            _arc_deep_semantic_stagnation_enabled=True, _arc_deep_strategy_memory_enabled=True,
+            _arc_deep_strategy_switch_enabled=True, _arc_deep_cost_choice_enabled=True,
+            _arc_deep_stagnation_reconsideration_enabled=True),
+        _arc_deep_evidence_relax_enabled=True,
+        _arc_deep_a6_conditional_semantics_enabled=case != "full",
+        _arc_deep_semantic_reuse_enabled=case == "reuse")
+    ev = RequestWideCoverageEvaluator(constraints=scope, target_aspects=facets)
+
+    def strict_hits(*names):
+        return [_verified_page(name, count=1)["hits"]["hits"][0] for name in names]
+
+    first = strict_hits("A", "B")
+    second = strict_hits("C", "D", "E")
+    for name, axis in (("F", "乙軸"), ("G", "丙軸")):
+        hit = strict_hits(name)[0]
+        hit["_source"]["multidim_event_json"][0]["evidence_snippets"][0]["text"] = (
+            "甲軸" + axis + "整合候選" + name)
+        second.append(hit)
+    third = strict_hits("H", "I", "J")
+    if case == "reuse":
+        # Repeated, previously positive entity support must not be
+        # mistaken for a fresh callback or a new semantic gain.
+        third += strict_hits("A")
+    final = strict_hits("K", "L")
+    es = FakeES(*(_page(rows) for rows in (first, second, third, final)))
+
+    def assessor(target, passage):
+        n = c.safe_progress()["round"]
+        assessments.append((n, target.kind, passage.text))
+        if case == "revoke_conditional" and n == 2 and "整合候選" in passage.text:
+            c._arc_deep_a6_conditional_semantics_enabled = False
+        return n == 4 or (n == 1 and target.kind == "entity")
+
+    if case == "checkpoint_denied":
+        with pytest.raises(TrustedNroundExecutionError):
+            _run(c, scope, ev, es, assessor=assessor,
+                 checkpoint_sink=lambda state: state["completed_rounds"] < 2)
+        assert len(es.searches) == 2 and len(prompts) == 1
+        assert [row["round"] for row in _round_outcomes(caplog)] == [1]
+        assert [row["round"] for row in _facet_outcomes(caplog)] == [1]
+        assert not any(rec.message.startswith("SRAF_ARC_DEEP_A6_ADMISSION=")
+                       for rec in caplog.records)
+        assert not c.safe_progress()["ready_for_external_report_generation"]
+        return
+
+    result = _run(c, scope, ev, es, assessor=assessor)
+    partial = case not in ("full", "revoke_conditional")
+    successful = partial and case != "round_cap"
+    assert result.progress["termination"] == (
+        "SUFFICIENT" if successful else "RESOURCE_BUDGET_EXHAUSTED"
+        if case == "round_cap" else "NO_EXPECTED_GAIN")
+    assert len(es.searches) == (4 if successful else 3)
+    assert len(prompts) == len(es.searches) - 1
+    assert c._arc_stagnation_reconsidered is False
+    outcomes = _round_outcomes(caplog)
+    assert all(row["new_canonical_evidence"] > 0 and row["new_semantically_supported_evidence"] == 0
+               for row in outcomes[1:3])
+    logs = [json.loads(rec.message.split("=", 1)[1]) for rec in caplog.records
+            if rec.message.startswith("SRAF_ARC_DEEP_A6_ADMISSION=")]
+    second_log = next(row for row in logs if row["round"] == 2)
+    assert second_log["canonical_added_candidates"] == 2
+    assert second_log["semantically_tested_candidates"] == 2
+    assert second_log["semantically_approved_candidates"] == 0
+    assert second_log.get("conditional_witness_checks_omitted", 0) == (4 if partial else 0)
+    advisory = prompts[1]["arc_advisory_read_only"]
+    feedback = advisory["facet_marginal_feedback"]["missing_aspects"]
+    assert len(feedback) == 2
+    assert all(row["observed_signal"] == ("partially_observed_no_gain" if partial
+                                        else "no_observed_gain_change_approach") for row in feedback)
+    assert all(row.get("conditional_witness_checks_omitted", 0) == (2 if partial else 0)
+               for row in feedback)
+    assert "strategy_memory" not in advisory
+    assert "strategy_cost_comparison" not in advisory
+    if successful:
+        assert "strategy_memory" not in prompts[-1]["arc_advisory_read_only"]
+        assert "strategy_cost_comparison" not in prompts[-1]["arc_advisory_read_only"]
+        assert c.history[-1].coverage_sufficient
+        assert all(row.match_policy == "strict" for row in result._report_rows)
+    else:
+        assert not result._report_rows
+    if case == "reuse":
+        assert sum(row["positive_verdicts_reused"] for row in _facet_outcomes(caplog)[2]["targets"]) == 1
+    assert budget.snapshot().remaining_es_calls == 24 - 2 * len(es.searches)
+    assert budget.snapshot().remaining_planner_calls == 6 - len(prompts)
+    assert c._arc_strategy_history == ()
+    assert c._arc_previous_feedback_hint is None
+    safe = json.dumps(result.safe_audit(), ensure_ascii=False)
+    assert all(key not in safe for key in ("conditional_witness_checks_omitted", "PRIVATE_DOC", "strategy_memory"))

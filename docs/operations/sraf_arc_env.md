@@ -362,3 +362,6 @@ A6 選擇性語意資源配置：私有 coordinator `_arc_deep_a6_conditional_se
 
 
 條件式省略觀測：#663 的 dynamic A6 必要條件失敗後未檢查的目標，使用 count-only `conditional_witness_checks_omitted` 記錄實際略過的 witness 機會（不是實測省下 provider 呼叫或 token，可能原本是 cache hit）。僅 completed/attested/checkpoint 後輸出 A6 計數與各目標位置；未省略時沿用原結構。缺口有正增益仍保留；有省略且零增益的面向標記 partially_observed_no_gain 或 unobserved，不能充當完整零增益觀測或停損依據。正增益成本支配比較若任何受比較缺漏面向有省略即 abstain；原始全域語意增益、候選配額與必要條件不變。未啟用 #663 時行為不變。
+
+
+組合驗收（候選）：固定資料完整多輪執行，啟用 Planner 所有既有私有 opt-ins（但各 shadow scope 仍獨立，BILINGUAL 等保持 off），並啟用 dynamic A6 與 conditional witness 檢查。驗證未採用候選的實際省略不會成為完整零增益停損、歷史/成本比較，完整檢查零增益仍停損；輪次上限、checkpoint denial、正 witness reuse、conditional opt-in 撤銷及實際配額維持。另對既有正增益比較加入停損功能同啟用及前後輪省略比較 guard 測試。固定 synthetic pages 只證明執行/觀測契約，不是實機 A/B。

@@ -472,7 +472,8 @@ def test_strategy_switch_requires_memory_and_pressure_opt_in():
 
 @pytest.mark.parametrize("case", ["dominates", "default", "equal_cost", "higher_cost",
                                   "lower_gain", "elapsed_only", "mixed", "unobserved_facet",
-                                  "revoked", "no_facet_gain", "stale"])
+                                  "revoked", "no_facet_gain", "stale", "omitted_current",
+                                  "omitted_previous"])
 def test_history_cost_choice_compares_verified_gains_and_counted_resources(monkeypatch, case):
     from dataclasses import replace
     from agent.adaptive_retrieval.arc_deep_planner_hint import DeepRoundFeedback
@@ -501,6 +502,11 @@ def test_history_cost_choice_compares_verified_gains_and_counted_resources(monke
         new_rows = (new_rows[0], (0, 0, 0, 0, 2, 0, 0, 0))
     elif case == "stale":
         prev = replace(prev, _record=replace(history[-2]))
+    elif case == "omitted_current":
+        new_rows = ((*new_rows[0], 1), (*new_rows[1], 0))
+    elif case == "omitted_previous":
+        prev = replace(prev, feedback=replace(prev.feedback,
+            missing_facet_outcomes=((*rows[0], 1), (*rows[1], 0))))
     hint = replace(hint, prior_strategy_hints=(prev,), feedback=DeepRoundFeedback(
         scope, history[-1], "a5_a6_mixed" if case == "mixed" else "a6_expand",
         new_gains, reduction, missing_facet_outcomes=new_rows, shared_cost=cost))
