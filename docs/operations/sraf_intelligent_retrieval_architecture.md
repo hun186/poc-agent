@@ -103,6 +103,15 @@ flowchart TD
     J -->|無收益、超預算、失敗| T[依既有政策停止或有限報告]
 ```
 
+### 原始架構圖（供分享及後續維護）
+
+![真正的自適應智慧檢索架構](images/sraf_adaptive_retrieval_architecture.png)
+
+- [原始 PNG（1440 × 2360）](images/sraf_adaptive_retrieval_architecture.png)：保留對話中已交付的原始檔案，未重繪、未重壓縮。
+- [原始 SVG 向量圖](images/sraf_adaptive_retrieval_architecture.svg)：沿用對話原始 SVG 的圖形、座標、文字及配色，補上獨立 SVG 所需的 XML 屬性、固定背景與字型 fallback；未重新設計。
+- PNG SHA-256：`6d608666d6d6be4eee5067e4d551fb6f2bb099a59c0144539724e80dada7a216`。
+- 圖示為目標架構而非正式啟用狀態；仍須依既有授權、資源上限、無預期增益停損與報告准入執行。
+
 ### 6.1 三層狀態與兩個獨立判斷
 
 - 任務基準：原始問題、使用者指定的硬日期／權限／欄位／索引及明確鎖定詞不可由模型改寫。必要主體語意及原始分析需求必須持續受到驗證；既有 required_entities 字面安全 fence 暫不得放寬，未來僅能由獨立受信任等價驗證改進，不以刪除硬條件達成效果。

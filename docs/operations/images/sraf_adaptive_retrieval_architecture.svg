@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 590" width="360" height="590" color="#202124" font-family="Noto Sans CJK TC, Microsoft JhengHei, PingFang TC, sans-serif" role="img" aria-labelledby="diagram-title">
+  <title id="diagram-title">真正的自適應智慧檢索架構</title>
+  <rect width="360" height="590" fill="#ffffff"/>
+  <rect x="60" y="8" width="240" height="36" rx="7" stroke="#64748b" fill="#64748b" fill-opacity=".1"/>
+  <text x="180" y="31" font-size="13" font-weight="600" text-anchor="middle" fill="currentColor">使用者原始問題</text>
+  <path d="M180 44 V62 m-4 -5 l4 5 l4 -5" stroke="currentColor" fill="none"/>
+  <rect x="18" y="62" width="324" height="60" rx="7" stroke="#64748b" fill="#64748b" fill-opacity=".08"/>
+  <text x="180" y="81" font-size="12" font-weight="600" text-anchor="middle" fill="currentColor">問題理解及初始策略</text>
+  <text x="180" y="99" font-size="11" text-anchor="middle" fill="currentColor">核心詞、同義詞、簡繁體、分析面向</text>
+  <text x="180" y="113" font-size="10" text-anchor="middle" fill="currentColor">區分必要限制與 AI 推導的可調整條件</text>
+  <path d="M180 122 V142 m-4 -5 l4 5 l4 -5" stroke="currentColor" fill="none"/>
+  <rect x="35" y="142" width="290" height="127" rx="9" stroke="#3b82f6" fill="#3b82f6" fill-opacity=".05"/>
+  <text x="180" y="158" font-size="11" font-weight="600" text-anchor="middle" fill="#3b82f6">協同執行層</text>
+  <rect x="49" y="168" width="122" height="65" rx="6" stroke="#3b82f6" fill="#3b82f6" fill-opacity=".1"/>
+  <text x="110" y="186" font-size="12" font-weight="600" text-anchor="middle" fill="currentColor">ES 檢索策略</text>
+  <text x="110" y="203" font-size="10" text-anchor="middle" fill="currentColor">詞彙、群組、權重</text>
+  <text x="110" y="219" font-size="10" text-anchor="middle" fill="currentColor">查詢條件與排序</text>
+  <rect x="189" y="168" width="122" height="65" rx="6" stroke="#3b82f6" fill="#3b82f6" fill-opacity=".1"/>
+  <text x="250" y="186" font-size="12" font-weight="600" text-anchor="middle" fill="currentColor">證據篩濾策略</text>
+  <text x="250" y="203" font-size="10" text-anchor="middle" fill="currentColor">語意相關性、門檻</text>
+  <text x="250" y="219" font-size="10" text-anchor="middle" fill="currentColor">有效詞及分析面向</text>
+  <path d="M173 195 H187 m-4 -3 l4 3 l-4 3 M187 206 H173 m4 -3 l-4 3 l4 3" stroke="#3b82f6" fill="none"/>
+  <text x="180" y="255" font-size="11" text-anchor="middle" fill="currentColor">同一輪使用相互一致的策略版本</text>
+  <path d="M180 269 V290 m-4 -5 l4 5 l4 -5" stroke="currentColor" fill="none"/>
+  <rect x="35" y="290" width="290" height="60" rx="7" stroke="#16a34a" fill="#16a34a" fill-opacity=".09"/>
+  <text x="180" y="310" font-size="12" font-weight="600" text-anchor="middle" fill="currentColor">資料庫與證據回饋</text>
+  <text x="180" y="327" font-size="11" text-anchor="middle" fill="currentColor">詞彙分布、證據流失、來源及語意覆蓋</text>
+  <text x="180" y="342" font-size="10" text-anchor="middle" fill="currentColor">已知策略效益、失敗原因、剩餘資源</text>
+  <path d="M180 350 V368 m-4 -5 l4 5 l4 -5" stroke="currentColor" fill="none"/>
+  <path d="M180 368 L271 400 L180 432 L89 400 Z" stroke="#64748b" fill="#64748b" fill-opacity=".08"/>
+  <text x="180" y="397" font-size="12" text-anchor="middle" fill="currentColor">證據是否充分</text>
+  <text x="180" y="412" font-size="10" text-anchor="middle" fill="currentColor">且涵蓋原始需求？</text>
+  <path d="M180 432 V455 m-4 -5 l4 5 l4 -5" stroke="currentColor" fill="none"/>
+  <text x="193" y="446" font-size="10" fill="currentColor">否</text>
+  <rect x="35" y="455" width="290" height="86" rx="7" stroke="#d97706" fill="#d97706" fill-opacity=".09"/>
+  <text x="180" y="474" font-size="13" font-weight="600" text-anchor="middle" fill="currentColor">智慧自適應決策中心</text>
+  <text x="180" y="492" font-size="11" text-anchor="middle" fill="currentColor">LLM 領域知識 ＋ 實際證據回饋</text>
+  <text x="180" y="509" font-size="11" text-anchor="middle" fill="currentColor">重新理解、探索、聚焦、放寬、替換</text>
+  <text x="180" y="525" font-size="11" text-anchor="middle" fill="currentColor">共同更新檢索及篩濾策略</text>
+  <path d="M35 490 H10 V200 H35 m-5 -4 l5 4 l-5 4" stroke="#d97706" stroke-width="1.7" fill="none"/>
+  <path d="M271 400 H349 V553 H285 m5 -4 l-5 4 l5 4" stroke="#16a34a" stroke-width="1.5" fill="none"/>
+  <text x="310" y="391" font-size="11" fill="#16a34a" text-anchor="middle">是</text>
+  <rect x="75" y="553" width="210" height="30" rx="6" stroke="#16a34a" fill="#16a34a" fill-opacity=".1"/>
+  <text x="180" y="572" font-size="12" font-weight="600" text-anchor="middle" fill="currentColor">整合證據、生成報告</text>
+</svg>
