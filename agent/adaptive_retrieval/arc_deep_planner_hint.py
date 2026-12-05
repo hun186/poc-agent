@@ -53,11 +53,12 @@ class DeepRoundFeedback:
             return None
         output = []
         for i, (row, deficit) in enumerate(zip(rows, deficits)):
-            if (type(row) is not tuple or len(row) != 8
+            if (type(row) is not tuple or len(row) not in (8, 9)
                     or any(type(n) is not int or not 0 <= n <= cap for n, cap in zip(
-                        row, (16384, 16384, 20, 10, 20, 10, 86400, 86400)))):
+                        row, (16384, 16384, 20, 10, 20, 10, 86400, 86400, 8)))):
                 return None
-            e, s, er, sr, eg, sg, calls, reuse = row
+            e, s, er, sr, eg, sg, calls, reuse = row[:8]
+            omitted = row[8] if len(row) == 9 else 0
             if ((eg, sg) != deficit or not (eg or sg)
                     or e > latest.verified_evidence or s > latest.known_sources
                     or er > e or sr > s or er + eg > 20 or sr + sg > 10
@@ -67,6 +68,11 @@ class DeepRoundFeedback:
                 signal = "deficit_progress"
             elif e or s:
                 signal = "support_without_deficit_reduction"
+            elif omitted:
+                # Do not treat an omitted witness as a negative verdict.
+                # Preserve observed positive gains, but abstain from the
+                # facet-level zero-gain inference on partially assessed work.
+                signal = "partially_observed_no_gain" if calls or reuse else "unobserved"
             elif calls:
                 signal = "no_observed_gain_change_approach"
             elif reuse:
@@ -77,7 +83,8 @@ class DeepRoundFeedback:
                 "new_semantic_evidence": e, "new_semantic_sources": s,
                 "evidence_deficit_reduction": er, "source_deficit_reduction": sr,
                 "semantic_callback_attempts": calls, "positive_verdicts_reused": reuse,
-                "observed_signal": signal})
+                "observed_signal": signal,
+                **({"conditional_witness_checks_omitted": omitted} if omitted else {})})
         if (sum(row[6] for row in rows) > cost[2]
                 or (self.deficit_reduction is not None
                     and sum(row[2] + row[3] for row in rows) > self.deficit_reduction)):
@@ -543,7 +550,9 @@ def history_pressure_cost_comparison(constraints, history, hint):
                 # An unsatisfied count cannot gain support without reducing
                 # its gap. No saturated evidence facet or newly satisfied
                 # target may enter this comparison.
-                if (item["semantic_callback_attempts"] < 1 or eg <= 0 or e != er
+                if (item["semantic_callback_attempts"] < 1
+                        or item.get("conditional_witness_checks_omitted", 0)
+                        or eg <= 0 or e != er
                         or (sg > 0 and s != sr)):
                     return None
                 before.append((eg + er, sg + sr))

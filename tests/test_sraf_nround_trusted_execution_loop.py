@@ -2199,6 +2199,13 @@ def test_arc_a6_conditional_semantics_spends_only_decisive_optional_checks(monke
     assert logs[0]["semantically_tested_candidates"] == len(tried)
     assert logs[0]["semantically_approved_candidates"] == 1
     assert _round_outcomes(caplog)[1]["semantic_callback_attempts"] == 9 + expected
+    omitted = {"entity_reject": 2, "facet_reject": 1}.get(case, 0)
+    assert logs[0].get("conditional_witness_checks_omitted", 0) == omitted
+    facet_rows = _facet_outcomes(caplog)[1]["targets"]
+    assert sum(x.get("conditional_witness_checks_omitted", 0) for x in facet_rows) == omitted
+    assert [x.get("conditional_witness_checks_omitted", 0) for x in facet_rows] == (
+        [0, 1, 1] if case == "entity_reject" else
+        [0, 1, 0] if case == "facet_reject" else [0, 0, 0])
     assert budget.snapshot().remaining_es_calls == 20
 
 
