@@ -338,3 +338,6 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 
 
 語意停滯前置資源判斷：新增唯讀 `next_strategy_available`，與原本扣除 Planner slot 的原子 claim 共用鎖內條件，包含 request round cap、既有 claim、ES／Planner 配額及時鐘。若已無下一輪資格，維持原資源停損原因，不歸功於語意策略；唯讀判斷不是新的執行授權。
+
+
+跨輪策略記憶：私有 `_arc_deep_strategy_memory_enabled` 預設 False、依賴 facet feedback。僅同一請求、相鄰已完成且缺口相同的最近最多三輪（第 2 輪起）已驗證策略類型、語意增益及共享成本；至少兩輪才提供 sidecar，缺失／未評估／僅重用零增益中斷視窗，正增益覆蓋同類型較舊零增益。保留原提示詞上限，優先原 advisory 與 facet feedback；僅供既有 Planner 呼叫參考，不強制轉換或增加預算，不把混合拆分歸因。終止清除，不對外發布或持久化。

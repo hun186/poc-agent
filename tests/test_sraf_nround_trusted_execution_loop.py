@@ -1771,3 +1771,52 @@ def test_arc_semantic_stagnation_stops_before_new_planner_despite_canonical_grow
 def test_arc_semantic_stagnation_requires_separate_opt_in():
     with pytest.raises(ValueError, match="invalid_arc_semantic_stagnation_pilot"):
         AdaptiveRetrievalPlanner(lambda *a, **k: "", _arc_deep_semantic_stagnation_enabled=True)
+
+
+@pytest.mark.parametrize("case", ["pilot", "default", "metrics_off", "revoked", "bounded"])
+def test_arc_strategy_memory_reaches_planner_from_adjacent_completed_rounds(monkeypatch, case):
+    for flag in ("MODE", "STRATEGY"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "shadow")
+    monkeypatch.setenv("SRAF_ARC_DEEP_RESOURCE_METRICS", "off" if case == "metrics_off" else "shadow")
+    for flag in ("GROUP_FREQUENCY", "DEEP_FREQUENCY", "REVIEW_DEEP"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "off")
+    c, scope, ev, budget, _, _ = _setup()
+    prompts = []
+    terms = ("外交聲明", "國際回應", "外交斡旋", "國際談判", "外交交涉")
+    rounds = 6 if case == "bounded" else 4
+    def planner(prompt, *, system_prompt):
+        prompts.append(json.loads(prompt.split("\n", 1)[1]))
+        return json.dumps({"action": "search", "reason_code": "COVERAGE_GAP",
+            "optional_terms": [terms[len(prompts) - 1]], "target_aspects": ["外交回應"]})
+    c._planner = AdaptiveRetrievalPlanner(planner, _arc_deep_hint_enabled=True,
+        _arc_deep_feedback_enabled=True, _arc_deep_facet_feedback_enabled=True,
+        _arc_deep_strategy_memory_enabled=case != "default")
+    pages = [_verified_page(str(i)) for i in range(rounds - 1)]
+    pages.append(_page(_verified_page("D")["hits"]["hits"] + _verified_page("E")["hits"]["hits"]))
+    es = FakeES(*pages)
+    def assessor(target, evidence):
+        n = c.safe_progress()["round"]
+        if case == "revoked" and n == 3:
+            monkeypatch.setenv("SRAF_ARC_STRATEGY", "off")
+        return n == rounds or (n == 1 and target.kind == "entity")
+    result = _run(c, scope, ev, es, assessor=assessor)
+    assert result.progress["termination"] == "SUFFICIENT"
+    assert len(prompts) == rounds - 1 and len(es.searches) == rounds
+    memories = [p.get("arc_advisory_read_only", {}).get("strategy_memory") for p in prompts]
+    assert memories[:2] == [None, None]
+    if case in ("pilot", "bounded"):
+        for n, memory in enumerate(memories[2:], start=3):
+            assert [row["round"] for row in memory["rounds"]] == list(range(max(2, n-2), n+1))
+            assert all(row["signal"] == "observed_zero_gain" for row in memory["rounds"])
+            assert memory["recent_zero_gain_strategy_classes"] == ["baseline"]
+            assert all(row["shared_round_cost"]["planner_callback_attempts"] == 1 for row in memory["rounds"])
+    else:
+        assert all(memory is None for memory in memories)
+    assert budget.snapshot().remaining_es_calls == 24 - 2 * rounds
+    assert c._arc_strategy_history == ()
+    assert "strategy_memory" not in json.dumps(result.safe_audit())
+
+
+def test_arc_strategy_memory_requires_facet_feedback():
+    with pytest.raises(ValueError, match="invalid_arc_strategy_memory_pilot"):
+        AdaptiveRetrievalPlanner(lambda *a, **k: "", _arc_deep_strategy_memory_enabled=True)

@@ -137,6 +137,7 @@ class DeepPlannerHint:
     local_advisory: LocalGroupAdvisory | None = field(default=None, repr=False)
     pressure_advisory: LocalPressureAdvisory | None = field(default=None, repr=False)
     feedback: DeepRoundFeedback | None = field(default=None, repr=False)
+    prior_strategy_hints: tuple[DeepPlannerHint, ...] = field(default=(), repr=False, compare=False)
 
     def payload_for(self, constraints, latest):
         if (type(constraints) is not QueryConstraints
@@ -372,3 +373,85 @@ def verified_semantic_stagnation(constraints, history, previous, current):
         return True
     except Exception:
         return False
+
+
+def strategy_history_observation(constraints, record, hint):
+    """Validated count-only strategy class observation, not a causal arm result."""
+    try:
+        if (not hint_scope_enabled() or type(hint) is not DeepPlannerHint
+                or hint.payload_for(constraints, record) is None
+                or type(hint.feedback) is not DeepRoundFeedback):
+            return None
+        outcome = hint.feedback.payload_for(constraints, record)
+        facets = hint.feedback.facet_payload_for(constraints, record, hint.missing_target_deficits)
+        if (outcome is None or facets is None
+                or outcome["target_deficit_reduction"] is None
+                or facets["shared_round_cost"]["es_sdk_attempts"] < 2
+                or facets["shared_round_cost"]["planner_callback_attempts"] != 1
+                or record.number < 2):
+            return None
+        progressed = bool(outcome["target_deficit_reduction"] or any(outcome[k] for k in (
+            "new_semantic_evidence", "new_semantic_sources", "newly_covered_targets"))
+            or any(row["observed_signal"] in ("deficit_progress", "support_without_deficit_reduction")
+                   for row in facets["missing_aspects"]))
+        if progressed:
+            signal = "observed_progress"
+        elif all(row["observed_signal"] == "no_observed_gain_change_approach"
+                 for row in facets["missing_aspects"]):
+            signal = "observed_zero_gain"
+        else:
+            return None
+        return {"round": record.number, "strategy": outcome["applied_strategy"],
+                "signal": signal, "new_canonical_evidence": outcome["new_canonical_evidence"],
+                "new_semantic_evidence": outcome["new_semantic_evidence"],
+                "new_semantic_sources": outcome["new_semantic_sources"],
+                "newly_covered_targets": outcome["newly_covered_targets"],
+                "deficit_reduction": outcome["target_deficit_reduction"],
+                "shared_round_cost": facets["shared_round_cost"]}
+    except Exception:
+        return None
+
+
+def strategy_history_payload(constraints, history, current):
+    """At most three adjacent observations at the same current gap context.
+
+    No raw terms/labels/identities, no independent attribution of mixed arms,
+    no hard strategy exclusion or grant. Invalid observations break the
+    contiguous comparison window.
+    """
+    try:
+        if (type(history) is not tuple or not history or len(history) > 32
+                or any(type(row) is not RoundEvidenceSummary or row.number != i + 1
+                       or not row.request_wide or row.result_incomplete
+                       for i, row in enumerate(history))
+                or type(current) is not DeepPlannerHint
+                or type(current.prior_strategy_hints) is not tuple
+                or len(current.prior_strategy_hints) > 2):
+            return None
+        hints = (*current.prior_strategy_hints, current)
+        if len(hints) > len(history):
+            return None
+        rows = []
+        latest = history[-1]
+        for hint, record in reversed(tuple(zip(hints, history[-len(hints):]))):
+            if (type(hint) is not DeepPlannerHint
+                    or record.missing_aspects != latest.missing_aspects
+                    or hint.missing_target_deficits != current.missing_target_deficits):
+                break
+            observation = strategy_history_observation(constraints, record, hint)
+            if observation is None:
+                break
+            rows.append(observation)
+        if len(rows) < 2:
+            return None
+        rows.reverse()
+        last_by_mode = {row["strategy"]: row["signal"] for row in rows}
+        return {"scope": "same_request_adjacent_same_gap_observations_not_causal",
+                "rounds": rows,
+                "recent_zero_gain_strategy_classes": sorted(
+                    mode for mode, signal in last_by_mode.items() if signal == "observed_zero_gain"),
+                "guidance": "同一缺口下曾觀測零增益的策略類型可考慮改變方向；"
+                            "同類不同查詢仍可能有效，混合策略不可拆分歸因。"
+                            "不可排除必要面向、放寬原始限制或增加預算。"}
+    except Exception:
+        return None
