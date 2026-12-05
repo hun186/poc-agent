@@ -75,3 +75,7 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 - [ ] Per-target marginal gain/callback cost observation candidate: exact-head CI/review and synthetic mixed/uneven/reuse/checkpoint parity. Follow with bounded request-local strategy feedback incorporating per-target deficit reduction and shared measured resource cost; distinguish observed association from counterfactual improvement. Fixed-snapshot live A/B remains open.
 
 - [ ] Validate private facet marginal feedback candidate via exact-head CI/review, malformed/stale/disabled parity and completed-round-to-planner path. Follow with bounded resource-aware stop/strategy switch policy only when trusted observation and existing authorization permit; fixed-snapshot live A/B remains open.
+
+- [ ] Validate semantic stall rescue candidate at exact-head CI/review with actual repeated-canonical semantic reassessment, default/invalid/revoked/no-budget and third-zero parity. Next consider consecutive verified semantic stagnation even with canonical growth and resource-aware strategy switching; require bounded completed-round history and no conflation of unknown with zero. Fixed-snapshot live A/B remains open.
+
+- [ ] #656 CI compatibility correction: verify the new exact HEAD across all applicable checks and formal review, with all 83 operator E2E tests passing. Track upstream FastAPI/OpenTelemetry logging API compatibility and independently validate a reproducible production dependency lock; CI-only constraint does not resolve runtime installation or release security acceptance.

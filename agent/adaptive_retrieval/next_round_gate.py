@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 from .contracts import QueryConstraints, RoundEvidenceSummary
 from .planner import (
     AdaptiveRetrievalPlanner, BoundNextRoundPlan,
-    bind_next_round_plan, facet_terms_eligible, mixed_term_partitions,
+    bind_next_round_plan, facet_terms_eligible, mixed_term_partitions, canonical_stall,
 )
 from .request_budget import RequestAdmissionBudget
 from .arc_deep_planner_hint import (DeepPlannerHint, candidate_expansion_advised,
@@ -107,16 +107,16 @@ def propose_budgeted_next_round(
         return stop("USER_KEYWORDS_LOCKED")
     if len(history) >= planner.max_rounds:
         return stop("ROUND_BUDGET_EXHAUSTED")
-    if len(history) >= 3 and all(
-        row.newly_verified_evidence == 0 for row in history[-2:]
-    ):
+    rescue = canonical_stall(history)
+    snapshot = budget.snapshot()
+    if rescue and not planner.semantic_stall_rescue_allowed(
+            constraints=constraints, history=history, budget=snapshot, hint=_arc_hint):
         return stop("DIMINISHING_RETURNS")
     # Each request-local budget round must correspond to a completed
     # request-wide ledger round. Repeated calls on stale history must never
     # buy new planner/ES calls or bypass a pending Evidence assessment.
     if budget.rounds_started != len(history):
         return stop("STALE_ROUND_HISTORY")
-    snapshot = budget.snapshot()
     if (snapshot.remaining_es_calls < 1 or
             snapshot.remaining_planner_calls < 1 or
             snapshot.remaining_seconds <= snapshot.generation_reserve_seconds):
@@ -132,6 +132,17 @@ def propose_budgeted_next_round(
     )
     if not decision.should_search:
         return stop(decision.reason_code)
+    if rescue:
+        # Recheck the original pre-claim snapshot for eligibility; the
+        # already-spent planner slot is nonrefundable. Recheck the live
+        # remaining search capacity independently before admission.
+        if not planner.semantic_stall_rescue_allowed(
+                constraints=constraints, history=history, budget=snapshot, hint=_arc_hint):
+            return stop("DIMINISHING_RETURNS")
+        current = budget.snapshot()
+        if (current.remaining_es_calls < 2
+                or current.remaining_seconds <= current.generation_reserve_seconds):
+            return stop("LATE_BUDGET_EXHAUSTED")
     try:
         # Match the planner's effective private hint, including feedback opt-out.
         hint = (_arc_hint if planner._arc_deep_hint_enabled is True

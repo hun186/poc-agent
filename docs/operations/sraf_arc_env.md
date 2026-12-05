@@ -329,3 +329,6 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 
 
 個別面向邊際回饋：新增私有 `_arc_deep_facet_feedback_enabled`（預設 False、須既有 feedback opt-in），僅對已完成 checkpoint 的精確同請求回饋，將仍缺漏面向的去重支持增益、缺口縮減及 callback/reuse 計數依當前 missing_aspects 位置提供 Planner；不回傳已滿足面向或原始標籤、拒絕歧義與不一致數值。區分實際缺口改善、支持增加但未縮減缺口、已花費無增益、僅重用、未觀測；共享 ES/Planner/整輪成本不分攤，附只讀下一輪資源快照。僅供原已核准 Planner call 自主調整優先順序，不強制剔除面向或新增呼叫；超出既有 prompt cap 時先捨棄此側車，保留舊 ARC advisory。無正式啟用或實機成本效益主張。
+
+
+語意停損例外：私有 `_arc_deep_semantic_stop_enabled` 預設 False 且依賴既有 facet feedback opt-in。連續兩輪 canonical 新增為零時，僅在最近一輪同請求、已驗證完整回饋的缺口縮減大於零、面向回饋有效、且剩餘至少兩個 ES slots（PIT open＋首頁）、一個 Planner slot 及生成保留前時間時，允許原預算內再規劃一輪。連續第三輪仍為零即回到舊停損，不因部分增益反覆放寬；資料不明、撤銷或 prompt cap 捨棄回饋亦維持停損。Planner 與 Admission Gate 共享判斷，回呼後重驗授權與即時資源；不得自動增加預算、放寬驗證、保證分頁鏈完整或把缺口當作已滿足。未新增正式啟用或實機品質主張。

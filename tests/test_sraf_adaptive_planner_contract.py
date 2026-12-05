@@ -600,3 +600,60 @@ def test_arc_facet_marginal_feedback_only_valid_exact_missing_targets(monkeypatc
 def test_arc_facet_feedback_requires_existing_feedback_opt_in():
     with pytest.raises(ValueError, match="invalid_arc_facet_feedback_pilot"):
         AdaptiveRetrievalPlanner(lambda *a, **k: "", _arc_deep_facet_feedback_enabled=True)
+
+
+def _semantic_stall_fixture(monkeypatch, *, reduction=1, trailing=2):
+    from dataclasses import replace
+    from agent.adaptive_retrieval.arc_deep_planner_hint import DeepPlannerHint, DeepRoundFeedback
+    for flag in ("MODE", "STRATEGY", "DEEP_RESOURCE_METRICS"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "shadow")
+    scope = make_scope()
+    history = (round1(),) + tuple(replace(round1(new=0), number=i,
+        search_terms=("延伸" + str(i),)) for i in range(2, trailing + 2))
+    latest = history[-1]
+    feedback = DeepRoundFeedback(scope, latest, "baseline", (0, 0, 0, 0, 0), reduction,
+        missing_facet_outcomes=((1 if reduction else 0, 0, 1 if reduction else 0,
+                                0, 1, 1, 2, 0),), shared_cost=(3, 1, 2, 20))
+    hint = DeepPlannerHint(scope, latest, "inspect_repeated_evidence", 1, 2, 2, 1,
+                          missing_target_deficits=((1, 1),), feedback=feedback)
+    return scope, history, hint
+
+
+@pytest.mark.parametrize("case", ["pilot", "default", "no_gain", "unknown", "stale",
+    "metrics_off", "one_es_slot", "third_zero", "revoked", "stop_reply"])
+def test_arc_semantic_stall_rescue_is_bounded_and_uses_verified_progress(monkeypatch, case):
+    from dataclasses import replace
+    scope, history, hint = _semantic_stall_fixture(monkeypatch,
+        reduction=0 if case == "no_gain" else 1, trailing=3 if case == "third_zero" else 2)
+    if case == "unknown":
+        hint = replace(hint, feedback=replace(hint.feedback, deficit_reduction=None))
+    elif case == "stale":
+        hint = replace(hint, feedback=replace(hint.feedback, record=replace(history[-1])))
+    elif case == "metrics_off":
+        monkeypatch.setenv("SRAF_ARC_DEEP_RESOURCE_METRICS", "off")
+    calls = []
+    def llm(prompt, *, system_prompt):
+        calls.append(json.loads(prompt.split("\n", 1)[1]))
+        if case == "revoked":
+            monkeypatch.setenv("SRAF_ARC_STRATEGY", "off")
+        if case == "stop_reply":
+            return response(action="stop", code="NO_EXPECTED_GAIN", terms=[], aspects=[])
+        return response(terms=["不同補查詞"], aspects=["各國外交回應"])
+    planner = AdaptiveRetrievalPlanner(llm, _arc_deep_hint_enabled=True,
+        _arc_deep_feedback_enabled=True, _arc_deep_facet_feedback_enabled=True,
+        _arc_deep_semantic_stop_enabled=case != "default")
+    decision = planner.propose_next(constraints=scope, history=history,
+        budget=budget(es=1 if case == "one_es_slot" else 3), _arc_hint=hint)
+    should_call = case in ("pilot", "revoked", "stop_reply")
+    assert len(calls) == int(should_call)
+    assert decision.should_search == (case == "pilot")
+    if should_call:
+        assert "facet_marginal_feedback" in calls[0]["arc_advisory_read_only"]
+    if case != "pilot":
+        assert decision.reason_code == ("NO_EXPECTED_GAIN" if case == "stop_reply"
+                                        else "DIMINISHING_RETURNS")
+
+
+def test_arc_semantic_stop_requires_explicit_facet_feedback():
+    with pytest.raises(ValueError, match="invalid_arc_semantic_stop_pilot"):
+        AdaptiveRetrievalPlanner(lambda *a, **k: "", _arc_deep_semantic_stop_enabled=True)

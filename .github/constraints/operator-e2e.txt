@@ -1,0 +1,5 @@
+# Temporary CI-only constraint for operator E2E (#656).
+# Last passing pair: FastAPI 0.165.1 / OpenTelemetry API 1.45.3.
+# 1.46.0 triggered get_logger signature errors in all ten endpoint tests.
+# Re-evaluate after compatible upstream releases and full operator regression.
+opentelemetry-api==1.45.3

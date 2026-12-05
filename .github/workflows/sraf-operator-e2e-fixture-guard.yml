@@ -20,8 +20,13 @@ jobs:
       - name: Install project dependencies (CI only)
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
-          python -m pip install pytest
+          # CI-only compatibility constraint: FastAPI 0.165.1 calls the
+          # pre-1.46 OpenTelemetry logging API (see #656). Keep all tests
+          # enabled; remove the constraint only after compatible E2E evidence.
+          python -m pip install -r requirements.txt -c .github/constraints/operator-e2e.txt
+          python -m pip install pytest -c .github/constraints/operator-e2e.txt
+          python -m pip check
+          python -m pip show fastapi opentelemetry-api
       - name: Compile canonical E2E harness
         run: |
           python -m compileall -q operator_e2e/test_requirement_schedule_e2e.py
