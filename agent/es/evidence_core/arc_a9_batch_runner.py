@@ -18,17 +18,8 @@ from .arc_a9_frozen_report_pair import _config
 from .arc_a9_review_bundle import _private_directory, _valid_case_entry, prepare_review_bundle
 from .arc_a9_attempt_summary import _inventory, _stratum
 from .arc_acceptance_screen import _valid_policy
-from .arc_facet_review_packet import _encoded
+from .arc_private_json import _encoded, _write_new
 from .arc_semantic_eval import MAX_CASES
-
-
-def _write_new(path, value):
-    raw = _encoded(value)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(fd, "wb") as stream:
-        stream.write(raw)
-        stream.flush()
-        os.fsync(stream.fileno())
 
 
 def _prepare_plan(plan):

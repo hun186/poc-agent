@@ -15,7 +15,8 @@ from pathlib import Path
 
 from .arc_facet_annotation_cli import prepare_annotation, evaluate_annotation
 from .arc_report_citation_projection import project_report_fixture
-from .arc_relax_annotation_cli import _load, _emit, MAX_FILE_BYTES
+from .arc_relax_annotation_cli import _load, _emit
+from .arc_private_json import _encoded
 
 _SCHEMA = "sraf_arc_facet_human_review_v1"
 _LABELS = ("gold", "direct_anchor", "strong", "facet_gold")
@@ -24,14 +25,6 @@ _USAGE = (
     "prepare PRIVATE_INPUT.json PRIVATE_PACKET.json | "
     "apply PRIVATE_INPUT.json LABELED_PACKET.json PRIVATE_ANNOTATION.json"
 )
-
-
-def _encoded(value):
-    raw = (json.dumps(value, ensure_ascii=True, sort_keys=True,
-                      separators=(",", ":"), allow_nan=False) + "\n").encode("ascii")
-    if len(raw) > MAX_FILE_BYTES:
-        raise ValueError("output_size")
-    return raw
 
 
 def _prepare(source):

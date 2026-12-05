@@ -13,6 +13,7 @@ import json
 from agent.es.arc_bilingual_proposal import build_proposal_input
 from .cross_language_alias import alias_matches
 from .models import EvidenceSnippet
+from .arc_private_json import _unique_pairs
 from .question_anchor import derive_explicit_question_anchor
 
 MAX_PREFIX = 64
@@ -117,15 +118,6 @@ def build_semantic_review_batch(original_question, groups, evidence):
                             for e in selected),
         strong=tuple(not e.weak_evidence and e.match_scope != "meta" for e in selected),
     )
-
-
-def _unique_pairs(pairs):
-    result = {}
-    for k, v in pairs:
-        if k in result:
-            raise ValueError("duplicate_key")
-        result[k] = v
-    return result
 
 
 def summarize_semantic_review(raw, batch):

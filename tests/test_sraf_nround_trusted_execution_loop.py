@@ -2589,3 +2589,52 @@ def test_deep_paired_eval_reads_real_loop_observations_and_includes_stopped_cost
     marker.unlink()
     assert journal_main(["inspect", str(directory)]) == 2
     capsys.readouterr()
+
+    # Test real cold imports and the actual CLI in fresh interpreters. An
+    # earlier pytest import may have initialized the runtime already.
+    import subprocess
+    import sys
+
+    def cold(*args, expected=0):
+        proc = subprocess.run(
+            [sys.executable, "-m", "agent.adaptive_retrieval.arc_deep_pair_journal", *map(str, args)],
+            capture_output=True, text=True, timeout=60,
+        )
+        assert proc.returncode == expected
+        if expected == 0:
+            assert proc.stderr == ""
+            result = json.loads(proc.stdout)
+            assert len(proc.stdout.splitlines()) == 1
+        else:
+            assert proc.stdout == ""
+            result = json.loads(proc.stderr)
+            assert len(proc.stderr.splitlines()) == 1
+        assert not any(name in proc.stdout + proc.stderr for name in (
+            "PRIVATE_manifest.json", "PRIVATE_packet.json", "PRIVATE_cold_journal",
+            "PRIVATE_missing", "PRIVATE_DOC"))
+        return result
+
+    check_import = subprocess.run(
+        [sys.executable, "-c", "import sys; import agent.adaptive_retrieval.arc_deep_pair_journal; "
+         "assert 'agent.report_agent' not in sys.modules"],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert check_import.returncode == 0
+    assert check_import.stdout == check_import.stderr == ""
+    private_manifest = tmp_path / "PRIVATE_manifest.json"
+    private_manifest.write_text(json.dumps(manifest), encoding="utf-8")
+    private_manifest.chmod(0o600)
+    cold_dir = tmp_path / "PRIVATE_cold_journal"
+    assert cold("prepare", private_manifest, cold_dir)["status"] == "PRIVATE_PLAN_CREATED"
+    assert cold("enter", cold_dir, 1, "baseline")["status"] == "DISPATCH_INTENT_RECORDED_NOT_DISPATCHED"
+    private_packet = tmp_path / "PRIVATE_packet.json"
+    private_packet.write_text(json.dumps(packet(cold_dir, 1, "baseline", sufficient)), encoding="utf-8")
+    private_packet.chmod(0o600)
+    assert cold("record", cold_dir, 1, "baseline", private_packet)["status"] == "PRIVATE_OBSERVATION_SAVED"
+    result = cold("inspect", cold_dir)["result"]
+    assert result["saved_observations"] == 1
+    assert result["evaluation"]["state_transitions"]["sufficient"]["unentered"] == 1
+    assert cold("inspect", tmp_path / "PRIVATE_missing", expected=2)["status"] == (
+        "INVALID_OR_UNREADABLE_JOURNAL_OR_WRITE_FAILED")
+    assert cold("record", cold_dir, 1, "baseline", private_packet, expected=2)["status"] == (
+        "INVALID_OR_UNREADABLE_JOURNAL_OR_WRITE_FAILED")

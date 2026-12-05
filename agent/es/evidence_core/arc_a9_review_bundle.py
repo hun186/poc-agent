@@ -6,17 +6,15 @@ owns the trusted local parent directory and records every declared attempt.
 from __future__ import annotations
 
 import os
-import stat
 import sys
 from pathlib import Path
 
 from .arc_a9_attempt_summary import _inventory, _stratum
 from .arc_a9_frozen_review import prepare_frozen_review
-from .arc_a9_isolated_replay import _read_private
+from .arc_private_json import _encoded, _private_directory, _read_private
 from .arc_a9_joint_review import evaluate_joint_review, _match_batch_observations
 from .arc_a9_paired_adapter_comparison import compare_paired_adapter_observations
 from .arc_acceptance_screen import _valid_policy
-from .arc_facet_review_packet import _encoded
 from .arc_report_factuality_review import prepare_factuality_packet
 from .arc_relax_annotation_cli import _emit
 from .arc_semantic_eval import MAX_CASES, MAX_CASE_ROWS
@@ -125,16 +123,6 @@ def evaluate_bundle(files):
             "report_factuality_review": None, "paired_callback_resources": resources,
             "capture_identity_proven": False, "same_snapshot_proven": False,
             "complete_transport_totals": False, "production_authorized": False}
-
-
-def _private_directory(path):
-    # Trusted local parent, not an adversarial filesystem isolation claim.
-    if os.name != "posix" or not hasattr(os, "O_NOFOLLOW"):
-        raise ValueError("private_directory_unsupported")
-    info = path.lstat()
-    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
-            or info.st_mode & 0o077):
-        raise ValueError("private_directory_required")
 
 
 def main(argv=None):
