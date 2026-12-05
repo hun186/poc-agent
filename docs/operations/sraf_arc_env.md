@@ -353,3 +353,6 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 
 
 P1 修正：正增益比較獨立於 #658 的相同缺口零增益記憶。用相鄰兩輪實測各面向前後缺口，第二輪起始須等於第一輪結束；尚缺目標集合不變、正證據缺口的增益必須等於缺口縮減、整體縮減須對帳、每輪均有實際評估及證據進展。另以 bounded `strategy_cost_comparison` 提示資料傳入，若被 prompt cap 捨棄維持原策略。這是連續觀測，不是固定快照或因果比較。
+
+
+停損與策略選擇整合：私有 `_arc_deep_stagnation_reconsideration_enabled` 預設 False，須既有停損及歷史策略轉換 opt-ins。只在原本 #657 verified stagnation 停損成立、當前有效 A5/A6 策略於最近相同缺口觀測窗未曾觀測、所有缺漏面向有證據缺口、原預算至少兩個 ES slots 及一個 Planner slot 時，容許每請求一次策略重估；在 coordinator 鎖內消耗機會。原 prompt 記憶及策略 guidance 必須存在，回呼後和 admission 前須仍符合同一策略，撤銷或不符合不核准新輪；模型可停止。核准後仍遵循既有 ES scope revocation 降級及 hard budget fences（非額外 IO authority）。不宣稱替代策略必定有效；不跨請求保存或增加預算。

@@ -2026,3 +2026,93 @@ def test_arc_cost_choice_uses_real_positive_deficit_transitions(monkeypatch, cap
     assert budget.snapshot().remaining_planner_calls == 3
     assert c._arc_strategy_history == ()
     assert "strategy_cost_comparison" not in json.dumps(result.safe_audit())
+
+
+@pytest.mark.parametrize("case", ["pilot", "default", "both_observed", "request_cap",
+                                  "one_es_slot", "revoked", "no_gain", "model_stop"])
+def test_arc_stagnation_reconsideration_allows_one_unobserved_eligible_strategy(
+        monkeypatch, caplog, case):
+    from dataclasses import replace
+    from agent.adaptive_retrieval.es_pit_adapter import _query
+    for flag in ("MODE", "STRATEGY", "TIGHTEN", "RELAX", "DEEP_RESOURCE_METRICS"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "shadow")
+    for flag in ("GROUP_FREQUENCY", "DEEP_FREQUENCY", "REVIEW_DEEP", "BILINGUAL"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "off")
+    monkeypatch.setenv("SRAF_TOPIC_MATCH_ADAPTIVE", "off")
+    monkeypatch.setenv("SRAF_EVIDENCE_RESCUE", "0")
+    _, old, _, budget, _, _ = _setup(max_rounds=3 if case == "request_cap" else 8,
+                                   max_es_calls=7 if case == "one_es_slot" else 24)
+    scope = replace(old, question="主題：甲軸\n" + old.question,
+                    original_core_terms=("甲軸", "乙軸", "丙軸", "丁軸"))
+    prompts = []
+    terms = ("外交聲明", "國際回應", "外交斡旋")
+    def planner(prompt, *, system_prompt):
+        prompts.append(json.loads(prompt.split("\n", 1)[1]))
+        if len(prompts) == 3:
+            if case == "revoked":
+                c._planner._arc_deep_stagnation_reconsideration_enabled = False
+            if case == "model_stop":
+                return json.dumps({"action": "stop", "reason_code": "NO_EXPECTED_GAIN",
+                                   "optional_terms": [], "target_aspects": []})
+        return json.dumps({"action": "search", "reason_code": "COVERAGE_GAP",
+            "optional_terms": [terms[len(prompts) - 1]], "target_aspects": ["外交回應"]})
+    c = AdaptiveRequestCoordinator(constraints=scope,
+        term_groups=(("甲軸",), ("乙軸",), ("丙軸",), ("丁軸",)),
+        effective_terms=("甲軸", "乙軸", "丙軸", "丁軸"), budget=budget,
+        planner=AdaptiveRetrievalPlanner(planner, _arc_deep_hint_enabled=True,
+            _arc_deep_pressure_query_enabled=True, _arc_deep_feedback_enabled=True,
+            _arc_deep_facet_feedback_enabled=True, _arc_deep_semantic_stop_enabled=True,
+            _arc_deep_semantic_stagnation_enabled=True, _arc_deep_strategy_memory_enabled=True,
+            _arc_deep_strategy_switch_enabled=True,
+            _arc_deep_stagnation_reconsideration_enabled=case != "default"))
+    ev = RequestWideCoverageEvaluator(constraints=scope, target_aspects=("外交回應",))
+
+    def high_page(prefix):
+        hits = []
+        for i in range(24):
+            hit = _verified_page(prefix + str(i))["hits"]["hits"][0]
+            for j, row in enumerate(hit["_source"]["multidim_event_json"][0]["evidence_snippets"]):
+                row["text"] = ("甲軸乙軸丙軸丁軸" if i < 12 else "甲軸乙軸丙軸") + f"{prefix}資料{i}-{j}"
+            hits.append(hit)
+        return _page(hits)
+    first = (high_page("FIRST") if case == "both_observed"
+             else _page(_verified_page("FIRST1")["hits"]["hits"]
+                        + _verified_page("FIRST2")["hits"]["hits"]))
+    final = _page(_verified_page("FINAL1")["hits"]["hits"] + _verified_page("FINAL2")["hits"]["hits"])
+    es = FakeES(first, _verified_page("SECOND"), high_page("THIRD"), final)
+    def assessor(target, passage):
+        n = c.safe_progress()["round"]
+        return (n == 1 and target.kind == "entity") or (n == 4 and case != "no_gain")
+    result = _run(c, scope, ev, es, assessor=assessor)
+    searched = case in ("pilot", "no_gain")
+    reconsidered = case in ("pilot", "no_gain", "revoked", "model_stop")
+    assert result.progress["termination"] == (
+        "SUFFICIENT" if case == "pilot" else "RESOURCE_BUDGET_EXHAUSTED"
+        if case == "request_cap" else "NO_EXPECTED_GAIN")
+    assert len(es.searches) == (4 if searched else 3)
+    assert len(prompts) == (3 if reconsidered else 2)
+    assert c._arc_stagnation_reconsidered is reconsidered
+    assert budget.snapshot().remaining_es_calls == (
+        (7 if case == "one_es_slot" else 24) - 2 * len(es.searches))
+    assert budget.snapshot().remaining_planner_calls == 6 - len(prompts)
+    outcomes = _round_outcomes(caplog)
+    assert [row["applied_strategy"] for row in outcomes[:3]] == [
+        "baseline", "a5_focus" if case == "both_observed" else "a6_expand",
+        "a6_expand" if case == "both_observed" else "baseline"]
+    assert all(row["new_canonical_evidence"] > 0 and row["new_semantically_supported_evidence"] == 0
+               for row in outcomes[1:3])
+    if reconsidered:
+        assert prompts[-1]["arc_advisory_read_only"]["pressure_query_guidance"]["mode"] == "focus"
+        assert "strategy_memory" in prompts[-1]["arc_advisory_read_only"]
+    if searched:
+        assert outcomes[-1]["applied_strategy"] == "a5_focus"
+        actual = es.searches[-1]["body"]["query"]["function_score"]
+        assert actual == _query(scope, optional_terms=(terms[-1],), page_size=50,
+                                _arc_pressure_query="focus")["query"]["function_score"]
+    assert c._arc_strategy_history == ()
+    assert c._arc_previous_feedback_hint is None
+
+
+def test_stagnation_reconsideration_requires_stop_and_switch_opt_ins():
+    with pytest.raises(ValueError, match="invalid_arc_stagnation_reconsideration_pilot"):
+        AdaptiveRetrievalPlanner(lambda *a, **k: "", _arc_deep_stagnation_reconsideration_enabled=True)

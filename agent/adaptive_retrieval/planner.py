@@ -18,7 +18,7 @@ from .arc_deep_planner_hint import (DeepPlannerHint, DeepRoundFeedback, hint_sco
                                     selected_source_only_targets, mixed_pressure_repeat_allowed,
                                     strategy_history_payload, history_pressure_switch,
                                     history_switch_scope_enabled, history_pressure_cost_preference,
-                                    history_pressure_cost_comparison)
+                                    history_pressure_cost_comparison, verified_semantic_stagnation)
 from .arc_deep_resource_metrics import measured_planner_callback
 from .contracts import (
     BudgetSnapshot, QueryConstraints, RoundEvidenceSummary, _bounded_text,
@@ -315,7 +315,8 @@ class AdaptiveRetrievalPlanner:
                  _arc_deep_semantic_stagnation_enabled: bool = False,
                  _arc_deep_strategy_memory_enabled: bool = False,
                  _arc_deep_strategy_switch_enabled: bool = False,
-                 _arc_deep_cost_choice_enabled: bool = False):
+                 _arc_deep_cost_choice_enabled: bool = False,
+                 _arc_deep_stagnation_reconsideration_enabled: bool = False):
         if not callable(llm_call):
             raise ValueError("invalid_adaptive_llm")
         if type(max_rounds) is not int or not 2 <= max_rounds <= 32:
@@ -366,6 +367,50 @@ class AdaptiveRetrievalPlanner:
                 or (_arc_deep_cost_choice_enabled and not _arc_deep_strategy_switch_enabled)):
             raise ValueError("invalid_arc_cost_choice_pilot")
         self._arc_deep_cost_choice_enabled = _arc_deep_cost_choice_enabled
+        if (type(_arc_deep_stagnation_reconsideration_enabled) is not bool
+                or (_arc_deep_stagnation_reconsideration_enabled and not (
+                    _arc_deep_semantic_stagnation_enabled and _arc_deep_strategy_switch_enabled))):
+            raise ValueError("invalid_arc_stagnation_reconsideration_pilot")
+        self._arc_deep_stagnation_reconsideration_enabled = _arc_deep_stagnation_reconsideration_enabled
+
+    def stagnation_reconsideration_mode(self, constraints, history, budget, hint):
+        """Return one existing, not-observed-in-window pressure mode or abstain.
+
+        This is a bounded opportunity to reconsider, not proof of future gain
+        or a grant of resources. The coordinator owns the once-per-request
+        latch, the gate owns all actual admission.
+        """
+        try:
+            if (self._arc_deep_stagnation_reconsideration_enabled is not True
+                    or self._arc_deep_semantic_stagnation_enabled is not True
+                    or self._arc_deep_semantic_stop_enabled is not True
+                    or not self.history_switch_scope_active()
+                    or type(budget) is not BudgetSnapshot
+                    or budget.remaining_es_calls < 2 or budget.remaining_planner_calls < 1
+                    or budget.remaining_seconds <= budget.generation_reserve_seconds
+                    or type(hint) is not DeepPlannerHint
+                    or type(hint.prior_strategy_hints) is not tuple
+                    or not 1 <= len(hint.prior_strategy_hints) <= 2
+                    or len(history) >= self.max_rounds
+                    or not verified_semantic_stagnation(constraints, history,
+                                                       hint.prior_strategy_hints[-1], hint)
+                    or not hint.missing_target_deficits
+                    or any(e <= 0 for e, _s in hint.missing_target_deficits)):
+                return None
+            memory = strategy_history_payload(constraints, history, hint)
+            if memory is None:
+                return None
+            latest = history[-1]
+            mode = pressure_query_mode(hint, constraints, latest)
+            if mode == "focus" and self.history_pressure_switch_allowed(constraints, history, hint):
+                mode = "expand"
+            classes = {"focus": "a5_focus", "expand": "a6_expand"}
+            observed = {row["strategy"] for row in memory["rounds"]}
+            if mode in classes and classes[mode] not in observed:
+                return mode
+            return None
+        except Exception:
+            return None
 
     def history_cost_choice_scope_active(self):
         return (self._arc_deep_cost_choice_enabled is True and self.history_switch_scope_active())
@@ -435,6 +480,7 @@ class AdaptiveRetrievalPlanner:
         history: tuple[RoundEvidenceSummary, ...],
         budget: BudgetSnapshot,
         _arc_hint: DeepPlannerHint | None = None,
+        _arc_stagnation_reconsideration: str | None = None,
     ) -> PlannerDecision:
         if type(constraints) is not QueryConstraints or type(budget) is not BudgetSnapshot:
             raise ValueError("invalid_adaptive_context")
@@ -461,6 +507,11 @@ class AdaptiveRetrievalPlanner:
         if rescue and not self.semantic_stall_rescue_allowed(
                 constraints=constraints, history=history, budget=budget, hint=_arc_hint):
             return _stop("DIMINISHING_RETURNS")
+        if (_arc_stagnation_reconsideration is not None
+                and (_arc_stagnation_reconsideration not in ("focus", "expand")
+                     or self.stagnation_reconsideration_mode(
+                         constraints, history, budget, _arc_hint) != _arc_stagnation_reconsideration)):
+            return _stop("NO_EXPECTED_GAIN")
         # A trusted Python caller must explicitly opt in; the shadow flag
         # alone never changes a production planner prompt. Recheck at use.
         hint = (_arc_hint if self._arc_deep_hint_enabled is True
@@ -502,6 +553,13 @@ class AdaptiveRetrievalPlanner:
                     # advertised strategy; no additional planner call.
                     switched = False
                     prompt = build_prompt(pressure)
+            if _arc_stagnation_reconsideration is not None:
+                context = json.loads(prompt.split("\n", 1)[1]).get("arc_advisory_read_only", {})
+                if ("strategy_memory" not in context
+                        or pressure != _arc_stagnation_reconsideration
+                        or context.get("pressure_query_guidance", {}).get("mode") != pressure
+                        or self.stagnation_reconsideration_mode(constraints, history, budget, hint) != pressure):
+                    return _stop("NO_EXPECTED_GAIN")
             if rescue:
                 # Do not spend a callback on a rescue that lost its actual
                 # decision context at the prompt cap or due to revocation.
@@ -568,6 +626,12 @@ class AdaptiveRetrievalPlanner:
                 decision = replace(decision, _arc_pressure_query=selected)
             if decision._arc_facet_term_positions and decision._arc_pressure_query != "focus":
                 decision = replace(decision, _arc_facet_term_positions=())
+            if (_arc_stagnation_reconsideration is not None and decision.should_search
+                    and (decision._arc_pressure_query != _arc_stagnation_reconsideration
+                         or decision._arc_facet_term_positions
+                         or self.stagnation_reconsideration_mode(constraints, history, budget, hint)
+                            != _arc_stagnation_reconsideration)):
+                return _stop("NO_EXPECTED_GAIN")
             return decision
         except Exception:
             # Do not expose raw exception, provider output, or private question.

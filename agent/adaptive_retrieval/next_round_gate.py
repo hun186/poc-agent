@@ -67,6 +67,7 @@ def propose_budgeted_next_round(
     budget: RequestAdmissionBudget,
     planner: AdaptiveRetrievalPlanner,
     _arc_hint=None,
+    _arc_stagnation_reconsideration=None,
 ) -> NextRoundAdmission:
     """Charge planner admission BEFORE its callable; never submit ES here.
 
@@ -122,6 +123,11 @@ def propose_budgeted_next_round(
             snapshot.remaining_planner_calls < 1 or
             snapshot.remaining_seconds <= snapshot.generation_reserve_seconds):
         return stop("RESOURCE_BUDGET_EXHAUSTED")
+    if (_arc_stagnation_reconsideration is not None
+            and (_arc_stagnation_reconsideration not in ("focus", "expand")
+                 or planner.stagnation_reconsideration_mode(constraints, history, snapshot, _arc_hint)
+                    != _arc_stagnation_reconsideration)):
+        return stop("NO_EXPECTED_GAIN")
     # One lock-protected, nonrefundable claim; rejects both concurrent
     # attempts on the SAME history and an exhausted next-round quota before
     # any Planner LLM call. Generic admit("planner") alone cannot do this.
@@ -130,6 +136,8 @@ def propose_budgeted_next_round(
     decision = planner.propose_next(
         constraints=constraints, history=history, budget=snapshot,
         **({"_arc_hint": _arc_hint} if _arc_hint is not None else {}),
+        **({"_arc_stagnation_reconsideration": _arc_stagnation_reconsideration}
+           if _arc_stagnation_reconsideration is not None else {}),
     )
     if not decision.should_search:
         return stop(decision.reason_code)
@@ -191,6 +199,17 @@ def propose_budgeted_next_round(
                 bound = replace(bound, _arc_facet_term_positions=())
     except Exception:
         return stop("UNTRUSTED_NEXT_ROUND_SCOPE")
+    if _arc_stagnation_reconsideration is not None:
+        if (bound._arc_pressure_query != _arc_stagnation_reconsideration
+                or bound._arc_mixed_expand_positions
+                or not pressure_query_targets_missing(bound.target_aspects, history[-1])
+                or planner.stagnation_reconsideration_mode(constraints, history, snapshot, _arc_hint)
+                    != _arc_stagnation_reconsideration):
+            return stop("NO_EXPECTED_GAIN")
+        current = budget.snapshot()
+        if (current.remaining_es_calls < 2
+                or current.remaining_seconds <= current.generation_reserve_seconds):
+            return stop("LATE_BUDGET_EXHAUSTED")
     if not budget.admit("round"):
         return stop("LATE_BUDGET_EXHAUSTED")
     return NextRoundAdmission(

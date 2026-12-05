@@ -108,6 +108,7 @@ class AdaptiveRequestCoordinator:
         self._arc_hint = None
         self._arc_previous_feedback_hint = None
         self._arc_strategy_history = ()
+        self._arc_stagnation_reconsidered = False
         self._lock = Lock()
         self._phase = "CREATED"
         self._terminal_reason = "NONE"
@@ -430,25 +431,6 @@ class AdaptiveRequestCoordinator:
             history = self._ledger.history
             hint, self._arc_hint = self._arc_hint, None
             previous, self._arc_previous_feedback_hint = self._arc_previous_feedback_hint, None
-            if (self._planner._arc_deep_semantic_stagnation_enabled is True
-                    and self._planner._arc_deep_semantic_stop_enabled is True
-                    and self._planner._arc_deep_facet_feedback_enabled is True
-                    and self._planner._arc_deep_feedback_enabled is True
-                    and self._planner._arc_deep_hint_enabled is True):
-                # Retain only the previous planning boundary, never skip a gap.
-                snapshot = self._budget.snapshot()
-                if (self._constraints.keyword_policy == "flexible"
-                        and self._budget.rounds_started == len(history)
-                        and len(history) < self._planner.max_rounds
-                        and snapshot.remaining_es_calls >= 1
-                        and snapshot.remaining_planner_calls >= 1
-                        and snapshot.remaining_seconds > snapshot.generation_reserve_seconds
-                        and verified_semantic_stagnation(self._constraints, history, previous, hint)
-                        and self._budget.next_strategy_available(len(history))):
-                    self._terminate_locked("NO_EXPECTED_GAIN")
-                    return NextRoundAdmission(approved=False, reason="NO_EXPECTED_GAIN",
-                                              round_number=min(32, len(history) + 1))
-                self._arc_previous_feedback_hint = hint
             prior, self._arc_strategy_history = self._arc_strategy_history, ()
             if (self._planner._arc_deep_strategy_memory_enabled is True
                     and self._planner._arc_deep_facet_feedback_enabled is True
@@ -460,12 +442,41 @@ class AdaptiveRequestCoordinator:
                 raw = replace(hint, prior_strategy_hints=())
                 self._arc_strategy_history = (*prior, raw)[-2:]
                 hint = replace(raw, prior_strategy_hints=prior)
+            reconsideration = None
+            if (self._planner._arc_deep_semantic_stagnation_enabled is True
+                    and self._planner._arc_deep_semantic_stop_enabled is True
+                    and self._planner._arc_deep_facet_feedback_enabled is True
+                    and self._planner._arc_deep_feedback_enabled is True
+                    and self._planner._arc_deep_hint_enabled is True):
+                snapshot = self._budget.snapshot()
+                if (self._constraints.keyword_policy == "flexible"
+                        and self._budget.rounds_started == len(history)
+                        and len(history) < self._planner.max_rounds
+                        and snapshot.remaining_es_calls >= 1
+                        and snapshot.remaining_planner_calls >= 1
+                        and snapshot.remaining_seconds > snapshot.generation_reserve_seconds
+                        and verified_semantic_stagnation(self._constraints, history, previous, hint)
+                        and self._budget.next_strategy_available(len(history))):
+                    if not self._arc_stagnation_reconsidered:
+                        reconsideration = self._planner.stagnation_reconsideration_mode(
+                            self._constraints, history, snapshot, hint)
+                    if reconsideration is None:
+                        self._terminate_locked("NO_EXPECTED_GAIN")
+                        return NextRoundAdmission(approved=False, reason="NO_EXPECTED_GAIN",
+                                                  round_number=min(32, len(history) + 1))
+                    # Consume this one request-local opportunity before the
+                    # ordinary planner admission. Never refund on failure.
+                    self._arc_stagnation_reconsidered = True
+                self._arc_previous_feedback_hint = (
+                    replace(hint, prior_strategy_hints=()) if type(hint) is DeepPlannerHint else hint)
             self._phase = "PLANNING"
         try:
             admission = propose_budgeted_next_round(
                 constraints=self._constraints, history=history,
                 budget=self._budget, planner=self._planner,
                 **({"_arc_hint": hint} if hint is not None else {}),
+                **({"_arc_stagnation_reconsideration": reconsideration}
+                   if reconsideration is not None else {}),
             )
         except Exception:
             admission = NextRoundAdmission(
