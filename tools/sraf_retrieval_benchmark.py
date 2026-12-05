@@ -1,0 +1,177 @@
+"""Actual ES retrieval diagnostics on a disposable, synthetic-only loopback node.
+
+Explicit opt-in; never read production settings or accept an endpoint argument.
+Runs the existing SRAF query compiler and canonical Evidence builder. The two
+queries are fixed diagnostic variants, NOT the full multi-round A/B policies.
+No external LLM or generated dataset written to GitHub/disk.
+"""
+from __future__ import annotations
+
+import argparse
+from copy import deepcopy
+import json
+import os
+import sys
+import uuid
+from time import monotonic
+
+from tools.sraf_benchmark_corpus import VERSION, generate_corpus
+
+ENDPOINT = "http://127.0.0.1:19200"
+CLUSTER = "sraf-benchmark-ephemeral"
+SERVER_VERSION = "8.17.3"
+
+
+def _require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def metrics(ids, relevant):
+    """Ranked document metrics; denominator is independent fixed truth."""
+    _require(len(ids) == len(set(ids)) and bool(relevant), "invalid_ranked_ids")
+    matches = [i for i, identity in enumerate(ids, 1) if identity in relevant]
+    return {"returned": len(ids), "relevant_returned": len(matches),
+            "precision": len(matches) / len(ids) if ids else 0.0,
+            "recall": len(matches) / len(relevant),
+            "reciprocal_rank": 1 / matches[0] if matches else 0.0}
+
+
+def _complete(response):
+    shards = response["_shards"]
+    _require(response.get("timed_out") is False and shards["failed"] == 0
+             and shards["total"] == shards["successful"] and shards["total"] > 0,
+             "incomplete_search")
+
+
+def run(documents, seed, top_k):
+    # Never import report_agent or use application ES configuration.
+    from elasticsearch import Elasticsearch, helpers
+    from agent.es.mock_es_client import MAPPING, MOCK_INDEX
+    from agent.es.evidence_core.builder import build_hits_and_evidence
+    from agent.adaptive_retrieval.contracts import QueryConstraints, DateWindow
+    from agent.adaptive_retrieval.es_pit_adapter import _query
+
+    _require(type(top_k) is int and 1 <= top_k <= 100, "invalid_top_k")
+    docs, cases, digest = generate_corpus(documents, seed)
+    known = {d["uuid"] for d in docs}
+    index = "sraf-benchmark-" + uuid.uuid4().hex
+    with Elasticsearch(ENDPOINT, request_timeout=30, max_retries=0,
+                       retry_on_timeout=False, retry_on_status=()) as client:
+        info = client.info().body
+        _require(info["cluster_name"] == CLUSTER and info["version"]["number"] == SERVER_VERSION,
+                 "wrong_isolated_es_cluster")
+        health = client.cluster.health(wait_for_status="yellow", timeout="30s").body
+        _require(health["number_of_nodes"] == 1 and health["timed_out"] is False,
+                 "isolated_cluster_not_ready")
+        mapping = deepcopy(MAPPING[MOCK_INDEX]["mappings"])
+        mapping["dynamic"] = "strict"
+        # Existing fixture mapping is a repository contract, not an assertion
+        # about the production news_test live mapping.
+        created = client.indices.create(index=index, mappings=mapping,
+                                       settings={"number_of_shards": 1, "number_of_replicas": 0}).body
+        _require(created["acknowledged"] is True, "index_create_failed")
+        indexed, errors = helpers.bulk(client, ({"_op_type": "create", "_index": index,
+                                                 "_id": d["uuid"], "_source": d} for d in docs),
+                                       chunk_size=250, raise_on_error=True, raise_on_exception=True)
+        _require(indexed == documents and not errors, "incomplete_bulk_index")
+        client.indices.refresh(index=index)
+        _require(client.indices.put_settings(index=index, settings={"index.blocks.write": True}).body[
+            "acknowledged"] is True, "write_block_not_confirmed")
+        _require(client.count(index=index).body["count"] == documents, "indexed_count_mismatch")
+        positive_ids = set().union(*(c.relevant for c in cases))
+        expected = {d["uuid"]: d for d in docs if d["uuid"] in positive_ids}
+        readback = client.mget(index=index, ids=sorted(expected)).body["docs"]
+        _require(len(readback) == len(expected) and all(
+            d.get("found") is True and d["_source"] == expected.get(d["_id"])
+            for d in readback), "ground_truth_readback_failed")
+        opened = client.open_point_in_time(index=index, keep_alive="2m",
+                                          allow_partial_search_results=False).body
+        pit = opened["id"]
+        rows = []
+        try:
+            for case in cases:
+                scope = QueryConstraints(
+                    question=case.question, event_date=DateWindow(case.date, case.date, "day",
+                                                                  "explicit_user", case.date),
+                    analysis_date=DateWindow(), allowed_indexes=(index,),
+                    required_entities=(case.entity,), original_core_terms=case.core_terms)
+                row = {"case": case.ordinal, "ground_truth_documents": len(case.relevant)}
+                for variant in ("baseline_query", "fixed_expansion_query"):
+                    expanded = variant == "fixed_expansion_query"
+                    body = _query(scope, optional_terms=case.expansion if expanded else (),
+                                  page_size=top_k, _arc_candidate_expansion=expanded)
+                    body["pit"] = {"id": pit, "keep_alive": "2m"}
+                    start = monotonic()
+                    response = client.search(body=body, allow_partial_search_results=False).body
+                    elapsed_ms = round((monotonic() - start) * 1000, 2)
+                    pit = response.get("pit_id", pit)
+                    _complete(response)
+                    hits = response["hits"]["hits"]
+                    ids = [h["_id"] for h in hits]
+                    _require(all(h["_index"] == index and h["_id"] in known
+                                 and h["_source"]["uuid"] == h["_id"] for h in hits),
+                             "unexpected_hit_identity")
+                    _require(not set(ids).intersection(case.wrong_date), "wrong_event_date_retrieved")
+                    _, evidence, _ = build_hits_and_evidence(
+                        hits, date_from=case.date, date_to=case.date,
+                        effective_terms=list(case.core_terms),
+                        term_groups=[{case.entity}, *({t} for t in case.core_terms)],
+                        query_for_snippet=case.question)
+                    # One labelled passage per document in v1. Do not equate
+                    # canonical eligibility with semantic correctness.
+                    evidence_ids = list(dict.fromkeys(e["uuid"] for e in evidence))
+                    _require(set(evidence_ids).issubset(ids), "unbound_canonical_evidence")
+                    row[variant] = {"retrieval": metrics(ids, case.relevant),
+                                    "canonical_evidence_documents": metrics(evidence_ids, case.relevant),
+                                    "es_search_elapsed_ms": elapsed_ms,
+                                    "es_reported_took_ms": response["took"],
+                                    "total_candidate_hits": response["hits"]["total"]["value"]}
+                # Zero relevant hits are a valid measured result.
+                rows.append(row)
+        finally:
+            _require(client.close_point_in_time(id=pit).body["succeeded"] is True,
+                     "pit_cleanup_failed")
+        _require(client.count(index=index).body["count"] == documents, "final_count_mismatch")
+    return {"schema": "sraf_retrieval_benchmark_query_diagnostics_v1",
+            "corpus_version": VERSION, "corpus_digest": digest, "seed": seed,
+            "documents": documents, "top_k": top_k, "server_version": SERVER_VERSION,
+            "scope": "actual_es_fixed_query_diagnostics_not_multiround_ab",
+            "same_read_only_pit_chain": True, "llm_executed": False,
+            "production_data": False, "cases": rows}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--documents", type=int, default=1000)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--top-k", type=int, default=10)
+    parser.add_argument("--run-isolated", action="store_true", required=True)
+    args = parser.parse_args(argv)
+    # Isolated process only; fix the query and builder environment so ambient
+    # production feature flags cannot silently change the experiment.
+    for key in tuple(os.environ):
+        if key.startswith(("SRAF_ARC_", "SRAF_EVIDENCE_", "SRAF_STRUCTURED_")):
+            os.environ.pop(key)
+    os.environ.update(SRAF_ARC_MODE="off", SRAF_STRUCTURED_FIELD_EXPANSION="off",
+                      SRA_REFERENCE_TEXT_FIELD="rawInfo.content")
+    try:
+        print(json.dumps(run(args.documents, args.seed, args.top_k), sort_keys=True))
+    except Exception as exc:
+        # The corpus is synthetic, but avoid emitting arbitrary transport
+        # payloads, config or endpoint details in CI.
+        print(json.dumps({"status": "BENCHMARK_FAILED", "error_type": type(exc).__name__,
+                          "reason": str(exc) if type(exc) is ValueError and str(exc) in {
+                              "wrong_isolated_es_cluster", "isolated_cluster_not_ready",
+                              "index_create_failed", "incomplete_bulk_index", "write_block_not_confirmed",
+                              "indexed_count_mismatch", "ground_truth_readback_failed", "incomplete_search", "unexpected_hit_identity",
+                              "wrong_event_date_retrieved", "unbound_canonical_evidence",
+                              "pit_cleanup_failed",
+                              "final_count_mismatch", "invalid_top_k", "invalid_benchmark_size_or_seed"
+                          } else "see_isolated_test_contract"}), file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
