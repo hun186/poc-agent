@@ -365,3 +365,6 @@ A6 選擇性語意資源配置：私有 coordinator `_arc_deep_a6_conditional_se
 
 
 組合驗收（候選）：固定資料完整多輪執行，啟用 Planner 所有既有私有 opt-ins（但各 shadow scope 仍獨立，BILINGUAL 等保持 off），並啟用 dynamic A6 與 conditional witness 檢查。驗證未採用候選的實際省略不會成為完整零增益停損、歷史/成本比較，完整檢查零增益仍停損；輪次上限、checkpoint denial、正 witness reuse、conditional opt-in 撤銷及實際配額維持。另對既有正增益比較加入停損功能同啟用及前後輪省略比較 guard 測試。固定 synthetic pages 只證明執行/觀測契約，不是實機 A/B。
+
+
+多輪檢索 A/B 觀測比較（候選）：本地執行 `python -m agent.adaptive_retrieval.arc_deep_paired_eval PRIVATE_CASE_OBSERVATIONS.json`。輸入為預先宣告的 1–32 個成對案例陣列，每項 exact keys `case_ordinal`（連續 1..N）、`required_targets`（1..8）、`baseline`、`candidate`。每 arm exact keys `attempt_state`（returned/raised/unknown/unentered）、`result`（實際 returned safe_audit）、`resource`（SRAF_ARC_DEEP_RETRIEVAL_RESOURCE JSON）、`callbacks`（SRAF_ARC_DEEP_CALLBACK_RESOURCE JSON）、`rounds`（SRAF_ARC_DEEP_ROUND_OUTCOME JSON 依輪次）；缺測用 null，不補造。returned 必須完整對帳，unentered 全 null；raised/unknown 保留可用資源資料及已觀測輪次，不比較覆蓋率。每個 attempt 必須個別隔離日誌，固定 case、資料快照、模型與硬預算由操作者事前記錄並核實，工具不驗證來源真偽或等價性。合法停損與真正執行錯誤分開；統計全部成對已測資源及雙充分子集，覆蓋率僅雙方完整返回；保留停止 Planner 成本、缺測分母、p50/p95，SDK/回呼次數不是 provider calls/tokens。輸出僅 aggregate，不宣稱同快照、報告事實正確性或正式部署授權。不得將私有輸入放入 Git/CI。無網路、模型或 ES IO；正式實機 A/B 仍須獨立核准。

@@ -2343,3 +2343,101 @@ def test_arc_combined_stagnation_and_partial_observation_real_loop(monkeypatch, 
     assert c._arc_previous_feedback_hint is None
     safe = json.dumps(result.safe_audit(), ensure_ascii=False)
     assert all(key not in safe for key in ("conditional_witness_checks_omitted", "PRIVATE_DOC", "strategy_memory"))
+
+
+def test_deep_paired_eval_reads_real_loop_observations_and_includes_stopped_cost(
+        monkeypatch, caplog, tmp_path, capsys):
+    from copy import deepcopy
+    from agent.adaptive_retrieval.arc_deep_paired_eval import evaluate_deep_pairs, main
+    for flag in ("MODE", "STRATEGY", "DEEP_RESOURCE_METRICS"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "shadow")
+    for flag in ("GROUP_FREQUENCY", "DEEP_FREQUENCY", "REVIEW_DEEP", "BILINGUAL", "TIGHTEN", "RELAX"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "off")
+
+    def run_arm(case):
+        caplog.clear()
+        c, scope, ev, _, _, _ = _setup(max_rounds=1 if case == "bounded" else 8)
+        es = FakeES(_verified_page("A"), _verified_page("B"))
+        if case == "model_stop":
+            c._planner.llm_call = lambda *a, **kw: json.dumps({
+                "action": "stop", "reason_code": "NO_EXPECTED_GAIN",
+                "optional_terms": [], "target_aspects": []})
+        result = None
+        state = "returned"
+        if case == "raised":
+            def assessor(*args):
+                raise RuntimeError("PRIVATE_PROVIDER_FAILURE")
+            with pytest.raises(TrustedNroundExecutionError):
+                _run(c, scope, ev, es, assessor=assessor)
+            state = "raised"
+        else:
+            result = _run(c, scope, ev, es).safe_audit()
+
+        def record(prefix):
+            rows = [json.loads(rec.message.split("=", 1)[1]) for rec in caplog.records
+                    if rec.message.startswith(prefix + "=")]
+            assert len(rows) == 1
+            return rows[0]
+        return {"attempt_state": state, "result": result,
+            "resource": record("SRAF_ARC_DEEP_RETRIEVAL_RESOURCE"),
+            "callbacks": record("SRAF_ARC_DEEP_CALLBACK_RESOURCE"),
+            "rounds": _round_outcomes(caplog)}
+
+    sufficient, bounded, stopped, raised = (run_arm(case) for case in
+                                           ("sufficient", "bounded", "model_stop", "raised"))
+    unentered = dict.fromkeys(("result", "resource", "callbacks", "rounds"))
+    unentered["attempt_state"] = "unentered"
+    cases = [
+        {"case_ordinal": 1, "required_targets": 2, "baseline": sufficient, "candidate": bounded},
+        {"case_ordinal": 2, "required_targets": 2, "baseline": sufficient, "candidate": stopped},
+        {"case_ordinal": 3, "required_targets": 2, "baseline": raised, "candidate": unentered},
+        {"case_ordinal": 4, "required_targets": 2, "baseline": sufficient, "candidate": sufficient},
+    ]
+    report = evaluate_deep_pairs(cases)
+    assert report is not None
+    assert report["state_transitions"]["sufficient"]["bounded_stop"] == 2
+    assert report["state_transitions"]["raised"]["unentered"] == 1
+    assert report["both_returned_observed_cases"] == 3
+    assert report["both_sufficient_cases"] == 1
+    assert report["all_attempt_resources"]["es_sdk_attempts"]["paired_cases"] == 3
+    assert report["all_attempt_resources"]["es_sdk_attempts"]["missing_candidate"] == 1
+    assert report["all_attempt_resources"]["planner_callbacks"]["candidate_total"] == 2
+    assert report["both_returned_coverage"]["remaining_targets"]["delta_total"] == 4
+    assert report["both_sufficient_resources"]["semantic_callbacks"]["delta_total"] == 0
+    assert report["provider_llm_calls"] is None and not report["same_snapshot_attested"]
+    # A terminal planner call counts even when it did not buy another round.
+    assert stopped["callbacks"]["callbacks"]["planner"]["attempted"] == 1
+    assert sum(row["planner_callback_attempts"] for row in stopped["rounds"]) == 0
+    for change in ("duplicate", "missing_round", "false_success", "negative", "mismatch", "unknown_key"):
+        malformed = deepcopy(cases)
+        if change == "duplicate":
+            malformed[1]["case_ordinal"] = 1
+        elif change == "missing_round":
+            malformed[0]["baseline"]["rounds"].pop()
+        elif change == "false_success":
+            malformed[0]["candidate"]["result"]["terminal_reason"] = "SUFFICIENT"
+        elif change == "negative":
+            malformed[0]["baseline"]["resource"]["measurement"]["es_calls"] = -1
+        elif change == "mismatch":
+            malformed[0]["baseline"]["callbacks"]["callbacks"]["planner"]["attempted"] += 1
+        else:
+            malformed[0]["baseline"]["rounds"][0]["raw_text"] = "PRIVATE"
+        assert evaluate_deep_pairs(malformed) is None
+    # An observed failed arm is not counted as a paired zero-cost attempt;
+    # if both sides have data it contributes to all-attempt resources.
+    failure_pair = [{"case_ordinal": 1, "required_targets": 2,
+                     "baseline": raised, "candidate": bounded}]
+    failure_report = evaluate_deep_pairs(failure_pair)
+    assert failure_report["all_attempt_resources"]["semantic_callbacks"]["paired_cases"] == 1
+    assert failure_report["both_returned_observed_cases"] == 0
+    source = tmp_path / "observations.json"
+    source.write_text(json.dumps(cases), encoding="utf-8")
+    capsys.readouterr()
+    assert main([str(source)]) == 0
+    out = capsys.readouterr()
+    assert json.loads(out.out)["result"] == report
+    assert out.err == "" and "PRIVATE_" not in out.out
+    source.write_text('{"PRIVATE_BAD": 1}', encoding="utf-8")
+    assert main([str(source)]) == 2
+    out = capsys.readouterr()
+    assert out.out == "" and "PRIVATE_BAD" not in out.err
