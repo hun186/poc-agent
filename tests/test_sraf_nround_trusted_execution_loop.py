@@ -2116,3 +2116,95 @@ def test_arc_stagnation_reconsideration_allows_one_unobserved_eligible_strategy(
 def test_stagnation_reconsideration_requires_stop_and_switch_opt_ins():
     with pytest.raises(ValueError, match="invalid_arc_stagnation_reconsideration_pilot"):
         AdaptiveRetrievalPlanner(lambda *a, **k: "", _arc_deep_stagnation_reconsideration_enabled=True)
+
+
+@pytest.mark.parametrize("case", ["entity_reject", "entity_default", "facet_reject",
+                                  "facet_default", "accepted", "accepted_default",
+                                  "revoked", "conditional_revoked"])
+def test_arc_a6_conditional_semantics_spends_only_decisive_optional_checks(monkeypatch, caplog, case):
+    from dataclasses import replace
+    for flag in ("MODE", "STRATEGY", "RELAX", "DEEP_RESOURCE_METRICS"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "shadow")
+    for flag in ("GROUP_FREQUENCY", "TIGHTEN", "BILINGUAL", "DEEP_FREQUENCY", "REVIEW_DEEP"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "off")
+    monkeypatch.setenv("SRAF_EVIDENCE_RESCUE", "0")
+    monkeypatch.setenv("SRAF_TOPIC_MATCH_ADAPTIVE", "off")
+    monkeypatch.setenv("SRAF_EVIDENCE_SHARED_SOURCE_BUDGET", "0")
+    _, old, _, budget, planners, _ = _setup()
+    scope = replace(old, question="主題：甲軸\n" + old.question)
+    facets = ("乙軸", "丙軸")
+    def planner(*args, **kwargs):
+        planners.append(1)
+        return json.dumps({"action": "search", "reason_code": "COVERAGE_GAP",
+                           "optional_terms": ["補查詞" + str(len(planners))],
+                           "target_aspects": list(facets)})
+    c = AdaptiveRequestCoordinator(constraints=scope,
+        term_groups=(("甲軸",), ("乙軸",), ("丙軸",)),
+        effective_terms=("甲軸", "乙軸", "丙軸"), budget=budget,
+        planner=AdaptiveRetrievalPlanner(planner),
+        _arc_deep_evidence_relax_enabled=True,
+        _arc_deep_a6_conditional_semantics_enabled=not case.endswith("_default"))
+    ev = RequestWideCoverageEvaluator(constraints=scope, target_aspects=facets)
+    first = _verified_page("A", count=1)["hits"]["hits"]
+    second = [_verified_page(name, count=1)["hits"]["hits"][0] for name in ("B", "C", "D")]
+    for name, axis in (("E", "乙軸"), ("F", "丙軸"), ("G", "丙軸"), ("H", "丙軸")):
+        hit = _verified_page(name, count=1)["hits"]["hits"][0]
+        hit["_source"]["multidim_event_json"][0]["evidence_snippets"][0]["text"] = "甲軸" + axis + "替代候選" + name
+        second.append(hit)
+    third = _verified_page("I", count=2)["hits"]["hits"]
+    es = FakeES(_page(first), _page(second), _page(third))
+    calls, tried = [], []
+    def assessor(target, passage):
+        n = c.safe_progress()["round"]
+        calls.append((n, target.label, passage.text))
+        if n != 2:
+            return True
+        if "替代候選" not in passage.text:
+            return target.kind == "entity" or target.label == "乙軸"
+        if target.kind == "entity":
+            tried.append(passage.text)
+            if case == "revoked":
+                monkeypatch.setenv("SRAF_ARC_RELAX", "off")
+            if case == "conditional_revoked":
+                c._arc_deep_a6_conditional_semantics_enabled = False
+            return (len(tried) == 2 or case not in (
+                "entity_reject", "entity_default", "revoked", "conditional_revoked"))
+        if case in ("accepted", "accepted_default"):
+            return target.label == "丙軸"
+        return len(tried) == 2 and target.label == "丙軸"
+    if case == "revoked":
+        with pytest.raises(TrustedNroundExecutionError):
+            _run(c, scope, ev, es, assessor=assessor)
+        assert len(c.history) == 1
+        assert len([x for x in calls if x[0] == 2 and "替代候選" in x[2]]) == 1
+        return
+    result = _run(c, scope, ev, es, assessor=assessor)
+    assert result.progress["termination"] == "SUFFICIENT"
+    assert len(es.searches) == 2 and len(planners) == 1
+    assert len([x for x in calls if x[0] == 2 and "替代候選" not in x[2]]) == 9
+    optional = [x for x in calls if x[0] == 2 and "替代候選" in x[2]]
+    expected = {"entity_reject": 4, "entity_default": 6, "facet_reject": 5,
+                "facet_default": 6, "accepted": 3, "accepted_default": 3,
+                "conditional_revoked": 6}[case]
+    assert len(optional) == expected
+    assert len(tried) == (1 if case.startswith("accepted") else 2)
+    assert all("丙軸" in x[2] for x in optional)
+    rows = [row for row in result._report_rows if row.match_policy == "adaptive_two_axis"]
+    assert len(rows) == 1 and rows[0].passage.text == tried[-1]
+    logs = [json.loads(rec.message.split("=", 1)[1]) for rec in caplog.records
+            if rec.message.startswith("SRAF_ARC_DEEP_A6_ADMISSION=")]
+    assert len(logs) == 1
+    assert logs[0]["canonical_added_candidates"] == 4
+    assert logs[0]["semantic_candidate_test_budget"] == 2
+    assert logs[0]["semantically_tested_candidates"] == len(tried)
+    assert logs[0]["semantically_approved_candidates"] == 1
+    assert _round_outcomes(caplog)[1]["semantic_callback_attempts"] == 9 + expected
+    assert budget.snapshot().remaining_es_calls == 20
+
+
+def test_a6_conditional_semantics_requires_relax_opt_in():
+    c, scope, _, budget, _, _ = _setup()
+    with pytest.raises(ValueError, match="invalid_adaptive_coordinator_config"):
+        AdaptiveRequestCoordinator(constraints=scope, term_groups=(("甲軸",),),
+            effective_terms=("甲軸",), budget=budget, planner=c._planner,
+            _arc_deep_a6_conditional_semantics_enabled=True)

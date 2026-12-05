@@ -375,6 +375,11 @@ def run_trusted_nround(
                     assessor=guarded_semantic_assessor,
                     max_semantic_checks=max_semantic_checks_per_round,
                     **({"_arc_deep_a6_scope": a6_scope} if a6_scope is not None else {}),
+                    **({"_arc_a6_conditional_scope": lambda: (
+                        coordinator._arc_deep_a6_conditional_semantics_enabled is True
+                        and a6_enabled())}
+                       if a6_scope is not None
+                       and coordinator._arc_deep_a6_conditional_semantics_enabled is True else {}),
                     **({"_arc_semantic_rank_enabled": True}
                        if coordinator._arc_deep_semantic_rank_enabled is True else {}),
                     **({"_pair_assessor": guarded_semantic_assessor}

@@ -72,6 +72,7 @@ class AdaptiveRequestCoordinator:
         _arc_deep_semantic_rank_enabled: bool = False,
         _arc_deep_report_tighten_enabled: bool = False,
         _arc_deep_evidence_relax_enabled: bool = False,
+        _arc_deep_a6_conditional_semantics_enabled: bool = False,
     ) -> None:
         if (type(constraints) is not QueryConstraints
                 or type(budget) is not RequestAdmissionBudget
@@ -80,6 +81,8 @@ class AdaptiveRequestCoordinator:
                 or type(_arc_deep_semantic_rank_enabled) is not bool
                 or type(_arc_deep_report_tighten_enabled) is not bool
                 or type(_arc_deep_evidence_relax_enabled) is not bool
+                or type(_arc_deep_a6_conditional_semantics_enabled) is not bool
+                or (_arc_deep_a6_conditional_semantics_enabled and not _arc_deep_evidence_relax_enabled)
                 or type(term_groups) is not tuple
                 or not 1 <= len(term_groups) <= 32
                 or type(effective_terms) is not tuple
@@ -104,6 +107,7 @@ class AdaptiveRequestCoordinator:
         self._arc_deep_semantic_rank_enabled = _arc_deep_semantic_rank_enabled
         self._arc_deep_report_tighten_enabled = _arc_deep_report_tighten_enabled
         self._arc_deep_evidence_relax_enabled = _arc_deep_evidence_relax_enabled
+        self._arc_deep_a6_conditional_semantics_enabled = _arc_deep_a6_conditional_semantics_enabled
         self._ledger = RequestWideEvidenceLedger()
         self._arc_hint = None
         self._arc_previous_feedback_hint = None

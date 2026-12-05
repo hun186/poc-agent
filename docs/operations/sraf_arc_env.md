@@ -356,3 +356,6 @@ P1 修正：正增益比較獨立於 #658 的相同缺口零增益記憶。用�
 
 
 停損與策略選擇整合：私有 `_arc_deep_stagnation_reconsideration_enabled` 預設 False，須既有停損及歷史策略轉換 opt-ins。只在原本 #657 verified stagnation 停損成立、當前有效 A5/A6 策略於最近相同缺口觀測窗未曾觀測、所有缺漏面向有證據缺口、原預算至少兩個 ES slots 及一個 Planner slot 時，容許每請求一次策略重估；在 coordinator 鎖內消耗機會。原 prompt 記憶及策略 guidance 必須存在，回呼後和 admission 前須仍符合同一策略，撤銷或不符合不核准新輪；模型可停止。核准後仍遵循既有 ES scope revocation 降級及 hard budget fences（非額外 IO authority）。不宣稱替代策略必定有效；不跨請求保存或增加預算。
+
+
+A6 選擇性語意資源配置：私有 coordinator `_arc_deep_a6_conditional_semantics_enabled` 預設 False，依賴既有 evidence-relax opt-in。僅 dynamic facet plan 的選配候選（原有必要 entity AND intended facet gate）先檢驗必要 entity 與 intended facet；任一明確 False 且當前 scope 仍有效時，略過無法改變此候選拒絕結果的其他面向回呼。成功通過兩項仍完整評估其餘目標，保留全部正 witness；strict 與 low-count 無動態 plan 路徑維持既有行為。未呼叫的目標不是負面 verdict。原候選數、驗證配額、必要 entity、日期、語意門檻及完整 replay 不變；撤銷 A6 fail closed，撤銷 conditional opt-in 不再 short circuit。此為固定候選流的計數成本最佳化，不保證實機模型品質或貨幣成本。

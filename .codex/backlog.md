@@ -95,3 +95,5 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 - [ ] #661 P1 correction exact-head CI/review and evaluator-driven positive-path, same targets with evolving deficits, cost-specific revocation; do not merge based on shape-valid fabricated counts alone.
 
 - #661 P1 and evaluator-driven positive comparison code acceptance verified; live A/B open. [ ] Validate stagnation reconsideration candidate exact-head CI/review: one request-local opportunity, not-observed eligible alternative, both-observed/default/capped/one ES slot/withdrawal/no gain/model stop, prompt cap and gate. Next resource-aware allocation and real applicability; do not overstate not-observed as never executed outside bounded window.
+
+- #662 integrated bounded reconsideration accepted; live applicability open. [ ] Verify conditional A6 semantic allocation candidate exact-head CI/review: decisive rejected optional candidates, full accepted/strict witnesses, default parity, revocation and original candidate quota. Next consider measured resource allocation and applicability after current opt-ins integrated; no live rollout yet.
