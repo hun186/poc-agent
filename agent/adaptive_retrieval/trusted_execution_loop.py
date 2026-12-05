@@ -219,6 +219,8 @@ def run_trusted_nround(
                     if job_scope_binding is not None else None
                 ),
             )
+            lexical_strategy = coordinator._active_lexical_strategy(
+                frozen.round_number, next_plan)
             # The scoped path verifies the actual claimed job's owner and
             # allowed-index policy BEFORE opening a PIT. Legacy callback
             # mode exists only for isolated compatibility tests.
@@ -348,7 +350,7 @@ def run_trusted_nround(
             if (not suppress_a6 and a6_enabled() and arc_budget is not None
                     and len(constraints.required_entities) == 1):
                 anchor = derive_explicit_question_anchor(constraints.question,
-                                                         [set(g) for g in coordinator._groups])
+                                                         [set(g) for g in lexical_strategy.term_groups])
                 if (anchor is not None and normalize_for_match(anchor.literal) ==
                         normalize_for_match(constraints.required_entities[0])
                         and any(target.kind == "aspect" for target in evaluator.targets)
@@ -360,7 +362,7 @@ def run_trusted_nround(
                         a6_scope = (a6_child, frozen.round_number)
                         facet_plan = evaluator._a6_facet_plan(
                             previous_round=frozen.round_number - 1,
-                            groups=[set(g) for g in coordinator._groups],
+                            groups=[set(g) for g in lexical_strategy.term_groups],
                             source_keys=_es_source_keys(list(fetched.hits)),
                             row_capacity=max_semantic_checks_per_round // len(evaluator.targets))
                         if facet_plan is not None:
@@ -370,8 +372,8 @@ def run_trusted_nround(
                     constraints=constraints,
                     evaluator=evaluator,
                     es_hits=list(fetched.hits),
-                    term_groups=[set(x) for x in coordinator._groups],
-                    effective_terms=list(coordinator._effective),
+                    term_groups=[set(x) for x in lexical_strategy.term_groups],
+                    effective_terms=list(lexical_strategy.effective_terms),
                     query_for_snippet=query_for_snippet,
                     complete=True,
                     assessor=guarded_semantic_assessor,
@@ -427,6 +429,7 @@ def run_trusted_nround(
                     coverage_evaluator=evaluator,
                     coverage_witnesses=grant.witnesses,
                     semantic_verifier=grant.semantic_verifier,
+                    _expected_lexical_strategy=lexical_strategy,
                     **({"_arc_deep_a6_scope": a6_scope,
                         "_arc_deep_expected_observation": grant.observation,
                         "_arc_deep_expected_a6_pairs": grant._arc_a6_pairs}
