@@ -2954,3 +2954,45 @@ def test_private_deep_batch_uses_actual_loop_balanced_order_and_fail_stop(monkey
     assert not failed[(2, "baseline")]["es_client"].calls
     assert not failed[(2, "candidate")]["es_client"].calls
     assert report["inspection"]["no_recorded_intent"] == 2
+
+
+def test_legacy_round_query_and_evidence_vocabulary_are_distinct_baseline(monkeypatch):
+    """Characterize legacy mismatch; future cooperative pilot must have its own
+    end-to-end test and must not change the default path to pass that test.
+    Both wrappers call the real implementations; only ES pages/model are fixtures.
+    """
+    from agent.adaptive_retrieval import es_pit_adapter, trusted_execution_loop
+
+    monkeypatch.setenv("SRAF_ARC_MODE", "off")
+    c, scope, ev, _, planner_calls, _ = _setup()
+    query_inputs, evidence_inputs = [], []
+    original_builder = es_pit_adapter.build_main_query_body
+    original_grant = trusted_execution_loop.prepare_private_semantic_grant
+
+    def capture_query(**kwargs):
+        query_inputs.append((tuple(kwargs["core_terms"]),
+                             tuple(kwargs["effective_terms"])))
+        return original_builder(**kwargs)
+
+    def capture_evidence(**kwargs):
+        evidence_inputs.append((tuple(frozenset(g) for g in kwargs["term_groups"]),
+                                tuple(kwargs["effective_terms"])))
+        return original_grant(**kwargs)
+
+    monkeypatch.setattr(es_pit_adapter, "build_main_query_body", capture_query)
+    monkeypatch.setattr(trusted_execution_loop, "prepare_private_semantic_grant",
+                        capture_evidence)
+    es = FakeES(_verified_page("A"), _verified_page("B"))
+    result = _run(c, scope, ev, es)
+
+    initial = scope.original_core_terms
+    proposed = "聯合國聲明"
+    assert planner_calls == [1]
+    assert len(es.searches) == len(result.rounds) == 2
+    assert query_inputs == [(initial, initial), (initial, (*initial, proposed))]
+    old_filter = (tuple(frozenset((t,)) for t in initial), initial)
+    assert evidence_inputs == [old_filter, old_filter]
+    assert c.history[1].search_terms == (proposed,)
+    assert c.safe_progress()["termination"] == "SUFFICIENT"
+    # This characterizes input divergence, not a causal loss/quality estimate.
+    # The fixture's second page still contains the old vocabulary.
