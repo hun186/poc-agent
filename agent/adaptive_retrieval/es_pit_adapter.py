@@ -18,7 +18,7 @@ from typing import Any
 
 from agent.es.query_body import build_main_query_body
 from .contracts import QueryConstraints
-from .coordinator import AdaptiveRequestCoordinator
+from .coordinator import AdaptiveRequestCoordinator, _RoundLexicalStrategy
 from .es_page_fence import PageFenceError, RoundESPageFence
 from .planner import BoundNextRoundPlan, _list_of_terms, mixed_term_partitions
 from .arc_deep_resource_metrics import measured_es_call
@@ -119,11 +119,18 @@ def _query(
     _arc_candidate_expansion: bool = False,
     _arc_pressure_query: str = "none",
     _arc_mixed_expand_terms: tuple[str, ...] = (),
+    _lexical_strategy: _RoundLexicalStrategy | None = None,
 ) -> dict[str, Any]:
     # Do not accept a plan's own DSL, indexes, dates, or scope fields.
     # The existing query builder creates nested Event/Timeline date candidate
     # clauses; canonical evidence verification must still enforce exact dates.
-    query_terms = list(constraints.original_core_terms)
+    if _lexical_strategy is not None and (
+            type(_lexical_strategy) is not _RoundLexicalStrategy
+            or _lexical_strategy.constraints is not constraints
+            or _lexical_strategy.optional_terms != optional_terms):
+        raise LiveRoundESFailure("untrusted_round_lexical_strategy")
+    query_terms = list(constraints.original_core_terms if _lexical_strategy is None
+                       else _lexical_strategy.core_terms)
     all_terms = query_terms + list(optional_terms)
     # Mixed mode partitions existing terms, never invents a new query or
     # changes the mandatory filters. Each term still participates in the
@@ -310,6 +317,13 @@ def search_fenced_es_round(
         except Exception:
             raise LiveRoundESFailure("untrusted_next_round_strategy") from None
 
+    try:
+        lexical_strategy = coordinator._active_lexical_strategy(round_number, plan)
+        if lexical_strategy.optional_terms != optional_terms:
+            raise ValueError("untrusted_round_lexical_strategy")
+    except ValueError:
+        raise LiveRoundESFailure("untrusted_round_lexical_strategy") from None
+
     fence = RoundESPageFence(
         coordinator=coordinator, constraints=constraints,
         round_number=round_number, page_size=page_size, max_pages=max_pages,
@@ -320,6 +334,7 @@ def search_fenced_es_round(
         base_query = _query(
             constraints, optional_terms=optional_terms,
             page_size=page_size,
+            _lexical_strategy=lexical_strategy,
             **({"_arc_candidate_expansion": True} if expand else {}),
             **({"_arc_pressure_query": pressure} if pressure != "none" else {}),
             **({"_arc_mixed_expand_terms": mixed_expand_terms} if mixed_expand_terms else {}),
