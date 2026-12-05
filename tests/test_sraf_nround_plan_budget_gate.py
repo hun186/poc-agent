@@ -537,3 +537,43 @@ def test_history_cost_choice_compares_verified_gains_and_counted_resources(monke
 def test_history_cost_choice_requires_existing_switch_opt_in():
     with pytest.raises(ValueError, match="invalid_arc_cost_choice_pilot"):
         AdaptiveRetrievalPlanner(lambda *a, **k: "", _arc_deep_cost_choice_enabled=True)
+
+
+@pytest.mark.parametrize("case", ["legacy", "partial", "omitted_only", "positive", "invalid"])
+def test_conditional_omissions_are_not_negative_facet_observations(monkeypatch, case):
+    from dataclasses import replace
+    from agent.adaptive_retrieval.arc_deep_planner_hint import (
+        DeepRoundFeedback, strategy_history_observation, verified_semantic_stagnation)
+    scope, history, hint = _strategy_switch_fixture(monkeypatch, "pilot")
+    row = (0, 0, 0, 0, 1, 1, 1, 0)
+    gains = (48, 12, 0, 0, 0)
+    reduction = 0
+    if case == "partial":
+        row += (1,)
+    elif case == "omitted_only":
+        row = (*row[:6], 0, 0, 1)
+    elif case == "positive":
+        row = (1, 1, 1, 1, 1, 1, 1, 0, 1)
+        gains, reduction = (48, 12, 1, 1, 0), 2
+    elif case == "invalid":
+        row += (9,)
+    other = (0, 0, 0, 0, 2, 0, 1, 0)
+    feedback = DeepRoundFeedback(scope, history[-1], "baseline", gains, reduction,
+        missing_facet_outcomes=(row, other), shared_cost=(3, 1, 2, 20))
+    hint = replace(hint, feedback=feedback)
+    data = feedback.facet_payload_for(scope, history[-1], hint.missing_target_deficits)
+    if case == "invalid":
+        assert data is None
+    else:
+        expected = {"legacy": "no_observed_gain_change_approach",
+                    "partial": "partially_observed_no_gain", "omitted_only": "unobserved",
+                    "positive": "deficit_progress"}[case]
+        assert data["missing_aspects"][0]["observed_signal"] == expected
+        assert data["missing_aspects"][0].get("conditional_witness_checks_omitted", 0) == (
+            0 if case == "legacy" else 1)
+    observation = strategy_history_observation(scope, history[-1], hint)
+    if case in ("partial", "omitted_only", "invalid"):
+        assert observation is None
+        assert not verified_semantic_stagnation(scope, history, hint.prior_strategy_hints[-1], hint)
+    else:
+        assert observation["signal"] == ("observed_progress" if case == "positive" else "observed_zero_gain")

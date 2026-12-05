@@ -471,6 +471,8 @@ def run_trusted_nround(
                         "skipped_no_current_target_gain": (len(grant._arc_a6_pairs)
                             - grant._arc_a6_tested_count - grant._arc_a6_budget_skipped),
                         "semantically_approved_candidates": approved_candidates,
+                        **({"conditional_witness_checks_omitted": sum(grant._arc_a6_conditional_skips)}
+                           if grant._arc_a6_conditional_skips else {}),
                         "zero_strict_takeover": grant.observation._arc_zero_strict_takeover,
                         "baseline_next_if_admitted": a6_baseline_next,
                     }, sort_keys=True, separators=(",", ":")))
@@ -486,7 +488,8 @@ def run_trusted_nround(
                 positive_semantic_keys.clear()
             staged_semantic_keys.clear()
             feedback = observe_completed_round(measurement, coordinator=coordinator,
-                                    fetched=fetched, record=record, evaluator=evaluator)
+                                    fetched=fetched, record=record, evaluator=evaluator,
+                                    conditional_skips=grant._arc_a6_conditional_skips)
             if feedback is not None:
                 coordinator._attach_round_feedback(feedback)
             progress = coordinator.safe_progress()

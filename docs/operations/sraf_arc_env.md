@@ -359,3 +359,6 @@ P1 修正：正增益比較獨立於 #658 的相同缺口零增益記憶。用�
 
 
 A6 選擇性語意資源配置：私有 coordinator `_arc_deep_a6_conditional_semantics_enabled` 預設 False，依賴既有 evidence-relax opt-in。僅 dynamic facet plan 的選配候選（原有必要 entity AND intended facet gate）先檢驗必要 entity 與 intended facet；任一明確 False 且當前 scope 仍有效時，略過無法改變此候選拒絕結果的其他面向回呼。成功通過兩項仍完整評估其餘目標，保留全部正 witness；strict 與 low-count 無動態 plan 路徑維持既有行為。未呼叫的目標不是負面 verdict。原候選數、驗證配額、必要 entity、日期、語意門檻及完整 replay 不變；撤銷 A6 fail closed，撤銷 conditional opt-in 不再 short circuit。此為固定候選流的計數成本最佳化，不保證實機模型品質或貨幣成本。
+
+
+條件式省略觀測：#663 的 dynamic A6 必要條件失敗後未檢查的目標，使用 count-only `conditional_witness_checks_omitted` 記錄實際略過的 witness 機會（不是實測省下 provider 呼叫或 token，可能原本是 cache hit）。僅 completed/attested/checkpoint 後輸出 A6 計數與各目標位置；未省略時沿用原結構。缺口有正增益仍保留；有省略且零增益的面向標記 partially_observed_no_gain 或 unobserved，不能充當完整零增益觀測或停損依據。正增益成本支配比較若任何受比較缺漏面向有省略即 abstain；原始全域語意增益、候選配額與必要條件不變。未啟用 #663 時行為不變。

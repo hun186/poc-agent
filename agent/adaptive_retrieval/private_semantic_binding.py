@@ -45,6 +45,7 @@ class CanonicalSemanticGrant:
     _arc_a6_tested_count: int = field(default=0, repr=False)
     _arc_a6_budget_skipped: int = field(default=0, repr=False)
     _arc_a6_test_budget: int = field(default=0, repr=False)
+    _arc_a6_conditional_skips: tuple[int, ...] = field(default=(), repr=False)
 
     def semantic_verifier(
         self, target: CoverageTarget, witness: EvidenceFacetWitness,
@@ -158,6 +159,7 @@ def prepare_private_semantic_grant(
         if set(captured) != obs.evidence_source_pairs:
             raise ValueError("incomplete_capture")
         targets = evaluator.targets
+        conditional_skips = [0] * len(targets)
         if len(captured) * len(targets) > max_semantic_checks:
             raise ValueError("semantic_checks_over_budget")
         accepted: set[tuple[int, str, str]] = set()
@@ -183,7 +185,7 @@ def prepare_private_semantic_grant(
                            and _arc_a6_conditional_scope() is True and a6_scope_live())
             required = (*sorted(entities), intended) if conditional else ()
             order = (*required, *(i for i in range(len(targets)) if i not in required))
-            for index in order:
+            for position, index in enumerate(order):
                 if conditional and not a6_scope_live():
                     raise ValueError("a6_current_support_revoked")
                 target = targets[index]
@@ -201,7 +203,10 @@ def prepare_private_semantic_grant(
                     if _arc_a6_conditional_scope() is True:
                         # The existing AND gate will reject this candidate;
                         # skip only callbacks incapable of changing that gate.
-                        # No fabricated negative verdict or accepted witness.
+                        # Record omitted witness opportunities, not avoided
+                        # provider calls (a witness might have been cached).
+                        for skipped_index in order[position + 1:]:
+                            conditional_skips[skipped_index] += 1
                         return approved_indices
             return approved_indices
 
@@ -319,4 +324,5 @@ def prepare_private_semantic_grant(
         _approved=frozenset(accepted), _report_rows=selected,
         _arc_a6_pairs=frozenset(a6_pairs), _arc_a6_tested_count=a6_tested,
         _arc_a6_budget_skipped=a6_budget_skipped, _arc_a6_test_budget=a6_test_budget,
+        _arc_a6_conditional_skips=tuple(conditional_skips) if any(conditional_skips) else (),
     )

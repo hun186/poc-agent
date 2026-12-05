@@ -69,7 +69,8 @@ class DeepRetrievalMeasurement:
             # Never infer attribution from equal labels or unknown objects.
             self._facet_evaluator = None
 
-    def observe_facets(self, *, evaluator, number, mode, call_delta, reused, record):
+    def observe_facets(self, *, evaluator, number, mode, call_delta, reused, record,
+                       conditional_skips=()):
         """Observe the same committed round; costs are not arm attribution."""
         if self._facet_evaluator is not evaluator:
             return
@@ -86,6 +87,12 @@ class DeepRetrievalMeasurement:
             if (min((*attempts, *reuse)) < 0
                     or sum(attempts) != call_delta[1] or sum(reuse) != reused):
                 raise ValueError("facet_callback_count_mismatch")
+            if (type(conditional_skips) is not tuple
+                    or (conditional_skips and (
+                        len(conditional_skips) != len(current)
+                        or any(type(n) is not int or not 0 <= n <= 8 for n in conditional_skips)
+                        or not any(conditional_skips)))):
+                raise ValueError("conditional_witness_count_mismatch")
             rows = []
             for i, (before, after) in enumerate(zip(previous, current)):
                 e0, s0, eg0, sg0 = before
@@ -103,6 +110,8 @@ class DeepRetrievalMeasurement:
                     "remaining_source_deficit": sg1,
                     "semantic_callback_attempts": attempts[i],
                     "positive_verdicts_reused": reuse[i],
+                    **({"conditional_witness_checks_omitted": conditional_skips[i]}
+                       if conditional_skips else {}),
                 })
             self._facet_previous = current
             self._facet_last_attempts = tuple(self._facet_attempts)
@@ -128,7 +137,7 @@ class DeepRetrievalMeasurement:
                 "evidence_deficit_reduction", "source_deficit_reduction",
                 "remaining_evidence_deficit", "remaining_source_deficit",
                 "semantic_callback_attempts", "positive_verdicts_reused",
-            )) for i in missing)
+            )) + ((conditional_skips[i],) if conditional_skips else ()) for i in missing)
         except Exception:
             # No stale comparison after a missing or inconsistent round.
             self._facet_evaluator = None
@@ -236,7 +245,8 @@ def note_semantic_reuse(coordinator, target=None):
         measurement.note_facet(target, reused=True)
 
 
-def observe_completed_round(measurement, *, coordinator, fetched, record, evaluator):
+def observe_completed_round(measurement, *, coordinator, fetched, record, evaluator,
+                            conditional_skips=()):
     """Count-only observed gains, after attested assessment and checkpoint.
 
     Attribution is to the executed strategy, not a causal A/B estimate.
@@ -320,7 +330,8 @@ def observe_completed_round(measurement, *, coordinator, fetched, record, evalua
                 "provider_llm_calls": None, "prompt_tokens": None,
             }, sort_keys=True, separators=(",", ":")))
         facets = measurement.observe_facets(evaluator=evaluator, number=number, mode=mode,
-                                   call_delta=call_delta, reused=reused, record=record)
+                                   call_delta=call_delta, reused=reused, record=record,
+                                   conditional_skips=conditional_skips)
         return DeepRoundFeedback(coordinator._constraints, record, mode, delta, reduction,
             missing_facet_outcomes=facets or (),
             shared_cost=(sum(attempts.values()), call_delta[0], call_delta[1],
