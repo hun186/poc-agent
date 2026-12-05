@@ -344,3 +344,6 @@ ARC A5/A6 Shadow 使用路由層獨立傳入的當前使用者原始問題，不
 
 
 跨輪策略轉換：私有 `_arc_deep_strategy_switch_enabled` 預設 False，須策略記憶及既有 pressure-query opt-in。當同一缺口有效歷史中 A5 focus 最近零增益、A6 expand 未觀測零增益，且當前原策略仍偏 A5、A6 本身亦符合既有 eligibility、所有缺漏面向均有證據缺口，才改為既有 A6 方向。保留來源專用／混合策略及立即重複防護；記憶被 prompt cap 捨棄則沿用舊提示。Planner 回呼及 Admission Gate 重驗，已核准 plan 在 ES 編譯前重驗相關旗標，撤銷回普通候選詞，不重新呼叫模型。只影響原預算內候選查詢，不降低證據驗證門檻、不宣稱比較因果效益。
+
+
+策略轉換離線驗收：以固定四輪 synthetic PIT 資料，透過真實協調器、語意評估、策略記憶、Admission Gate 及 ES DSL 編譯路徑對照 pilot/default、兩策略零增益與核准後撤銷。查核實際 mode、相同原始 filter、相同 Planner/ES 配額消耗及覆蓋率；固定回傳頁並非實機檢索品質或因果改善證明。新增回歸候選，驗收待 CI/Review。
