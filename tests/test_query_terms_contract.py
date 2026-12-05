@@ -166,9 +166,17 @@ def test_trusted_explicit_core_query_still_skips_extraction(monkeypatch):
 @pytest.mark.parametrize("responses", [
     [RuntimeError("denied")],
     ["{}"],
+    ["[123]"],
+    ['["甲主題", null]'],
+    ['["甲主題", {"term":"乙"}]'],
     ['["甲主題"]', RuntimeError("revoked")],
     ['["甲主題"]', "[]"],
     ['["甲主題"]', ""],
+    ['["甲主題"]', '{"甲主題":"not-an-array"}'],
+    ['["甲主題"]', '{"error":"revoked"}'],
+    ['["甲主題"]', '{"甲主題":["別名",123]}'],
+    ['["甲主題"]', '{"甲主題":[null]}'],
+    ['["甲主題"]', '{"甲主題":{"alias":"別名"}}'],
 ])
 def test_trusted_preparation_failure_propagates_without_legacy_fallback(monkeypatch, responses):
     monkeypatch.setenv("TOPIC_LLM_URL", "http://unused.invalid")
@@ -185,3 +193,24 @@ def test_trusted_preparation_failure_propagates_without_legacy_fallback(monkeypa
     with pytest.raises((ValueError, RuntimeError)):
         query_terms.compute_effective_terms("請分析甲主題", model_call=transport)
     assert len(calls) == len(responses)
+
+
+def test_ordinary_nested_response_cleanup_remains_permissive(monkeypatch):
+    monkeypatch.setenv("TOPIC_LLM_URL", "http://unused.invalid")
+    monkeypatch.setattr(query_terms, "call_llm", lambda *_a, **_kw: '["甲主題",123]')
+    assert query_terms.extract_topic_terms_llm("甲主題資料") == ["甲主題"]
+    monkeypatch.setattr(query_terms, "call_llm", lambda *_a, **_kw:
+                        '{"甲主題":["別名",123],"乙主題":"invalid"}')
+    assert query_terms.expand_synonyms_grouped_llm(
+        "甲主題與乙主題資料", ["甲主題", "乙主題"]) == {"甲主題": ["別名"]}
+
+
+def test_trusted_valid_empty_and_cleaned_string_shapes(monkeypatch):
+    monkeypatch.setattr(query_terms, "call_llm", lambda *_a, **_kw: pytest.fail("legacy transport"))
+    assert query_terms.extract_topic_terms_llm(
+        "甲主題資料", model_call=lambda *_a, **_kw: "[]") == []
+    assert query_terms.expand_synonyms_grouped_llm(
+        "甲主題資料", ["甲主題"], model_call=lambda *_a, **_kw: "{}") == {}
+    assert query_terms.expand_synonyms_grouped_llm(
+        "甲主題資料", ["甲主題"],
+        model_call=lambda *_a, **_kw: '{"甲主題":["", "別名", " 別名 "]}') == {"甲主題": ["別名"]}

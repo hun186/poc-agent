@@ -126,6 +126,8 @@ def extract_topic_terms_llm(q: str, *, model_call: Callable[..., str] | None = N
             if model_call is not None:
                 raise ValueError("invalid_topic_response")
             return []
+        if model_call is not None and any(type(x) is not str for x in data):
+            raise ValueError("invalid_topic_response")
 
         out: List[str] = []
         for x in data:
@@ -246,6 +248,11 @@ def expand_synonyms_grouped_llm(q: str, core_terms: List[str], *,
             if model_call is not None:
                 raise ValueError("invalid_synonym_response")
             return {}
+        if model_call is not None and any(
+            type(v) is not list or any(type(x) is not str for x in v)
+            for v in data.values()
+        ):
+            raise ValueError("invalid_synonym_response")
 
         # Python 端只做「防呆 + 清洗」
         final: Dict[str, List[str]] = {}
