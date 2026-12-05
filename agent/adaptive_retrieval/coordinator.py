@@ -29,7 +29,7 @@ from .planner import AdaptiveRetrievalPlanner
 from .request_budget import RequestAdmissionBudget
 from .arc_deep_strategy_shadow import observe_deep_strategy, capture_deep_planner_hint
 from .arc_deep_planner_hint import (hint_scope_enabled, DeepRoundFeedback, DeepPlannerHint,
-                                    verified_semantic_stagnation)
+                                    verified_semantic_stagnation, strategy_history_observation)
 
 
 _PHASES = frozenset((
@@ -107,6 +107,7 @@ class AdaptiveRequestCoordinator:
         self._ledger = RequestWideEvidenceLedger()
         self._arc_hint = None
         self._arc_previous_feedback_hint = None
+        self._arc_strategy_history = ()
         self._lock = Lock()
         self._phase = "CREATED"
         self._terminal_reason = "NONE"
@@ -129,6 +130,7 @@ class AdaptiveRequestCoordinator:
     def _terminate_locked(self, reason: str) -> None:
         self._arc_hint = None
         self._arc_previous_feedback_hint = None
+        self._arc_strategy_history = ()
         self._phase = "TERMINAL"
         self._approved_plan = None
         self._terminal_reason = (
@@ -447,6 +449,17 @@ class AdaptiveRequestCoordinator:
                     return NextRoundAdmission(approved=False, reason="NO_EXPECTED_GAIN",
                                               round_number=min(32, len(history) + 1))
                 self._arc_previous_feedback_hint = hint
+            prior, self._arc_strategy_history = self._arc_strategy_history, ()
+            if (self._planner._arc_deep_strategy_memory_enabled is True
+                    and self._planner._arc_deep_facet_feedback_enabled is True
+                    and self._planner._arc_deep_feedback_enabled is True
+                    and self._planner._arc_deep_hint_enabled is True
+                    and strategy_history_observation(self._constraints, history[-1], hint) is not None):
+                # Keep plain hints only; no recursive history chain. Unknown
+                # observations clear the window rather than skipping a round.
+                raw = replace(hint, prior_strategy_hints=())
+                self._arc_strategy_history = (*prior, raw)[-2:]
+                hint = replace(raw, prior_strategy_hints=prior)
             self._phase = "PLANNING"
         try:
             admission = propose_budgeted_next_round(

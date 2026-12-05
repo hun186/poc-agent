@@ -83,3 +83,5 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 - [ ] Validate adjacent semantic stagnation candidate exact-head CI/review, positive canonical growth but zero semantic gain, default/gain/revoked/unknown parity. Next compare distinct strategies and measured resource utility; private fixed-snapshot A/B still open. #656 operator CI correction verified (83 passed); production dependency closure remains open.
 
 - [ ] #657 P2 correction: verify exact-head CI/formal review and capped request (3 rounds) vs planner cap (8) termination parity, without spending extra planner slot. Maintain original resource reason and shared atomic claim predicate.
+
+- #657 P2 and semantic stagnation code acceptance verified; private live A/B still open. [ ] Validate strategy memory candidate exact-head CI/review, adjacency/bounded window, same-gap and unknown/revoked/default parity. Next evaluate authorized strategy switching using actual outcomes, not permanent class exclusion or causal attribution.
