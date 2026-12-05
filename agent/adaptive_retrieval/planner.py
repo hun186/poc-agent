@@ -44,6 +44,26 @@ search 必須有非空 optional_terms 與 target_aspects；其他 action 兩欄�
 禁止在 JSON 中包含任何日期、範圍、index、權限、ES 指令或額外欄位。
 """
 
+# Explicit private pilot. A replacement is a complete soft lexical strategy,
+# never a new authority, date, entity, target, DSL or evidence threshold.
+_COOPERATIVE_SYSTEM = ADAPTIVE_PLANNER_SYSTEM.replace(
+    "所有新增詞只能當非強制的語意補查候選，不可取代既有核心詞、必須實體或變成新的硬性 AND。",
+    "可依證據缺口替換、保留或重組 AI 核心詞及補查詞。必要實體與使用者硬限制不可改動；"
+    "搜尋詞不能成為新的硬性 AND，語意證據仍須獨立驗證。"
+).replace(
+    "search 必須有非空 optional_terms 與 target_aspects；其他 action 兩欄均為 []。",
+    "search 必須有非空 optional_terms 與 target_aspects，並額外提供 replacement_core_terms"
+    "（非空字串陣列）及 replacement_term_groups（非空字串陣列的陣列）。"
+    "核心詞與補查詞合計最多 8 個不重複詞；群組須恰好分組所有這些詞，各詞只出現一次。"
+    "target_aspects 只能使用目前缺少面向的原標籤。其他 action 兩欄均為 [] 且不提供替換欄位。"
+).replace(
+    "JSON 必須且只能包含 action, reason_code, optional_terms, target_aspects：",
+    "JSON 必須包含 action, reason_code, optional_terms, target_aspects，search 另須包含以下兩個替換欄位："
+).replace(
+    "禁止在 JSON 中包含任何日期、範圍、index、權限、ES 指令或額外欄位。",
+    "禁止在 JSON 中包含任何日期、範圍、index、權限、ES 指令或未允許欄位。"
+)
+
 # Only used when the exact mixed-facet alternative was shown in the prompt.
 _FACET_TERMS_SYSTEM = ADAPTIVE_PLANNER_SYSTEM.replace(
     "JSON 必須且只能包含 action, reason_code, optional_terms, target_aspects：",
@@ -77,6 +97,7 @@ class PlannerDecision:
     _arc_facet_term_positions: tuple[int, ...] = field(default=(), repr=False)
     _arc_history_switch: bool = field(default=False, repr=False)
     _arc_history_cost_choice: bool = field(default=False, repr=False)
+    _cooperative_lexical: _CooperativeLexical | None = field(default=None, repr=False)
 
     @property
     def should_search(self) -> bool:
@@ -99,6 +120,66 @@ def _list_of_terms(value: object, *, limit: int, max_chars: int) -> tuple[str, .
             raise ValueError("duplicate_adaptive_proposal")
         result.append(term)
     return tuple(result)
+
+
+@dataclass(frozen=True, repr=False)
+class _CooperativeLexical:
+    core_terms: tuple[str, ...]
+    term_groups: tuple[tuple[str, ...], ...]
+
+
+def _validate_cooperative_lexical(core, groups, optional):
+    """Bound a complete partition of soft query terms; no scope fields."""
+    if (type(core) is not tuple or type(groups) is not tuple
+            or type(optional) is not tuple or not 1 <= len(groups) <= 8
+            or any(type(group) is not tuple for group in groups)):
+        raise ValueError("invalid_cooperative_lexical")
+    checked = _list_of_terms(list(core), limit=8, max_chars=100)
+    all_terms = _list_of_terms(list(core + optional), limit=8, max_chars=100)
+    checked_groups = tuple(_list_of_terms(list(group), limit=8, max_chars=100)
+                           for group in groups)
+    flat = tuple(term for group in checked_groups for term in group)
+    if (not checked or not optional or not all(checked_groups)
+            or len(flat) != len(all_terms) or set(flat) != set(all_terms)
+            or checked != core or all_terms != core + optional
+            or checked_groups != groups):
+        raise ValueError("invalid_cooperative_lexical")
+    return _CooperativeLexical(checked, checked_groups)
+
+
+@dataclass(frozen=True, repr=False)
+class _ExecutedLexical:
+    """Private completed strategy, bound to the exact ledger entry."""
+    record: RoundEvidenceSummary
+    core: tuple[str, ...]
+    optional: tuple[str, ...]
+    groups: tuple[tuple[str, ...], ...]
+    effective: tuple[str, ...]
+
+
+def _lexical_key(core, optional, groups, effective):
+    # Ignore order/case-only changes; core and optional remain distinct
+    # because the query compiler uses different matching/scoring clauses.
+    def normalized(terms):
+        return tuple(sorted({t.casefold() for t in terms}))
+    return (normalized(core), normalized(optional),
+            tuple(sorted({normalized(group) for group in groups})),
+            normalized(effective))
+
+
+def _cooperative_history_keys(executed, history):
+    if (type(executed) is not tuple or not executed
+            or len(executed) != len(history) or len(executed) > 32
+            or any(type(entry) is not _ExecutedLexical or entry.record is not record
+                   for entry, record in zip(executed, history))):
+        raise ValueError("invalid_cooperative_history")
+    return frozenset(_lexical_key(e.core, e.optional, e.groups, e.effective)
+                     for e in executed)
+
+
+def _cooperative_key(lexical, optional):
+    return _lexical_key(lexical.core_terms, optional, lexical.term_groups,
+                        lexical.core_terms + optional)
 
 
 def _validate_facet_term_positions(positions, terms, aspects, latest):
@@ -127,13 +208,16 @@ def facet_terms_eligible(hint, constraints, latest, aspects, source_positions):
 
 
 def _validate_proposal(raw: object, *, prior_terms: set[str],
-                       _facet_latest=None) -> PlannerDecision:
+                       _facet_latest=None, _cooperative_latest=None,
+                       _cooperative_keys=None) -> PlannerDecision:
     if type(raw) is not str or len(raw) > 4096:
         raise ValueError("invalid_adaptive_response")
     obj = json.loads(raw)
     keys = {"action", "reason_code", "optional_terms", "target_aspects"}
+    replacement_keys = {"replacement_core_terms", "replacement_term_groups"}
     if type(obj) is not dict or (set(obj) != keys and not (
-            _facet_latest is not None and set(obj) == keys | {"facet_term_positions"})):
+            _facet_latest is not None and set(obj) == keys | {"facet_term_positions"}) and not (
+            _cooperative_latest is not None and set(obj) == keys | replacement_keys)):
         raise ValueError("invalid_adaptive_proposal")
     action = obj["action"]
     reason = obj["reason_code"]
@@ -148,16 +232,34 @@ def _validate_proposal(raw: object, *, prior_terms: set[str],
             raise ValueError("invalid_facet_term_positions")
         positions = _validate_facet_term_positions(tuple(raw_positions),
                                                    optional_terms, aspects, _facet_latest)
+    cooperative = None
+    if _cooperative_latest is not None and action == "search":
+        raw_core = obj.get("replacement_core_terms")
+        raw_groups = obj.get("replacement_term_groups")
+        if (type(raw_core) is not list or type(raw_groups) is not list
+                or any(type(g) is not list for g in raw_groups)
+                or not pressure_query_targets_missing(aspects, _cooperative_latest)):
+            raise ValueError("invalid_cooperative_lexical")
+        cooperative = _validate_cooperative_lexical(
+            tuple(raw_core), tuple(tuple(g) for g in raw_groups), optional_terms)
+    elif replacement_keys.intersection(obj):
+        raise ValueError("invalid_cooperative_lexical")
     if action != "search":
         if optional_terms or aspects:
             raise ValueError("invalid_adaptive_proposal")
     elif not optional_terms or not aspects:
         raise ValueError("invalid_adaptive_proposal")
-    elif all(term.casefold() in prior_terms for term in optional_terms):
+    elif cooperative is None:
+        if all(term.casefold() in prior_terms for term in optional_terms):
+            return _stop("NO_NEW_QUERY_PLAN")
+    elif type(_cooperative_keys) is not frozenset or not _cooperative_keys:
+        raise ValueError("invalid_cooperative_history")
+    elif _cooperative_key(cooperative, optional_terms) in _cooperative_keys:
         return _stop("NO_NEW_QUERY_PLAN")
     return PlannerDecision(
         action=action, reason_code=reason, optional_terms=optional_terms,
         target_aspects=aspects, _arc_facet_term_positions=positions,
+        _cooperative_lexical=cooperative,
     )
 
 
@@ -316,11 +418,17 @@ class AdaptiveRetrievalPlanner:
                  _arc_deep_strategy_memory_enabled: bool = False,
                  _arc_deep_strategy_switch_enabled: bool = False,
                  _arc_deep_cost_choice_enabled: bool = False,
-                 _arc_deep_stagnation_reconsideration_enabled: bool = False):
+                 _arc_deep_stagnation_reconsideration_enabled: bool = False,
+                 _cooperative_lexical_enabled: bool = False):
         if not callable(llm_call):
             raise ValueError("invalid_adaptive_llm")
         if type(max_rounds) is not int or not 2 <= max_rounds <= 32:
             raise ValueError("invalid_adaptive_max_rounds")
+        if (type(_cooperative_lexical_enabled) is not bool
+                or (_cooperative_lexical_enabled and (
+                    _arc_deep_candidate_expansion_enabled or _arc_deep_pressure_query_enabled))):
+            raise ValueError("invalid_cooperative_lexical_pilot")
+        self._cooperative_lexical_enabled = _cooperative_lexical_enabled
         self.llm_call = llm_call
         self.max_rounds = max_rounds
         if type(_arc_deep_hint_enabled) is not bool:
@@ -481,6 +589,7 @@ class AdaptiveRetrievalPlanner:
         budget: BudgetSnapshot,
         _arc_hint: DeepPlannerHint | None = None,
         _arc_stagnation_reconsideration: str | None = None,
+        _executed_lexical=None,
     ) -> PlannerDecision:
         if type(constraints) is not QueryConstraints or type(budget) is not BudgetSnapshot:
             raise ValueError("invalid_adaptive_context")
@@ -589,13 +698,41 @@ class AdaptiveRetrievalPlanner:
                         source_only = positions
                         facet_contract = (self._arc_deep_facet_terms_enabled is True
                             and guidance.get("facet_term_contract", {}).get("field") == "facet_term_positions")
+            cooperative = self._cooperative_lexical_enabled is True
+            cooperative_keys = None
+            if cooperative:
+                cooperative_keys = _cooperative_history_keys(_executed_lexical, history)
+                prefix, raw_payload = prompt.split("\n", 1)
+                payload = json.loads(raw_payload)
+                payload["initial_ai_core_terms"] = payload["hard_constraints_read_only"].pop(
+                    "initial_core_terms")
+                payload["cooperative_lexical_strategy"] = {
+                    "initial_terms_replaceable": True,
+                    "max_combined_terms": 8,
+                    "all_groups_partition_terms": True,
+                    "previous_executed_strategies": [
+                        {"round": e.record.number, "core_terms": e.core,
+                         "optional_terms": e.optional, "term_groups": e.groups,
+                         "effective_terms": e.effective}
+                        for e in _executed_lexical[-8:]
+                    ],
+                }
+                serialized = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+                if len(serialized) > 10000:
+                    return _stop("PLANNER_FAILED_CLOSED")
+                prompt = prefix + "\n" + serialized
             output = measured_planner_callback(self, prompt,
-                system_prompt=_FACET_TERMS_SYSTEM if facet_contract else ADAPTIVE_PLANNER_SYSTEM)
+                system_prompt=(_COOPERATIVE_SYSTEM if cooperative else
+                               _FACET_TERMS_SYSTEM if facet_contract else ADAPTIVE_PLANNER_SYSTEM))
+            if cooperative != (self._cooperative_lexical_enabled is True):
+                return _stop("PLANNER_FAILED_CLOSED")
             prior = {
                 term.casefold() for entry in history for term in entry.search_terms
             }
             decision = _validate_proposal(output, prior_terms=prior,
-                                          _facet_latest=latest if facet_contract else None)
+                                          _facet_latest=latest if facet_contract else None,
+                                          _cooperative_latest=latest if cooperative else None,
+                                          _cooperative_keys=cooperative_keys)
             if (rescue and decision.should_search
                     and not self.semantic_stall_rescue_allowed(
                         constraints=constraints, history=history, budget=budget, hint=_arc_hint)):
@@ -658,6 +795,7 @@ class BoundNextRoundPlan:
     _arc_mixed_expand_positions: tuple[int, ...] = field(default=(), repr=False)
     _arc_history_switch: bool = field(default=False, repr=False)
     _arc_history_cost_choice: bool = field(default=False, repr=False)
+    _cooperative_lexical: _CooperativeLexical | None = field(default=None, repr=False)
 
 
 def mixed_term_partitions(plan, latest):
@@ -687,6 +825,8 @@ def bind_next_round_plan(
     constraints: QueryConstraints,
     history: tuple[RoundEvidenceSummary, ...],
     decision: PlannerDecision,
+    _cooperative_enabled: bool = False,
+    _executed_lexical=None,
 ) -> BoundNextRoundPlan:
     """Fail closed unless the proposal remains within the original scope.
 
@@ -726,8 +866,22 @@ def bind_next_round_plan(
         if decision._arc_pressure_query != "focus" or decision._arc_candidate_expansion:
             raise ValueError("invalid_facet_term_positions")
         _validate_facet_term_positions(positions, terms, aspects, history[-1])
+    cooperative = decision._cooperative_lexical
+    if cooperative is not None:
+        if (_cooperative_enabled is not True or type(cooperative) is not _CooperativeLexical
+                or decision._arc_candidate_expansion or decision._arc_pressure_query != "none"
+                or positions or not pressure_query_targets_missing(aspects, history[-1])):
+            raise ValueError("invalid_cooperative_lexical")
+        cooperative = _validate_cooperative_lexical(
+            cooperative.core_terms, cooperative.term_groups, terms)
+    elif _cooperative_enabled is True:
+        raise ValueError("missing_cooperative_lexical")
     used = {t.casefold() for item in history for t in item.search_terms}
-    if all(t.casefold() in used for t in terms):
+    if cooperative is None:
+        if all(t.casefold() in used for t in terms):
+            raise ValueError("unchanged_next_round_query")
+    elif _cooperative_key(cooperative, terms) in _cooperative_history_keys(
+            _executed_lexical, history):
         raise ValueError("unchanged_next_round_query")
     return BoundNextRoundPlan(
         round_number=history[-1].number + 1, constraints=constraints,
@@ -737,4 +891,5 @@ def bind_next_round_plan(
         _arc_facet_term_positions=positions,
         _arc_history_switch=decision._arc_history_switch,
         _arc_history_cost_choice=decision._arc_history_cost_choice,
+        _cooperative_lexical=cooperative,
     )

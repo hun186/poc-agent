@@ -20,7 +20,8 @@ from agent.es.query_body import build_main_query_body
 from .contracts import QueryConstraints
 from .coordinator import AdaptiveRequestCoordinator, _RoundLexicalStrategy
 from .es_page_fence import PageFenceError, RoundESPageFence
-from .planner import BoundNextRoundPlan, _list_of_terms, mixed_term_partitions
+from .planner import (BoundNextRoundPlan, _list_of_terms, mixed_term_partitions,
+                      _validate_cooperative_lexical)
 from .arc_deep_resource_metrics import measured_es_call
 from .arc_deep_planner_hint import (candidate_expansion_scope_enabled,
                                     pressure_query_scope_enabled, PRESSURE_QUERY_MODES)
@@ -124,12 +125,33 @@ def _query(
     # Do not accept a plan's own DSL, indexes, dates, or scope fields.
     # The existing query builder creates nested Event/Timeline date candidate
     # clauses; canonical evidence verification must still enforce exact dates.
-    if _lexical_strategy is not None and (
-            type(_lexical_strategy) is not _RoundLexicalStrategy
-            or _lexical_strategy.constraints is not constraints
-            or _lexical_strategy.core_terms != constraints.original_core_terms
-            or _lexical_strategy.optional_terms != optional_terms):
-        raise LiveRoundESFailure("untrusted_round_lexical_strategy")
+    cooperative = None
+    if _lexical_strategy is not None:
+        if (type(_lexical_strategy) is not _RoundLexicalStrategy
+                or _lexical_strategy.constraints is not constraints
+                or _lexical_strategy.optional_terms != optional_terms):
+            raise LiveRoundESFailure("untrusted_round_lexical_strategy")
+        plan = _lexical_strategy.approved_plan
+        cooperative = plan._cooperative_lexical if plan is not None else None
+        if cooperative is None:
+            if _lexical_strategy.core_terms != constraints.original_core_terms:
+                raise LiveRoundESFailure("untrusted_round_lexical_strategy")
+        else:
+            try:
+                validated = _validate_cooperative_lexical(
+                    cooperative.core_terms, cooperative.term_groups, optional_terms)
+                if (constraints.keyword_policy != "flexible"
+                        or plan.constraints is not constraints
+                        or plan.round_number != _lexical_strategy.round_number
+                        or plan.optional_terms != optional_terms
+                        or _lexical_strategy.core_terms != validated.core_terms
+                        or _lexical_strategy.term_groups != tuple(frozenset(g) for g in validated.term_groups)
+                        or _lexical_strategy.effective_terms != validated.core_terms + optional_terms
+                        or _arc_candidate_expansion or _arc_pressure_query != "none"
+                        or _arc_mixed_expand_terms):
+                    raise ValueError("invalid_cooperative_lexical")
+            except Exception:
+                raise LiveRoundESFailure("untrusted_round_lexical_strategy") from None
     query_terms = list(constraints.original_core_terms if _lexical_strategy is None
                        else _lexical_strategy.core_terms)
     all_terms = query_terms + list(optional_terms)
@@ -156,7 +178,8 @@ def _query(
         effective_terms=all_terms, core_terms=query_terms,
         # Reuse existing OR synonym candidate clauses. These terms are NOT
         # verified aliases or canonical keyword-group membership.
-        syn_terms=(list(optional_terms) if (_arc_candidate_expansion is True
+        syn_terms=(list(optional_terms) if (cooperative is not None
+                    or _arc_candidate_expansion is True
                     or _arc_pressure_query == "expand") else list(_arc_mixed_expand_terms)),
         all_terms=all_terms,
         original_question=constraints.question,
