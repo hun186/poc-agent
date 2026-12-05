@@ -185,6 +185,7 @@ def propose_budgeted_next_round(
             decision = replace(decision, _arc_facet_term_positions=())
         bound = bind_next_round_plan(
             constraints=constraints, history=history, decision=decision,
+            **({"_cooperative_enabled": True} if planner._cooperative_lexical_enabled is True else {}),
         )
         if bound._arc_facet_term_positions:
             # Server-owned classification from the same trusted facet gaps.
