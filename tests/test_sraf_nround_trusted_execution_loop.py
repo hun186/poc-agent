@@ -2816,3 +2816,141 @@ def test_journaled_attempt_direct_observation_is_request_local(monkeypatch, tmp_
     with pytest.raises(ValueError):
         run_trusted_nround(**disabled, _observation_capture=wrong_capture)
     assert not disabled["es_client"].calls
+
+
+def test_private_deep_batch_uses_actual_loop_balanced_order_and_fail_stop(monkeypatch, tmp_path):
+    import hashlib
+    import os
+    if os.name != "posix" or not hasattr(os, "O_NOFOLLOW"):
+        pytest.skip("private POSIX journal required")
+    from agent.adaptive_retrieval import arc_deep_pair_batch as batch
+    from agent.adaptive_retrieval.arc_deep_pair_journal import prepare_journal, inspect_journal
+
+    for flag in ("MODE", "STRATEGY", "DEEP_RESOURCE_METRICS"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "shadow")
+    for flag in ("GROUP_FREQUENCY", "DEEP_FREQUENCY", "REVIEW_DEEP", "BILINGUAL", "TIGHTEN", "RELAX"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "off")
+
+    def digest(value):
+        return hashlib.sha256(value.encode("ascii")).hexdigest()
+
+    def journal(name):
+        directory = tmp_path / name
+        prepare_journal({
+            "schema": "sraf_arc_deep_private_plan_v1",
+            "snapshot_digest": digest("snapshot"),
+            "common_config_digest": digest("common"),
+            "baseline_policy_digest": digest("baseline"),
+            "candidate_policy_digest": digest("candidate"),
+            "cases": [{"case_ordinal": i, "case_digest": digest(str(i)),
+                       "required_targets": 2} for i in (1, 2)],
+        }, directory)
+        return directory
+
+    def args():
+        c, scope, ev, _, _, _ = _setup()
+        return dict(coordinator=c, constraints=scope, evaluator=ev,
+                    authorized_indexes=("news_test",),
+                    es_client=FakeES(_verified_page("A"), _verified_page("B")),
+                    semantic_assessor=lambda *a: True,
+                    attest_whole_query_scope=lambda *a: True,
+                    query_for_snippet="甲軸乙軸丙軸")
+
+    def all_args():
+        return {(i, arm): args() for i in (1, 2) for arm in ("baseline", "candidate")}
+
+    def no_calls(attempts):
+        return all(not kw["es_client"].calls for kw in attempts.values())
+
+    clock = [0.0]
+    monkeypatch.setattr(batch, "monotonic", lambda: clock[0])
+    directory = journal("complete")
+    attempts = all_args()
+    attempts[(1, "candidate")]["coordinator"]._planner.llm_call = lambda *a, **kw: json.dumps({
+        "action": "stop", "reason_code": "NO_EXPECTED_GAIN",
+        "optional_terms": [], "target_aspects": [],
+    })
+    order = []
+
+    def approve(binding, supplied):
+        key = binding["case_ordinal"], binding["arm"]
+        assert supplied["coordinator"] is attempts[key]["coordinator"]
+        order.append(key)
+        return True
+
+    report = batch.run_journaled_batch(directory, attempts=attempts, authorize=approve, deadline=100)
+    assert report["status"] == "ALL_DECLARED_ATTEMPTS_RETURNED"
+    assert order == [(1, "baseline")] * 2 + [(1, "candidate")] * 2 + [
+        (2, "candidate")] * 2 + [(2, "baseline")] * 2
+    summary = report["inspection"]
+    assert summary["saved_observations"] == 4
+    assert summary["evaluation"]["state_transitions"]["sufficient"]["bounded_stop"] == 1
+    assert summary["evaluation"]["state_transitions"]["sufficient"]["sufficient"] == 1
+    assert not report["same_snapshot_attested"] and not report["production_authorized"]
+    assert "PRIVATE_" not in json.dumps(report)
+    fresh = all_args()
+    with pytest.raises(ValueError):
+        batch.run_journaled_batch(directory, attempts=fresh, authorize=approve, deadline=100)
+    assert no_calls(fresh)
+
+    # Inventory, common inputs and reused mutable request objects fail before
+    # any callback or ES dispatch (not merely after the first arm).
+    for variant in ("missing", "query", "budget", "reuse", "bool_key"):
+        invalid_dir = journal("invalid-" + variant)
+        bad = all_args()
+        if variant == "missing":
+            bad.pop((2, "baseline"))
+        elif variant == "query":
+            bad[(2, "baseline")]["query_for_snippet"] = "other"
+        elif variant == "budget":
+            bad[(2, "baseline")]["coordinator"]._budget._max["es"] -= 1
+        elif variant == "reuse":
+            bad[(2, "baseline")] = bad[(1, "baseline")]
+        else:
+            bad[(True, "baseline")] = bad.pop((1, "baseline"))
+        calls = []
+        with pytest.raises(ValueError):
+            batch.run_journaled_batch(invalid_dir, attempts=bad,
+                                      authorize=lambda *a: calls.append(1), deadline=100)
+        assert not calls and no_calls(bad)
+        assert inspect_journal(invalid_dir)["dispatch_intents"] == 0
+
+    revoked_dir = journal("revoked")
+    revoked = all_args()
+    grants = iter((True, False))
+    report = batch.run_journaled_batch(revoked_dir, attempts=revoked,
+                                      authorize=lambda *a: next(grants), deadline=100)
+    assert report["status"] == "AUTHORIZATION_REVOKED"
+    assert no_calls(revoked)
+    assert report["inspection"]["intent_without_observation"] == 1
+    assert report["inspection"]["no_recorded_intent"] == 3
+
+    timed_dir = journal("deadline")
+    timed = all_args()
+
+    def expire(*a):
+        clock[0] = 100
+        return True
+
+    report = batch.run_journaled_batch(timed_dir, attempts=timed,
+                                      authorize=expire, deadline=100)
+    assert report["status"] == "BATCH_ADMISSION_DEADLINE"
+    assert no_calls(timed)
+    assert report["inspection"]["dispatch_intents"] == 0
+    clock[0] = 0.0
+
+    failed_dir = journal("failed")
+    failed = all_args()
+
+    def fail(*a):
+        raise RuntimeError("PRIVATE_PROVIDER_FAILURE")
+
+    failed[(1, "candidate")]["semantic_assessor"] = fail
+    report = batch.run_journaled_batch(failed_dir, attempts=failed,
+                                      authorize=lambda *a: True, deadline=100)
+    assert report["status"] == "STOPPED_RAISED"
+    assert report["inspection"]["saved_observations"] == 2
+    assert report["inspection"]["evaluation"]["state_transitions"]["sufficient"]["raised"] == 1
+    assert not failed[(2, "baseline")]["es_client"].calls
+    assert not failed[(2, "candidate")]["es_client"].calls
+    assert report["inspection"]["no_recorded_intent"] == 2
