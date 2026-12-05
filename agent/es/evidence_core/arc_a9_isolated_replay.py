@@ -9,15 +9,14 @@ from contextlib import redirect_stdout, redirect_stderr
 import json
 import os
 from pathlib import Path
-import stat
 import subprocess
 import sys
 
 from agent.es.date_refill import refill_date_filtered_evidence
 
-from .arc_relax_replay import _prepare, _run_pipeline_arm, _MAX_CASE_BYTES
+from .arc_relax_replay import _prepare, _run_pipeline_arm
 from .arc_ordinary_zero_pool import diagnose_zero_pool
-from .arc_semantic_review import _unique_pairs
+from .arc_private_json import _read_private, _unique_pairs
 from .arc_tighten_shadow import CandidatePressure
 
 _ROOT = Path(__file__).resolve().parents[3]
@@ -25,21 +24,6 @@ _MODULE = "agent.es.evidence_core.arc_a9_isolated_replay"
 _MAX_RESULT_BYTES = 8 * 1024 * 1024
 _TIMEOUT = 60
 _USAGE = "python -m " + _MODULE + " --run PRIVATE_CASE.json"
-
-
-def _read_private(path):
-    if os.name != "posix" or not hasattr(os, "O_NOFOLLOW"):
-        raise ValueError("private_input_unsupported")
-    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
-    with os.fdopen(fd, "rb") as stream:
-        info = os.fstat(stream.fileno())
-        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
-                or info.st_mode & 0o077 or not 0 < info.st_size <= _MAX_CASE_BYTES):
-            raise ValueError("private_input_required")
-        raw = stream.read(_MAX_CASE_BYTES + 1)
-    if not 0 < len(raw) <= _MAX_CASE_BYTES:
-        raise ValueError("input_size")
-    return json.loads(raw, object_pairs_hook=_unique_pairs)
 
 
 def _child_env():

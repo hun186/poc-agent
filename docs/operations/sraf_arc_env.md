@@ -368,3 +368,13 @@ A6 選擇性語意資源配置：私有 coordinator `_arc_deep_a6_conditional_se
 
 
 多輪檢索 A/B 觀測比較（候選）：本地執行 `python -m agent.adaptive_retrieval.arc_deep_paired_eval PRIVATE_CASE_OBSERVATIONS.json`。輸入為預先宣告的 1–32 個成對案例陣列，每項 exact keys `case_ordinal`（連續 1..N）、`required_targets`（1..8）、`baseline`、`candidate`。每 arm exact keys `attempt_state`（returned/raised/unknown/unentered）、`result`（實際 returned safe_audit）、`resource`（SRAF_ARC_DEEP_RETRIEVAL_RESOURCE JSON）、`callbacks`（SRAF_ARC_DEEP_CALLBACK_RESOURCE JSON）、`rounds`（SRAF_ARC_DEEP_ROUND_OUTCOME JSON 依輪次）；缺測用 null，不補造。returned 必須完整對帳，unentered 全 null；raised/unknown 保留可用資源資料及已觀測輪次，不比較覆蓋率。每個 attempt 必須個別隔離日誌，固定 case、資料快照、模型與硬預算由操作者事前記錄並核實，工具不驗證來源真偽或等價性。合法停損與真正執行錯誤分開；統計各 arm 全部獨立已測資源及雙充分子集；差值與相對差值僅用雙方皆有測量的案例，明列各 arm observed/missing 及 paired 分母；覆蓋率僅雙方完整返回。完整輪次須首輪零 Planner、後續每輪一次成功返回 Planner、各輪一次 PIT open/close 與非空 canonical pages，總頁數與最後輪 admission 對帳；終止 Planner 呼叫依終止路徑限制。保留停止 Planner 成本、缺測分母、p50/p95，SDK/回呼次數不是 provider calls/tokens。輸出僅 aggregate，不宣稱同快照、報告事實正確性或正式部署授權。不得將私有輸入放入 Git/CI。無網路、模型或 ES IO；正式實機 A/B 仍須獨立核准。
+
+## 多輪 A/B 私有固定案例清冊（候選）
+
+`python -m agent.adaptive_retrieval.arc_deep_pair_journal` 提供離線資料整理，不執行 ES／LLM、不中途補跑、不改正式旗標。使用操作者獨占、靜止的可信 POSIX 本機目錄（0700，檔案 0600，現有路徑不覆寫）；不宣稱跨程序鎖、敵對檔案系統隔離或斷電交易。Windows 暫不支援此私有檔案操作。
+
+1. 事前建立私有 manifest：exact keys `schema=sraf_arc_deep_private_plan_v1`、`snapshot_digest`、`common_config_digest`、`baseline_policy_digest`、`candidate_policy_digest`、`cases`。四個 digest 為小寫 64 字元 SHA-256 十六進位；兩個策略 digest 不同。各 case 為 `case_ordinal`（1..N，最多 32）、唯一 `case_digest`、`required_targets`（1..8）。操作者應事前在私有環境固定並核實資料快照、問題、原始限制、模型、硬預算、版本和旗標；共同設定與 arm 差異分開記錄。digest 僅綁定操作者聲明，不驗證真實資料來源或等價性。
+2. `prepare PRIVATE_MANIFEST.json NEW_PRIVATE_DIR` 建立帶獨立 run_id 的計畫，拒絕重複目錄。
+3. 在每次**獨立核准**且隔離的實際執行之前，`enter PRIVATE_DIR ORDINAL baseline|candidate` 寫入 dispatch intent。此標記不執行或核准任何 provider IO。
+4. 個別擷取原有 safe_audit 與 count-only resource/callback/round JSON。產生私有 packet，exact keys `binding`（完整複製該次 entered-001-baseline.json 等 marker）、`observation`（#666 單 arm exact shape）；使用 `record PRIVATE_DIR ORDINAL ARM PRIVATE_PACKET.json` 驗證同計畫、同案例、同 arm 並一次寫入。缺測保持 null；不得把別次執行紀錄貼上新 binding。完整返回須通過 #666 對帳。工具不自動擷取混合日誌、不證明來源身分。
+5. `inspect PRIVATE_DIR` 輸出純 aggregate；無 intent 視為**清冊中未記錄進入**，有 intent 無結果視為 unknown，已保存 raised/unknown 仍保留獨立成本。禁止額外檔案、孤立結果、重複寫入、異批次 binding、損壞或不私有檔案。全部保存不代表全部成功或真正執行；未完成清冊也不遺漏案例。結果不含 digest、run_id、路徑、題目或原文。所有實機操作、同快照證明、provider 成本及人工報告事實性驗收均另行核准；勿把私有檔案放入 Git/CI。
