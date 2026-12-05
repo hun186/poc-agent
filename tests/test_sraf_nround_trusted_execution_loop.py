@@ -2996,3 +2996,79 @@ def test_legacy_round_query_and_evidence_vocabulary_are_distinct_baseline(monkey
     assert c.safe_progress()["termination"] == "SUFFICIENT"
     # This characterizes input divergence, not a causal loss/quality estimate.
     # The fixture's second page still contains the old vocabulary.
+
+
+def test_admitted_lexical_snapshot_is_shared_by_pit_grant_and_replay(monkeypatch):
+    """Observe the actual trusted path, not an isolated snapshot constructor."""
+    from dataclasses import FrozenInstanceError
+    from agent.adaptive_retrieval import es_pit_adapter, trusted_execution_loop
+
+    monkeypatch.setenv("SRAF_ARC_MODE", "off")
+    c, scope, ev, _, planner_calls, _ = _setup()
+    compiled, granted, replayed = [], [], []
+    original_query = es_pit_adapter._query
+    original_grant = trusted_execution_loop.prepare_private_semantic_grant
+    original_complete = type(c).complete_round
+
+    def capture_query(*args, **kwargs):
+        strategy = kwargs["_lexical_strategy"]
+        assert strategy.constraints is scope
+        assert strategy is c._lexical_strategy
+        assert strategy.optional_terms == kwargs["optional_terms"]
+        with pytest.raises(FrozenInstanceError):
+            strategy.round_number = 99
+        if compiled:
+            assert strategy is not compiled[0]
+            with pytest.raises(ValueError, match="untrusted_round_lexical_strategy"):
+                c._active_lexical_strategy(1, None)
+        compiled.append(strategy)
+        return original_query(*args, **kwargs)
+
+    def capture_grant(**kwargs):
+        strategy = compiled[-1]
+        assert strategy is c._lexical_strategy
+        assert tuple(frozenset(g) for g in kwargs["term_groups"]) == strategy.term_groups
+        assert tuple(kwargs["effective_terms"]) == strategy.effective_terms
+        granted.append(strategy)
+        # Mutating compatibility views cannot modify the admitted strategy.
+        c._groups[0].clear()
+        c._effective.clear()
+        return original_grant(**kwargs)
+
+    def capture_complete(self, *args, **kwargs):
+        strategy = kwargs["_expected_lexical_strategy"]
+        assert strategy is granted[-1] is compiled[-1]
+        replayed.append(strategy)
+        return original_complete(self, *args, **kwargs)
+
+    monkeypatch.setattr(es_pit_adapter, "_query", capture_query)
+    monkeypatch.setattr(trusted_execution_loop, "prepare_private_semantic_grant", capture_grant)
+    monkeypatch.setattr(type(c), "complete_round", capture_complete)
+    result = _run(c, scope, ev, FakeES(_verified_page("A"), _verified_page("B")))
+    assert len(result.rounds) == len(compiled) == len(granted) == len(replayed) == 2
+    assert planner_calls == [1]
+    assert compiled[0].round_number == 1 and compiled[1].round_number == 2
+    assert compiled[0].optional_terms == ()
+    assert compiled[1].optional_terms == ("聯合國聲明",)
+    assert compiled[0].core_terms == compiled[1].core_terms == scope.original_core_terms
+    assert c.safe_progress()["termination"] == "SUFFICIENT"
+    assert "聯合國聲明" not in repr(compiled[1])
+
+
+def test_canonical_replay_rejects_wrong_snapshot_before_evidence_commit(monkeypatch):
+    from dataclasses import replace
+    monkeypatch.setenv("SRAF_ARC_MODE", "off")
+    c, scope, ev, _, planner_calls, _ = _setup()
+    original_complete = type(c).complete_round
+
+    def replace_snapshot(self, *args, **kwargs):
+        # Even an equal-by-value but different snapshot must not be accepted.
+        kwargs["_expected_lexical_strategy"] = replace(kwargs["_expected_lexical_strategy"])
+        return original_complete(self, *args, **kwargs)
+
+    monkeypatch.setattr(type(c), "complete_round", replace_snapshot)
+    with pytest.raises(TrustedNroundExecutionError):
+        _run(c, scope, ev, FakeES(_verified_page("A")))
+    assert c.history == ()
+    assert planner_calls == []
+    assert c.safe_progress()["termination"] == "EVIDENCE_VALIDATION_FAILED"

@@ -16,14 +16,14 @@ from agent.adaptive_retrieval.planner import AdaptiveRetrievalPlanner
 from agent.adaptive_retrieval.request_budget import RequestAdmissionBudget
 
 
-def _coordinator(*, es_calls=24, deadline=0.0):
+def _coordinator(*, es_calls=24, deadline=0.0, required_entities=()):
     scope = QueryConstraints(
         question="研究甲軸、乙軸、丙軸於 2023 年的國際政策影響",
         event_date=DateWindow("2023-08-24", "2023-08-24",
                               "day", "explicit_user", "2023-08-24"),
         analysis_date=DateWindow(),
         allowed_indexes=("news_test",),
-        required_entities=(),
+        required_entities=required_entities,
         original_core_terms=("甲軸", "乙軸", "丙軸"),
     )
     budget = RequestAdmissionBudget(
@@ -327,9 +327,7 @@ def test_installed_elasticsearch_client_has_strict_real_pit_api_signature():
 
 
 def test_all_required_entities_compile_as_hard_nested_aware_filters():
-    c, original, _ = _coordinator()
-    scoped = replace(original, required_entities=("甲軸", "聯合國"))
-    c._constraints = scoped
+    c, scoped, _ = _coordinator(required_entities=("甲軸", "聯合國"))
     es = FakeES(_page([]))
     result = _run(c, scoped, es)
     assert result.hits == []
@@ -387,12 +385,22 @@ def test_required_entities_not_changed_by_optional_strategy_terms():
 
 def test_invalid_query_builder_cannot_drop_required_entity_hard_filters(monkeypatch):
     from agent.adaptive_retrieval import es_pit_adapter as module
-    c, original, _ = _coordinator()
-    scoped = replace(original, required_entities=("甲軸",))
-    c._constraints = scoped
+    c, scoped, _ = _coordinator(required_entities=("甲軸",))
     es = FakeES()
     monkeypatch.setattr(module, "build_main_query_body", lambda **kw: {
         "query": {"function_score": {"query": {"match_all": {}}}}})
     with pytest.raises(LiveRoundESFailure, match="invalid_es_query_builder"):
         _run(c, scoped, es)
     assert es.calls == []
+
+
+def test_pit_rejects_replaced_scope_after_round_admission():
+    c, original, budget = _coordinator()
+    scoped = replace(original, required_entities=("甲軸",))
+    c._constraints = scoped
+    es = FakeES()
+    before = budget.snapshot().remaining_es_calls
+    with pytest.raises(LiveRoundESFailure, match="untrusted_round_lexical_strategy"):
+        _run(c, scoped, es)
+    assert es.calls == []
+    assert budget.snapshot().remaining_es_calls == before

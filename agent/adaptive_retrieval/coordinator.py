@@ -12,7 +12,7 @@ ReportJobWorker imports this coordinator. Its audit exposes counts only.
 from __future__ import annotations
 
 from threading import Lock
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable
 
 from agent.arc_mode import arc_shadow_enabled
@@ -51,6 +51,25 @@ _RECOVERABLE_REPORT_STOPS = frozenset((
     "DIMINISHING_RETURNS", "NO_EXPECTED_GAIN", "NO_NEW_QUERY_PLAN",
     "USER_KEYWORDS_LOCKED",
 ))
+
+
+@dataclass(frozen=True, repr=False)
+class _RoundLexicalStrategy:
+    """Private request-local snapshot; not a new scope or authorization.
+
+    This first migration preserves the legacy asymmetric query/filter policy.
+    It makes the actual lexical inputs immutable and shared before adding a
+    separately admitted cooperative replacement policy.
+    """
+
+    round_number: int
+    constraints: QueryConstraints = field(repr=False)
+    core_terms: tuple[str, ...]
+    optional_terms: tuple[str, ...]
+    term_groups: tuple[frozenset[str], ...]
+    effective_terms: tuple[str, ...]
+    history_terms: tuple[str, ...]
+    approved_plan: BoundNextRoundPlan | None = field(repr=False)
 
 
 class AdaptiveRequestCoordinator:
@@ -99,8 +118,14 @@ class AdaptiveRequestCoordinator:
         for term in effective_terms:
             _bounded_text(term, limit=100)
         self._constraints = constraints
-        self._groups = groups
-        self._effective = list(effective_terms)
+        self._lexical_strategy = _RoundLexicalStrategy(
+            round_number=1, constraints=constraints,
+            core_terms=constraints.original_core_terms, optional_terms=(),
+            term_groups=tuple(frozenset(group) for group in groups),
+            effective_terms=effective_terms,
+            history_terms=constraints.original_core_terms,
+            approved_plan=None,
+        )
         self._budget = budget
         self._planner = planner
         self._arc_deep_semantic_reuse_enabled = _arc_deep_semantic_reuse_enabled
@@ -118,7 +143,6 @@ class AdaptiveRequestCoordinator:
         self._terminal_reason = "NONE"
         self._round = 0
         self._es_slots_this_round = 0
-        self._search_terms = constraints.original_core_terms
         # Retain the exact approved plan object for a later trusted ES adapter.
         # A caller cannot replace it with a same-round plan of its own making.
         self._approved_plan: BoundNextRoundPlan | None = None
@@ -131,6 +155,35 @@ class AdaptiveRequestCoordinator:
         self._owner_preflight_round = 0
         self._owner_preflight_token: object | None = None
         self._owner_preflight_execution_token: object | None = None
+
+    @property
+    def _groups(self) -> list[set[str]]:
+        # Compatibility for rank/frequency callers; no mutable shared groups.
+        return [set(group) for group in self._lexical_strategy.term_groups]
+
+    @property
+    def _effective(self) -> list[str]:
+        return list(self._lexical_strategy.effective_terms)
+
+    @property
+    def _search_terms(self) -> tuple[str, ...]:
+        return self._lexical_strategy.history_terms
+
+    def _active_lexical_strategy(
+        self, round_number: int, plan: BoundNextRoundPlan | None,
+    ) -> _RoundLexicalStrategy:
+        """Read only the exact admitted snapshot while its round is active."""
+        with self._lock:
+            strategy = self._lexical_strategy
+            if (self._phase != "SEARCHING"
+                    or self._round != round_number
+                    or self._budget.rounds_started != round_number
+                    or strategy.round_number != round_number
+                    or strategy.constraints is not self._constraints
+                    or strategy.approved_plan is not plan
+                    or self._approved_plan is not plan):
+                raise ValueError("untrusted_round_lexical_strategy")
+            return strategy
 
     def _terminate_locked(self, reason: str) -> None:
         self._arc_hint = None
@@ -273,6 +326,7 @@ class AdaptiveRequestCoordinator:
         _arc_deep_a6_scope=None,
         _arc_deep_expected_observation: RoundObservation | None = None,
         _arc_deep_expected_a6_pairs: frozenset | None = None,
+        _expected_lexical_strategy: _RoundLexicalStrategy | None = None,
     ) -> RoundEvidenceSummary:
         """Consume external ES results with canonical date/topic checks.
 
@@ -289,8 +343,16 @@ class AdaptiveRequestCoordinator:
                     self._es_slots_this_round == 0 or
                     self._budget.rounds_started != self._round):
                 raise ValueError("round_not_ready_for_assessment")
+            strategy = self._lexical_strategy
+            if (strategy.round_number != self._round
+                    or strategy.constraints is not self._constraints
+                    or strategy.approved_plan is not self._approved_plan
+                    or (_expected_lexical_strategy is not None
+                        and strategy is not _expected_lexical_strategy)):
+                self._terminate_locked("EVIDENCE_VALIDATION_FAILED")
+                raise ValueError("untrusted_round_lexical_strategy")
             self._phase = "ASSESSING"
-            round_terms = self._search_terms
+            round_terms = strategy.history_terms
         try:
             if (type(es_hits) is not list
                     or any(type(hit) is not dict or
@@ -313,7 +375,7 @@ class AdaptiveRequestCoordinator:
                 plan = _arc_deep_a6_scope[2]
                 if coverage_evaluator._a6_facet_plan(
                         previous_round=self._round - 1,
-                        groups=[set(group) for group in self._groups],
+                        groups=[set(group) for group in strategy.term_groups],
                         source_keys=_es_source_keys(es_hits),
                         row_capacity=plan.row_capacity) != plan:
                     raise ValueError("a6_prior_deficit_plan_mismatch")
@@ -321,8 +383,8 @@ class AdaptiveRequestCoordinator:
                 es_hits,
                 date_from=event_window.start,
                 date_to=event_window.end,
-                term_groups=[set(group) for group in self._groups],
-                effective_terms=list(self._effective),
+                term_groups=[set(group) for group in strategy.term_groups],
+                effective_terms=list(strategy.effective_terms),
                 query_for_snippet=query_for_snippet,
                 original_question=self._constraints.question,
                 complete=complete,
@@ -370,7 +432,8 @@ class AdaptiveRequestCoordinator:
                 # Never silently ignore assessment inputs in the old path.
                 raise ValueError("coverage_evaluator_required")
             with self._lock:
-                if self._phase != "ASSESSING":
+                if (self._phase != "ASSESSING"
+                        or self._lexical_strategy is not strategy):
                     raise ValueError("round_was_cancelled")
                 check_a6_commit_window()
                 record = self._ledger.append(
@@ -509,7 +572,13 @@ class AdaptiveRequestCoordinator:
             else:
                 self._round = admission.round_number
                 self._es_slots_this_round = 0
-                self._search_terms = admission.plan.optional_terms
+                self._lexical_strategy = replace(
+                    self._lexical_strategy,
+                    round_number=admission.round_number,
+                    optional_terms=admission.plan.optional_terms,
+                    history_terms=admission.plan.optional_terms,
+                    approved_plan=admission.plan,
+                )
                 self._approved_plan = admission.plan
                 self._phase = "SEARCHING"
             return admission
