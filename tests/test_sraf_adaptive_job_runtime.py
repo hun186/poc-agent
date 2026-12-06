@@ -952,3 +952,11 @@ def test_actual_worker_a6_stages_strict_before_optional_and_shares_batch_limits(
     assert cost["omitted_optional_rows"] == 2 - tested
     assert cost["fresh_logical_checks"] == 3 * (3 + tested)
     assert cost["batch_callback_attempts"] == 1 + tested
+    from docx import Document
+    doc = Document(next(root.glob("*.docx")))
+    text = "\n".join(p.text for p in doc.paragraphs) + "\n" + "\n".join(
+        cell.text for table in doc.tables for row in table.rows for cell in row.cells)
+    assert "智慧檢索資源觀測" in text
+    assert "批次回呼" in text
+    assert f"A6 候選 2／覆核 {tested}／准入 {int(case == 'partial')}" in text
+    assert "供應端 Token 未觀測" in text
