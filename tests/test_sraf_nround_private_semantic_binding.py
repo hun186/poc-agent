@@ -393,3 +393,39 @@ def test_singleton_retry_is_once_only_and_explicit():
         BatchSemanticAssessor(_batch_limits(max_recovery_calls=16), lambda *_: True,
                               call).assess(targets, rows)
     assert len(calls) == 2 and calls[0] == calls[1]
+
+
+def test_adaptive_output_uses_actual_json_shape_and_more_input_capacity():
+    from agent.adaptive_retrieval.semantic_batch import plan_semantic_batches, response_budget_for_prompt
+    targets, passages = _batch_fixture(125, "甲" * 500)
+    fixed = _batch_limits(context_bytes=32768, response_bytes=16384)
+    dynamic = _batch_limits(context_bytes=32768, response_bytes=16384, adaptive_output=True)
+    old = plan_semantic_batches(targets, passages, fixed)
+    new = plan_semantic_batches(targets, passages, dynamic)
+    assert len(new) < len(old)
+    assert sum(b.count for b in new) == 125
+    assert all(b.response_bytes == response_budget_for_prompt(b.prompt, dynamic)
+               and b.input_bytes + b.response_bytes + dynamic.envelope_reserve_bytes <= dynamic.context_bytes
+               for b in new)
+    assert [row["id"] for b in new for row in json.loads(b.prompt)["evidence"]] == list(range(1, 126))
+
+
+def test_adaptive_output_recalculates_children_and_preserves_ordinals():
+    from agent.adaptive_retrieval.semantic_batch import BatchSemanticAssessor
+    targets, passages = _batch_fixture(12)
+    rows = tuple(((str(i), "source"), p) for i, p in enumerate(passages))
+    budgets, calls = {}, []
+    def authorize(batch, bound):
+        budgets[batch.prompt] = batch.response_bytes
+        assert bound == rows[batch.first_id - 1:batch.first_id - 1 + batch.count]
+        return True
+    def call(prompt, *, system_prompt):
+        ids = [row["id"] for row in json.loads(prompt)["evidence"]]
+        calls.append((ids, budgets[prompt]))
+        if len(ids) == 12:
+            return "{}"
+        return json.dumps({"results": [{"id": i, "matches": [1]} for i in ids]})
+    limits = _batch_limits(report_row_limit=48, adaptive_output=True, max_recovery_calls=2)
+    assert BatchSemanticAssessor(limits, authorize, call).assess(targets, rows) == (frozenset({1}),) * 12
+    assert [ids for ids, _ in calls] == [list(range(1, 13)), list(range(1, 7)), list(range(7, 13))]
+    assert all(256 <= budget < calls[0][1] for _, budget in calls[1:])
