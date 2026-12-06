@@ -409,9 +409,14 @@ def test_worker_original_preparation_under_owned_lease(tmp_path, monkeypatch, mo
         return
     assert len(prompts) == 2 and len(plans) == 1 and len(factory) == 1
     assert queries[0][0] == ("甲軸", "乙軸")
-    assert set(queries[0][1]) == {"甲軸", "乙軸", "丙軸"}
+    from agent.es.zh_variants import expand_zh_script_variants
+    expected_groups = (
+        frozenset(expand_zh_script_variants("甲軸")),
+        frozenset(expand_zh_script_variants("乙軸") + expand_zh_script_variants("丙軸")),
+    )
+    assert set(queries[0][1]) == set().union(*expected_groups)
     assert evidence_groups[0][1] == queries[0][1]
-    assert frozenset(("乙軸", "丙軸")) in evidence_groups[0][0]
+    assert evidence_groups[0][0] == expected_groups
     assert queries[1][0] == ("甲軸", "外交回應")
     assert plans[0]["cooperative_lexical_strategy"]["previous_executed_strategies"][0]["core_terms"] == ["甲軸", "乙軸"]
     assert persisted.status == "completed" and reports == [1]
