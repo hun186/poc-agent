@@ -701,6 +701,15 @@ def test_actual_worker_batch_cost_reaches_next_planner_without_scalar_cost(tmp_p
     observed = [json.loads(row.getMessage().split("SRAF_ARC_DEEP_BATCH_ROUND_COST=", 1)[1])
                 for row in caplog.records if row.getMessage().startswith("SRAF_ARC_DEEP_BATCH_ROUND_COST=")]
     assert len(observed) == (0 if mode == "off" else 2)
+    from docx import Document
+    doc = Document(next(root.glob("*.docx")))
+    rendered = "\n".join(p.text for p in doc.paragraphs) + "\n" + "\n".join(
+        cell.text for table in doc.tables for row in table.rows for cell in row.cells)
+    assert ("智慧檢索資源觀測" in rendered) is (mode != "off")
+    if mode != "off":
+        assert f"批次回呼 {len(calls)} 次" in rendered
+        assert "ES SDK 呼叫 6 次" in rendered
+        assert "供應端 Token 未觀測" in rendered
 
 
 def test_batch_round_cost_invalid_or_inconsistent_counts_abstain():
