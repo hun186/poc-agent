@@ -93,7 +93,9 @@ def _preparation_response(prompt, system_prompt, *, question, vocabulary):
     raise ValueError("invalid_worker_preparation_boundary")
 
 
-def _run_arm(client, index, docs, case, advanced, root, *, min_support=2, prepare=False):
+def _run_arm(client, index, docs, case, advanced, root, *, min_support=2, prepare=False,
+             admission=None):
+    _require(admission is None or prepare, "invalid_worker_natural_admission")
     _require(not prepare or advanced, "invalid_worker_preparation_boundary")
     # Imports only in the isolated experiment. The real Worker, store, report
     # generator and exporter remain in use. No default provider is injected.
@@ -112,18 +114,49 @@ def _run_arm(client, index, docs, case, advanced, root, *, min_support=2, prepar
         AdaptiveJobIntent, AdaptiveJobRuntime, create_adaptive_job)
     from api.core.presenters.evidence_usage import safe_evidence_usage
 
-    scope = QueryConstraints(question=case.question,
-        event_date=DateWindow(case.date, case.date, "day", "explicit_user", case.date),
-        analysis_date=DateWindow(), allowed_indexes=(index,),
-        required_entities=(case.entity,), original_core_terms=case.core_terms)
-    facet = " ".join(case.core_terms)
-    intent = AdaptiveJobIntent(scope, ((case.entity,), *((term,) for term in case.core_terms)),
-                               (case.entity, *case.core_terms), (facet,))
     root.mkdir()
     store = ReportJobStore(root / "jobs.db")
     store.initialize()
-    job, _ = create_adaptive_job(store, intent=intent, owner_id="isolated-benchmark",
-                                 idempotency_key="case", max_active_jobs=1)
+    if admission is None:
+        scope = QueryConstraints(question=case.question,
+            event_date=DateWindow(case.date, case.date, "day", "explicit_user", case.date),
+            analysis_date=DateWindow(), allowed_indexes=(index,),
+            required_entities=(case.entity,), original_core_terms=case.core_terms)
+        facet = " ".join(case.core_terms)
+        intent = AdaptiveJobIntent(scope, ((case.entity,), *((term,) for term in case.core_terms)),
+                                   (case.entity, *case.core_terms), (facet,))
+        job, _ = create_adaptive_job(store, intent=intent, owner_id="isolated-benchmark",
+                                     idempotency_key="case", max_active_jobs=1)
+    else:
+        policy, principal = admission
+        from api.services.sraf_deep_scope_policy import DeepQuestionUnsupported
+        # Verify rejected extra prose cannot silently become a broader job.
+        try:
+            policy.admit(store, principal=principal, prompt=case.question + "\n只限其他索引",
+                         idempotency_key="rejected")
+        except DeepQuestionUnsupported:
+            pass
+        else:
+            raise ValueError("invalid_worker_natural_admission")
+        _require(store.list_owned_summaries(owner_kind="user", owner_id=principal.subject) == [],
+                 "invalid_worker_natural_admission")
+        job, created = policy.admit(store, principal=principal, prompt=case.question,
+                                    idempotency_key="case")
+        intent = AdaptiveJobIntent.from_options(job.options, job.prompt)
+        scope = intent.constraints
+        _require(created and job.prompt == case.question
+                 and scope.question == case.question
+                 and scope.allowed_indexes == (index,)
+                 and scope.event_date.start == scope.event_date.end == case.date
+                 and scope.event_date.source == "explicit_user"
+                 and scope.original_core_terms == (case.entity + "".join(case.core_terms),)
+                 and intent.target_aspects == ("主要事件",)
+                 and not scope.required_entities
+                 and policy.check_owner_index(job, index)
+                 and not policy.check_owner_index(job, "outside-benchmark")
+                 and policy.check_question_branches(job, scope, ("CANONICAL_MAIN",)),
+                 "invalid_worker_natural_admission")
+        facet = intent.target_aspects[0]
     oracle = truth_assessor(case, docs, facet)
     propose = proposal_callback(case, cooperative=advanced)
     counts = {"pit_open": 0, "search": 0, "pit_close": 0}
@@ -148,10 +181,12 @@ def _run_arm(client, index, docs, case, advanced, root, *, min_support=2, prepar
         return oracle(target, evidence)
 
     def owner(live, name):
-        return live.owner_id == "isolated-benchmark" and live.job_id == job.job_id and name == index
+        return (live.owner_id == "isolated-benchmark" and live.job_id == job.job_id and name == index
+                and (admission is None or policy.check_owner_index(live, name)))
 
     def branches(live, constraints, names):
-        return owner(live, index) and constraints == scope and names == ("CANONICAL_MAIN",)
+        return (owner(live, index) and constraints == scope and names == ("CANONICAL_MAIN",)
+                and (admission is None or policy.check_question_branches(live, constraints, names)))
 
     def authorize_preparation(live, constraints, prompt, system_prompt):
         if not prepare or not branches(live, constraints, ("CANONICAL_MAIN",)) or any(counts.values()):
@@ -311,6 +346,12 @@ def _run_arm(client, index, docs, case, advanced, root, *, min_support=2, prepar
                "report_source_recall": None, "retrieval_receipt": None}
     if prepare:
         outcome["preparation"] = preparation_observation
+    if admission is not None:
+        outcome["natural_admission"] = {
+            "compiled_from_original_question": True, "persisted_intent_readback": True,
+            "worker_policy_recheck": True, "unsupported_prompt_rejected": True,
+            "date_precision": scope.event_date.precision, "topic_count": len(scope.original_core_terms),
+            "aspect_count": len(intent.target_aspects), "controlled_principal": True}
     if persisted.status != "completed":
         # Safe lack of sufficient evidence is a valid experimental outcome;
         # unexpected failures are not quietly counted as negative quality.
@@ -425,7 +466,7 @@ def run_controlled_worker_pair(client, index, docs, cases, corpus_digest, *, min
                 os.environ[key] = value
 
 
-def run_controlled_prepared_worker(client, index, docs, cases, corpus_digest):
+def run_controlled_prepared_worker(client, index, docs, cases, corpus_digest, *, natural_admission=False):
     """Separate one-case preparation wiring probe; not a matched A/B/C cohort."""
     from tools.sraf_benchmark_ordinary_worker import _loopback_only
     matches = [case for case in cases if case.scenario == "already_sufficient"]
@@ -434,6 +475,10 @@ def run_controlled_prepared_worker(client, index, docs, cases, corpus_digest):
     # Retain the original corpus and case truth; the input variant is disclosed.
     natural = replace(case, question=f"請整理{case.date} {case.entity}的"
                       f"{''.join(case.core_terms)}情形，並附上可核對的來源。")
+    if natural_admission:
+        year, month, day = (int(part) for part in case.date.split("-"))
+        natural = replace(case, question=f"請分析{year}年{month}月{day}日，"
+                          f"{case.entity}{''.join(case.core_terms)}的主要事件。")
     old = {key: os.environ.get(key) for key in _POLICY}
     os.environ.update(_POLICY)
     violations = []
@@ -445,15 +490,36 @@ def run_controlled_prepared_worker(client, index, docs, cases, corpus_digest):
             _require(client.indices.get_settings(index=index).body[index]["settings"]["index"]["blocks"]["write"]
                      == "true", "benchmark_index_not_readonly")
             with TemporaryDirectory(prefix="sraf-prepared-worker-") as tmp:
-                outcome = _run_arm(client, index, docs, natural, True, Path(tmp) / "C",
-                                   min_support=4, prepare=True)
+                if natural_admission:
+                    from api.security.models import AuthPrincipal
+                    from api.security.scopes import REGISTERED_SCOPES
+                    import api.services.auth_store as auth_store_module
+                    from api.services.sraf_deep_scope_policy import DeepOwnerGrant, DeepScopePolicy
+                    # The server's authentication boundary is controlled; no
+                    # actual credential, account mutation, or production store.
+                    name = "isolated-benchmark"
+                    stamp = "2000-01-01T00:00:00+00:00"
+                    account = {"status": "active", "created_at": stamp, "role": "superuser"}
+                    auth = SimpleNamespace(
+                        get_user=lambda owner: dict(account) if owner == name else None,
+                        is_token_denied=lambda credential: credential != "synthetic-boundary")
+                    principal = AuthPrincipal("user", name, "superuser", REGISTERED_SCOPES,
+                                              "synthetic-boundary", stamp)
+                    policy = DeepScopePolicy((DeepOwnerGrant(name, stamp, (index,)),), 1)
+                    with patch.object(auth_store_module, "AUTH_STORE", auth):
+                        outcome = _run_arm(client, index, docs, natural, True, Path(tmp) / "C",
+                                           min_support=4, prepare=True, admission=(policy, principal))
+                else:
+                    outcome = _run_arm(client, index, docs, natural, True, Path(tmp) / "C",
+                                       min_support=4, prepare=True)
         _require(not violations and outcome["report_delivered"]
                  and outcome["completed_rounds"] == 1,
                  "invalid_worker_preparation_boundary")
-        return {"scope": "actual_worker_controlled_preparation_probe_not_matched_abc",
+        return {"scope": ("actual_natural_scope_admission_worker_probe_not_matched_abc"
+                          if natural_admission else "actual_worker_controlled_preparation_probe_not_matched_abc"),
                 "corpus_digest": corpus_digest, "case": case.ordinal,
-                "question_variant": "natural_language_explicit_date",
-                "scope_intent_prebound": True, "llm_executed": False,
+                "question_variant": "bounded_natural_scope_grammar" if natural_admission else "natural_language_explicit_date",
+                "scope_intent_prebound": not natural_admission, "llm_executed": False,
                 "full_abc_comparable": False, "C": outcome}
     finally:
         for key, value in old.items():

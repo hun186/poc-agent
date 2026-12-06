@@ -41,7 +41,7 @@ def metrics(ids, relevant):
 
 def matched_worker_receipt(ordinary, worker):
     """Aggregate attested matched-case observations, without equating policies."""
-    reason = "invalid_matched_worker_receipt", "invalid_worker_preparation_boundary"
+    reason = "invalid_matched_worker_receipt"
 
     def require(condition):
         _require(condition, reason)
@@ -146,7 +146,7 @@ def _complete(response):
 
 
 def run(documents, seed, top_k, *, multi_round=False, suite="original", worker_pair=False,
-        worker_min_support=2, ordinary_worker=False, prepared_worker=False):
+        worker_min_support=2, ordinary_worker=False, prepared_worker=False, natural_admission_worker=False):
     # Only explicit worker_pair imports the controlled report path; never
     # use application ES configuration for this benchmark.
     from elasticsearch import Elasticsearch, helpers
@@ -162,6 +162,8 @@ def run(documents, seed, top_k, *, multi_round=False, suite="original", worker_p
              and (worker_pair or worker_min_support == 2), "invalid_worker_benchmark_threshold")
     _require(type(prepared_worker) is bool and (not prepared_worker or suite == "challenge"),
              "invalid_worker_preparation_boundary")
+    _require(type(natural_admission_worker) is bool and (not natural_admission_worker or suite == "challenge"),
+             "invalid_worker_natural_admission")
     docs, cases, digest = generate_corpus(documents, seed, suite=suite)
     known = {d["uuid"] for d in docs}
     index = "sraf-benchmark-" + uuid.uuid4().hex
@@ -265,6 +267,11 @@ def run(documents, seed, top_k, *, multi_round=False, suite="original", worker_p
         if prepared_worker:
             from tools.sraf_benchmark_worker_pair import run_controlled_prepared_worker
             prepared = run_controlled_prepared_worker(client, index, docs, cases, digest)
+        natural_admission = None
+        if natural_admission_worker:
+            from tools.sraf_benchmark_worker_pair import run_controlled_prepared_worker
+            natural_admission = run_controlled_prepared_worker(
+                client, index, docs, cases, digest, natural_admission=True)
         _require(client.count(index=index).body["count"] == documents, "final_count_mismatch")
     return {"schema": "sraf_retrieval_benchmark_query_diagnostics_v1",
             "corpus_version": CHALLENGE_VERSION if suite == "challenge" else VERSION,
@@ -277,6 +284,7 @@ def run(documents, seed, top_k, *, multi_round=False, suite="original", worker_p
                 "controlled_cooperative_multiround": cooperative_paired} if multi_round else {}),
             **({"controlled_worker_pair": worker} if worker_pair else {}),
             **({"controlled_prepared_worker": prepared} if prepared_worker else {}),
+            **({"controlled_natural_admission_worker": natural_admission} if natural_admission_worker else {}),
             **({"controlled_ordinary_worker": ordinary,
                 "matched_worker_receipt": matched_worker_receipt(ordinary, worker)} if ordinary_worker else {})}
 
@@ -331,7 +339,11 @@ def main(argv=None):
                         help="also run actual ordinary A Worker on the same isolated index")
     parser.add_argument("--prepared-worker", action="store_true",
                         help="separate challenge C natural-language preparation wiring probe")
+    parser.add_argument("--natural-admission-worker", action="store_true",
+                        help="separate bounded natural-question admission plus C Worker probe")
     args = parser.parse_args(argv)
+    if args.natural_admission_worker and args.suite != "challenge":
+        parser.error("--natural-admission-worker requires --suite challenge")
     if args.prepared_worker and args.suite != "challenge":
         parser.error("--prepared-worker requires --suite challenge")
     if args.ordinary_worker and not args.worker_pair:
@@ -349,7 +361,7 @@ def main(argv=None):
         report = run(args.documents, args.seed, args.top_k, multi_round=args.multi_round,
                      suite=args.suite, worker_pair=args.worker_pair,
                      worker_min_support=args.worker_min_support, ordinary_worker=args.ordinary_worker,
-                     prepared_worker=args.prepared_worker)
+                     prepared_worker=args.prepared_worker, natural_admission_worker=args.natural_admission_worker)
         print(json.dumps(report, sort_keys=True))
         if args.multi_round and not all(report[key]["all_attempts_comparable"] for key in (
                 "controlled_multiround", "controlled_cooperative_multiround")):
@@ -382,7 +394,8 @@ def main(argv=None):
                               "ordinary_benchmark_network_denied", "ordinary_benchmark_scope_denied",
                               "ordinary_benchmark_source_denied", "ordinary_benchmark_boundary_denied",
                               "ordinary_benchmark_report_projection", "ordinary_benchmark_execution",
-                              "ordinary_benchmark_truth_binding", "ordinary_benchmark_delivery", "ordinary_benchmark_case_mismatch", "invalid_matched_worker_receipt"
+                              "ordinary_benchmark_truth_binding", "ordinary_benchmark_delivery", "ordinary_benchmark_case_mismatch", "invalid_matched_worker_receipt",
+                              "invalid_worker_preparation_boundary", "invalid_worker_natural_admission"
                           } else "see_isolated_test_contract",
                           "source_locations": _safe_failure_locations(exc)}), file=sys.stderr)
         return 2
