@@ -122,8 +122,7 @@ def run_trusted_nround(
                 type(_batch_limits) is not SemanticBatchLimits
                 or not callable(_batch_authorize) or not callable(_batch_call)
                 or semantic_assessor is not None or job_scope_binding is None
-                or _observation_capture is not None  # legacy scalar comparison schema
-                or coordinator._arc_deep_evidence_relax_enabled is True))
+                or _observation_capture is not None))  # legacy scalar comparison schema
             or (job_scope_binding is None and
                 not callable(attest_whole_query_scope))
             or (job_scope_binding is not None and (
@@ -376,7 +375,8 @@ def run_trusted_nround(
                     job_scope_binding.recheck_semantic_authorization(frozen)
                     state = coordinator.safe_progress()
                     snapshot = coordinator._budget.snapshot()
-                    if (state["phase"] != "SEARCHING"
+                    if ((a6_scope is not None and not a6_enabled())
+                            or state["phase"] != "SEARCHING"
                             or state["round"] != frozen.round_number
                             or snapshot.remaining_seconds <= snapshot.generation_reserve_seconds
                             or coordinator._active_lexical_strategy(frozen.round_number, next_plan)
@@ -419,7 +419,13 @@ def run_trusted_nround(
 
                 def observe_batch(rows, planned, attempts, fresh, reused):
                     nonlocal batch_plan_counts
-                    batch_plan_counts = (rows, planned, attempts, fresh, reused)
+                    if batch_plan_counts is None:
+                        batch_plan_counts = (rows, planned, attempts, fresh, reused)
+                    else:
+                        old_rows, old_planned, old_attempts, old_fresh, old_reused = batch_plan_counts
+                        batch_plan_counts = (old_rows + rows, old_planned + planned,
+                            old_attempts + attempts, tuple(x+y for x,y in zip(old_fresh, fresh)),
+                            tuple(x+y for x,y in zip(old_reused, reused)))
 
                 def reuse_batch_targets(targets, row):
                     pair, evidence = row
@@ -454,7 +460,7 @@ def run_trusted_nround(
                                     staged_semantic_keys.add(semantic_key(targets[index], evidence, pair))
                     full = sum(len(mask) == len(targets) for mask in reused_masks)
                     reused = sum(map(len, reused_masks))
-                    batch_reuse_receipt = {
+                    wave_receipt = {
                         "canonical_rows": len(rows),
                         "reused_rows": full,
                         "partially_reused_rows": sum(0 < len(mask) < len(targets) for mask in reused_masks),
@@ -462,6 +468,11 @@ def run_trusted_nround(
                         "positive_verdicts_reused": reused,
                         "fresh_logical_checks": len(rows) * len(targets) - reused,
                     }
+                    if batch_reuse_receipt is None:
+                        batch_reuse_receipt = wave_receipt
+                    else:
+                        batch_reuse_receipt = {k: batch_reuse_receipt[k] + v
+                                               for k, v in wave_receipt.items()}
 
                 batch_assessor = BatchSemanticAssessor(
                     _batch_limits, authorize_batch, call_batch,
@@ -504,7 +515,9 @@ def run_trusted_nround(
                     query_for_snippet=query_for_snippet,
                     complete=True,
                     assessor=guarded_semantic_assessor if batch_assessor is None else None,
-                    **({"_batch_assessor": batch_assessor} if batch_assessor is not None else {}),
+                    **({"_batch_assessor": batch_assessor,
+                        "_batch_remaining_calls": lambda: coordinator._budget.remaining_semantic_batch_calls}
+                       if batch_assessor is not None else {}),
                     max_semantic_checks=max_semantic_checks_per_round,
                     **({"_arc_deep_a6_scope": a6_scope} if a6_scope is not None else {}),
                     **({"_arc_a6_conditional_scope": lambda: (
@@ -630,6 +643,7 @@ def run_trusted_nround(
                 try:
                     _LOG.warning("SRAF_ARC_DEEP_BATCH_REUSE=%s", json.dumps({
                         "round": record.number, **batch_reuse_receipt,
+                        "omitted_optional_rows": len(grant._arc_a6_pairs) - grant._arc_a6_tested_count,
                         "batch_calls_claimed": coordinator._budget.semantic_batches_claimed - batch_claims_before,
                         "scope": "completed_attested_same_request_round",
                         "provider_llm_calls": None, "prompt_tokens": None,
@@ -641,7 +655,8 @@ def run_trusted_nround(
                 rows, planned, attempted, fresh, reused = batch_plan_counts
                 if attempted == batch_attempts == coordinator._budget.semantic_batches_claimed - batch_claims_before:
                     batch_cost = DeepBatchRoundCost(rows, planned, attempted, batch_input_bytes,
-                        batch_output_bytes, batch_elapsed_ms, fresh, reused)
+                        batch_output_bytes, batch_elapsed_ms, fresh, reused,
+                        omitted_rows=len(grant._arc_a6_pairs) - grant._arc_a6_tested_count)
             feedback = observe_completed_round(measurement, coordinator=coordinator,
                                     fetched=fetched, record=record, evaluator=evaluator,
                                     conditional_skips=grant._arc_a6_conditional_skips,
