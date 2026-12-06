@@ -7,6 +7,7 @@ LLM, no provider tokens, no factual report-quality or causal superiority claim.
 from __future__ import annotations
 
 from dataclasses import replace
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -124,7 +125,7 @@ def _multifacet_truth(case, docs):
 
 def _run_arm(client, index, docs, case, advanced, root, *, min_support=2, prepare=False,
              admission=None, multi_aspect=False):
-    _require(admission is None or prepare, "invalid_worker_natural_admission")
+    _require(admission is None or prepare or not advanced, "invalid_worker_natural_admission")
     _require(not multi_aspect or (admission is not None and prepare), "invalid_worker_natural_admission")
     _require(not prepare or advanced, "invalid_worker_preparation_boundary")
     # Imports only in the isolated experiment. The real Worker, store, report
@@ -317,7 +318,8 @@ def _run_arm(client, index, docs, case, advanced, root, *, min_support=2, prepar
     elapsed = (monotonic_ns() - start) // 1000000
     persisted = store.get(job.job_id)
     checkpoint = NroundCheckpointStore(store.db_path).get_public(job.job_id)
-    _require(not violations and persisted.options == job.options and checkpoint is not None,
+    _require(not violations and persisted.options == job.options and persisted.prompt == case.question
+             and checkpoint is not None,
              "invalid_worker_benchmark_execution")
     files = list(reports.glob("*.docx"))
     # Establish actual completed multi-round coverage even for a task that
@@ -394,6 +396,7 @@ def _run_arm(client, index, docs, case, advanced, root, *, min_support=2, prepar
     if prepare:
         outcome["preparation"] = preparation_observation
     if admission is not None:
+        outcome["question_digest"] = hashlib.sha256(persisted.prompt.encode("utf-8")).hexdigest()
         outcome["natural_admission"] = {
             "compiled_from_original_question": True, "persisted_intent_readback": True,
             "worker_policy_recheck": True, "unsupported_prompt_rejected": True,
@@ -531,11 +534,19 @@ def _verify_natural_stress(scenario, outcome):
         raise ValueError("invalid_worker_natural_admission")
 
 
+def _natural_question_case(case, *, multi_aspect=False):
+    year, month, day = (int(part) for part in case.date.split("-"))
+    return replace(case, question=f"請分析{year}年{month}月{day}日，"
+                   f"{case.entity}{''.join(case.core_terms)}的"
+                   f"{'、'.join(_MULTI_ASPECTS) if multi_aspect else '主要事件'}。")
+
+
 def run_controlled_prepared_worker(client, index, docs, cases, corpus_digest, *, natural_admission=False,
-                                   scenario="already_sufficient", multi_aspect=False):
+                                   scenario="already_sufficient", multi_aspect=False, advanced=True):
     """Separate one-case preparation wiring probe; not a matched A/B/C cohort."""
     _require(scenario == "already_sufficient" or (natural_admission and scenario in
              ("independent_concepts", "sparse_truth")), "invalid_worker_natural_admission")
+    _require(advanced or (natural_admission and not multi_aspect), "invalid_worker_natural_admission")
     _require(not multi_aspect or (natural_admission and scenario == "independent_concepts"),
              "invalid_worker_natural_admission")
     from tools.sraf_benchmark_ordinary_worker import _loopback_only
@@ -546,10 +557,7 @@ def run_controlled_prepared_worker(client, index, docs, cases, corpus_digest, *,
     natural = replace(case, question=f"請整理{case.date} {case.entity}的"
                       f"{''.join(case.core_terms)}情形，並附上可核對的來源。")
     if natural_admission:
-        year, month, day = (int(part) for part in case.date.split("-"))
-        natural = replace(case, question=f"請分析{year}年{month}月{day}日，"
-                          f"{case.entity}{''.join(case.core_terms)}的"
-                          f"{'、'.join(_MULTI_ASPECTS) if multi_aspect else '主要事件'}。")
+        natural = _natural_question_case(case, multi_aspect=multi_aspect)
     old = {key: os.environ.get(key) for key in _POLICY}
     os.environ.update(_POLICY)
     violations = []
@@ -578,13 +586,18 @@ def run_controlled_prepared_worker(client, index, docs, cases, corpus_digest, *,
                                               "synthetic-boundary", stamp)
                     policy = DeepScopePolicy((DeepOwnerGrant(name, stamp, (index,)),), 1)
                     with patch.object(auth_store_module, "AUTH_STORE", auth):
-                        outcome = _run_arm(client, index, docs, natural, True, Path(tmp) / "C",
-                                           min_support=4, prepare=True, admission=(policy, principal),
+                        outcome = _run_arm(client, index, docs, natural, advanced, Path(tmp) / ("C" if advanced else "B"),
+                                           min_support=4, prepare=advanced, admission=(policy, principal),
                                            multi_aspect=multi_aspect)
                 else:
                     outcome = _run_arm(client, index, docs, natural, True, Path(tmp) / "C",
                                        min_support=4, prepare=True)
         _require(not violations, "invalid_worker_preparation_boundary")
+        if not advanced:
+            _require("preparation" not in outcome and outcome["callbacks"]["batch"] == 0,
+                     "invalid_worker_natural_admission")
+            return {"B": outcome, "case": case.ordinal, "scenario": scenario,
+                    "corpus_digest": corpus_digest, "scope": "actual_natural_admission_basic_worker"}
         if scenario == "already_sufficient":
             _require(outcome["report_delivered"] and outcome["completed_rounds"] == 1
                      and outcome["callbacks"]["planner"] == 0,
@@ -609,3 +622,62 @@ def run_controlled_prepared_worker(client, index, docs, cases, corpus_digest, *,
                 os.environ.pop(key, None)
             else:
                 os.environ[key] = value
+
+
+def _verify_natural_matched_questions(ordinary, pair, natural_cases):
+    """Exact persisted prompt identity, case order and shared fixture binding."""
+    reason = "invalid_worker_natural_admission"
+    _require([row["case"] for row in ordinary["cases"]] ==
+             [row["case"] for row in pair["cases"]] ==
+             [case.ordinal for case in natural_cases], reason)
+    _require(ordinary["corpus_digest"] == pair["corpus_digest"], reason)
+    for a, bc, case in zip(ordinary["cases"], pair["cases"], natural_cases):
+        expected = hashlib.sha256(case.question.encode("utf-8")).hexdigest()
+        _require(a["A"]["question_digest"] == bc["B"]["question_digest"] ==
+                 bc["C"]["question_digest"] == expected, reason)
+        _require(bc["truth_documents"] == len(case.relevant)
+                 and bc["B"]["natural_admission"]["compiled_from_original_question"] is True
+                 and bc["C"]["natural_admission"]["compiled_from_original_question"] is True
+                 and "preparation" not in bc["B"]
+                 and bc["C"]["preparation"]["executed_first_round_adopted"] is True, reason)
+
+
+def run_controlled_natural_matched(client, index, docs, cases, corpus_digest):
+    """Matched natural prompt, actual A/B/C Workers; policies remain distinct."""
+    from tools.sraf_benchmark_ordinary_worker import run_controlled_ordinary_worker
+    from tools.sraf_retrieval_benchmark import matched_worker_receipt
+    _require(tuple(case.scenario for case in cases) ==
+             ("independent_concepts", "already_sufficient", "sparse_truth"),
+             "invalid_worker_natural_admission")
+    natural_cases = tuple(_natural_question_case(case) for case in cases)
+    ordinary = run_controlled_ordinary_worker(client, index, docs, natural_cases, corpus_digest)
+    rows = []
+    for case in cases:
+        row = {"case": case.ordinal, "scenario": case.scenario,
+               "truth_documents": len(case.relevant)}
+        for advanced in ((False, True) if case.ordinal % 2 else (True, False)):
+            name = "C" if advanced else "B"
+            observation = run_controlled_prepared_worker(
+                client, index, docs, cases, corpus_digest, natural_admission=True,
+                scenario=case.scenario, advanced=advanced)
+            _require(observation["case"] == case.ordinal
+                     and observation["corpus_digest"] == corpus_digest,
+                     "invalid_worker_natural_admission")
+            row[name] = observation[name]
+        rows.append(row)
+    pair = {"cases": rows, "corpus_digest": corpus_digest, "llm_executed": False,
+            "same_write_blocked_synthetic_index": True,
+            "coverage_profile": "natural_four_source_stress"}
+    _verify_natural_matched_questions(ordinary, pair, natural_cases)
+    receipt = matched_worker_receipt(ordinary, pair)
+    return {"scope": "matched_natural_questions_actual_worker_controlled_callbacks",
+            "same_original_questions": True, "full_abc_comparable": False,
+            "ordinary": ordinary, "pair": pair, "receipt": receipt,
+            "preparation_claims_separate_from_retrieval_callbacks": {
+                "A": None, "B": 0, "C": sum(row["C"]["preparation"]["claims"] for row in rows)},
+            "preparation_policy": {"A": ordinary["controlled_preparation"],
+                                   "B": "literal_compiled_scope_no_pre_round_preparation",
+                                   "C": "guarded_pre_round_preparation"},
+            "excluded_from_C": ["pressure_query_and_candidate_expansion",
+                                "provider_context_discovery", "real_model_quality"],
+            "http_jwt_executed": False, "llm_executed": False}

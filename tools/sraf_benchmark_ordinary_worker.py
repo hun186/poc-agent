@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections import defaultdict, OrderedDict
 from contextlib import ExitStack, contextmanager
+import hashlib
 import json
 import socket
 from pathlib import Path
@@ -182,7 +183,7 @@ def _run_case(client, index, docs, case, root):
     elapsed = (monotonic_ns() - start) // 1000000
     persisted = store.get(job.job_id)
     files = list((root / "reports").glob("*.docx"))
-    _require(not violations and persisted.status == "completed"
+    _require(not violations and persisted.status == "completed" and persisted.prompt == case.question
              and len(files) == len(exports) == 1 and files[0].name == persisted.docx_basename
              and counts["search"] > 0 and calls["router"] == 1 and calls["data_agent"] == 2,
              "ordinary_benchmark_execution")
@@ -208,6 +209,7 @@ def _run_case(client, index, docs, case, root):
              and all(identity in rendered for identity in citations),
              "ordinary_benchmark_delivery")
     return {"job_status": persisted.status, "word_published": True,
+            "question_digest": hashlib.sha256(persisted.prompt.encode("utf-8")).hexdigest(),
             "report_delivered": synthesized, "callbacks": calls, "es_sdk_attempts": counts["search"],
             "elapsed_ms": elapsed, "raw_search_sources": len(seen),
             "raw_relevant_sources": len(seen & case.relevant),
