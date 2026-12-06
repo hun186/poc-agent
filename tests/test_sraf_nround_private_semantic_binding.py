@@ -429,3 +429,51 @@ def test_adaptive_output_recalculates_children_and_preserves_ordinals():
     assert BatchSemanticAssessor(limits, authorize, call).assess(targets, rows) == (frozenset({1}),) * 12
     assert [ids for ids, _ in calls] == [list(range(1, 13)), list(range(1, 7)), list(range(7, 13))]
     assert all(256 <= budget < calls[0][1] for _, budget in calls[1:])
+
+
+def test_cached_batch_partition_preserves_order_and_reauthorizes_without_io():
+    from agent.adaptive_retrieval.semantic_batch import BatchSemanticAssessor
+    targets, passages = _batch_fixture(4)
+    rows = tuple(((str(i), "source"), p) for i, p in enumerate(passages))
+    calls, checks, remembered = [], [], []
+    def authorize(batch, bound):
+        checks.append(tuple(row[0][0] for row in bound))
+        assert len(json.loads(batch.prompt)["evidence"]) == len(bound)
+        return True
+    def call(prompt, *, system_prompt):
+        calls.append(json.loads(prompt))
+        return json.dumps({"results": [{"id": row["id"], "matches": [0]}
+                                      for row in calls[-1]["evidence"]]})
+    assessor = BatchSemanticAssessor(_batch_limits(adaptive_output=True), authorize, call,
+        _reuse_row=lambda ts, row: row[0][0] in ("0", "2"),
+        _remember=lambda *args: remembered.append(args))
+    verdicts = assessor.assess(targets, rows)
+    assert verdicts == (frozenset({0, 1}), frozenset({0}), frozenset({0, 1}), frozenset({0}))
+    assert len(calls) == 1 and len(calls[0]["evidence"]) == 2
+    assert checks.count(("0", "2")) == 2
+    assert checks.count(("1", "3")) == 3
+    assert remembered[0][1:] == (rows, verdicts, (0, 2))
+
+
+@pytest.mark.parametrize("case", ["all", "denied", "revoked"])
+def test_fully_cached_batch_no_transport_and_revocation_is_fail_closed(case):
+    from agent.adaptive_retrieval.semantic_batch import BatchSemanticAssessor, SemanticBatchError
+    targets, passages = _batch_fixture(2)
+    rows = tuple(((str(i), "source"), p) for i, p in enumerate(passages))
+    checks, remembered, live = [], [], [True]
+    def authorize(batch, bound):
+        checks.append(bound)
+        if case == "revoked" and len(checks) == 2:
+            live[0] = False
+        return case != "denied"
+    def forbid(*args, **kwargs):
+        pytest.fail("cached rows must not consume transport quota")
+    assessor = BatchSemanticAssessor(_batch_limits(), authorize, forbid,
+        _reuse_row=lambda ts, row: live[0], _remember=lambda *args: remembered.append(args))
+    if case == "all":
+        assert assessor.assess(targets, rows) == (frozenset({0, 1}),) * 2
+        assert len(remembered) == 1 and len(checks) == 2
+    else:
+        with pytest.raises(SemanticBatchError):
+            assessor.assess(targets, rows)
+        assert not remembered
