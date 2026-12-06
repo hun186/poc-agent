@@ -238,3 +238,47 @@ def test_semantic_batch_admission_is_request_wide_nonrefundable_and_round_bound(
     clock[0] = 80
     assert c.claim_semantic_batch(1) == 0
     assert c.semantic_batches_claimed == 0
+
+
+@pytest.mark.parametrize("different", [None, "duration", "preparation", "batch"])
+def test_paired_preflight_compares_exact_config_not_rounded_clock_difference(different):
+    from agent.adaptive_retrieval.arc_deep_pair_batch import _preflight
+    from agent.adaptive_retrieval.contracts import QueryConstraints, DateWindow
+    from agent.adaptive_retrieval.coordinator import AdaptiveRequestCoordinator
+    from agent.adaptive_retrieval.coverage_evaluator import RequestWideCoverageEvaluator
+    from agent.adaptive_retrieval.planner import AdaptiveRetrievalPlanner
+
+    attempts = {}
+    for arm, start in (("baseline", 511.9999999999), ("candidate", 512.1)):
+        scope = QueryConstraints(
+            question="研究甲地外交回應", event_date=DateWindow(), analysis_date=DateWindow(),
+            allowed_indexes=("news_test",), required_entities=("甲地",),
+            original_core_terms=("外交",))
+        candidate = arm == "candidate"
+        budget = RequestAdmissionBudget(
+            total_seconds=301 if candidate and different == "duration" else 300,
+            generation_reserve_seconds=15, max_rounds=4, max_planner_calls=3,
+            max_preparation_calls=1 if candidate and different == "preparation" else 0,
+            max_semantic_batch_calls=1 if candidate and different == "batch" else 0,
+            clock=lambda start=start: start)
+        planner = AdaptiveRetrievalPlanner(lambda *a, **k: None, max_rounds=4)
+        coordinator = AdaptiveRequestCoordinator(
+            constraints=scope, budget=budget, planner=planner,
+            term_groups=(("甲地",), ("外交",)), effective_terms=("甲地", "外交"))
+        evaluator = RequestWideCoverageEvaluator(constraints=scope, target_aspects=("外交",))
+        attempts[(1, arm)] = dict(
+            coordinator=coordinator, constraints=scope, evaluator=evaluator,
+            authorized_indexes=("news_test",), es_client=object(),
+            semantic_assessor=lambda *a: False, attest_whole_query_scope=lambda *a: False,
+            query_for_snippet=scope.question, max_rounds=4)
+    a = attempts[(1, "baseline")]["coordinator"]._budget
+    b = attempts[(1, "candidate")]["coordinator"]._budget
+    assert a._end - a._start != b._end - b._start
+    plan = {"cases": [{"case_ordinal": 1, "required_targets": 2}]}
+    if different is None:
+        assert len(_preflight(plan, attempts)) == 2
+        assert a._total_seconds == b._total_seconds == 300
+    else:
+        with pytest.raises(ValueError, match="invalid_deep_pair_journal"):
+            _preflight(plan, attempts)
+    assert a.rounds_started == b.rounds_started == 0

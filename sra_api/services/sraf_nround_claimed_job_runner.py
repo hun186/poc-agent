@@ -365,6 +365,22 @@ def execute_claimed_nround_job(
                 if (not output.get("citations")
                         or not output.get("evidence_usage", {}).get("llm_input")):
                     raise ClaimedNroundJobExecutionError("nround_report_no_evidence")
+                # Attach only the trusted count-only observation, after report
+                # generation. No telemetry enters the report model prompt.
+                try:
+                    if result._execution_receipt is not None:
+                        from_usage = output["evidence_usage"]
+                        from_usage["retrieval_execution"] = {
+                            **result._execution_receipt,
+                            "report_selection": {
+                                "available_rows": len(rows),
+                                "selected_rows": len(selected),
+                                "llm_input_rows": from_usage["llm_input"],
+                                "status": "reduced" if len(selected) < len(rows) else "unchanged",
+                            },
+                        }
+                except Exception:
+                    pass
                 if len(selected) < len(rows):
                     try:
                         _LOG.warning("SRAF_ARC_DEEP_REPORT_SELECTION=%s", json.dumps({

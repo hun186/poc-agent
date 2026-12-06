@@ -59,7 +59,8 @@ def _preflight(plan, attempts):
             # Budgets start at construction; remaining wall time may differ.
             common = (scope, e.targets, e._min_evidence, e._min_sources,
                       c._groups, c._effective, c._budget._max, c._budget._reserve,
-                      c._budget._end - c._budget._start,
+                      c._budget._total_seconds, c._budget._max_preparation,
+                      c._budget._max_semantic_batches,
                       *(kw[k] for k in ("authorized_indexes", "query_for_snippet",
                            "max_rounds", "page_size", "max_pages",
                            "request_timeout_seconds", "max_semantic_checks_per_round")))

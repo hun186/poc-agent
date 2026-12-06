@@ -188,3 +188,5 @@
 - A4 preserves the complete chosen batch plan; prioritize dispatch by validated rank, restore pending baseline order on revocation. No changed witness authority or cost claim.
 
 - A6 staged batch assessment: strict first; one useful optional row per wave, same AND gate, shared initial/cache/recovery caps and request claim budget. Omission before dispatch is not a negative verdict; hard failures still fail closed. Reauthorize every wave before publication. No provider billing or lower total cost claim.
+
+- Completed retrieval receipts are count-only; missing observations are unknown, never zero, and never grant authority.
