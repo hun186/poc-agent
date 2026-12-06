@@ -562,3 +562,17 @@ def test_natural_matched_prompt_binding_rejects_mismatch_and_prebound_scope():
             bad["cases"][0]["B"]["preparation"] = {}
         with pytest.raises(ValueError, match="invalid_worker_natural_admission"):
             _verify_natural_matched_questions(ordinary, bad, natural)
+
+
+def test_natural_http_requires_challenge_suite():
+    from tools.sraf_retrieval_benchmark import main
+    with pytest.raises(SystemExit) as exc:
+        main(["--run-isolated", "--natural-http-worker"])
+    assert exc.value.code == 2
+
+
+def test_natural_http_requires_actual_natural_admission_and_advanced_worker():
+    from tools.sraf_benchmark_worker_pair import run_controlled_prepared_worker
+    for flags in ({"natural_admission": False}, {"natural_admission": True, "advanced": False}):
+        with pytest.raises(ValueError, match="invalid_worker_natural_admission"):
+            run_controlled_prepared_worker(None, None, (), (), "", http_admission=True, **flags)
