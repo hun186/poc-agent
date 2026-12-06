@@ -116,3 +116,18 @@ assert load_deep_startup_config(json.loads(sys.argv[1])).policy.max_active_jobs 
     subprocess.run([sys.executable, '-c', script, json.dumps(valid())],
                    cwd=tmp_path, env=env, check=True, timeout=30)
     assert not (tmp_path / 'auth').exists()
+
+
+@pytest.mark.parametrize("flag,expected", [("0", False), ("1", True)])
+def test_context_discovery_is_explicit_parse_only(monkeypatch, flag, expected):
+    from api.services import sraf_nround_local_models as models
+    def forbidden(*args, **kwargs):
+        raise AssertionError("configuration parser must not access network")
+    monkeypatch.setattr(models.requests, "Session", forbidden)
+    env = valid()
+    assert load_deep_startup_config(env).context_discovery is False
+    env["SRAF_DEEP_CONTEXT_DISCOVERY"] = flag
+    assert load_deep_startup_config(env).context_discovery is expected
+    env["SRAF_DEEP_CONTEXT_DISCOVERY"] = "yes"
+    with pytest.raises(DeepStartupConfigError):
+        load_deep_startup_config(env)
