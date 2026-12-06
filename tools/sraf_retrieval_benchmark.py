@@ -45,8 +45,9 @@ def _complete(response):
              "incomplete_search")
 
 
-def run(documents, seed, top_k, *, multi_round=False, suite="original"):
-    # Never import report_agent or use application ES configuration.
+def run(documents, seed, top_k, *, multi_round=False, suite="original", worker_pair=False):
+    # Only explicit worker_pair imports the controlled report path; never
+    # use application ES configuration for this benchmark.
     from elasticsearch import Elasticsearch, helpers
     from agent.es.mock_es_client import MAPPING, MOCK_INDEX
     from agent.es.evidence_core.builder import build_hits_and_evidence
@@ -140,6 +141,10 @@ def run(documents, seed, top_k, *, multi_round=False, suite="original"):
                                           challenge=suite == "challenge")
             cooperative_paired = run_controlled_pairs(client, index, docs, cases, digest,
                                                       cooperative=True, challenge=suite == "challenge")
+        worker = None
+        if worker_pair:
+            from tools.sraf_benchmark_worker_pair import run_controlled_worker_pair
+            worker = run_controlled_worker_pair(client, index, docs, cases, digest)
         _require(client.count(index=index).body["count"] == documents, "final_count_mismatch")
     return {"schema": "sraf_retrieval_benchmark_query_diagnostics_v1",
             "corpus_version": CHALLENGE_VERSION if suite == "challenge" else VERSION,
@@ -149,7 +154,8 @@ def run(documents, seed, top_k, *, multi_round=False, suite="original"):
             "same_read_only_pit_chain": True, "llm_executed": False,
             "production_data": False, "cases": rows,
             **({"controlled_multiround": paired,
-                "controlled_cooperative_multiround": cooperative_paired} if multi_round else {})}
+                "controlled_cooperative_multiround": cooperative_paired} if multi_round else {}),
+            **({"controlled_worker_pair": worker} if worker_pair else {})}
 
 
 # Only repository-owned fixed module names and source line numbers are
@@ -159,6 +165,7 @@ _DIAGNOSTIC_ROOT = Path(__file__).resolve().parent.parent
 _DIAGNOSTIC_MODULES = frozenset((
     "tools/sraf_retrieval_benchmark.py",
     "tools/sraf_benchmark_multiround.py",
+    "tools/sraf_benchmark_worker_pair.py",
     "agent/adaptive_retrieval/arc_deep_pair_batch.py",
     "agent/adaptive_retrieval/arc_deep_pair_journal.py",
     "agent/adaptive_retrieval/arc_deep_paired_eval.py",
@@ -192,6 +199,8 @@ def main(argv=None):
     parser.add_argument("--run-isolated", action="store_true", required=True)
     parser.add_argument("--multi-round", action="store_true",
                         help="also run controlled actual multi-round paired experiment")
+    parser.add_argument("--worker-pair", action="store_true",
+                        help="run controlled B/C actual Worker and committed Word comparison")
     args = parser.parse_args(argv)
     # Isolated process only; fix the query and builder environment so ambient
     # production feature flags cannot silently change the experiment.
@@ -202,7 +211,7 @@ def main(argv=None):
                       SRA_REFERENCE_TEXT_FIELD="rawInfo.content")
     try:
         report = run(args.documents, args.seed, args.top_k, multi_round=args.multi_round,
-                     suite=args.suite)
+                     suite=args.suite, worker_pair=args.worker_pair)
         print(json.dumps(report, sort_keys=True))
         if args.multi_round and not all(report[key]["all_attempts_comparable"] for key in (
                 "controlled_multiround", "controlled_cooperative_multiround")):
@@ -225,7 +234,10 @@ def main(argv=None):
                               "invalid_deep_pair_journal", "invalid_deep_pair_observation",
                               "private_directory_required", "private_directory_unsupported",
                               "private_input_required", "private_input_unsupported",
-                              "invalid_request_admission_clock"
+                              "invalid_request_admission_clock", "invalid_worker_benchmark_scope",
+                              "invalid_worker_batch_binding", "invalid_worker_benchmark_execution",
+                              "invalid_worker_benchmark_delivery", "invalid_worker_benchmark_truth",
+                              "invalid_worker_benchmark_receipt", "invalid_worker_report_projection"
                           } else "see_isolated_test_contract",
                           "source_locations": _safe_failure_locations(exc)}), file=sys.stderr)
         return 2

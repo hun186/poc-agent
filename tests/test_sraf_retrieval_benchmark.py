@@ -214,3 +214,25 @@ def test_isolated_failure_diagnostic_only_discloses_fixed_reason_and_repo_locati
                for row in result["source_locations"])
     assert "PRIVATE_UNTRUSTED_MESSAGE" not in json.dumps(result)
     assert all(not row["module"].startswith("/") for row in result["source_locations"])
+
+
+def test_controlled_worker_batch_oracle_maps_exact_authorized_ordinals():
+    import json
+    from types import SimpleNamespace
+    from tools.sraf_benchmark_worker_pair import _batch_result
+    from tools.sraf_benchmark_multiround import truth_assessor
+    docs, cases, _ = generate_corpus(100, 42)
+    case = cases[0]
+    facet = " ".join(case.core_terms)
+    positive = next(d for d in docs if d["uuid"] in case.relevant)
+    text = positive["rawInfo"]["content"]
+    rows = ((("p1", "s1"), SimpleNamespace(text=text, date_iso=case.date)),
+            (("p2", "s2"), SimpleNamespace(text=text, date_iso="2024-01-15")))
+    payload = {"targets": [{"id": 0, "kind": "aspect", "label": facet}],
+               "evidence": [{"id": 7, "text": text}, {"id": 8, "text": text}]}
+    prompt = json.dumps(payload)
+    batch = SimpleNamespace(prompt=prompt, count=2, first_id=7)
+    assert json.loads(_batch_result(prompt, batch, rows, truth_assessor(case, docs, facet))) == {
+        "results": [{"id": 7, "matches": [0]}, {"id": 8, "matches": []}]}
+    with pytest.raises(ValueError, match="invalid_worker_batch_binding"):
+        _batch_result(prompt, batch, rows[:1], truth_assessor(case, docs, facet))

@@ -149,3 +149,5 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 - #702 unified retrieval receipt accepted. Candidate stage timing and report selection disposition; next detailed A4/Fallback count-only integration and controlled original A/basic multiround B/full adaptive C comparison. Keep provider/production acceptance separate; do not proliferate new features.
 
 - #703 stage timing accepted. Candidate completed batch rank/fallback receipt. Next full controlled A/B/C original/basic/advanced comparison including actual report/Word and independent source truth; real provider and production acceptance separate.
+
+- #704 accepted. Candidate actual Worker B/C comparison on two fixed synthetic suites; next verify its measured results, add true ordinary A with isolated safe bindings, then live provider acceptance only if authorized. Do not substitute a one-round deep task for A or call compatible C the full composition. Resolve remaining cooperative/pressure compatibility only where justified by measured gap.

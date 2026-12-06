@@ -5,6 +5,10 @@ on:
     paths:
       - 'tools/sraf_benchmark_corpus.py'
       - 'tools/sraf_benchmark_multiround.py'
+      - 'tools/sraf_benchmark_worker_pair.py'
+      - 'sra_api/services/sraf_adaptive_job_runtime.py'
+      - 'sra_api/services/sraf_nround_claimed_job_runner.py'
+      - 'sra_api/core/presenters/retrieval_execution.py'
       - 'agent/adaptive_retrieval/**'
       - 'tools/sraf_retrieval_benchmark.py'
       - 'tests/test_sraf_retrieval_benchmark.py'
@@ -59,6 +63,10 @@ jobs:
       - name: Real ES independent-concept and sparse-truth challenge
         run: |
           python -m tools.sraf_retrieval_benchmark --run-isolated --documents 1000 --seed 43 --top-k 10 --multi-round --suite challenge
+      - name: Actual Worker B/C report and Word experiment (controlled callbacks)
+        run: |
+          python -m tools.sraf_retrieval_benchmark --run-isolated --documents 1000 --seed 42 --top-k 10 --worker-pair
+          python -m tools.sraf_retrieval_benchmark --run-isolated --documents 1000 --seed 43 --top-k 10 --worker-pair --suite challenge
       - name: Remove disposable ES container
         if: always()
         run: docker rm -f sraf-benchmark-es || true
