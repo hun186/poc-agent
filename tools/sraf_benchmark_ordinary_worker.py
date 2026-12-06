@@ -188,7 +188,7 @@ def _run_case(client, index, docs, case, root):
              "ordinary_benchmark_execution")
     output = exports[0]
     _require(output.get("mode") == "SRA_REPORT" and output.get("data_agent")
-             and not any(r.get("stage") == "pipeline" and r.get("status") == "error"
+             and not any(r.get("stage") == "分析管線" and r.get("status") == "error"
                          for r in output.get("llm_execution", [])),
              "ordinary_benchmark_execution")
     mapping = output.get("refno_uuid_map") or {}
