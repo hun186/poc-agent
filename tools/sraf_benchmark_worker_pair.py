@@ -93,9 +93,39 @@ def _preparation_response(prompt, system_prompt, *, question, vocabulary):
     raise ValueError("invalid_worker_preparation_boundary")
 
 
+_MULTI_ASPECTS = ("主要事件", "政策措施")
+# Independent hand-authored labels for the frozen challenge case. Policy
+# evidence requires an explicit public restriction or announcement, not
+# merely a traffic detour. Labels never enter the planner/preparation prompt.
+_POLICY_PASSAGES = frozenset((
+    "霧川區洪水造成東橋封路，公告至午夜。",
+    "霧川區淹水導致道路管制，北段禁止通行。",
+    "霧川區淹水導致道路管制，南段暫停通行。",
+    "霧川區洪水造成道路管制，兩處隧道封閉。",
+))
+
+
+def _multifacet_truth(case, docs):
+    _require(case.scenario == "independent_concepts", "invalid_worker_benchmark_truth")
+    relevant = {d["uuid"]: d["rawInfo"]["content"] for d in docs if d["uuid"] in case.relevant}
+    policy = {identity for identity, text in relevant.items() if text in _POLICY_PASSAGES}
+    _require(len(relevant) == 6 and len(policy) == 4
+             and {relevant[i] for i in policy} == _POLICY_PASSAGES,
+             "invalid_worker_benchmark_truth")
+    truth = {_MULTI_ASPECTS[0]: frozenset(relevant), _MULTI_ASPECTS[1]: frozenset(policy)}
+    texts = {label: frozenset(relevant[i] for i in ids) for label, ids in truth.items()}
+
+    def assess(target, passage):
+        return (target.kind == "aspect" and target.label in texts
+                and passage.date_iso == case.date and passage.text in texts[target.label])
+
+    return truth, assess
+
+
 def _run_arm(client, index, docs, case, advanced, root, *, min_support=2, prepare=False,
-             admission=None):
+             admission=None, multi_aspect=False):
     _require(admission is None or prepare, "invalid_worker_natural_admission")
+    _require(not multi_aspect or (admission is not None and prepare), "invalid_worker_natural_admission")
     _require(not prepare or advanced, "invalid_worker_preparation_boundary")
     # Imports only in the isolated experiment. The real Worker, store, report
     # generator and exporter remain in use. No default provider is injected.
@@ -150,14 +180,18 @@ def _run_arm(client, index, docs, case, advanced, root, *, min_support=2, prepar
                  and scope.event_date.start == scope.event_date.end == case.date
                  and scope.event_date.source == "explicit_user"
                  and scope.original_core_terms == (case.entity + "".join(case.core_terms),)
-                 and intent.target_aspects == ("主要事件",)
+                 and intent.target_aspects == (_MULTI_ASPECTS if multi_aspect else ("主要事件",))
                  and not scope.required_entities
                  and policy.check_owner_index(job, index)
                  and not policy.check_owner_index(job, "outside-benchmark")
                  and policy.check_question_branches(job, scope, ("CANONICAL_MAIN",)),
                  "invalid_worker_natural_admission")
         facet = intent.target_aspects[0]
-    oracle = truth_assessor(case, docs, facet)
+    facet_truth = None
+    if multi_aspect:
+        facet_truth, oracle = _multifacet_truth(case, docs)
+    else:
+        oracle = truth_assessor(case, docs, facet)
     propose = proposal_callback(case, cooperative=advanced)
     counts = {"pit_open": 0, "search": 0, "pit_close": 0}
     calls = {"planner": 0, "scalar": 0, "batch": 0, "report": 0}
@@ -303,6 +337,19 @@ def _run_arm(client, index, docs, case, advanced, root, *, min_support=2, prepar
     supported = {source for pairs in evaluator._support.values() for _, source in pairs}
     expected = {source_digest((index, docid)) for docid in case.relevant}
     _require(supported <= expected, "invalid_worker_benchmark_truth")
+    facet_observation = None
+    if multi_aspect:
+        _require(tuple((t.kind, t.label) for t in evaluator.targets) == tuple(
+            ("aspect", label) for label in _MULTI_ASPECTS), "invalid_worker_benchmark_truth")
+        facet_observation = []
+        for i, target in enumerate(evaluator.targets):
+            target_truth = {source_digest((index, identity)) for identity in facet_truth[target.label]}
+            observed = {source for _, source in evaluator._support[i]}
+            _require(observed <= target_truth and len(observed) == facets[i][1],
+                     "invalid_worker_benchmark_truth")
+            facet_observation.append({"aspect": target.label, "truth_sources": len(target_truth),
+                "supported_sources": len(observed), "false_positive_sources": len(observed - target_truth),
+                "recall": len(observed) / len(target_truth)})
     executed = coordinator._executed_lexical
     if advanced:
         _require(len(executed) == len(coordinator.history) == number
@@ -352,6 +399,8 @@ def _run_arm(client, index, docs, case, advanced, root, *, min_support=2, prepar
             "worker_policy_recheck": True, "unsupported_prompt_rejected": True,
             "date_precision": scope.event_date.precision, "topic_count": len(scope.original_core_terms),
             "aspect_count": len(intent.target_aspects), "controlled_principal": True}
+    if facet_observation is not None:
+        outcome["facet_truth_observation"] = facet_observation
     if persisted.status != "completed":
         # Safe lack of sufficient evidence is a valid experimental outcome;
         # unexpected failures are not quietly counted as negative quality.
@@ -483,10 +532,12 @@ def _verify_natural_stress(scenario, outcome):
 
 
 def run_controlled_prepared_worker(client, index, docs, cases, corpus_digest, *, natural_admission=False,
-                                   scenario="already_sufficient"):
+                                   scenario="already_sufficient", multi_aspect=False):
     """Separate one-case preparation wiring probe; not a matched A/B/C cohort."""
     _require(scenario == "already_sufficient" or (natural_admission and scenario in
              ("independent_concepts", "sparse_truth")), "invalid_worker_natural_admission")
+    _require(not multi_aspect or (natural_admission and scenario == "independent_concepts"),
+             "invalid_worker_natural_admission")
     from tools.sraf_benchmark_ordinary_worker import _loopback_only
     matches = [case for case in cases if case.scenario == scenario]
     _require(len(matches) == 1, "invalid_worker_preparation_boundary")
@@ -497,7 +548,8 @@ def run_controlled_prepared_worker(client, index, docs, cases, corpus_digest, *,
     if natural_admission:
         year, month, day = (int(part) for part in case.date.split("-"))
         natural = replace(case, question=f"請分析{year}年{month}月{day}日，"
-                          f"{case.entity}{''.join(case.core_terms)}的主要事件。")
+                          f"{case.entity}{''.join(case.core_terms)}的"
+                          f"{'、'.join(_MULTI_ASPECTS) if multi_aspect else '主要事件'}。")
     old = {key: os.environ.get(key) for key in _POLICY}
     os.environ.update(_POLICY)
     violations = []
@@ -527,7 +579,8 @@ def run_controlled_prepared_worker(client, index, docs, cases, corpus_digest, *,
                     policy = DeepScopePolicy((DeepOwnerGrant(name, stamp, (index,)),), 1)
                     with patch.object(auth_store_module, "AUTH_STORE", auth):
                         outcome = _run_arm(client, index, docs, natural, True, Path(tmp) / "C",
-                                           min_support=4, prepare=True, admission=(policy, principal))
+                                           min_support=4, prepare=True, admission=(policy, principal),
+                                           multi_aspect=multi_aspect)
                 else:
                     outcome = _run_arm(client, index, docs, natural, True, Path(tmp) / "C",
                                        min_support=4, prepare=True)
@@ -538,11 +591,17 @@ def run_controlled_prepared_worker(client, index, docs, cases, corpus_digest, *,
                      "invalid_worker_preparation_boundary")
         else:
             _verify_natural_stress(scenario, outcome)
+        if multi_aspect:
+            _require(outcome["report_delivered"] and outcome["coverage"]["missing_targets"] == 0
+                     and all(row["supported_sources"] >= 4 and row["false_positive_sources"] == 0
+                             for row in outcome["facet_truth_observation"]),
+                     "invalid_worker_benchmark_delivery")
         return {"scope": ("actual_natural_scope_admission_worker_probe_not_matched_abc"
                           if natural_admission else "actual_worker_controlled_preparation_probe_not_matched_abc"),
                 "corpus_digest": corpus_digest, "case": case.ordinal, "scenario": scenario,
                 "question_variant": "bounded_natural_scope_grammar" if natural_admission else "natural_language_explicit_date",
                 "scope_intent_prebound": not natural_admission, "llm_executed": False,
+                **({"multi_aspect": True} if multi_aspect else {}),
                 "full_abc_comparable": False, "C": outcome}
     finally:
         for key, value in old.items():

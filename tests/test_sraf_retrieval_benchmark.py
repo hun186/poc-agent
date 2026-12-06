@@ -486,3 +486,40 @@ def test_natural_stress_requires_safe_sparse_non_delivery():
                     {"coverage": {"missing_targets": 0}}):
         with pytest.raises(ValueError, match="invalid_worker_benchmark_sparse_stop"):
             _verify_natural_stress("sparse_truth", {**row, **changes})
+
+
+def test_natural_multifacet_requires_challenge_suite():
+    from tools.sraf_retrieval_benchmark import main
+    with pytest.raises(SystemExit) as exc:
+        main(["--run-isolated", "--natural-multifacet-worker"])
+    assert exc.value.code == 2
+
+
+def test_natural_multifacet_scope_preserves_distinct_aspect_order():
+    from api.services.sraf_deep_scope_policy import compile_deep_question
+    question = "請分析2025年8月9日，霧川區洪水封路的主要事件、政策措施。"
+    intent = compile_deep_question(question, ("sraf-benchmark-test",))
+    assert intent.target_aspects == ("主要事件", "政策措施")
+    assert intent.constraints.question == question
+    assert intent.constraints.original_core_terms == ("霧川區洪水封路",)
+
+
+def test_multifacet_truth_is_distinct_and_date_bound():
+    from types import SimpleNamespace
+    from tools.sraf_benchmark_corpus import generate_corpus
+    from tools.sraf_benchmark_worker_pair import _multifacet_truth
+    docs, cases, _ = generate_corpus(100, 43, suite="challenge")
+    case = cases[0]
+    truth, assess = _multifacet_truth(case, docs)
+    assert truth["政策措施"] < truth["主要事件"] == case.relevant
+    assert len(truth["政策措施"]) == 4
+    for doc in docs:
+        identity = doc["uuid"]
+        if identity not in case.relevant:
+            continue
+        text = doc["rawInfo"]["content"]
+        for label, expected in truth.items():
+            target = SimpleNamespace(kind="aspect", label=label)
+            passage = SimpleNamespace(date_iso=case.date, text=text)
+            assert assess(target, passage) == (identity in expected)
+            assert not assess(target, SimpleNamespace(date_iso="2024-01-15", text=text))
