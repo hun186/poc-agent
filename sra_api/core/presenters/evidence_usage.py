@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from .nround_progress import nround_progress_rows, safe_nround_progress
+from .retrieval_execution import safe_retrieval_execution, retrieval_execution_rows
 
 SCHEMA = "sraf_report_evidence_usage_v1"
 MODES = {"strong_first": "強證據優先（原模式）", "source_diverse": "來源多樣性（強證據優先）"}
@@ -273,6 +274,9 @@ def safe_evidence_usage(raw: Any) -> dict[str, Any]:
     nround = safe_nround_progress(raw.get("nround_progress"))
     if nround:
         clean["nround_progress"] = nround
+        execution = safe_retrieval_execution(raw.get("retrieval_execution"), nround, nums)
+        if execution:
+            clean["retrieval_execution"] = execution
     citation = safe_citation_label_audit(raw.get("citation_labels"))
     if citation:
         clean["citation_labels"] = citation
@@ -308,6 +312,8 @@ def evidence_usage_rows(raw: Any) -> list[tuple[str, str]]:
     lines.extend(topic_adaptive_rows(u.get("topic_adaptive")))
     lines.extend(review_rows(u.get("review")))
     lines.extend(nround_progress_rows(u.get("nround_progress")))
+    lines.extend(retrieval_execution_rows(u.get("retrieval_execution"),
+                                         u.get("nround_progress"), u))
     citation = u.get("citation_labels")
     if citation:
         lines.append(("來源編號一致性", CITATION_STATUSES[citation["status"]]))
