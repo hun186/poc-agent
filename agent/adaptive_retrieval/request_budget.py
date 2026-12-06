@@ -45,6 +45,9 @@ class RequestAdmissionBudget:
         self._clock = clock
         self._lock = Lock()
         self._start = self._read_time()
+        # Retain the validated integer configuration; subtracting two
+        # floating-point monotonic timestamps is not an exact config readback.
+        self._total_seconds = total_seconds
         self._end = self._start + total_seconds
         self._retrieval_end = self._end - generation_reserve_seconds
         self._reserve = generation_reserve_seconds
