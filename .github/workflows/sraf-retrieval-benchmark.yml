@@ -79,6 +79,9 @@ jobs:
       - name: Actual C Worker natural question preparation probe (controlled callbacks)
         run: |
           python -m tools.sraf_retrieval_benchmark --run-isolated --documents 1000 --seed 43 --top-k 10 --suite challenge --prepared-worker
+      - name: Actual natural question admission to C Worker and Word (controlled principal and models)
+        run: |
+          python -m tools.sraf_retrieval_benchmark --run-isolated --documents 1000 --seed 43 --top-k 10 --suite challenge --natural-admission-worker
       - name: Remove disposable ES container
         if: always()
         run: docker rm -f sraf-benchmark-es || true

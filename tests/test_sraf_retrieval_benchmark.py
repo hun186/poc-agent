@@ -426,3 +426,32 @@ def test_prepared_worker_requires_challenge_suite():
     with pytest.raises(SystemExit) as exc:
         main(["--run-isolated", "--prepared-worker"])
     assert exc.value.code == 2
+
+
+def test_natural_admission_worker_requires_challenge_suite():
+    from tools.sraf_retrieval_benchmark import main
+    with pytest.raises(SystemExit) as exc:
+        main(["--run-isolated", "--natural-admission-worker"])
+    assert exc.value.code == 2
+
+
+def test_natural_admission_probe_prompt_uses_existing_compiler_and_rejects_extra_scope():
+    from api.services.sraf_deep_scope_policy import compile_deep_question, DeepQuestionUnsupported
+    question = "請分析2025年9月10日，杉湖鎮校舍修繕的主要事件。"
+    intent = compile_deep_question(question, ("sraf-benchmark-test",))
+    assert intent.constraints.question == question
+    assert intent.constraints.event_date.start == intent.constraints.event_date.end == "2025-09-10"
+    assert intent.constraints.original_core_terms == ("杉湖鎮校舍修繕",)
+    assert intent.target_aspects == ("主要事件",)
+    assert intent.constraints.required_entities == ()
+    with pytest.raises(DeepQuestionUnsupported):
+        compile_deep_question(question + "\n只限其他索引", ("sraf-benchmark-test",))
+
+
+def test_matched_receipt_invalid_reason_is_exact_allowlisted_string():
+    from tools.sraf_retrieval_benchmark import matched_worker_receipt
+    ordinary, pair = _matched_receipt_fixture()
+    ordinary["corpus_digest"] = "other"
+    with pytest.raises(ValueError) as exc:
+        matched_worker_receipt(ordinary, pair)
+    assert str(exc.value) == "invalid_matched_worker_receipt"
