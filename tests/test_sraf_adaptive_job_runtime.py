@@ -456,6 +456,7 @@ def test_actual_worker_semantic_batches_no_scalar_fallback(tmp_path, monkeypatch
         assert scope.question == live.prompt and system_prompt == SYSTEM_PROMPT
         assert state["state"] == "RUNNING" and state["round_number"] in (1, 2)
         assert len(rows) == batch.count
+        assert 256 <= batch.response_bytes < 4096
         expected = "PRIVATE_DOC_A" if state["round_number"] == 1 else "PRIVATE_DOC_B"
         assert sources == (("news_test", expected),)
         assert all("PRIVATE_DOC" not in row["text"] for row in json.loads(batch.prompt)["evidence"])
@@ -489,7 +490,8 @@ def test_actual_worker_semantic_batches_no_scalar_fallback(tmp_path, monkeypatch
         lambda j, c, branches: j.prompt == c.question and branches == ("CANONICAL_MAIN",),
         lambda *a, **k: reports.append(1) or "依來源1與來源2分析。",
         _semantic_batch_limits=SemanticBatchLimits(120, 65536, 4096,
-            max_recovery_calls=2 if mode in ("recover", "recovery_budget", "recovery_revoke") else 0),
+            max_recovery_calls=2 if mode in ("recover", "recovery_budget", "recovery_revoke") else 0,
+            adaptive_output=True),
         _semantic_batch_call=call, _check_semantic_batch_egress=authorize,
         _semantic_batch_request_limit=1 if mode in ("budget", "recovery_budget") else 4,
     )
