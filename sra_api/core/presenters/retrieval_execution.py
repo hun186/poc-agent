@@ -48,7 +48,8 @@ def safe_retrieval_execution(raw, progress, usage):
     history = progress.get("canonical_evidence_history")
     elapsed = raw.get("retrieval_elapsed_ms")
     if (type(rows) is not list or type(history) is not list
-            or not 1 <= len(rows) == len(history) == progress.get("completed_rounds") <= 8
+            or type(progress.get("completed_rounds")) is not int
+            or not 1 <= len(rows) == len(history) == progress["completed_rounds"] <= 8
             or not _valid(elapsed, 86400000)):
         return {}
     clean = []
@@ -59,6 +60,9 @@ def safe_retrieval_execution(raw, progress, usage):
                 or type(row.get("round")) is not int or row["round"] != i
                 or canonical.get("round") != i or canonical.get("complete") is not True
                 or canonical.get("request_wide_attested") is not True
+                or any(not _valid(canonical.get(key), 16384) for key in (
+                    "new_verified", "new_sources", "cumulative_verified", "cumulative_sources",
+                    "validated_rows"))
                 or type(row.get("strategy")) is not str or row["strategy"] not in STRATEGIES):
             return {}
         data = {}
