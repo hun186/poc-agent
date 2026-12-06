@@ -51,6 +51,9 @@ on:
       - 'tests/test_sraf_deep_natural_scope.py'
       - 'tests/test_sraf_deep_scope_policy.py'
       - 'tests/test_sraf_nround_local_models.py'
+      - 'sra_api/services/sraf_deep_startup_config.py'
+      - 'sra_api/services/sraf_deep_runtime_composition.py'
+      - 'tests/test_sraf_deep_startup_config.py'
       - 'sra_api/services/report_job_worker.py'
       - 'sra_api/routers/chat.py'
       - 'sra_api/routers/chat_support.py'
@@ -114,6 +117,7 @@ jobs:
             tests/test_sraf_nround_claimed_job_runner.py \
             tests/test_sraf_adaptive_job_runtime.py \
             tests/test_sraf_nround_local_models.py \
+            tests/test_sraf_deep_startup_config.py \
             tests/test_sraf_deep_es_connection.py \
             tests/test_sraf_deep_scope_policy.py \
             tests/test_sraf_deep_natural_scope.py \
