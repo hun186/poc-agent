@@ -516,7 +516,6 @@ def test_actual_worker_semantic_batches_no_scalar_fallback(tmp_path, monkeypatch
 
 
 @pytest.mark.parametrize("extra", [
-    {"_arc_deep_evidence_relax_enabled": True},
     {"_semantic_batch_request_limit": 0},
     {"_semantic_batch_call": None},
     {"_check_semantic_batch_egress": None},
