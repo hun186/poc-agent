@@ -555,6 +555,7 @@ def test_actual_worker_batch_reuse_completed_exact_rows_only(tmp_path, monkeypat
     from test_sraf_nround_es_pit_adapter import _page
     monkeypatch.setenv("SRAF_ARC_MODE", "shadow")
     monkeypatch.setenv("SRAF_ARC_STRATEGY", "shadow")
+    monkeypatch.setenv("SRAF_ARC_DEEP_RESOURCE_METRICS", "shadow")
     for flag in ("GROUP_FREQUENCY", "RANK", "TIGHTEN", "RELAX", "DEEP_FREQUENCY", "REVIEW_DEEP"):
         monkeypatch.setenv("SRAF_ARC_" + flag, "off")
     store = _queue(tmp_path)
@@ -621,6 +622,12 @@ def test_actual_worker_batch_reuse_completed_exact_rows_only(tmp_path, monkeypat
         assert receipts[1]["positive_verdicts_reused"] == 2
         assert receipts[1]["fresh_logical_checks"] == 6
         assert receipts[1]["batch_calls_claimed"] == 2
+        costs = [json.loads(row.getMessage().split("SRAF_ARC_DEEP_BATCH_ROUND_COST=", 1)[1])
+                 for row in caplog.records if row.getMessage().startswith("SRAF_ARC_DEEP_BATCH_ROUND_COST=")]
+        assert len(costs) == 2
+        assert costs[1]["positive_verdicts_reused"] == 2
+        assert costs[1]["fresh_logical_checks"] == 6
+        assert costs[1]["batch_callback_attempts"] == 2
     else:
         expected = {"disabled": 4, "partial": 4, "modified": 3}.get(case, 2)
         assert calls[:2] == [("first", 1, 2), ("first", 2, expected)]
@@ -692,3 +699,14 @@ def test_actual_worker_batch_cost_reaches_next_planner_without_scalar_cost(tmp_p
     observed = [json.loads(row.getMessage().split("SRAF_ARC_DEEP_BATCH_ROUND_COST=", 1)[1])
                 for row in caplog.records if row.getMessage().startswith("SRAF_ARC_DEEP_BATCH_ROUND_COST=")]
     assert len(observed) == (0 if mode == "off" else 2)
+
+
+def test_batch_round_cost_invalid_or_inconsistent_counts_abstain():
+    from agent.adaptive_retrieval.arc_deep_planner_hint import DeepBatchRoundCost
+    cost = DeepBatchRoundCost(2, 1, 1, 512, 128, 3, (1, 2), (1, 0))
+    assert cost.payload()["fresh_logical_checks"] == 3
+    for changes in ({"callback_attempts": 0}, {"input_bytes": 0},
+                    {"fresh_by_target": (0, 2)}, {"rows": True},
+                    {"callback_attempts": 18}, {"output_bytes": -1}):
+        assert replace(cost, **changes).payload() is None
+    assert replace(cost, output_bytes=None).payload()["output_bytes"] is None
