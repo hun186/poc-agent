@@ -61,6 +61,7 @@ class DeepRetrievalMeasurement:
             self._facet_evaluator = None
         self.started = time.monotonic_ns()
         self.attempts = dict.fromkeys(_KINDS, 0)
+        self.execution_rounds = []
         self._last_round = 0
         self._last_counts = (0, 0, 0, 0, 0)
         self._last_deficit_total = None
@@ -183,6 +184,28 @@ class DeepRetrievalMeasurement:
         self._facet_previous = current
         return tuple(missing)
 
+    def execution_receipt(self, progress, *, batch_mode):
+        """Snapshot completed retrieval only; never authority or provider billing."""
+        try:
+            if (not arc_shadow_enabled("SRAF_ARC_DEEP_RESOURCE_METRICS")
+                    or progress["phase"] != "TERMINAL"
+                    or progress["termination"] != "SUFFICIENT"
+                    or len(self.execution_rounds) != progress["completed_rounds"]
+                    or not self.execution_rounds
+                    or any(row["round"] != i for i, row in enumerate(self.execution_rounds, 1))
+                    or sum(row["es_sdk_attempts"] for row in self.execution_rounds)
+                       != sum(self.attempts.values())
+                    or sum(row["planner_callbacks"] for row in self.execution_rounds)
+                       != self.callback_counts["planner"]["attempted"]):
+                return None
+            return {"schema": "sraf_retrieval_execution_v1",
+                    "scope": "completed_retrieval_callback_observations",
+                    "mode": "batch" if batch_mode else "scalar",
+                    "rounds": [dict(row) for row in self.execution_rounds],
+                    "retrieval_elapsed_ms": (time.monotonic_ns() - self.started) // 1000000}
+        except Exception:
+            return None
+
     def report(self, status):
         return {"schema": "sraf_arc_deep_retrieval_resource_v1",
                 "scope": "trusted_deep_retrieval_before_report_generation",
@@ -297,7 +320,8 @@ def note_semantic_reuse(coordinator, target=None):
 
 
 def observe_completed_round(measurement, *, coordinator, fetched, record, evaluator,
-                            conditional_skips=(), batch_mode=False, batch_cost=None):
+                            conditional_skips=(), batch_mode=False, batch_cost=None,
+                            a6_counts=(0, 0, 0, 0)):
     """Count-only observed gains, after attested assessment and checkpoint.
 
     Attribution is to the executed strategy, not a causal A/B estimate.
@@ -370,6 +394,43 @@ def observe_completed_round(measurement, *, coordinator, fetched, record, evalua
         measurement._last_round_ns = now
         reused = measurement._semantic_reused - measurement._last_semantic_reused
         measurement._last_semantic_reused = measurement._semantic_reused
+        # Project fixed counters, never raw logs, prompts or identities.
+        # Receipt completeness is independent of optional planner hints.
+        try:
+            candidates, tested, approved, budget_skipped = a6_counts
+            if (any(type(n) is not int or n < 0 for n in a6_counts)
+                    or not approved <= tested <= candidates <= 4096
+                    or budget_skipped > candidates - tested):
+                raise ValueError("invalid_execution_a6_counts")
+            batch = batch_cost.payload() if batch_mode and type(batch_cost) is DeepBatchRoundCost else None
+            if not batch_mode or batch is not None:
+                if batch is not None and batch["omitted_optional_rows"] != candidates - tested:
+                    raise ValueError("invalid_execution_batch_omissions")
+                measurement.execution_rounds.append({
+                    "round": number, "strategy": mode,
+                    "new_canonical": delta[0], "new_sources": delta[1],
+                    "new_semantic": delta[2], "new_semantic_sources": delta[3],
+                    "remaining_targets": audit["missing_targets"],
+                    "newly_covered_targets": delta[4],
+                    "deficit_reduction": reduction,
+                    "es_sdk_attempts": sum(attempts.values()),
+                    "planner_callbacks": call_delta[0],
+                    "scalar_callbacks": None if batch_mode else call_delta[1],
+                    "batch_callbacks": batch["batch_callback_attempts"] if batch else None,
+                    "batch_planned": batch["planned_batches"] if batch else None,
+                    "batch_recovery": batch["recovery_callback_attempts"] if batch else None,
+                    "batch_input_bytes": batch["input_bytes"] if batch else None,
+                    "batch_output_bytes": batch["output_bytes"] if batch else None,
+                    "semantic_reused": batch["positive_verdicts_reused"] if batch else reused,
+                    "fresh_logical_checks": batch["fresh_logical_checks"] if batch else None,
+                    "omitted_logical_checks": batch["omitted_logical_checks"] if batch else sum(conditional_skips),
+                    "a6_candidates": candidates, "a6_tested": tested, "a6_approved": approved,
+                    "a6_budget_skipped": budget_skipped,
+                    "elapsed_ms": result["elapsed_ms_including_prior_planner"],
+                })
+        except Exception:
+            # Missing row invalidates the complete task receipt, not retrieval.
+            pass
         if batch_mode:
             # Do not pass a batch round through the scalar cost comparison.
             # Missing/invalid receipt is unknown, never zero-cost feedback.
