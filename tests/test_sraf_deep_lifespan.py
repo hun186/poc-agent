@@ -75,6 +75,25 @@ def test_real_lifespan_composes_exact_policy_runtime_and_local_models(tmp_path, 
         assert runtime.report_model_id == "synthetic-report"
         assert runtime.report_call.__self__ is runtime.planner_call.__self__
         assert runtime.report_call.__self__ is runtime.semantic_assessor.__self__
+        # Production baseline must not inherit private benchmark activation.
+        assert not any((
+            runtime._cooperative_lexical_enabled,
+            runtime._arc_deep_hint_enabled,
+            runtime._arc_deep_feedback_enabled,
+            runtime._arc_deep_candidate_expansion_enabled,
+            runtime._arc_deep_pressure_query_enabled,
+            runtime._arc_deep_semantic_reuse_enabled,
+            runtime._arc_deep_semantic_rank_enabled,
+            runtime._arc_deep_report_tighten_enabled,
+            runtime._arc_deep_evidence_relax_enabled,
+            runtime._arc_deep_batch_decision_enabled,
+        ))
+        assert runtime._preparation_call is None
+        assert runtime._check_preparation_egress is None
+        assert runtime._semantic_batch_limits is None
+        assert runtime._semantic_batch_call is None
+        assert runtime._check_semantic_batch_egress is None
+        assert runtime._semantic_batch_request_limit == 0
         es = runtime.es_client_factory()
         assert type(es) is Elasticsearch
         assert c.post("/v1/report/jobs/deep", headers=headers,
