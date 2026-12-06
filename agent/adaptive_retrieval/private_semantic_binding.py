@@ -20,6 +20,7 @@ from agent.es.evidence_core.arc_relax_shadow import FacetRelaxPlan, MAX_FACET_AD
 from agent.es.evidence_core.cross_language_alias import alias_matches
 from .arc_deep_planner_hint import hint_scope_enabled
 from .contracts import QueryConstraints
+from .semantic_batch import BatchSemanticAssessor
 from .coverage_evaluator import (
     CoverageTarget, EvidenceFacetWitness, RequestWideCoverageEvaluator,
 )
@@ -109,6 +110,7 @@ def prepare_private_semantic_grant(
     _arc_semantic_rank_enabled: bool = False,
     _arc_deep_a6_scope=None,
     _arc_a6_conditional_scope=None,
+    _batch_assessor: BatchSemanticAssessor | None = None,
 ) -> CanonicalSemanticGrant:
     """Produce witnesses bound to canonical source+text, not arbitrary ES hits.
 
@@ -123,14 +125,18 @@ def prepare_private_semantic_grant(
     if (type(constraints) is not QueryConstraints
             or type(evaluator) is not RequestWideCoverageEvaluator
             or evaluator._constraints is not constraints
-            or not callable(assessor)
+            or (_batch_assessor is None and not callable(assessor))
+            or (_batch_assessor is not None and (
+                type(_batch_assessor) is not BatchSemanticAssessor or assessor is not None
+                or _pair_assessor is not None or _arc_deep_a6_scope is not None
+                or _arc_semantic_rank_enabled is not False))
             or (_pair_assessor is not None and not callable(_pair_assessor))
             or type(_arc_semantic_rank_enabled) is not bool
             or (_arc_a6_conditional_scope is not None and (
                 not callable(_arc_a6_conditional_scope) or _arc_deep_a6_scope is None))
             or type(complete) is not bool or not complete
             or type(max_semantic_checks) is not int
-            or not 1 <= max_semantic_checks <= 2048):
+            or not 1 <= max_semantic_checks <= (4096 if _batch_assessor is not None else 2048)):
         raise PrivateSemanticBindingError("untrusted_semantic_binding_context")
     # This temporary lookup never leaves the trusted function or persists.
     captured: dict[tuple[str, str], PrivateCanonicalEvidence] = {}
@@ -216,7 +222,14 @@ def prepare_private_semantic_grant(
         def a6_scope_live():
             return hint_scope_enabled() and arc_shadow_enabled("SRAF_ARC_RELAX")
 
-        if plan is None:
+        if _batch_assessor is not None:
+            ordered = tuple((pair, captured[pair]) for pair in sorted(captured))
+            verdicts = _batch_assessor.assess(targets, ordered)
+            if len(verdicts) != len(ordered):
+                raise ValueError("incomplete_semantic_batch")
+            for (pair, _), indices in zip(ordered, verdicts):
+                accept_pair(pair, indices)
+        elif plan is None:
             a6_test_budget = len(a6_pairs)
             # Keep the legacy and low-count pilot ordering/behavior unchanged.
             for pair in _ordered_semantic_pairs(captured, rank_order):

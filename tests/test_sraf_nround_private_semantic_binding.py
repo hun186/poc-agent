@@ -200,3 +200,113 @@ def test_private_collector_must_start_empty_and_never_enter_public_observation()
             complete=True, private_evidence=capture,
         )
     assert capture == {("not", "empty"): "PRIVATE_SECRET"}
+
+
+def _batch_limits(**kwargs):
+    from agent.adaptive_retrieval.semantic_batch import SemanticBatchLimits
+    return SemanticBatchLimits(**dict(dict(report_row_limit=500, context_bytes=131072,
+                                          response_bytes=16384), **kwargs))
+
+
+def _batch_fixture(n, text="甲軸乙軸資訊"):
+    from agent.adaptive_retrieval.coverage_evaluator import CoverageTarget
+    return ((CoverageTarget("entity", "甲軸"), CoverageTarget("aspect", "政策影響")),
+            tuple(PrivateCanonicalEvidence(text, D0, (), ()) for _ in range(n)))
+
+
+def test_quarter_report_cap_and_full_500_row_ordinal_mapping():
+    from agent.adaptive_retrieval.semantic_batch import plan_semantic_batches, validate_semantic_batch
+    targets, passages = _batch_fixture(500, "甲" * 500)
+    limits = _batch_limits(context_bytes=262144)
+    batches = plan_semantic_batches(targets, passages, limits)
+    assert [b.count for b in batches] == [125] * 4
+    assert [b.first_id for b in batches] == [1, 126, 251, 376]
+    assert sum(b.count for b in batches) == len(passages)
+    for b in batches:
+        rows = json.loads(b.prompt)["evidence"]
+        assert all(row["text"] == passages[0].text for row in rows)
+        answer = json.dumps({"results": [{"id": row["id"], "matches": [1, 0]}
+                                        for row in reversed(rows)]})
+        assert validate_semantic_batch(answer, b) == (frozenset({0, 1}),) * 125
+
+
+def test_dynamic_split_uses_encoded_input_and_output_reserves_without_truncation():
+    from agent.adaptive_retrieval.semantic_batch import plan_semantic_batches
+    targets, passages = _batch_fixture(500, "甲" * 500)
+    limits = _batch_limits(context_bytes=65536, response_bytes=4096)
+    batches = plan_semantic_batches(targets, passages, limits)
+    assert 4 < len(batches) <= 16
+    rows = [row for b in batches for row in json.loads(b.prompt)["evidence"]]
+    assert [row["id"] for row in rows] == list(range(1, 501))
+    assert all(row["text"] == passages[0].text for row in rows)
+    assert all(b.input_bytes + limits.response_bytes + limits.envelope_reserve_bytes
+               <= limits.context_bytes for b in batches)
+    tiny = _batch_limits(response_bytes=512)
+    small = plan_semantic_batches(targets, passages[:125], tiny)
+    assert len(small) > 1 and sum(b.count for b in small) == 125
+
+
+@pytest.mark.parametrize("raw", [
+    '{"results":[]}',
+    '{"results":[{"id":1,"matches":[0]},{"id":1,"matches":[]}]}',
+    '{"results":[{"id":1,"matches":[true]},{"id":2,"matches":[]}]}',
+    '{"results":[{"id":1,"matches":[2]},{"id":2,"matches":[]}]}',
+    '{"results":[{"id":1,"matches":[0,0]},{"id":2,"matches":[]}]}',
+    '{"results":[{"id":1,"matches":[],"text":"PRIVATE"},{"id":2,"matches":[]}]}',
+    '{"results":[{"id":1,"id":2,"matches":[]},{"id":2,"matches":[]}]}',
+    '{"results":[{"id":1,"matches":[]},{"id":3,"matches":[]}]}',
+])
+def test_batch_response_rejects_missing_duplicate_foreign_or_untrusted_ordinals(raw):
+    from agent.adaptive_retrieval.semantic_batch import (
+        plan_semantic_batches, validate_semantic_batch, SemanticBatchError)
+    targets, passages = _batch_fixture(2)
+    batch, = plan_semantic_batches(targets, passages, _batch_limits())
+    with pytest.raises(SemanticBatchError, match="invalid_semantic_batch_response"):
+        validate_semantic_batch(raw, batch)
+
+
+@pytest.mark.parametrize("mode", ["success", "deny", "revoke", "invalid", "capacity"])
+def test_actual_canonical_grant_batch_transport_preserves_witness_binding(mode, caplog):
+    from agent.adaptive_retrieval.semantic_batch import BatchSemanticAssessor
+    original = scope()
+    evaluator = RequestWideCoverageEvaluator(
+        constraints=original, target_aspects=("政策影響",),
+        min_evidence_per_target=1, min_sources_per_target=1)
+    sent, seen = [], []
+
+    def authorize(batch, rows):
+        seen.append(batch.first_id)
+        assert len(rows) == batch.count
+        assert all(type(p) is PrivateCanonicalEvidence for _, p in rows)
+        return mode != "deny" and not (mode == "revoke" and sent)
+
+    def call(prompt, *, system_prompt):
+        data = json.loads(prompt)
+        sent.append(data)
+        assert all("甲軸乙軸丙軸資訊" in row["text"] for row in data["evidence"])
+        assert all(set(row) == {"id", "text"} for row in data["evidence"])
+        if mode == "invalid":
+            return "{}"
+        return json.dumps({"results": [{"id": row["id"], "matches": [0, 1]}
+                                      for row in data["evidence"]]})
+
+    limits = _batch_limits(report_row_limit=4, max_batches=1 if mode == "capacity" else 4)
+    batch = BatchSemanticAssessor(limits, authorize, call)
+    kwargs = dict(constraints=original, evaluator=evaluator,
+        es_hits=[_hit(2, "PRIVATE_DOC_A", inner=False)],
+        term_groups=[{"甲軸"}, {"乙軸"}, {"丙軸"}],
+        effective_terms=["甲軸", "乙軸", "丙軸"], query_for_snippet="甲軸乙軸丙軸",
+        complete=True, assessor=None, _batch_assessor=batch)
+    if mode == "success":
+        grant = prepare_private_semantic_grant(**kwargs)
+        assert len(sent) == 2 and len(grant.witnesses) == 4
+        assert all(grant.semantic_verifier(evaluator.targets[w.target_index], w)
+                   for w in grant.witnesses)
+        assert len(grant._report_rows) == 2
+        assert len(seen) == 6
+        assert "SRAF_ARC_SEMANTIC_BATCH" in caplog.text
+    else:
+        with pytest.raises(PrivateSemanticBindingError):
+            prepare_private_semantic_grant(**kwargs)
+        assert len(sent) == (1 if mode in ("revoke", "invalid") else 0)
+    assert "PRIVATE_DOC_A" not in caplog.text and "甲軸乙軸丙軸資訊" not in caplog.text
