@@ -310,3 +310,86 @@ def test_actual_canonical_grant_batch_transport_preserves_witness_binding(mode, 
             prepare_private_semantic_grant(**kwargs)
         assert len(sent) == (1 if mode in ("revoke", "invalid") else 0)
     assert "PRIVATE_DOC_A" not in caplog.text and "甲軸乙軸丙軸資訊" not in caplog.text
+
+
+@pytest.mark.parametrize("failure", ["malformed", "transient"])
+def test_batch_local_recovery_splits_only_failed_batch(failure, caplog):
+    from agent.adaptive_retrieval.semantic_batch import (
+        BatchSemanticAssessor, RecoverableSemanticBatchTransportError)
+    targets, passages = _batch_fixture(6)
+    rows = tuple(((str(i), "source"), p) for i, p in enumerate(passages))
+    calls, authorized = [], []
+
+    def authorize(batch, bound):
+        authorized.append((batch.first_id, batch.count))
+        assert bound == rows[batch.first_id - 1:batch.first_id - 1 + batch.count]
+        return True
+
+    def call(prompt, *, system_prompt):
+        entries = json.loads(prompt)["evidence"]
+        ids = tuple(row["id"] for row in entries)
+        calls.append(ids)
+        if ids == (3, 4):
+            if failure == "transient":
+                raise RecoverableSemanticBatchTransportError("PRIVATE_PROVIDER")
+            return "{}"
+        return json.dumps({"results": [{"id": i, "matches": [i % 2]} for i in ids]})
+
+    assessor = BatchSemanticAssessor(_batch_limits(report_row_limit=8, max_recovery_calls=2),
+                                     authorize, call)
+    assert assessor.assess(targets, rows) == tuple(frozenset({i % 2}) for i in range(1, 7))
+    assert calls == [(1, 2), (3, 4), (3,), (4,), (5, 6)]
+    assert authorized.count((1, 2)) == 3  # pre, post, final; never resent
+    assert '"status":"split_scheduled"' in caplog.text
+    assert "PRIVATE_PROVIDER" not in caplog.text
+
+
+@pytest.mark.parametrize("mode,expected", [
+    ("disabled", 1), ("insufficient_split_budget", 1), ("unknown_error", 1),
+    ("revoked", 1), ("child_denied", 1), ("child_fails", 2), ("final_revoked", 3),
+])
+def test_batch_recovery_never_bypasses_hard_gates_or_publishes_partial(mode, expected):
+    from agent.adaptive_retrieval.semantic_batch import (
+        BatchSemanticAssessor, SemanticBatchError, RecoverableSemanticBatchTransportError)
+    targets, passages = _batch_fixture(2)
+    rows = tuple(((str(i), "source"), p) for i, p in enumerate(passages))
+    calls = []
+
+    def authorize(batch, bound):
+        if mode == "revoked" and calls:
+            return False
+        if mode == "child_denied" and batch.count == 1:
+            return False
+        if mode == "final_revoked" and len(calls) == 3 and batch.first_id == 1:
+            return False
+        return True
+
+    def call(prompt, *, system_prompt):
+        ids = tuple(row["id"] for row in json.loads(prompt)["evidence"])
+        calls.append(ids)
+        if mode == "unknown_error":
+            raise RuntimeError("PRIVATE_HARD_GATE")
+        if mode == "revoked":
+            raise RecoverableSemanticBatchTransportError("PRIVATE_TRANSIENT")
+        if len(ids) == 2 or mode == "child_fails":
+            return "{}"
+        return json.dumps({"results": [{"id": ids[0], "matches": []}]})
+
+    limit = 0 if mode == "disabled" else 1 if mode == "insufficient_split_budget" else 2
+    with pytest.raises(SemanticBatchError):
+        BatchSemanticAssessor(_batch_limits(max_recovery_calls=limit), authorize, call).assess(targets, rows)
+    assert len(calls) == expected
+
+
+def test_singleton_retry_is_once_only_and_explicit():
+    from agent.adaptive_retrieval.semantic_batch import BatchSemanticAssessor, SemanticBatchError
+    targets, passages = _batch_fixture(1)
+    rows = ((("evidence", "source"), passages[0]),)
+    calls = []
+    def call(prompt, *, system_prompt):
+        calls.append(prompt)
+        return "{}"
+    with pytest.raises(SemanticBatchError):
+        BatchSemanticAssessor(_batch_limits(max_recovery_calls=16), lambda *_: True,
+                              call).assess(targets, rows)
+    assert len(calls) == 2 and calls[0] == calls[1]
