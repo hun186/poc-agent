@@ -20,7 +20,7 @@ from agent.es.evidence_core.arc_relax_shadow import FacetRelaxPlan, MAX_FACET_AD
 from agent.es.evidence_core.cross_language_alias import alias_matches
 from .arc_deep_planner_hint import hint_scope_enabled
 from .contracts import QueryConstraints
-from .semantic_batch import BatchSemanticAssessor
+from .semantic_batch import BatchSemanticAssessor, _BatchRoundState
 from .coverage_evaluator import (
     CoverageTarget, EvidenceFacetWitness, RequestWideCoverageEvaluator,
 )
@@ -111,6 +111,7 @@ def prepare_private_semantic_grant(
     _arc_deep_a6_scope=None,
     _arc_a6_conditional_scope=None,
     _batch_assessor: BatchSemanticAssessor | None = None,
+    _batch_remaining_calls=None,
 ) -> CanonicalSemanticGrant:
     """Produce witnesses bound to canonical source+text, not arbitrary ES hits.
 
@@ -128,7 +129,10 @@ def prepare_private_semantic_grant(
             or (_batch_assessor is None and not callable(assessor))
             or (_batch_assessor is not None and (
                 type(_batch_assessor) is not BatchSemanticAssessor or assessor is not None
-                or _pair_assessor is not None or _arc_deep_a6_scope is not None))
+                or _pair_assessor is not None
+                or (_arc_deep_a6_scope is not None and not callable(_batch_remaining_calls))))
+            or (_batch_remaining_calls is not None and (
+                _batch_assessor is None or not callable(_batch_remaining_calls)))
             or (_pair_assessor is not None and not callable(_pair_assessor))
             or type(_arc_semantic_rank_enabled) is not bool
             or (_arc_a6_conditional_scope is not None and (
@@ -221,15 +225,47 @@ def prepare_private_semantic_grant(
         def a6_scope_live():
             return hint_scope_enabled() and arc_shadow_enabled("SRAF_ARC_RELAX")
 
-        if _batch_assessor is not None:
-            ordered = tuple((pair, captured[pair]) for pair in sorted(captured))
+        batch_round = (_BatchRoundState(_batch_assessor, targets, _batch_remaining_calls)
+                       if _batch_assessor is not None and a6_pairs else None)
+
+        def check_batch_pairs(pairs, *, optional=False):
+            pairs = tuple(sorted(pairs))
+            ordered = tuple((pair, captured[pair]) for pair in pairs)
+            # Never turn an incomplete original permutation into a valid
+            # strict subset order. Only filter a fully verified permutation.
+            ranked = ()
+            if rank_order and len(rank_order) == len(captured) and set(rank_order) == set(captured):
+                membership = set(pairs)
+                ranked = tuple(pair for pair in rank_order if pair in membership)
             verdicts = _batch_assessor.assess(targets, ordered,
-                **({"_rank_order": tuple(rank_order), "_rank_live": semantic_rank_scope_enabled}
-                   if rank_order else {}))
+                **({"_rank_order": ranked, "_rank_live": semantic_rank_scope_enabled} if ranked else {}),
+                **({"_round_state": batch_round, "_optional": optional} if batch_round is not None else {}))
+            if verdicts is None and optional:
+                return None
             if len(verdicts) != len(ordered):
                 raise ValueError("incomplete_semantic_batch")
-            for (pair, _), indices in zip(ordered, verdicts):
+            return tuple((pair, indices) for (pair, _), indices in zip(ordered, verdicts))
+
+        if _batch_assessor is not None and plan is None:
+            # Strict rows first. Legacy/low-count candidates retain the
+            # same full-target AND gate; insufficient remaining optional
+            # allowance is an omission, not a negative semantic verdict.
+            for pair, indices in check_batch_pairs(set(captured) - a6_pairs):
                 accept_pair(pair, indices)
+            a6_test_budget = len(a6_pairs)
+            for pair in sorted(a6_pairs):
+                if not a6_scope_live():
+                    raise ValueError("a6_current_support_revoked")
+                result = check_batch_pairs((pair,), optional=True)
+                if result is None:
+                    a6_budget_skipped = len(a6_pairs) - a6_tested
+                    break
+                a6_tested += 1
+                indices = result[0][1]
+                if not a6_scope_live():
+                    raise ValueError("a6_current_support_revoked")
+                if entities.issubset(indices) and facets.intersection(indices):
+                    accept_pair(pair, indices)
         elif plan is None:
             a6_test_budget = len(a6_pairs)
             # Keep the legacy and low-count pilot ordering/behavior unchanged.
@@ -266,9 +302,13 @@ def prepare_private_semantic_grant(
             # All original canonical passages are assessed, even when
             # coverage is sufficient. Only optional A6 rows can be skipped.
             # Do not truncate the original rank iterator early.
-            for pair in _ordered_semantic_pairs(captured, rank_order):
-                if pair not in a6_pairs:
-                    record_pair(pair, check_pair(pair))
+            if _batch_assessor is not None:
+                for pair, indices in check_batch_pairs(set(captured) - a6_pairs):
+                    record_pair(pair, indices)
+            else:
+                for pair in _ordered_semantic_pairs(captured, rank_order):
+                    if pair not in a6_pairs:
+                        record_pair(pair, check_pair(pair))
 
             # Preserve the full canonical pool for replay. Its size is
             # still bounded by the original all-pair admission cap. The
@@ -309,14 +349,28 @@ def prepare_private_semantic_grant(
                     tested_per_target[item[1]],
                     not novel_source(item[0], item[1]),
                     item[1], item[0]))
+                if _batch_assessor is not None:
+                    result = check_batch_pairs((pair,), optional=True)
+                    if result is None:
+                        # Shared round capacity exhausted; do not buy an
+                        # independent quota or count unassessed rows negative.
+                        a6_budget_skipped = len(useful)
+                        break
+                    indices = result[0][1]
+                else:
+                    indices = check_pair(pair, intended=index)
                 del pending[pair]
-                indices = check_pair(pair, intended=index)
                 a6_tested += 1
                 tested_per_target[index] += 1
                 if not a6_scope_live():
                     raise ValueError("a6_current_support_revoked")
                 if entities.issubset(indices) and index in indices:
                     record_pair(pair, indices)
+
+        if batch_round is not None:
+            batch_round.finish()
+            if not a6_scope_live():
+                raise ValueError("a6_current_support_revoked")
 
         # A report may consume only a passage actually approved for at least
         # one target. Do not reconstruct it later from raw ES hits.

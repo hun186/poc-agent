@@ -185,4 +185,6 @@
 
 - Batch strategy decisions require exact completed-round feedback and fresh checks per missing facet before zero-gain inference. Never compare scalar and batch cost units; prefer a strategy only on observed noninferior gains and componentwise nonhigher measured callback/byte costs, with at least one strict cost improvement. Unknown output volume abstains. Preserve one-shot rescue, hard budget and all scope checks. Default off; pressure strategy remains separately gated.
 
-- A4 batch dispatch priority preserves the chosen batch plan. Use only complete validated rank permutation, order fresh batches by earliest ranked canonical row; no extra calls, row omission, intra-batch rearrangement or changed witness criteria. On observed rank revocation restore pending baseline order. No claim of semantic quality or lower total cost from order alone.
+- A4 preserves the complete chosen batch plan; prioritize dispatch by validated rank, restore pending baseline order on revocation. No changed witness authority or cost claim.
+
+- A6 staged batch assessment: strict first; one useful optional row per wave, same AND gate, shared initial/cache/recovery caps and request claim budget. Omission before dispatch is not a negative verdict; hard failures still fail closed. Reauthorize every wave before publication. No provider billing or lower total cost claim.

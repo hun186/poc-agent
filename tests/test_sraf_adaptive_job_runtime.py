@@ -516,7 +516,6 @@ def test_actual_worker_semantic_batches_no_scalar_fallback(tmp_path, monkeypatch
 
 
 @pytest.mark.parametrize("extra", [
-    {"_arc_deep_evidence_relax_enabled": True},
     {"_semantic_batch_request_limit": 0},
     {"_semantic_batch_call": None},
     {"_check_semantic_batch_egress": None},
@@ -859,3 +858,97 @@ def test_actual_worker_a4_batch_priority_preserves_all_rows_and_capacity(tmp_pat
         assert actual[0] == ranked[0]
         assert actual == (ranked if case == "pilot" else
                           [ranked[0], *(group for group in baseline if group != ranked[0])])
+
+
+@pytest.mark.parametrize("case", ["filled", "partial", "rejected", "cap", "revoked"])
+def test_actual_worker_a6_stages_strict_before_optional_and_shares_batch_limits(tmp_path, monkeypatch, caplog, case):
+    from agent.adaptive_retrieval.semantic_batch import SemanticBatchLimits
+    from test_sraf_nround_es_pit_adapter import _page
+    for flag in ("MODE", "STRATEGY", "RELAX", "DEEP_RESOURCE_METRICS"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "shadow")
+    for flag in ("GROUP_FREQUENCY", "RANK", "TIGHTEN", "BILINGUAL", "DEEP_FREQUENCY", "REVIEW_DEEP"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "off")
+    monkeypatch.setenv("SRAF_EVIDENCE_RESCUE", "0")
+    monkeypatch.setenv("SRAF_TOPIC_MATCH_ADAPTIVE", "off")
+    monkeypatch.setenv("SRAF_EVIDENCE_SHARED_SOURCE_BUDGET", "0")
+    store = _queue(tmp_path)
+    old = _intent()
+    intent = replace(old, constraints=replace(old.constraints, question="主題：甲軸\n" + old.constraints.question),
+                     target_aspects=("乙軸", "丙軸"))
+    job, _ = _submit(store, intent=intent)
+    checkpoint = NroundCheckpointStore(store.db_path)
+    first = _verified_page("A", count=1)["hits"]["hits"]
+    second = [_verified_page(name, count=1)["hits"]["hits"][0] for name in ("B", "C", "D")]
+    for name, axis in (("E", "乙軸"), ("F", "丙軸")):
+        hit = _verified_page(name, count=1)["hits"]["hits"][0]
+        hit["_source"]["multidim_event_json"][0]["evidence_snippets"][0]["text"] = "甲軸" + axis + "增補候選"
+        second.append(hit)
+    third = _verified_page("G", count=2)["hits"]["hits"]
+    fake = FakeES(_page(first), _page(second), _page(third))
+    calls, prompts, reports = [], [], []
+    def forbid(*args, **kwargs):
+        raise AssertionError("scalar fallback forbidden")
+    def call(prompt, *, system_prompt, timeout):
+        number = checkpoint.get_public(job.job_id)["round_number"]
+        payload = json.loads(prompt)
+        calls.append((number, tuple(row["text"] for row in payload["evidence"])))
+        results = []
+        for row in payload["evidence"]:
+            matches = []
+            for i, target in enumerate(payload["targets"]):
+                if number != 2:
+                    approved = True
+                elif "增補候選" in row["text"]:
+                    approved = target["kind"] == "entity" or (
+                        case != "rejected" and target["label"] in row["text"])
+                else:
+                    approved = target["kind"] == "entity" or case == "filled" or target["label"] == "乙軸"
+                if approved:
+                    matches.append(i)
+            results.append({"id": row["id"], "matches": matches})
+        if case == "revoked" and number == 2:
+            monkeypatch.setenv("SRAF_ARC_RELAX", "off")
+        return json.dumps({"results": results})
+    def planner(prompt, **kwargs):
+        prompts.append(json.loads(prompt.split("\n", 1)[1]))
+        return json.dumps({"action": "search", "reason_code": "COVERAGE_GAP",
+                           "optional_terms": ["補查詞" + str(len(prompts))],
+                           "target_aspects": ["乙軸", "丙軸"]}, ensure_ascii=False)
+    runtime = AdaptiveJobRuntime(lambda: fake, planner, forbid,
+        lambda j, i: j.owner_id == "owner" and i == "news_test",
+        lambda j, c, branches: j.prompt == c.question and branches == ("CANONICAL_MAIN",),
+        lambda *a, **k: reports.append(1) or "依來源1與來源2分析。",
+        _arc_deep_hint_enabled=True, _arc_deep_feedback_enabled=True,
+        _arc_deep_evidence_relax_enabled=True,
+        _semantic_batch_limits=SemanticBatchLimits(120, 65536, 4096, adaptive_output=True,
+            max_batches=1 if case == "cap" else 4),
+        _semantic_batch_call=call, _check_semantic_batch_egress=lambda *a: True,
+        _semantic_batch_request_limit=8)
+    root = tmp_path / "reports"
+    ReportJobWorker(store, root, adaptive_runtime=runtime).execute(store.claim_next())
+    if case == "revoked":
+        assert store.get(job.job_id).status == "failed" and not reports
+        assert len(calls) == 2 and not any("增補候選" in text for _, rows in calls for text in rows)
+        return
+    assert store.get(job.job_id).status == "completed" and reports == [1]
+    assert list(root.glob("*.docx"))
+    round2 = [rows for number, rows in calls if number == 2]
+    assert len(round2[0]) == 3 and all("增補候選" not in text for text in round2[0])
+    tested = int(case in ("partial", "rejected"))
+    assert len(round2) == 1 + tested
+    if tested:
+        assert len(round2[1]) == 1 and "丙軸增補候選" in round2[1][0]
+    logs = [json.loads(row.getMessage().split("=", 1)[1]) for row in caplog.records
+            if row.getMessage().startswith("SRAF_ARC_DEEP_A6_ADMISSION=")]
+    assert len(logs) == 1
+    assert logs[0]["canonical_added_candidates"] == 2
+    assert logs[0]["semantically_tested_candidates"] == tested
+    assert logs[0]["semantically_approved_candidates"] == int(case == "partial")
+    assert logs[0]["skipped_candidate_budget"] == int(case == "cap")
+    costs = [json.loads(row.getMessage().split("=", 1)[1]) for row in caplog.records
+             if row.getMessage().startswith("SRAF_ARC_DEEP_BATCH_ROUND_COST=")]
+    cost = next(row for row in costs if row["round"] == 2)
+    assert cost["canonical_rows"] == 5 and cost["assessed_rows"] == 3 + tested
+    assert cost["omitted_optional_rows"] == 2 - tested
+    assert cost["fresh_logical_checks"] == 3 * (3 + tested)
+    assert cost["batch_callback_attempts"] == 1 + tested
