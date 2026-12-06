@@ -51,3 +51,16 @@ CI 輸出 aggregate JSON，無索引內容或 provider 傳輸。此階段未使�
 | 累計 elapsed ms | 644 | 680 | +5.59% |
 
 各題正例召回 6/6，語意支持來源 2→4，剩餘目標 2→0；實驗臂每題兩次協同策略完成。原有 A/B 均仍為語意來源 6/18、充分性 0/3。舊 `actual_strategies` 欄位是既有 ARC 分支分類，不能用其 baseline 值否定或認列協同替換；本次使用與 ledger identity 綁定的 completed_cooperative_rounds 證明執行。結果支持本固定情境中檢索與 Evidence 詞彙協同可改善過濾後召回，不代表每種資料分布都改善。三題均為一實體、一主題、單段文件；實驗 callback 將主題字面變體置於同一群組，不可推論所有多面向群組皆可合併。需擴充獨立標註的多概念 AND、無收益、負收益、不同分布及低品質提問；保留反例及安全拒絕，禁止以測試真值調策略。單次耗時非正式環境效能、callback 非 provider calls，tokens/cost 未測；尚未正式 Worker adoption、LLM、Word/report 全流程或真實資料驗收。
+
+## 多概念、已充分與稀疏真值挑戰（2026-12-06）
+
+[#684](https://github.com/hun186/poc-agent/pull/684) 已合併 `c3a8db1dc9ebb69ef721c218a2c408c6e0bae98c`；HEAD `2c66e657d064c9fc68d0d15049532724903fcf83`，5/5 workflows、6/6 jobs PASS，正式 Codex clean（[summary](https://github.com/hun186/poc-agent/pull/684#issuecomment-7448914847)），零未解 threads。 [實測日誌](https://github.com/hun186/poc-agent/actions/runs/47591353587/job/145898235028)：保留原 seed42（再次得到 6→12/18、充分性 0→3/3），獨立 seed43 之 1,000 筆合成文件，六次雙臂實驗完整可比較。
+
+| 情境 | 真值來源 | 對照語意來源 | 協同語意來源 | 充分性 |
+| --- | ---: | ---: | ---: | --- |
+| 獨立概念 AND | 6 | 2 | 6 | 不足→充分 |
+| 第一輪已充分 | 6 | 6 | 6 | 均充分，1 輪、0 planner |
+| 稀疏真值（門檻4） | 2 | 2 | 2 | 均有界停止，仍缺2 |
+| 合計 | 14 | 10 | 14 | 1/3→2/3 |
+
+兩臂 committed semantic false-positive sources 均為 0，已找回非相關文件各 328，ES SDK 35/35、Planner callbacks 4/4、semantic callbacks 350/414、elapsed 357/387 ms、輪數 7/7，實驗臂實際完成協同輪次 4。獨立概念群組由受控查詢側預先宣告，oracle 為 exact-text/date，不能推論真實 LLM 自行辨別群組或無誤判；callback 次數不等於 provider calls，成本未測。稀疏案例為正確停損，不是失敗實驗或充分報告。保留所有結果，不要求正收益。尚需實際前置準備、Worker、完整報告／Word、真實 LLM 及正式資料驗收。
