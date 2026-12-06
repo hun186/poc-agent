@@ -14,6 +14,7 @@ import random
 
 
 VERSION = "sraf-retrieval-corpus-v1"
+CHALLENGE_VERSION = "sraf-retrieval-corpus-challenge-v1"
 # Every relevant passage is authored for this particular topic/date/intent.
 # Terms in the expansion are experimental query inputs, not relevance labels.
 _TOPICS = (
@@ -57,6 +58,47 @@ _TOPICS = (
       "晨星區住宅融資為小說章節名稱，內容不涉及真實借貸措施。",
       "晨星區企業設備融資優惠，住宅貸款規則未被討論。")),
 )
+# Separate frozen challenge corpus; original v1 bytes and seed stay unchanged.
+# The first topic asks for the intersection of independent concepts, not OR.
+# The second has sufficient literal evidence before any adaptive round.
+# The third has only two valid sources, so four-source sufficiency is impossible.
+_CHALLENGE_TOPICS = (
+    ("霧川區", "洪水 封路", ("洪水", "封路"), ("淹水", "道路管制"),
+     "2025-08-09",
+     (
+         ("應變紀錄", "霧川區洪水造成東橋封路，公告至午夜。"),
+         ("交通通報", "霧川區洪水造成西路封路，公車改道。"),
+         ("道路公告", "霧川區淹水導致道路管制，北段禁止通行。"),
+         ("巡查紀要", "霧川區淹水導致道路管制，南段暫停通行。"),
+         ("市政簡報", "霧川區洪水造成道路管制，兩處隧道封閉。"),
+         ("防災日誌", "霧川區淹水導致封路，救援車輛繞道。"),
+     ),
+     ("霧川區洪水水位持續上升，但道路正常通行，未採取管制。",
+      "霧川區封路舉辦路跑活動，與水災無關。",
+      "霧川區道路管制配合例行施工，未發生淹水。",
+      "霧川區淹水影響公園植栽，所有道路均可通行。")),
+    ("杉湖鎮", "校舍 修繕", ("校舍", "修繕"), ("教室整修", "建物維護"),
+     "2025-09-10",
+     (
+         ("校務公告", "杉湖鎮校舍修繕，東側教室更換窗框。"),
+         ("工程日誌", "杉湖鎮校舍修繕，北棟屋頂完成防水。"),
+         ("驗收紀要", "杉湖鎮校舍修繕，西側走廊更換地磚。"),
+         ("會議紀錄", "杉湖鎮校舍修繕，南樓扶手加固。"),
+         ("採購公告", "杉湖鎮校舍修繕，活動室照明更新。"),
+         ("維護通報", "杉湖鎮校舍修繕，體育館排水改善。"),
+     ),
+     ("杉湖鎮校舍修繕為教案標題，沒有實際施工。",
+      "杉湖鎮公共市場進行修繕，與學校無關。")),
+    ("石橋島", "冷鏈 中斷", ("冷鏈", "中斷"), ("低溫物流", "運輸停擺"),
+     "2025-10-11",
+     (
+         ("倉儲紀錄", "石橋島冷鏈中斷，兩批冷凍貨物延後轉運。"),
+         ("運輸通知", "石橋島冷鏈中斷，醫療物資改走備援航線。"),
+     ),
+     ("石橋島低溫物流課程介紹冷鏈運作，沒有事故。",
+      "石橋島旅客運輸停擺，冷凍貨物正常配送。",
+      "石橋島冷鏈中斷是假設演練題目，並非實際事件。")),
+)
 _BACKGROUND = (
     "市立圖書館調整借閱時段並新增閱讀活動。",
     "環境監測站記錄氣溫變化與候鳥數量。",
@@ -77,6 +119,10 @@ class Case:
     date: str
     relevant: frozenset[str]
     wrong_date: frozenset[str]
+    # Query-side declared concept partition, separate from relevance truth.
+    # Empty retains the original single-topic v1 callback.
+    concept_groups: tuple[tuple[str, ...], ...] = ()
+    scenario: str = "single_topic"
 
 
 def _digest(value):
@@ -96,7 +142,7 @@ def _doc(identity, title, text, entity, event_date, article_date, ordinal):
                 "Person": [], "Involved_Parties": [], "evidence_snippets": [snippet]}]}
 
 
-def generate_corpus(documents=1000, seed=42):
+def generate_corpus(documents=1000, seed=42, *, suite="original"):
     """Return fixed corpus and separate truth. Same version/seed/size -> same bytes.
 
     All positives have distinct evidence text. Background templates scale load,
@@ -105,15 +151,19 @@ def generate_corpus(documents=1000, seed=42):
     if (type(documents) is not int or not 100 <= documents <= 100000
             or type(seed) is not int or not 0 <= seed < 2**32):
         raise ValueError("invalid_benchmark_size_or_seed")
+    if suite not in ("original", "challenge"):
+        raise ValueError("invalid_benchmark_suite")
+    topics = _TOPICS if suite == "original" else _CHALLENGE_TOPICS
+    version = VERSION if suite == "original" else CHALLENGE_VERSION
     rng = random.Random(seed)
     docs, cases = [], []
 
     def add(title, text, entity, date, article=None):
-        identity = _digest([VERSION, seed, len(docs)])[:32]
+        identity = _digest([version, seed, len(docs)])[:32]
         docs.append(_doc(identity, title, text, entity, date, article or date, len(docs)))
         return identity
 
-    for ordinal, (entity, topic, core, expansion, date, positives, decoys) in enumerate(_TOPICS, 1):
+    for ordinal, (entity, topic, core, expansion, date, positives, decoys) in enumerate(topics, 1):
         relevant, wrong = set(), set()
         for title, passage in positives:
             relevant.add(add(title, passage, entity, date))
@@ -123,10 +173,20 @@ def generate_corpus(documents=1000, seed=42):
         # actual event-date filter, not merely publication metadata.
         for title, passage in positives[:2]:
             wrong.add(add(title, passage, entity, "2024-01-15", date))
+        groups = ()
+        scenario = "single_topic"
+        if suite == "challenge":
+            scenario = ("independent_concepts", "already_sufficient", "sparse_truth")[ordinal - 1]
+            if ordinal == 1:
+                groups = ((core[0], expansion[0]), (core[1], expansion[1]))
+            elif ordinal == 3:
+                # Distinct conditions remain separate even when alternatives
+                # are introduced; these aliases come from query vocabulary.
+                groups = ((core[0], expansion[0]), (core[1], expansion[1]))
         cases.append(Case(ordinal, entity, entity + " " + topic, core, expansion,
-                          date, frozenset(relevant), frozenset(wrong)))
+                          date, frozenset(relevant), frozenset(wrong), groups, scenario))
     while len(docs) < documents:
-        entity, topic, _, _, date, _, decoys = rng.choice(_TOPICS)
+        entity, topic, _, _, date, _, decoys = rng.choice(topics)
         if rng.randrange(3) == 0:
             # Explicitly non-evidence near-topic distractors. Distinct
             # catalogue issue, not a claim that the target event occurred.
@@ -140,4 +200,7 @@ def generate_corpus(documents=1000, seed=42):
     truth = [{"ordinal": c.ordinal, "question": c.question, "core_terms": c.core_terms,
               "expansion": c.expansion, "date": c.date, "relevant": sorted(c.relevant),
               "wrong_date": sorted(c.wrong_date)} for c in cases]
-    return docs, tuple(cases), _digest([VERSION, seed, documents, docs, truth])
+    if suite == "challenge":
+        for row, case in zip(truth, cases):
+            row.update(concept_groups=case.concept_groups, scenario=case.scenario)
+    return docs, tuple(cases), _digest([version, seed, documents, docs, truth])
