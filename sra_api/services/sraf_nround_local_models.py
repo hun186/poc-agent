@@ -230,7 +230,8 @@ class LocalDeepModels:
     def _call(self, prompt: str, *, system_prompt: str, model: str,
               timeout: float, prediction_limit: int, json_only: bool,
               _batch_response_bytes: int | None = None,
-              _batch_expected_prompt_tokens: int | None = None) -> str:
+              _batch_expected_prompt_tokens: int | None = None,
+              _batch_reserve: int = 0) -> str:
         if (type(prompt) is not str or not prompt.strip()
                 or type(system_prompt) is not str or not system_prompt.strip()
                 or len(prompt) > 200000 or len(system_prompt) > 32000
@@ -248,7 +249,7 @@ class LocalDeepModels:
         try:
             # Conservative input byte fence, not an exact tokenizer measurement.
             if (len(prompt.encode("utf-8")) + len(system_prompt.encode("utf-8"))
-                    + prediction_limit + 1024 > effective_ctx):
+                    + prediction_limit + max(1024, _batch_reserve) > effective_ctx):
                 raise DeepModelError("deep_model_context_budget")
             end = monotonic() + timeout
             data = {
@@ -292,7 +293,7 @@ class LocalDeepModels:
                 p, c = obj.get("prompt_eval_count"), obj.get("eval_count")
                 if (type(p) is not int or type(c) is not int or p < 1 or c < 1
                         or p + c > effective_ctx or c > prediction_limit
-                        or p + prediction_limit > effective_ctx):
+                        or p + prediction_limit + _batch_reserve > effective_ctx):
                     raise DeepModelError("deep_model_batch_usage_invalid")
                 prompt_tokens, completion_tokens = p, c
                 if (_batch_expected_prompt_tokens is not None
@@ -315,6 +316,9 @@ class LocalDeepModels:
                     _LOG.warning("SRAF_ARC_LOCAL_BATCH_PROVIDER=%s", json.dumps({
                         "http_attempted": attempted, "status": status,
                         "prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens,
+                        "prediction_token_limit": prediction_limit,
+                        "response_byte_limit": _batch_response_bytes,
+                        "effective_context": effective_ctx, "additional_reserve": _batch_reserve,
                         "token_count_source": "provider_reported" if prompt_tokens is not None else None,
                         "elapsed_ms": int((monotonic() - started) * 1000),
                     }, sort_keys=True, separators=(",", ":")))
@@ -372,14 +376,20 @@ class LocalSemanticBatchTransport:
     max_batches: int = 16
     max_recovery_calls: int = 0
     count_prompt_tokens: Callable[[str, str], int] | None = None
+    adaptive_output: bool = False
 
     def __post_init__(self):
         from agent.adaptive_retrieval.semantic_batch import SemanticBatchLimits
         if (type(self.models) is not LocalDeepModels
                 or type(self.prediction_limit) is not int
                 or not 512 <= self.prediction_limit <= 16384
-                or self.prediction_limit + 1024 >= self.models.context_for(self.models.semantic_model)
+                or type(self.adaptive_output) is not bool
+                or (not self.adaptive_output and self.prediction_limit + 1024 >= self.models.context_for(self.models.semantic_model))
                 or (self.count_prompt_tokens is not None and not callable(self.count_prompt_tokens))):
+            raise DeepModelError("deep_model_batch_config_invalid")
+        ctx = self.models.context_for(self.models.semantic_model)
+        reserve = max(1024, (ctx + 19) // 20) if self.adaptive_output else 1024
+        if ctx < 4096 or reserve > 16384:
             raise DeepModelError("deep_model_batch_config_invalid")
         object.__setattr__(self, "_limits", SemanticBatchLimits(
             report_row_limit=self.report_row_limit,
@@ -387,6 +397,8 @@ class LocalSemanticBatchTransport:
             response_bytes=self.prediction_limit,
             max_batches=self.max_batches,
             max_recovery_calls=self.max_recovery_calls,
+            envelope_reserve_bytes=reserve,
+            adaptive_output=self.adaptive_output,
             _fits_model=self._fits))
 
     @property
@@ -404,25 +416,41 @@ class LocalSemanticBatchTransport:
         except Exception:
             raise DeepModelError("deep_model_batch_tokenizer_unverified") from None
 
+    def _output_budget(self, prompt):
+        if not self.adaptive_output:
+            return self.prediction_limit
+        from agent.adaptive_retrieval.semantic_batch import response_budget_for_prompt
+        # Same pure function as the canonical planner, including child splits.
+        # Its conservative numeric byte reserve is also used as an independent
+        # token cap. This is not an output-token measurement.
+        return response_budget_for_prompt(prompt, self.limits)
+
     def _fits(self, prompt, system_prompt):
         from agent.adaptive_retrieval.semantic_batch import SYSTEM_PROMPT
         if (type(prompt) is not str or type(system_prompt) is not str
                 or not prompt.strip() or system_prompt != SYSTEM_PROMPT
-                or len(prompt) > 200000 or len(system_prompt) > 32000
-                or len(prompt.encode("utf-8")) + len(system_prompt.encode("utf-8"))
-                   + self.prediction_limit + 1024 > self.models.context_for(self.models.semantic_model)):
+                or len(prompt) > 200000 or len(system_prompt) > 32000):
+            return False
+        budget = self._output_budget(prompt)
+        reserve = self.limits.envelope_reserve_bytes
+        ctx = self.models.context_for(self.models.semantic_model)
+        if (budget is None or len(prompt.encode("utf-8")) + len(system_prompt.encode("utf-8"))
+                + budget + reserve > ctx):
             return False
         count = self._expected_tokens(prompt, system_prompt)
-        return count is None or count + self.prediction_limit <= self.models.context_for(self.models.semantic_model)
+        return count is None or count + budget + (reserve if self.adaptive_output else 0) <= ctx
 
     def __call__(self, prompt, *, system_prompt, timeout):
         if not self._fits(prompt, system_prompt):
             raise DeepModelError("deep_model_batch_capacity_denied")
+        budget = self._output_budget(prompt)
+        reserve = self.limits.envelope_reserve_bytes if self.adaptive_output else 0
         expected = self._expected_tokens(prompt, system_prompt)
-        if expected is not None and expected + self.prediction_limit > self.models.context_for(self.models.semantic_model):
+        if (budget is None or (expected is not None and
+                expected + budget + reserve > self.models.context_for(self.models.semantic_model))):
             raise DeepModelError("deep_model_batch_capacity_denied")
         return self.models._call(
             prompt, system_prompt=system_prompt, model=self.models.semantic_model,
-            timeout=timeout, prediction_limit=self.prediction_limit, json_only=True,
-            _batch_response_bytes=self.limits.response_bytes,
-            _batch_expected_prompt_tokens=expected)
+            timeout=timeout, prediction_limit=budget, json_only=True,
+            _batch_response_bytes=budget,
+            _batch_expected_prompt_tokens=expected, _batch_reserve=reserve)
