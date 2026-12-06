@@ -516,7 +516,6 @@ def test_actual_worker_semantic_batches_no_scalar_fallback(tmp_path, monkeypatch
 
 
 @pytest.mark.parametrize("extra", [
-    {"_arc_deep_semantic_rank_enabled": True},
     {"_arc_deep_evidence_relax_enabled": True},
     {"_semantic_batch_request_limit": 0},
     {"_semantic_batch_call": None},
@@ -782,3 +781,81 @@ def test_worker_batch_decision_pilot_requires_batch_and_feedback():
     with pytest.raises(ValueError, match="adaptive_runtime_batch_decision_invalid"):
         AdaptiveJobRuntime(*(lambda *a: None for _ in range(6)),
                            _arc_deep_batch_decision_enabled=True)
+
+
+@pytest.mark.parametrize("case", ["pilot", "rank_off", "limited", "revoked"])
+def test_actual_worker_a4_batch_priority_preserves_all_rows_and_capacity(tmp_path, monkeypatch, case):
+    from agent.adaptive_retrieval.semantic_batch import SemanticBatchLimits
+    from agent.adaptive_retrieval import private_semantic_binding as binding
+    from test_sraf_nround_es_pit_adapter import _page
+    monkeypatch.setenv("SRAF_ARC_MODE", "shadow")
+    monkeypatch.setenv("SRAF_ARC_STRATEGY", "shadow")
+    monkeypatch.setenv("SRAF_ARC_GROUP_FREQUENCY", "shadow")
+    monkeypatch.setenv("SRAF_ARC_GROUP_FREQUENCY_MAX_HITS", "16" if case == "limited" else "128")
+    for flag in ("DEEP_FREQUENCY", "REVIEW_DEEP", "TIGHTEN", "RELAX"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "off")
+    monkeypatch.setenv("SRAF_EVIDENCE_RESCUE", "0")
+    monkeypatch.setenv("SRAF_TOPIC_MATCH_ADAPTIVE", "off")
+    store = _queue(tmp_path)
+    intent = _intent()
+    intent = replace(intent, constraints=replace(intent.constraints,
+        original_core_terms=("甲軸", "乙軸", "丙軸", "丁軸")),
+        term_groups=(("甲軸",), ("乙軸",), ("丙軸",), ("丁軸",)),
+        effective_terms=("甲軸", "乙軸", "丙軸", "丁軸"))
+    original = binding.observe_canonical_round
+    rank_snapshots = []
+    def capture(*args, **kwargs):
+        observation = original(*args, **kwargs)
+        ranked = kwargs.get("_private_rank_order")
+        if ranked:
+            rank_snapshots.append(tuple(ranked))
+        return observation
+    monkeypatch.setattr(binding, "observe_canonical_round", capture)
+    def execute(enabled, key):
+        monkeypatch.setenv("SRAF_ARC_RANK", "off" if case == "rank_off" else "shadow")
+        job, _ = _submit(store, key, intent)
+        hits = []
+        for i in range(24):
+            hit = _verified_page(f"A{i:02}", count=1)["hits"]["hits"][0]
+            hit["_source"]["multidim_event_json"][0]["evidence_snippets"][0]["text"] = (
+                ("甲軸乙軸丙軸" if i < 12 else "甲軸乙軸丙軸丁軸") + f"資訊{i:02}")
+            hits.append(hit)
+        fake = FakeES(_page(hits))
+        calls, pairs, reports = [], {}, []
+        def forbid(*args, **kwargs):
+            raise AssertionError("unexpected planner/scalar fallback")
+        def authorize(live, scope, batch, rows, sources, system_prompt):
+            pairs[batch.prompt] = tuple(row[0] for row in rows)
+            return True
+        def call(prompt, *, system_prompt, timeout):
+            payload = json.loads(prompt)
+            calls.append(pairs[prompt])
+            if enabled and case == "revoked" and len(calls) == 1:
+                monkeypatch.setenv("SRAF_ARC_RANK", "off")
+            return json.dumps({"results": [{"id": row["id"], "matches": list(range(len(payload["targets"])))}
+                                         for row in payload["evidence"]]})
+        runtime = AdaptiveJobRuntime(lambda: fake, forbid, forbid,
+            lambda j, i: j.owner_id == "owner" and i == "news_test",
+            lambda j, c, branches: j.prompt == c.question and branches == ("CANONICAL_MAIN",),
+            lambda *a, **k: reports.append(1) or "依來源1與來源2分析。",
+            _arc_deep_semantic_rank_enabled=enabled,
+            _semantic_batch_limits=SemanticBatchLimits(8, 65536, 4096, adaptive_output=True),
+            _semantic_batch_call=call, _check_semantic_batch_egress=authorize,
+            _semantic_batch_request_limit=12)
+        root = tmp_path / key
+        ReportJobWorker(store, root, adaptive_runtime=runtime).execute(store.claim_next())
+        assert store.get(job.job_id).status == "completed"
+        assert reports == [1] and list(root.glob("*.docx"))
+        assert len(fake.searches) == 1 and len(calls) == 12
+        return calls
+    baseline = execute(False, "baseline")
+    actual = execute(True, "ranked")
+    assert sorted(actual) == sorted(baseline)
+    if case in ("rank_off", "limited"):
+        assert actual == baseline
+    else:
+        order = {pair: i for i, pair in enumerate(rank_snapshots[-1])}
+        ranked = sorted(baseline, key=lambda group: min(order[pair] for pair in group))
+        assert actual[0] == ranked[0]
+        assert actual == (ranked if case == "pilot" else
+                          [ranked[0], *(group for group in baseline if group != ranked[0])])
