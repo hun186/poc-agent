@@ -46,7 +46,7 @@ def _complete(response):
 
 
 def run(documents, seed, top_k, *, multi_round=False, suite="original", worker_pair=False,
-        worker_min_support=2):
+        worker_min_support=2, ordinary_worker=False):
     # Only explicit worker_pair imports the controlled report path; never
     # use application ES configuration for this benchmark.
     from elasticsearch import Elasticsearch, helpers
@@ -56,6 +56,8 @@ def run(documents, seed, top_k, *, multi_round=False, suite="original", worker_p
     from agent.adaptive_retrieval.es_pit_adapter import _query
 
     _require(type(top_k) is int and 1 <= top_k <= 100, "invalid_top_k")
+    _require(type(ordinary_worker) is bool and (not ordinary_worker or worker_pair),
+             "ordinary_worker_requires_pair")
     _require(type(worker_min_support) is int and worker_min_support in (2, 4)
              and (worker_pair or worker_min_support == 2), "invalid_worker_benchmark_threshold")
     docs, cases, digest = generate_corpus(documents, seed, suite=suite)
@@ -149,6 +151,10 @@ def run(documents, seed, top_k, *, multi_round=False, suite="original", worker_p
             from tools.sraf_benchmark_worker_pair import run_controlled_worker_pair
             worker = run_controlled_worker_pair(client, index, docs, cases, digest,
                                                 min_support=worker_min_support)
+        ordinary = None
+        if ordinary_worker:
+            from tools.sraf_benchmark_ordinary_worker import run_controlled_ordinary_worker
+            ordinary = run_controlled_ordinary_worker(client, index, docs, cases, digest)
         _require(client.count(index=index).body["count"] == documents, "final_count_mismatch")
     return {"schema": "sraf_retrieval_benchmark_query_diagnostics_v1",
             "corpus_version": CHALLENGE_VERSION if suite == "challenge" else VERSION,
@@ -159,7 +165,8 @@ def run(documents, seed, top_k, *, multi_round=False, suite="original", worker_p
             "production_data": False, "cases": rows,
             **({"controlled_multiround": paired,
                 "controlled_cooperative_multiround": cooperative_paired} if multi_round else {}),
-            **({"controlled_worker_pair": worker} if worker_pair else {})}
+            **({"controlled_worker_pair": worker} if worker_pair else {}),
+            **({"controlled_ordinary_worker": ordinary} if ordinary_worker else {})}
 
 
 # Only repository-owned fixed module names and source line numbers are
@@ -170,6 +177,7 @@ _DIAGNOSTIC_MODULES = frozenset((
     "tools/sraf_retrieval_benchmark.py",
     "tools/sraf_benchmark_multiround.py",
     "tools/sraf_benchmark_worker_pair.py",
+    "tools/sraf_benchmark_ordinary_worker.py",
     "agent/adaptive_retrieval/arc_deep_pair_batch.py",
     "agent/adaptive_retrieval/arc_deep_pair_journal.py",
     "agent/adaptive_retrieval/arc_deep_paired_eval.py",
@@ -207,7 +215,11 @@ def main(argv=None):
                         help="run controlled B/C actual Worker and committed Word comparison")
     parser.add_argument("--worker-min-support", type=int, choices=(2, 4), default=2,
                         help="experimental Worker-only evidence/source minima per target")
+    parser.add_argument("--ordinary-worker", action="store_true",
+                        help="also run actual ordinary A Worker on the same isolated index")
     args = parser.parse_args(argv)
+    if args.ordinary_worker and not args.worker_pair:
+        parser.error("--ordinary-worker requires --worker-pair")
     if args.worker_min_support != 2 and not args.worker_pair:
         parser.error("--worker-min-support 4 requires --worker-pair")
     # Isolated process only; fix the query and builder environment so ambient
@@ -220,7 +232,7 @@ def main(argv=None):
     try:
         report = run(args.documents, args.seed, args.top_k, multi_round=args.multi_round,
                      suite=args.suite, worker_pair=args.worker_pair,
-                     worker_min_support=args.worker_min_support)
+                     worker_min_support=args.worker_min_support, ordinary_worker=args.ordinary_worker)
         print(json.dumps(report, sort_keys=True))
         if args.multi_round and not all(report[key]["all_attempts_comparable"] for key in (
                 "controlled_multiround", "controlled_cooperative_multiround")):
@@ -249,7 +261,11 @@ def main(argv=None):
                               "invalid_worker_benchmark_receipt", "invalid_worker_report_projection",
                               "invalid_worker_benchmark_coverage", "invalid_worker_benchmark_threshold",
                               "worker_benchmark_multiround_not_observed", "invalid_worker_benchmark_sparse_stop",
-                              "invalid_worker_benchmark_sufficient_stop"
+                              "invalid_worker_benchmark_sufficient_stop", "ordinary_worker_requires_pair",
+                              "ordinary_benchmark_network_denied", "ordinary_benchmark_scope_denied",
+                              "ordinary_benchmark_source_denied", "ordinary_benchmark_boundary_denied",
+                              "ordinary_benchmark_report_projection", "ordinary_benchmark_execution",
+                              "ordinary_benchmark_truth_binding", "ordinary_benchmark_delivery"
                           } else "see_isolated_test_contract",
                           "source_locations": _safe_failure_locations(exc)}), file=sys.stderr)
         return 2
