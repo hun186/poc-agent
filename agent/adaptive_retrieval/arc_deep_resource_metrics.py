@@ -196,7 +196,11 @@ class DeepRetrievalMeasurement:
                     or sum(row["es_sdk_attempts"] for row in self.execution_rounds)
                        != sum(self.attempts.values())
                     or sum(row["planner_callbacks"] for row in self.execution_rounds)
-                       != self.callback_counts["planner"]["attempted"]):
+                       != self.callback_counts["planner"]["attempted"]
+                    or (not batch_mode and sum(row["scalar_callbacks"] for row in self.execution_rounds)
+                        != self.callback_counts["semantic_witness"]["attempted"])
+                    or (batch_mode and sum(row["batch_callbacks"] for row in self.execution_rounds)
+                        != self.coordinator._budget.semantic_batches_claimed)):
                 return None
             return {"schema": "sraf_retrieval_execution_v1",
                     "scope": "completed_retrieval_callback_observations",
