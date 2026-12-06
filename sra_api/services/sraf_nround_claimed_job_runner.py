@@ -437,6 +437,7 @@ def execute_claimed_nround_job(
             # Never accept externally supplied report text, bytes or Job ID.
             # The real synthesis closure consumes the same one-shot budget.
             from api.services.export_word_service import ExportWordService
+            from api.core.presenters.evidence_usage import safe_evidence_usage
             admitted = False
             try:
                 if not isinstance(reports_root, Path) or not reports_root.is_dir():
@@ -474,7 +475,6 @@ def execute_claimed_nround_job(
                 # never regenerate the file or change the terminal Job.
                 try:
                     if arc_shadow_enabled("SRAF_ARC_DEEP_RESOURCE_METRICS"):
-                        from api.core.presenters.evidence_usage import safe_evidence_usage
                         observed = safe_evidence_usage(output["evidence_usage"]).get("retrieval_execution", {})
                         stages = observed.get("stages")
                         if stages is not None:
