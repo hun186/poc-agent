@@ -361,6 +361,8 @@ class BatchSemanticAssessor:
         # chosen capacity plan, target masks, canonical IDs or envelopes.
         # Keep recovery children local and never re-dispatch a success.
         rank_applied = False
+        rank_dispatched = 0
+        rank_fallback = False
         if (_rank_live is not None and callable(_rank_live)
                 and type(_rank_order) is tuple and len(_rank_order) == len(rows)):
             try:
@@ -393,6 +395,7 @@ class BatchSemanticAssessor:
                     pending = deque(sorted(pending, key=lambda item: (
                         item[0], item[1].first_id)))
                     rank_applied = False
+                    rank_fallback = True
             number, batch, positions, indices, depth, retried_single = pending.popleft()
             selected, bound_rows = binding(batch, positions)
             started = monotonic()
@@ -412,6 +415,8 @@ class BatchSemanticAssessor:
                 status = "transport_failed"
                 attempted = True
                 attempts += 1
+                if rank_applied and depth == 0:
+                    rank_dispatched += 1
                 raw = None
                 transient = False
                 try:
@@ -483,6 +488,9 @@ class BatchSemanticAssessor:
                         "response_byte_budget": batch.response_bytes,
                         "adaptive_output": self.limits.adaptive_output,
                         "callback_attempted": attempted,
+                        "rank_priority_active": rank_applied,
+                        "rank_initial_dispatches": rank_dispatched,
+                        "rank_fallback_to_plan": rank_fallback,
                         "elapsed_ms": int((monotonic() - started) * 1000),
                         "status": status, "provider_calls": None, "tokens": None,
                     }))
