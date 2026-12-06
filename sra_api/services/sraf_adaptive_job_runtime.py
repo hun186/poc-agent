@@ -130,6 +130,8 @@ class AdaptiveJobRuntime:
     _arc_deep_semantic_rank_enabled: bool = False
     _arc_deep_report_tighten_enabled: bool = False
     _arc_deep_evidence_relax_enabled: bool = False
+    # Private trusted composition only; not configured by Job/API/env.
+    _cooperative_lexical_enabled: bool = False
 
     def __post_init__(self):
         if (type(self._arc_deep_hint_enabled) is not bool
@@ -140,6 +142,9 @@ class AdaptiveJobRuntime:
                 or type(self._arc_deep_semantic_rank_enabled) is not bool
                 or type(self._arc_deep_report_tighten_enabled) is not bool
                 or type(self._arc_deep_evidence_relax_enabled) is not bool
+                or type(self._cooperative_lexical_enabled) is not bool
+                or (self._cooperative_lexical_enabled and (
+                    self._arc_deep_candidate_expansion_enabled or self._arc_deep_pressure_query_enabled))
                 or ((self._arc_deep_candidate_expansion_enabled or self._arc_deep_pressure_query_enabled
                      or self._arc_deep_feedback_enabled) and not self._arc_deep_hint_enabled)):
             raise ValueError("adaptive_runtime_arc_pilot_invalid")
@@ -206,7 +211,8 @@ class AdaptiveJobRuntime:
                 guarded_planner, _arc_deep_hint_enabled=self._arc_deep_hint_enabled,
                 _arc_deep_candidate_expansion_enabled=self._arc_deep_candidate_expansion_enabled,
                 _arc_deep_pressure_query_enabled=self._arc_deep_pressure_query_enabled,
-                _arc_deep_feedback_enabled=self._arc_deep_feedback_enabled),
+                _arc_deep_feedback_enabled=self._arc_deep_feedback_enabled,
+                _cooperative_lexical_enabled=self._cooperative_lexical_enabled),
         )
         evaluator = RequestWideCoverageEvaluator(constraints=c, target_aspects=intent.target_aspects)
         outcome = execute_claimed_nround_job(

@@ -204,3 +204,114 @@ def test_arc_pilot_is_not_an_http_or_persisted_job_option(tmp_path):
     assert "_arc_deep_hint_enabled" not in json.dumps(job.options)
     with pytest.raises(ValidationError):
         ReportJobCreate(prompt=job.prompt, options={"_arc_deep_hint_enabled": True})
+
+
+@pytest.mark.parametrize("bad", [1, "true", None])
+def test_worker_cooperative_pilot_requires_literal_boolean(bad):
+    with pytest.raises(ValueError, match="adaptive_runtime_arc_pilot_invalid"):
+        AdaptiveJobRuntime(*(lambda *a, **k: None for _ in range(6)),
+                           _cooperative_lexical_enabled=bad)
+
+
+@pytest.mark.parametrize("flag", ["_arc_deep_candidate_expansion_enabled",
+                                  "_arc_deep_pressure_query_enabled"])
+def test_worker_rejects_incompatible_cooperative_pilot(flag):
+    with pytest.raises(ValueError, match="adaptive_runtime_arc_pilot_invalid"):
+        AdaptiveJobRuntime(*(lambda *a, **k: None for _ in range(6)),
+                           _cooperative_lexical_enabled=True,
+                           _arc_deep_hint_enabled=True, **{flag: True})
+
+
+@pytest.mark.parametrize("mode", ["valid", "invalid", "revoked"])
+def test_actual_worker_cooperative_lexical_path(tmp_path, monkeypatch, mode):
+    from agent.adaptive_retrieval import es_pit_adapter, trusted_execution_loop
+    import api.services.report_job_worker as worker_mod
+    from docx import Document
+    from test_sraf_nround_trusted_execution_loop import _cooperative_page
+
+    monkeypatch.setenv("SRAF_ARC_MODE", "off")
+    def forbidden(*args, **kwargs):
+        raise AssertionError("ordinary fallback must not execute")
+    monkeypatch.setattr(worker_mod, "execute_agent_turn", forbidden)
+    store = _queue(tmp_path)
+    intent = _intent()
+    job, _ = _submit(store, intent=intent)
+    fake = FakeES(_verified_page("A"), _cooperative_page())
+    queries, grants, assessed, plans, reports = [], [], [], [], []
+    active = [True]
+    original_query = es_pit_adapter.build_main_query_body
+    original_grant = trusted_execution_loop.prepare_private_semantic_grant
+
+    def capture_query(**kwargs):
+        queries.append((tuple(kwargs["core_terms"]), tuple(kwargs["effective_terms"])))
+        return original_query(**kwargs)
+
+    def capture_grant(**kwargs):
+        grants.append((tuple(frozenset(g) for g in kwargs["term_groups"]),
+                       tuple(kwargs["effective_terms"])))
+        return original_grant(**kwargs)
+
+    def planner(prompt, *, system_prompt, timeout):
+        plans.append(json.loads(prompt.split("\n", 1)[1]))
+        proposal = {"action": "search", "reason_code": "COVERAGE_GAP",
+                    "optional_terms": ["聯合國聲明"], "target_aspects": ["外交回應"],
+                    "replacement_core_terms": ["甲軸", "外交回應"],
+                    "replacement_term_groups": [["甲軸"], ["外交回應", "聯合國聲明"]]}
+        if mode == "invalid":
+            proposal["replacement_term_groups"] = [["甲軸"], ["外交回應"]]
+        if mode == "revoked":
+            active[0] = False
+        return json.dumps(proposal, ensure_ascii=False)
+
+    def semantic(target, evidence, *, timeout):
+        assessed.append(evidence.text)
+        return "甲軸" in evidence.text
+
+    monkeypatch.setattr(es_pit_adapter, "build_main_query_body", capture_query)
+    monkeypatch.setattr(trusted_execution_loop, "prepare_private_semantic_grant", capture_grant)
+    runtime = AdaptiveJobRuntime(
+        lambda: fake, planner, semantic,
+        lambda j, i: active[0] and j.owner_id == "owner" and i == "news_test",
+        lambda j, c, branches: active[0] and c == intent.constraints
+        and j.prompt == c.question and branches == ("CANONICAL_MAIN",),
+        lambda *a, **k: reports.append(k["model"]) or "依來源1與來源2分析。",
+        report_model_id="deep-report:synthetic",
+        _cooperative_lexical_enabled=True,
+    )
+    root = tmp_path / "reports"
+    ReportJobWorker(store, root, adaptive_runtime=runtime).execute(store.claim_next())
+    persisted = store.get(job.job_id)
+    assert persisted.options == job.options
+    assert len(plans) == 1
+    first = intent.constraints.original_core_terms
+    assert queries[0] == (first, first)
+    assert grants[0] == (tuple(frozenset(g) for g in intent.term_groups),
+                         intent.effective_terms)
+    if mode != "valid":
+        assert persisted.status == "failed"
+        assert len(fake.searches) == len(queries) == len(grants) == 1
+        assert not reports and not list(root.glob("*.docx"))
+        return
+    second = ("甲軸", "外交回應")
+    combined = second + ("聯合國聲明",)
+    assert queries == [(first, first), (second, combined)]
+    assert grants[-1] == ((frozenset(("甲軸",)),
+                           frozenset(("外交回應", "聯合國聲明"))), combined)
+    assert any("聯合國聲明" in text for text in assessed)
+    assert len(fake.searches) == 2
+    filters = [q["body"]["query"]["function_score"]["query"]["bool"]["filter"]
+               for q in fake.searches]
+    assert filters[0] == filters[1]
+    assert reports == ["deep-report:synthetic"]
+    assert persisted.status == "completed"
+    assert "多輪分析範圍" in "\n".join(
+        p.text for p in Document(root / persisted.docx_basename).paragraphs)
+
+
+def test_cooperative_pilot_not_public_or_persisted(tmp_path):
+    from api.routers.report_jobs import ReportJobCreate
+    from pydantic import ValidationError
+    job, _ = _submit(_queue(tmp_path))
+    assert "_cooperative_lexical_enabled" not in json.dumps(job.options)
+    with pytest.raises(ValidationError):
+        ReportJobCreate(prompt=job.prompt, options={"_cooperative_lexical_enabled": True})
