@@ -330,3 +330,30 @@ def test_execution_receipt_shared_word_markdown_and_raw_json(mode):
     md, paragraphs = _render_both(output)
     assert "未取得完整資源回執" in md + "\n".join(paragraphs)
     assert "智慧檢索資源觀測：" not in md + "\n".join(paragraphs)
+
+
+@pytest.mark.parametrize("case", ["valid", "missing", "invalid_elapsed", "invalid_claims", "invalid_selection"])
+def test_optional_stage_receipt_preserves_retrieval_and_never_fabricates_export_time(case):
+    receipt, progress, usage = _execution_sample()
+    if case != "missing":
+        receipt["stages"] = {
+            "scope": "claimed_runner_before_word_export",
+            "preparation_status": "completed", "preparation_claims": 2,
+            "preparation_elapsed_ms": 10, "generation_elapsed_ms": 20,
+            "report_callbacks": 1, "report_callback_elapsed_ms": 12,
+            "pre_export_elapsed_ms": 60, "selection_outcome": "unchanged",
+            "word_build_elapsed_ms": 900, "private": "PRIVATE_STAGE_SECRET",
+        }
+        if case == "invalid_elapsed":
+            receipt["stages"]["pre_export_elapsed_ms"] = 1
+        elif case == "invalid_claims":
+            receipt["stages"]["preparation_claims"] = 3
+        elif case == "invalid_selection":
+            receipt["stages"]["selection_outcome"] = "reduced"
+    clean = safe_retrieval_execution(receipt, progress, usage)
+    assert clean
+    assert ("stages" in clean) is (case == "valid")
+    rendered = repr(retrieval_execution_rows(clean, progress, usage))
+    assert "智慧檢索資源觀測" in rendered
+    assert ("匯出前任務耗時" in rendered) is (case == "valid")
+    assert "PRIVATE_STAGE_SECRET" not in rendered and "900" not in rendered
