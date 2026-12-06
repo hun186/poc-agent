@@ -401,3 +401,28 @@ def test_matched_receipt_rejects_inconsistent_observations(mutation):
     with pytest.raises(ValueError, match="invalid_matched_worker_receipt"):
         matched_worker_receipt(ordinary, pair)
 
+
+
+def test_controlled_preparation_responds_only_to_exact_query_side_prompts():
+    import json
+    from tools.sraf_benchmark_worker_pair import _preparation_response
+    question = "請整理杉湖鎮的校舍修繕情形。"
+    terms = ("杉湖鎮", "校舍", "修繕")
+    keywords = "你是一個「通用查詢關鍵字萃取器」。"
+    synonyms = "你是一個「文本檢索查詢關鍵詞同義詞擴充器」。"
+    prompt = "使用者查詢如下：\n" + question
+    stage, raw = _preparation_response(prompt, keywords, question=question, vocabulary=terms)
+    assert stage == "keywords" and json.loads(raw) == list(terms)
+    prompt2 = '查詢句子（query）：\n' + question + '\n\n核心關鍵詞（core_terms）：\n["杉湖鎮", "校舍", "修繕"]'
+    assert _preparation_response(prompt2, synonyms, question=question, vocabulary=terms) == ("synonyms", "{}")
+    for bad_prompt, bad_system in ((prompt+"extra", keywords), (prompt, synonyms),
+                                   (prompt2+"extra", synonyms)):
+        with pytest.raises(ValueError, match="invalid_worker_preparation_boundary"):
+            _preparation_response(bad_prompt, bad_system, question=question, vocabulary=terms)
+
+
+def test_prepared_worker_requires_challenge_suite():
+    from tools.sraf_retrieval_benchmark import main
+    with pytest.raises(SystemExit) as exc:
+        main(["--run-isolated", "--prepared-worker"])
+    assert exc.value.code == 2

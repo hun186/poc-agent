@@ -41,7 +41,7 @@ def metrics(ids, relevant):
 
 def matched_worker_receipt(ordinary, worker):
     """Aggregate attested matched-case observations, without equating policies."""
-    reason = "invalid_matched_worker_receipt"
+    reason = "invalid_matched_worker_receipt", "invalid_worker_preparation_boundary"
 
     def require(condition):
         _require(condition, reason)
@@ -146,7 +146,7 @@ def _complete(response):
 
 
 def run(documents, seed, top_k, *, multi_round=False, suite="original", worker_pair=False,
-        worker_min_support=2, ordinary_worker=False):
+        worker_min_support=2, ordinary_worker=False, prepared_worker=False):
     # Only explicit worker_pair imports the controlled report path; never
     # use application ES configuration for this benchmark.
     from elasticsearch import Elasticsearch, helpers
@@ -160,6 +160,8 @@ def run(documents, seed, top_k, *, multi_round=False, suite="original", worker_p
              "ordinary_worker_requires_pair")
     _require(type(worker_min_support) is int and worker_min_support in (2, 4)
              and (worker_pair or worker_min_support == 2), "invalid_worker_benchmark_threshold")
+    _require(type(prepared_worker) is bool and (not prepared_worker or suite == "challenge"),
+             "invalid_worker_preparation_boundary")
     docs, cases, digest = generate_corpus(documents, seed, suite=suite)
     known = {d["uuid"] for d in docs}
     index = "sraf-benchmark-" + uuid.uuid4().hex
@@ -259,6 +261,10 @@ def run(documents, seed, top_k, *, multi_round=False, suite="original", worker_p
                      and [r["case"] for r in ordinary["cases"]] == [r["case"] for r in worker["cases"]],
                      "ordinary_benchmark_case_mismatch")
             worker["A"] = {"status": "executed_separately", "section": "controlled_ordinary_worker"}
+        prepared = None
+        if prepared_worker:
+            from tools.sraf_benchmark_worker_pair import run_controlled_prepared_worker
+            prepared = run_controlled_prepared_worker(client, index, docs, cases, digest)
         _require(client.count(index=index).body["count"] == documents, "final_count_mismatch")
     return {"schema": "sraf_retrieval_benchmark_query_diagnostics_v1",
             "corpus_version": CHALLENGE_VERSION if suite == "challenge" else VERSION,
@@ -270,6 +276,7 @@ def run(documents, seed, top_k, *, multi_round=False, suite="original", worker_p
             **({"controlled_multiround": paired,
                 "controlled_cooperative_multiround": cooperative_paired} if multi_round else {}),
             **({"controlled_worker_pair": worker} if worker_pair else {}),
+            **({"controlled_prepared_worker": prepared} if prepared_worker else {}),
             **({"controlled_ordinary_worker": ordinary,
                 "matched_worker_receipt": matched_worker_receipt(ordinary, worker)} if ordinary_worker else {})}
 
@@ -322,7 +329,11 @@ def main(argv=None):
                         help="experimental Worker-only evidence/source minima per target")
     parser.add_argument("--ordinary-worker", action="store_true",
                         help="also run actual ordinary A Worker on the same isolated index")
+    parser.add_argument("--prepared-worker", action="store_true",
+                        help="separate challenge C natural-language preparation wiring probe")
     args = parser.parse_args(argv)
+    if args.prepared_worker and args.suite != "challenge":
+        parser.error("--prepared-worker requires --suite challenge")
     if args.ordinary_worker and not args.worker_pair:
         parser.error("--ordinary-worker requires --worker-pair")
     if args.worker_min_support != 2 and not args.worker_pair:
@@ -337,7 +348,8 @@ def main(argv=None):
     try:
         report = run(args.documents, args.seed, args.top_k, multi_round=args.multi_round,
                      suite=args.suite, worker_pair=args.worker_pair,
-                     worker_min_support=args.worker_min_support, ordinary_worker=args.ordinary_worker)
+                     worker_min_support=args.worker_min_support, ordinary_worker=args.ordinary_worker,
+                     prepared_worker=args.prepared_worker)
         print(json.dumps(report, sort_keys=True))
         if args.multi_round and not all(report[key]["all_attempts_comparable"] for key in (
                 "controlled_multiround", "controlled_cooperative_multiround")):
