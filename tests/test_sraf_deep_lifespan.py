@@ -276,3 +276,77 @@ def test_explicit_ordinary_only_disabled_deep_holds_existing_queue(tmp_path, mon
         assert executed.wait(5)
         assert observed == [ordinary.job_id]
         assert store.get(deep.job_id).status == "queued"
+
+
+
+@pytest.mark.parametrize("mode", ["valid", "missing_authorizer", "wrong_models",
+                                  "fixed_output", "bad_budget", "wrong_type"])
+def test_private_compatible_composition_requires_complete_exact_bindings(
+        tmp_path, monkeypatch, mode):
+    import os
+    from dataclasses import replace
+    from api.services.sraf_deep_runtime_composition import (
+        compose_deep_runtime, PrivateAdaptiveBindings,
+    )
+    from api.services.sraf_deep_startup_config import load_deep_startup_config
+    from api.services.sraf_nround_local_models import LocalSemanticBatchTransport
+
+    prepare(tmp_path, monkeypatch)
+    env = dict(os.environ)
+    env["SRAF_DEEP_CONTEXT_DISCOVERY"] = "0"
+    config = load_deep_startup_config(env)
+    seen = []
+
+    def forbid(*args, **kwargs):
+        raise AssertionError("composition must not transmit or authorize")
+    def deny(*args, **kwargs):
+        return False
+
+    def factory(models, policy):
+        seen.append((models, policy))
+        batch = LocalSemanticBatchTransport(
+            replace(models) if mode == "wrong_models" else models,
+            report_row_limit=120, adaptive_output=mode != "fixed_output",
+        )
+        if mode == "wrong_type":
+            return {}
+        return PrivateAdaptiveBindings(
+            forbid, None if mode == "missing_authorizer" else deny,
+            batch, deny, 0 if mode == "bad_budget" else 32,
+        )
+
+    if mode != "valid":
+        with pytest.raises(ValueError, match="^deep_private_adaptive_bindings_invalid$"):
+            compose_deep_runtime(config, env, project_root=tmp_path,
+                                 _private_adaptive_factory=factory)
+        assert len(seen) == 1
+        return
+
+    composition = compose_deep_runtime(
+        config, env, project_root=tmp_path, _private_adaptive_factory=factory)
+    try:
+        runtime = composition.runtime
+        assert seen == [(config.models, composition.policy)]
+        assert runtime.check_owner_index.__self__ is composition.policy
+        assert runtime.check_question_branches.__self__ is composition.policy
+        assert runtime.planner_call.__self__ is config.models
+        assert runtime.report_call.__self__ is config.models
+        assert runtime.semantic_assessor.__self__ is config.models
+        assert runtime._semantic_batch_call.models is config.models
+        assert runtime._semantic_batch_limits is runtime._semantic_batch_call.limits
+        assert runtime._semantic_batch_limits.adaptive_output is True
+        assert runtime._semantic_batch_request_limit == 32
+        assert runtime._preparation_call is forbid
+        assert runtime._check_preparation_egress is deny
+        assert runtime._check_semantic_batch_egress is deny
+        assert all((
+            runtime._cooperative_lexical_enabled, runtime._arc_deep_hint_enabled,
+            runtime._arc_deep_feedback_enabled, runtime._arc_deep_semantic_reuse_enabled,
+            runtime._arc_deep_semantic_rank_enabled, runtime._arc_deep_report_tighten_enabled,
+            runtime._arc_deep_evidence_relax_enabled, runtime._arc_deep_batch_decision_enabled,
+        ))
+        assert not runtime._arc_deep_pressure_query_enabled
+        assert not runtime._arc_deep_candidate_expansion_enabled
+        assert type(runtime.es_client_factory()) is Elasticsearch
+    finally:
+        composition.close()
