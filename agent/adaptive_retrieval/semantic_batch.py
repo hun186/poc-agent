@@ -7,6 +7,7 @@ tokenizer/context and deadline. No truncation or automatic scalar retry.
 """
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass, field
 import json
 import logging
@@ -32,6 +33,14 @@ class SemanticBatchError(ValueError):
     """Fixed reason, never disclose evidence or model response."""
 
 
+class RecoverableSemanticBatchTransportError(ValueError):
+    """Explicit trusted-adapter classification of transient transport failure.
+
+    Never use for authorization, quota, deadline, provenance or unknown errors.
+    The default local-model adapter does not classify any error as recoverable.
+    """
+
+
 def _json(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
@@ -47,12 +56,14 @@ class SemanticBatchLimits:
     response_bytes: int
     max_batches: int = 16
     envelope_reserve_bytes: int = 1024
+    max_recovery_calls: int = 0
 
     def __post_init__(self):
         if (type(self.report_row_limit) is not int or not 1 <= self.report_row_limit <= 500
                 or type(self.context_bytes) is not int or not 4096 <= self.context_bytes <= 1048576
                 or type(self.response_bytes) is not int or not 128 <= self.response_bytes <= 65536
                 or type(self.max_batches) is not int or not 1 <= self.max_batches <= 32
+                or type(self.max_recovery_calls) is not int or not 0 <= self.max_recovery_calls <= 16
                 or type(self.envelope_reserve_bytes) is not int
                 or not 256 <= self.envelope_reserve_bytes <= 16384
                 or self.response_bytes + self.envelope_reserve_bytes + _size(SYSTEM_PROMPT)
@@ -133,10 +144,10 @@ def plan_semantic_batches(targets, passages, limits):
 
 def validate_semantic_batch(raw, batch):
     """Exactly one verdict for each sent ordinal; missing is not negative."""
-    if (type(batch) is not SemanticBatch or type(raw) is not str
-            or not raw or _size(raw) > batch.response_bytes):
-        raise SemanticBatchError("invalid_semantic_batch_response")
     try:
+        if (type(batch) is not SemanticBatch or type(raw) is not str
+                or not raw or _size(raw) > batch.response_bytes):
+            raise ValueError
         obj = json.loads(raw, object_pairs_hook=_unique_pairs)
         if (type(obj) is not dict or set(obj) != {"results"}
                 or type(obj["results"]) is not list or len(obj["results"]) != batch.count):
@@ -167,7 +178,8 @@ class BatchSemanticAssessor:
     authorize(batch, rows) must bind the actual caller, source pairs,
     prompt/system, destination/model, budget/deadline and live scope.
     This helper is not itself that policy or a transport implementation.
-    No retries or partial grant publication yet.
+    Opt-in bounded recovery keeps successful batches private until every row
+    has a valid response and all successful batch grants are live again.
     """
     limits: SemanticBatchLimits
     authorize: Callable[..., bool]
@@ -184,39 +196,101 @@ class BatchSemanticAssessor:
             raise SemanticBatchError("invalid_semantic_batch_rows")
         batches = plan_semantic_batches(targets, tuple(row[1] for row in rows), self.limits)
         results = []
-        for number, batch in enumerate(batches, 1):
+        successful = []
+        # Entries carry the original batch ordinal, depth and a singleton
+        # retry marker. Children retain exact original global evidence IDs.
+        pending = deque((i, batch, 0, False) for i, batch in enumerate(batches, 1))
+        recovery_scheduled = 0
+        attempts = 0
+        while pending:
+            number, batch, depth, retried_single = pending.popleft()
             bound_rows = rows[batch.first_id - 1:batch.first_id - 1 + batch.count]
             started = monotonic()
             status = "denied"
             attempted = False
+            recovery_reason = None
+            output_bytes = None
             try:
                 if self.authorize(batch, bound_rows) is not True:
                     raise SemanticBatchError("semantic_batch_denied")
                 status = "transport_failed"
                 attempted = True
-                raw = self.call(batch.prompt, system_prompt=SYSTEM_PROMPT)
+                attempts += 1
+                raw = None
+                transient = False
+                try:
+                    raw = self.call(batch.prompt, system_prompt=SYSTEM_PROMPT)
+                except RecoverableSemanticBatchTransportError:
+                    # Only the trusted adapter may explicitly classify a
+                    # transient transport error. Other exceptions hard-stop.
+                    transient = True
                 status = "revoked"
                 if self.authorize(batch, bound_rows) is not True:
                     raise SemanticBatchError("semantic_batch_denied")
-                status = "invalid_response"
-                results.extend(validate_semantic_batch(raw, batch))
-                status = "completed"
+                if transient:
+                    status = "transient_transport_failure"
+                    recovery_reason = status
+                else:
+                    status = "invalid_response"
+                    if type(raw) is str:
+                        try:
+                            output_bytes = _size(raw)
+                        except UnicodeError:
+                            pass
+                    try:
+                        verdicts = validate_semantic_batch(raw, batch)
+                    except SemanticBatchError:
+                        recovery_reason = status
+                    else:
+                        results.extend(verdicts)
+                        successful.append((batch, bound_rows))
+                        status = "completed"
+                if recovery_reason is not None:
+                    remaining = self.limits.max_recovery_calls - recovery_scheduled
+                    if batch.count > 1 and remaining >= 2:
+                        payload = json.loads(batch.prompt, object_pairs_hook=_unique_pairs)
+                        entries = payload["evidence"]
+                        mid = len(entries) // 2
+                        children = tuple(
+                            SemanticBatch(part[0]["id"], len(part), batch.target_count,
+                                          _json({"targets": payload["targets"], "evidence": part}),
+                                          batch.response_bytes)
+                            for part in (entries[:mid], entries[mid:]))
+                        # Reserve both children before either may run. No
+                        # successful previous batch is ever re-dispatched.
+                        recovery_scheduled += 2
+                        for child in reversed(children):
+                            pending.appendleft((number, child, depth + 1, False))
+                        status = "split_scheduled"
+                    elif batch.count == 1 and not retried_single and remaining >= 1:
+                        recovery_scheduled += 1
+                        pending.appendleft((number, batch, depth + 1, True))
+                        status = "retry_scheduled"
+                    else:
+                        status = "recovery_exhausted"
+                        raise SemanticBatchError("semantic_batch_unreviewed")
             except Exception:
                 raise SemanticBatchError("semantic_batch_failed") from None
             finally:
                 try:
                     _LOG.warning("SRAF_ARC_SEMANTIC_BATCH=%s", _json({
                         "batch": number, "planned_batches": len(batches),
+                        "attempt": attempts, "recovery_depth": depth,
+                        "recovery_calls_scheduled": recovery_scheduled,
+                        "recovery_reason": recovery_reason,
                         "rows": batch.count, "targets": batch.target_count,
-                        "input_bytes": batch.input_bytes, "callback_attempted": attempted,
+                        "input_bytes": batch.input_bytes, "output_bytes": output_bytes,
+                        "callback_attempted": attempted,
                         "elapsed_ms": int((monotonic() - started) * 1000),
                         "status": status, "provider_calls": None, "tokens": None,
                     }))
                 except Exception:
                     pass
-        # A later denial must also invalidate earlier results, no partial grant.
-        for batch in batches:
-            bound_rows = rows[batch.first_id - 1:batch.first_id - 1 + batch.count]
+        # No partial grant: verify complete ordered coverage and reauthorize
+        # each exact successful batch, including children, before publication.
+        if len(results) != len(rows):
+            raise SemanticBatchError("semantic_batch_unreviewed")
+        for batch, bound_rows in successful:
             if self.authorize(batch, bound_rows) is not True:
                 raise SemanticBatchError("semantic_batch_denied")
         return tuple(results)
