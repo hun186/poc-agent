@@ -151,3 +151,5 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 - #703 stage timing accepted. Candidate completed batch rank/fallback receipt. Next full controlled A/B/C original/basic/advanced comparison including actual report/Word and independent source truth; real provider and production acceptance separate.
 
 - #704 accepted. Candidate actual Worker B/C comparison on two fixed synthetic suites; next verify its measured results, add true ordinary A with isolated safe bindings, then live provider acceptance only if authorized. Do not substitute a one-round deep task for A or call compatible C the full composition. Resolve remaining cooperative/pressure compatibility only where justified by measured gap.
+
+- #705 verified measured default cohort. Candidate four-source Worker stress cohort, retain both profiles, require actual multiround and safe insufficient non-delivery. Next read measured stress output and bind ordinary A without deep-route substitution. Do not treat actual batch callback reduction as provider cost reduction.
