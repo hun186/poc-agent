@@ -710,6 +710,19 @@ def test_actual_worker_batch_cost_reaches_next_planner_without_scalar_cost(tmp_p
         assert f"批次回呼 {len(calls)} 次" in rendered
         assert "ES SDK 呼叫 6 次" in rendered
         assert "供應端 Token 未觀測" in rendered
+        assert "前置詞彙整備" in rendered and "已核准整備呼叫 0 次" in rendered
+        assert "報告回呼 1 次" in rendered and "匯出前任務耗時" in rendered
+    stage_logs = [json.loads(row.getMessage().split("=", 1)[1]) for row in caplog.records
+                  if row.getMessage().startswith("SRAF_ARC_DEEP_JOB_STAGE_COST=")]
+    assert len(stage_logs) == (0 if mode == "off" else 1)
+    if stage_logs:
+        stage = stage_logs[0]
+        assert stage["scope"] == "claimed_runner_to_committed_word_excludes_queue"
+        assert stage["report_callbacks"] == 1
+        assert stage["word_bytes"] == next(root.glob("*.docx")).stat().st_size
+        assert stage["total_elapsed_ms"] >= (stage["pre_export_elapsed_ms"]
+                + stage["word_build_elapsed_ms"] + stage["word_commit_elapsed_ms"])
+        assert "PRIVATE" not in json.dumps(stage)
 
 
 def test_batch_round_cost_invalid_or_inconsistent_counts_abstain():
