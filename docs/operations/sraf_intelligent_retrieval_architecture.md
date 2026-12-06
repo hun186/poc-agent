@@ -155,3 +155,7 @@ flowchart TD
 ### 6.5 協同策略閉環階段驗收（2026-12-06）
 
 #680 已合併共用快照；#681 已合併 default-off 動態核心詞／群組替換、完整策略新穎性及跨輪歷史；#682 已合併並以實際隔離 ES 驗證受控多輪策略。§6.2 為歷史差距基準，不再代表所有現況。參見 [Benchmark 實測結果](sraf_retrieval_benchmark.md#協同詞彙策略的真實-es-對照驗收2026-12-06)。相容 ARC 對照與協同替換兩臂各三題、1,000 合成文件、seed42：語意支持 6→12（33.3%→66.7%），充分性 0/3→3/3，ES SDK 45/45、Planner callbacks 6/6。這是固定單主題群組的受控效益，非真實 LLM、正式資料或完整報告效益；不能將已找回文件數當語意證據數。尚須安全組合既有 pressure/expansion 策略，驗證多概念不可錯誤合併及無／負增益案例，接入原始前置處理和正式 Worker、報告及 Word，維持既有獨立授權。不得據此全開 flags 或部署。
+
+### 6.6 多概念與安全停損階段驗收（2026-12-06）
+
+#684 已合併，原 seed42 回歸通過，另以 seed43 真實隔離 ES 驗證獨立概念 AND、第一輪已充分及稀疏真值：語意支持 10→14/14，充分性 1→2/3；誤收有效來源 0/0，已充分案例未追加輪次，稀疏案例雙臂皆保留缺口並停止。ES SDK 35/35、planner 4/4、semantic callbacks 350→414。詳細證據見 [Benchmark](sraf_retrieval_benchmark.md#多概念已充分與稀疏真值挑戰2026-12-06)。受控 query-side partition 與 oracle 不代表真實 LLM 能自行形成正確概念分組。下一步聚焦 P1 原始準備採用及 P2 實際 Worker 接入；pressure/expansion 協同、完整報告／Word 及正式實機驗收仍未完成。保留既有 default-off、scope、egress 與預算限制。
