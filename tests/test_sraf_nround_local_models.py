@@ -296,3 +296,36 @@ def test_metadata_dependency_and_programming_failures_are_not_capacity_fallback(
     with pytest.raises(RuntimeError, match="synthetic programming failure"):
         models().discover_contexts()
     assert len(calls) == 1
+
+
+def test_adaptive_local_batch_wire_matches_plan_and_output_limits(monkeypatch, caplog):
+    from agent.adaptive_retrieval.semantic_batch import plan_semantic_batches, validate_semantic_batch, SYSTEM_PROMPT
+    adapter = mod.LocalSemanticBatchTransport(models(), 120, prediction_limit=8192, adaptive_output=True)
+    targets = tuple(CoverageTarget("aspect", str(i)) for i in range(8))
+    passages = tuple(PrivateCanonicalEvidence("資料", "2025-01-01", (), ()) for _ in range(31))
+    batches = plan_semantic_batches(targets, passages, adapter.limits)
+    assert [b.count for b in batches] == [30, 1]
+    assert batches[0].response_bytes > batches[1].response_bytes == 256
+    raw = [json.dumps({"results": [{"id": i, "matches": list(range(8))}
+                                  for i in range(b.first_id, b.first_id + b.count)]}) for b in batches]
+    calls = wire(monkeypatch, *(batch_response(item, prompt_tokens=100, completion_tokens=25)
+                               for item in raw))
+    for b in batches:
+        assert len(validate_semantic_batch(adapter(b.prompt, system_prompt=SYSTEM_PROMPT, timeout=2), b)) == b.count
+    assert [kw["json"]["options"]["num_predict"] for _, kw in calls] == [b.response_bytes for b in batches]
+    assert all(kw["json"]["options"]["num_ctx"] == 32768 for _, kw in calls)
+    assert '"prediction_token_limit":256' in caplog.text
+
+
+def test_adaptive_capacity_rejects_reported_usage_consuming_reserve(monkeypatch):
+    from agent.adaptive_retrieval.semantic_batch import plan_semantic_batches, SYSTEM_PROMPT
+    adapter = mod.LocalSemanticBatchTransport(models(), 120, adaptive_output=True)
+    target = (CoverageTarget("entity", "甲"),)
+    passage = (PrivateCanonicalEvidence("資料", "2025-01-01", (), ()),)
+    batch, = plan_semantic_batches(target, passage, adapter.limits)
+    ctx = adapter.limits.context_bytes
+    calls = wire(monkeypatch, batch_response('{"results":[{"id":1,"matches":[]}]}',
+                 prompt_tokens=ctx - batch.response_bytes - adapter.limits.envelope_reserve_bytes + 1))
+    with pytest.raises(mod.DeepModelError):
+        adapter(batch.prompt, system_prompt=SYSTEM_PROMPT, timeout=2)
+    assert len(calls) == 1
