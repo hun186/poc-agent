@@ -119,6 +119,7 @@ def execute_claimed_nround_job(
     report_model_id: str | None = None,
     check_frequency_scope: Callable[[ReportJob, QueryConstraints], bool] | None = None,
     check_review_egress: Callable[[ReportJob, QueryConstraints, str, tuple[str, ...], str, str, bool | str], bool] | None = None,
+    _prepare_initial: Callable[[Callable[[], bool]], tuple[AdaptiveRequestCoordinator, Any]] | None = None,
 ) -> ClaimedNroundRetrieval:
     """Run an explicitly claimed and pre-registered N-round sidecar job.
 
@@ -140,6 +141,8 @@ def execute_claimed_nround_job(
                 or (report_model_id is not None and (not callable(report_call)
                     or type(report_model_id) is not str or not 1 <= len(report_model_id) <= 128
                     or report_model_id != report_model_id.strip()))
+                or (_prepare_initial is not None and (not callable(_prepare_initial)
+                    or es_client is not None))
                 or not callable(check_owner_index)
                 or not callable(check_question_branches)
                 or (check_frequency_scope is not None and not callable(check_frequency_scope))
@@ -164,6 +167,32 @@ def execute_claimed_nround_job(
         )
         if lease is None:
             raise ClaimedNroundJobExecutionError("nround_job_lease_not_admitted")
+
+        if _prepare_initial is not None:
+            def check_preparation_lease() -> bool:
+                return checkpoint_store.verify_preparation_lease(
+                    report_store, claimed_job, lease)
+
+            if not check_preparation_lease():
+                raise ClaimedNroundJobExecutionError("nround_preparation_lease_denied")
+            original = coordinator
+            candidate, es_client = _prepare_initial(check_preparation_lease)
+            if (type(candidate) is not AdaptiveRequestCoordinator
+                    or candidate._constraints is not constraints
+                    or candidate._budget is not original._budget
+                    or candidate._planner is not original._planner
+                    or candidate._lexical_strategy.prepared_initial is None
+                    or candidate.safe_progress()["phase"] != "CREATED"
+                    or not check_preparation_lease()):
+                raise ClaimedNroundJobExecutionError("nround_preparation_unverified")
+            coordinator = candidate
+            scope = PersistedClaimedNroundJobScope(
+                store=report_store, claimed_job=claimed_job,
+                constraints=constraints, coordinator=coordinator,
+                authorized_indexes=authorized_indexes,
+                check_owner_index=check_owner_index,
+                check_question_branches=check_question_branches,
+            )
 
         def check_active_lease(round_number: int) -> bool:
             return checkpoint_store.verify_active_retrieval_lease(
