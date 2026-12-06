@@ -526,6 +526,17 @@ def test_private_composed_lifespan_natural_question_to_word(tmp_path, monkeypatc
     monkeypatch.setattr(composition_mod, "compose_deep_runtime", compose)
     calls = []
     report_inputs = []
+    compressed_references = []
+    original_compress = report_agent.compress_evidence
+
+    def capture_compressed(*args, **kwargs):
+        rows = original_compress(*args, **kwargs)
+        # The wire projection may intentionally omit document IDs. Record
+        # the actual compression map before projection, not a guessed ID.
+        compressed_references.append({row["ref_no"]: row["id"] for row in rows})
+        return rows
+
+    monkeypatch.setattr(report_agent, "compress_evidence", capture_compressed)
 
     class Session:
         trust_env = True
@@ -599,14 +610,22 @@ def test_private_composed_lifespan_natural_question_to_word(tmp_path, monkeypatc
             assert persisted.status == "completed", (status.json(), calls, checkpoint)
             assert calls == ["keywords", "synonyms", "batch", "planner", "batch", "report"]
             assert len(fake.searches) == 2
-            assert len(report_inputs) == 1 and len({row["ref_no"] for row in report_inputs[0]["ev"]}) == 2
+            assert len(report_inputs) == 1 and len(compressed_references) == 1
+            wire_rows = report_inputs[0]["ev"]
+            assert len(wire_rows) == 4
+            refs = {row["ref_no"] for row in wire_rows}
+            assert refs == {1, 2, 3, 4}
+            assert set(compressed_references[0]) == refs
+            from collections import Counter
+            assert Counter(compressed_references[0].values()) == {"fixture-a": 2, "fixture-b": 2}
+            # The two-source assertion is independent of the four reference IDs.
             path = tmp_path / "reports" / persisted.docx_basename
             assert downloaded.status_code == 200 and downloaded.content == path.read_bytes()
             assert "多輪分析範圍" in "\n".join(p.text for p in Document(path).paragraphs)
         else:
             assert persisted.status == "failed", (status.json(), calls, checkpoint)
             assert downloaded.status_code == 409 and not list((tmp_path / "reports").glob("*.docx"))
-            assert not report_inputs and "report" not in calls
+            assert not report_inputs and not compressed_references and "report" not in calls
             assert calls.count("batch") == 1
             assert len(fake.searches) == (2 if mode == "second_source_denied" else 1)
         print("SRAF_COMPOSED_E2E=" + json.dumps({
