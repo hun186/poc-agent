@@ -67,6 +67,10 @@ jobs:
         run: |
           python -m tools.sraf_retrieval_benchmark --run-isolated --documents 1000 --seed 42 --top-k 10 --worker-pair
           python -m tools.sraf_retrieval_benchmark --run-isolated --documents 1000 --seed 43 --top-k 10 --worker-pair --suite challenge
+      - name: Worker B/C four-source stress (both arms same coverage minimum)
+        run: |
+          python -m tools.sraf_retrieval_benchmark --run-isolated --documents 1000 --seed 42 --top-k 10 --worker-pair --worker-min-support 4
+          python -m tools.sraf_retrieval_benchmark --run-isolated --documents 1000 --seed 43 --top-k 10 --worker-pair --worker-min-support 4 --suite challenge
       - name: Remove disposable ES container
         if: always()
         run: docker rm -f sraf-benchmark-es || true

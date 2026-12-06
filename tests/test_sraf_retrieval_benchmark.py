@@ -236,3 +236,36 @@ def test_controlled_worker_batch_oracle_maps_exact_authorized_ordinals():
         "results": [{"id": 7, "matches": [0]}, {"id": 8, "matches": []}]}
     with pytest.raises(ValueError, match="invalid_worker_batch_binding"):
         _batch_result(prompt, batch, rows[:1], truth_assessor(case, docs, facet))
+
+
+@pytest.mark.parametrize("case", ["valid", "single_round", "sparse_published", "sufficient_oversearch"])
+def test_stress_acceptance_requires_real_multiround_but_not_c_superiority(case):
+    from tools.sraf_benchmark_worker_pair import _verify_stress
+    def arm(rounds, cooperative, delivered, reason, missing):
+        return {"completed_rounds": rounds, "completed_cooperative_rounds": cooperative,
+                "callbacks": {"planner": rounds - 1},
+                "report_delivered": delivered, "terminal_reason": reason,
+                "coverage": {"missing_targets": missing}}
+    rows = [
+        {"scenario": "independent_concepts",
+         "B": arm(2, 0, True, "SUFFICIENT", 0),
+         "C": arm(3, 2, False, "NO_EXPECTED_GAIN", 1)},
+        {"scenario": "already_sufficient",
+         "B": arm(1, 0, True, "SUFFICIENT", 0), "C": arm(1, 0, True, "SUFFICIENT", 0)},
+        {"scenario": "sparse_truth",
+         "B": arm(2, 0, False, "NO_EXPECTED_GAIN", 2),
+         "C": arm(2, 1, False, "NO_EXPECTED_GAIN", 2)},
+    ]
+    if case == "single_round":
+        for row in rows:
+            row["C"]["completed_cooperative_rounds"] = 0
+    elif case == "sparse_published":
+        rows[2]["C"]["report_delivered"] = True
+    elif case == "sufficient_oversearch":
+        rows[1]["B"]["completed_rounds"] = 2
+    if case == "valid":
+        _verify_stress(rows, 4)
+    else:
+        with pytest.raises(ValueError):
+            _verify_stress(rows, 4)
+    _verify_stress(rows, 2)  # preserve ordinary default profile

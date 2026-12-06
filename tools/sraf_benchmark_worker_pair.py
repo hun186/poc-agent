@@ -76,15 +76,18 @@ def _batch_result(prompt, batch, rows, oracle):
     return json.dumps({"results": results}, ensure_ascii=False)
 
 
-def _run_arm(client, index, docs, case, advanced, root):
+def _run_arm(client, index, docs, case, advanced, root, *, min_support=2):
     # Imports only in the isolated experiment. The real Worker, store, report
     # generator and exporter remain in use. No default provider is injected.
     from docx import Document
     from agent import report_agent
     from agent.adaptive_retrieval.contracts import QueryConstraints, DateWindow
+    from agent.adaptive_retrieval.coverage_evaluator import RequestWideCoverageEvaluator
+    from agent.adaptive_retrieval.coordinator import AdaptiveRequestCoordinator
+    from agent.adaptive_retrieval.evidence_ledger import _digest as source_digest
     from agent.adaptive_retrieval.job_checkpoint import NroundCheckpointStore
     from agent.adaptive_retrieval.semantic_batch import SemanticBatchLimits
-    from api.services import report_job_worker
+    from api.services import report_job_worker, sraf_adaptive_job_runtime
     from api.services.export_word_service import ExportWordService
     from api.services.report_job_store import ReportJobStore
     from api.services.sraf_adaptive_job_runtime import (
@@ -176,11 +179,29 @@ def _run_arm(client, index, docs, case, advanced, root):
         _semantic_batch_call=batch_call if advanced else None,
         _check_semantic_batch_egress=authorize if advanced else None,
         _semantic_batch_request_limit=32 if advanced else 0)
+    # Experimental threshold only. Bind the actual evaluator used by the
+    # Worker, not a replacement coverage algorithm or a production switch.
+    # Capture all constructions (intent validation also constructs one).
+    evaluators, coordinators = [], []
+    def build_evaluator(**kwargs):
+        evaluator = RequestWideCoverageEvaluator(
+            **kwargs, min_evidence_per_target=min_support,
+            min_sources_per_target=min_support)
+        evaluators.append(evaluator)
+        return evaluator
+
+    def build_coordinator(**kwargs):
+        coordinator = AdaptiveRequestCoordinator(**kwargs)
+        coordinators.append(coordinator)
+        return coordinator
+
     reports = root / "reports"
     start = monotonic_ns()
     with patch.object(report_job_worker, "execute_agent_turn", forbid), \
             patch.object(report_agent, "call_llm", forbid), \
-            patch.object(ExportWordService, "build_docx_bytes", observe_export):
+            patch.object(ExportWordService, "build_docx_bytes", observe_export), \
+            patch.object(sraf_adaptive_job_runtime, "RequestWideCoverageEvaluator", build_evaluator), \
+            patch.object(sraf_adaptive_job_runtime, "AdaptiveRequestCoordinator", build_coordinator):
         ReportJobWorker = report_job_worker.ReportJobWorker
         ReportJobWorker(store, reports, adaptive_runtime=runtime).execute(store.claim_next())
     elapsed = (monotonic_ns() - start) // 1000000
@@ -189,9 +210,39 @@ def _run_arm(client, index, docs, case, advanced, root):
     _require(not violations and persisted.options == job.options and checkpoint is not None,
              "invalid_worker_benchmark_execution")
     files = list(reports.glob("*.docx"))
+    # Establish actual completed multi-round coverage even for a task that
+    # correctly does not publish a report. No fabricated zero recall.
+    active = [e for e in evaluators if e.safe_audit()["round"] > 0]
+    _require(len(active) == len(coordinators) == 1, "invalid_worker_benchmark_coverage")
+    evaluator, coordinator = active[0], coordinators[0]
+    audit = evaluator.safe_audit()
+    number = checkpoint["completed_rounds"]
+    facets = evaluator._facet_counts_for_round(number)
+    _require(audit["round"] == number and audit["request_wide_attested"] is True
+             and audit["result_incomplete"] is False and audit["failed_closed"] is False
+             and evaluator._min_sources == evaluator._min_evidence == min_support
+             and facets is not None and len(facets) == len(evaluator.targets),
+             "invalid_worker_benchmark_coverage")
+    supported = {source for pairs in evaluator._support.values() for _, source in pairs}
+    expected = {source_digest((index, docid)) for docid in case.relevant}
+    _require(supported <= expected, "invalid_worker_benchmark_truth")
+    executed = coordinator._executed_lexical
+    if advanced:
+        _require(len(executed) == len(coordinator.history) == number
+                 and all(row.record is record for row, record in zip(executed, coordinator.history)),
+                 "invalid_worker_benchmark_coverage")
+    else:
+        _require(not executed, "invalid_worker_benchmark_coverage")
     outcome = {"job_status": persisted.status, "terminal_reason": checkpoint["termination"],
                "completed_rounds": checkpoint["completed_rounds"], "es_sdk_attempts": sum(counts.values()),
                "callbacks": calls, "elapsed_ms": elapsed, "report_delivered": False,
+               "coverage": {"required_sources_per_target": min_support,
+                   "required_evidence_per_target": min_support,
+                   "semantic_sources": len(supported), "semantic_source_recall": len(supported)/len(expected),
+                   "false_positive_sources": len(supported - expected),
+                   "target_count": len(facets), "missing_targets": audit["missing_targets"],
+                   "facet_counts": [list(row) for row in facets]},
+               "completed_cooperative_rounds": sum(row.record.number > 1 for row in executed),
                "report_input_sources": None, "false_positive_sources": None,
                "report_source_recall": None, "retrieval_receipt": None}
     if persisted.status != "completed":
@@ -235,7 +286,35 @@ def _run_arm(client, index, docs, case, advanced, root):
     return outcome
 
 
-def run_controlled_worker_pair(client, index, docs, cases, corpus_digest):
+def _verify_stress(rows, min_support):
+    """Require actual multi-round execution and distinguish safe stops.
+
+    Do not assert that C wins, or require B to fail a solvable case.
+    """
+    if min_support != 4:
+        return
+    _require(any(row["C"]["completed_cooperative_rounds"] > 0
+                 and row["C"]["callbacks"]["planner"] > 0 for row in rows)
+             and any(row["B"]["completed_rounds"] > 1
+                     and row["B"]["callbacks"]["planner"] > 0 for row in rows),
+             "worker_benchmark_multiround_not_observed")
+    for row in rows:
+        for arm in ("B", "C"):
+            outcome = row[arm]
+            if row["scenario"] == "sparse_truth":
+                _require(not outcome["report_delivered"]
+                         and outcome["terminal_reason"] in _SAFE_STOPS
+                         and outcome["coverage"]["missing_targets"] > 0,
+                         "invalid_worker_benchmark_sparse_stop")
+            elif row["scenario"] == "already_sufficient":
+                _require(outcome["report_delivered"] and outcome["completed_rounds"] == 1
+                         and outcome["callbacks"]["planner"] == 0,
+                         "invalid_worker_benchmark_sufficient_stop")
+
+
+def run_controlled_worker_pair(client, index, docs, cases, corpus_digest, *, min_support=2):
+    _require(type(min_support) is int and min_support in (2, 4),
+             "invalid_worker_benchmark_threshold")
     info = client.info().body
     _require(info["cluster_name"] == CLUSTER and info["version"]["number"] == SERVER_VERSION
              and index.startswith("sraf-benchmark-"), "invalid_controlled_benchmark_scope")
@@ -253,9 +332,14 @@ def run_controlled_worker_pair(client, index, docs, cases, corpus_digest):
                 for advanced in ((False, True) if case.ordinal % 2 else (True, False)):
                     name = "C" if advanced else "B"
                     row[name] = _run_arm(client, index, docs, case, advanced,
-                                         Path(tmp) / f"{case.ordinal}-{name}")
+                                         Path(tmp) / f"{case.ordinal}-{name}", min_support=min_support)
                 rows.append(row)
+        _verify_stress(rows, min_support)
         return {"scope": "actual_es_actual_worker_committed_word_controlled_callbacks",
+                "coverage_profile": "default" if min_support == 2 else "four_source_stress",
+                "min_evidence_per_target": min_support, "min_sources_per_target": min_support,
+                "actual_multiround_observed": {arm: any(row[arm]["completed_rounds"] > 1 for row in rows)
+                                               for arm in ("B", "C")},
                 "corpus_digest": corpus_digest, "llm_executed": False,
                 "A": {"status": "not_executed", "reason": "ordinary_path_requires_separate_binding"},
                 "B": "basic_nround_scalar", "C": "compatible_adaptive_batch_worker",

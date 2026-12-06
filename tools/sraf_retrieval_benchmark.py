@@ -45,7 +45,8 @@ def _complete(response):
              "incomplete_search")
 
 
-def run(documents, seed, top_k, *, multi_round=False, suite="original", worker_pair=False):
+def run(documents, seed, top_k, *, multi_round=False, suite="original", worker_pair=False,
+        worker_min_support=2):
     # Only explicit worker_pair imports the controlled report path; never
     # use application ES configuration for this benchmark.
     from elasticsearch import Elasticsearch, helpers
@@ -55,6 +56,8 @@ def run(documents, seed, top_k, *, multi_round=False, suite="original", worker_p
     from agent.adaptive_retrieval.es_pit_adapter import _query
 
     _require(type(top_k) is int and 1 <= top_k <= 100, "invalid_top_k")
+    _require(type(worker_min_support) is int and worker_min_support in (2, 4)
+             and (worker_pair or worker_min_support == 2), "invalid_worker_benchmark_threshold")
     docs, cases, digest = generate_corpus(documents, seed, suite=suite)
     known = {d["uuid"] for d in docs}
     index = "sraf-benchmark-" + uuid.uuid4().hex
@@ -144,7 +147,8 @@ def run(documents, seed, top_k, *, multi_round=False, suite="original", worker_p
         worker = None
         if worker_pair:
             from tools.sraf_benchmark_worker_pair import run_controlled_worker_pair
-            worker = run_controlled_worker_pair(client, index, docs, cases, digest)
+            worker = run_controlled_worker_pair(client, index, docs, cases, digest,
+                                                min_support=worker_min_support)
         _require(client.count(index=index).body["count"] == documents, "final_count_mismatch")
     return {"schema": "sraf_retrieval_benchmark_query_diagnostics_v1",
             "corpus_version": CHALLENGE_VERSION if suite == "challenge" else VERSION,
@@ -201,7 +205,11 @@ def main(argv=None):
                         help="also run controlled actual multi-round paired experiment")
     parser.add_argument("--worker-pair", action="store_true",
                         help="run controlled B/C actual Worker and committed Word comparison")
+    parser.add_argument("--worker-min-support", type=int, choices=(2, 4), default=2,
+                        help="experimental Worker-only evidence/source minima per target")
     args = parser.parse_args(argv)
+    if args.worker_min_support != 2 and not args.worker_pair:
+        parser.error("--worker-min-support 4 requires --worker-pair")
     # Isolated process only; fix the query and builder environment so ambient
     # production feature flags cannot silently change the experiment.
     for key in tuple(os.environ):
@@ -211,7 +219,8 @@ def main(argv=None):
                       SRA_REFERENCE_TEXT_FIELD="rawInfo.content")
     try:
         report = run(args.documents, args.seed, args.top_k, multi_round=args.multi_round,
-                     suite=args.suite, worker_pair=args.worker_pair)
+                     suite=args.suite, worker_pair=args.worker_pair,
+                     worker_min_support=args.worker_min_support)
         print(json.dumps(report, sort_keys=True))
         if args.multi_round and not all(report[key]["all_attempts_comparable"] for key in (
                 "controlled_multiround", "controlled_cooperative_multiround")):
@@ -237,7 +246,10 @@ def main(argv=None):
                               "invalid_request_admission_clock", "invalid_worker_benchmark_scope",
                               "invalid_worker_batch_binding", "invalid_worker_benchmark_execution",
                               "invalid_worker_benchmark_delivery", "invalid_worker_benchmark_truth",
-                              "invalid_worker_benchmark_receipt", "invalid_worker_report_projection"
+                              "invalid_worker_benchmark_receipt", "invalid_worker_report_projection",
+                              "invalid_worker_benchmark_coverage", "invalid_worker_benchmark_threshold",
+                              "worker_benchmark_multiround_not_observed", "invalid_worker_benchmark_sparse_stop",
+                              "invalid_worker_benchmark_sufficient_stop"
                           } else "see_isolated_test_contract",
                           "source_locations": _safe_failure_locations(exc)}), file=sys.stderr)
         return 2
