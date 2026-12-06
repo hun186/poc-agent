@@ -317,15 +317,18 @@ def test_cooperative_pilot_not_public_or_persisted(tmp_path):
         ReportJobCreate(prompt=job.prompt, options={"_cooperative_lexical_enabled": True})
 
 
-@pytest.mark.parametrize("mode", ["success", "deny", "revoke", "lease_lost", "invalid", "locked", "default"])
-def test_worker_original_preparation_under_owned_lease(tmp_path, monkeypatch, mode):
+@pytest.mark.parametrize("mode", ["success", "observed", "deny", "revoke", "lease_lost", "invalid", "locked", "default"])
+def test_worker_original_preparation_under_owned_lease(tmp_path, monkeypatch, caplog, mode):
     from agent.adaptive_retrieval import es_pit_adapter, trusted_execution_loop
     from agent.es import query_terms
     import api.services.report_job_worker as worker_mod
     from test_sraf_nround_trusted_execution_loop import _cooperative_page
     from docx import Document
 
-    monkeypatch.setenv("SRAF_ARC_MODE", "off")
+    monkeypatch.setenv("SRAF_ARC_MODE", "shadow" if mode == "observed" else "off")
+    monkeypatch.setenv("SRAF_ARC_DEEP_RESOURCE_METRICS", "shadow" if mode == "observed" else "off")
+    for flag in ("GROUP_FREQUENCY", "RANK", "TIGHTEN", "RELAX", "DEEP_FREQUENCY", "REVIEW_DEEP"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "off")
     def forbid(*a, **k):
         raise AssertionError("ordinary transport must not execute")
     monkeypatch.setattr(worker_mod, "execute_agent_turn", forbid)
@@ -420,8 +423,18 @@ def test_worker_original_preparation_under_owned_lease(tmp_path, monkeypatch, mo
     assert queries[1][0] == ("甲軸", "外交回應")
     assert plans[0]["cooperative_lexical_strategy"]["previous_executed_strategies"][0]["core_terms"] == ["甲軸", "乙軸"]
     assert persisted.status == "completed" and reports == [1]
-    assert "多輪分析範圍" in "\n".join(
-        p.text for p in Document(root / persisted.docx_basename).paragraphs)
+    doc = Document(root / persisted.docx_basename)
+    rendered = "\n".join(p.text for p in doc.paragraphs) + "\n" + "\n".join(
+        cell.text for table in doc.tables for row in table.rows for cell in row.cells)
+    assert "多輪分析範圍" in rendered
+    stage_logs = [json.loads(row.getMessage().split("=", 1)[1]) for row in caplog.records
+                  if row.getMessage().startswith("SRAF_ARC_DEEP_JOB_STAGE_COST=")]
+    assert len(stage_logs) == int(mode == "observed")
+    if stage_logs:
+        assert stage_logs[0]["preparation_status"] == "completed"
+        assert stage_logs[0]["preparation_claims"] == len(prompts) == 2
+        assert "已核准整備呼叫 2 次" in rendered
+        assert "報告回呼 1 次" in rendered
 
 
 @pytest.mark.parametrize("kwargs", [
