@@ -126,6 +126,7 @@ def _query(
     # The existing query builder creates nested Event/Timeline date candidate
     # clauses; canonical evidence verification must still enforce exact dates.
     cooperative = None
+    prepared = None
     if _lexical_strategy is not None:
         if (type(_lexical_strategy) is not _RoundLexicalStrategy
                 or _lexical_strategy.constraints is not constraints
@@ -133,7 +134,23 @@ def _query(
             raise LiveRoundESFailure("untrusted_round_lexical_strategy")
         plan = _lexical_strategy.approved_plan
         cooperative = plan._cooperative_lexical if plan is not None else None
-        if cooperative is None:
+        prepared = _lexical_strategy.prepared_initial
+        if prepared is not None:
+            from .query_preparation import validate_initial_preparation
+            try:
+                validate_initial_preparation(prepared, constraints)
+                if (plan is not None or _lexical_strategy.round_number != 1
+                        or optional_terms or _arc_candidate_expansion
+                        or _arc_pressure_query != "none" or _arc_mixed_expand_terms
+                        or _lexical_strategy.core_terms != prepared.core_terms
+                        or _lexical_strategy.effective_terms != prepared.effective_terms
+                        or _lexical_strategy.history_terms != prepared.core_terms
+                        or _lexical_strategy.term_groups != tuple(
+                            frozenset(g) for g in prepared.term_groups)):
+                    raise ValueError("initial_preparation_unverified")
+            except Exception:
+                raise LiveRoundESFailure("untrusted_round_lexical_strategy") from None
+        elif cooperative is None:
             if _lexical_strategy.core_terms != constraints.original_core_terms:
                 raise LiveRoundESFailure("untrusted_round_lexical_strategy")
         else:
@@ -154,7 +171,8 @@ def _query(
                 raise LiveRoundESFailure("untrusted_round_lexical_strategy") from None
     query_terms = list(constraints.original_core_terms if _lexical_strategy is None
                        else _lexical_strategy.core_terms)
-    all_terms = query_terms + list(optional_terms)
+    all_terms = (list(prepared.effective_terms) if prepared is not None
+                 else query_terms + list(optional_terms))
     # Mixed mode partitions existing terms, never invents a new query or
     # changes the mandatory filters. Each term still participates in the
     # legacy all_terms candidate clauses.
@@ -178,7 +196,9 @@ def _query(
         effective_terms=all_terms, core_terms=query_terms,
         # Reuse existing OR synonym candidate clauses. These terms are NOT
         # verified aliases or canonical keyword-group membership.
-        syn_terms=(list(optional_terms) if (cooperative is not None
+        syn_terms=(list(dict.fromkeys(t for _, terms in prepared.grouped_synonyms
+                                      for t in terms)) if prepared is not None else
+                   list(optional_terms) if (cooperative is not None
                     or _arc_candidate_expansion is True
                     or _arc_pressure_query == "expand") else list(_arc_mixed_expand_terms)),
         all_terms=all_terms,
