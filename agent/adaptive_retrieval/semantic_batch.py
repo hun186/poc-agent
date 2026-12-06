@@ -59,6 +59,7 @@ class SemanticBatchLimits:
     max_recovery_calls: int = 0
     # Trusted, local-only capacity function; no provider IO in planning.
     _fits_model: Callable[[str, str], bool] | None = field(default=None, repr=False)
+    adaptive_output: bool = False
 
     def __post_init__(self):
         if (type(self.report_row_limit) is not int or not 1 <= self.report_row_limit <= 500
@@ -69,8 +70,9 @@ class SemanticBatchLimits:
                 or (self._fits_model is not None and not callable(self._fits_model))
                 or type(self.envelope_reserve_bytes) is not int
                 or not 256 <= self.envelope_reserve_bytes <= 16384
-                or self.response_bytes + self.envelope_reserve_bytes + _size(SYSTEM_PROMPT)
-                   >= self.context_bytes):
+                or type(self.adaptive_output) is not bool
+                or (256 if self.adaptive_output else self.response_bytes)
+                   + self.envelope_reserve_bytes + _size(SYSTEM_PROMPT) >= self.context_bytes):
             raise SemanticBatchError("invalid_semantic_batch_limits")
 
     @property
@@ -91,11 +93,72 @@ class SemanticBatch:
         return _size(SYSTEM_PROMPT) + _size(self.prompt)
 
 
+def response_budget_for_prompt(prompt, limits):
+    """Deterministic per-prompt byte budget, not measured output tokens.
+
+    Count the complete all-positive JSON shape using its actual ordinal
+    widths and number of targets. Adaptive mode reserves twice compact bytes
+    plus 128 for whitespace/format variation, with a 256 floor. The caller
+    must separately enforce provider token limits; never claim bytes=tokens.
+    Return None if the configured response/context caps cannot fit the batch.
+    No parsing of model responses or mutation of evidence here.
+    """
+    if type(limits) is not SemanticBatchLimits or type(prompt) is not str:
+        raise SemanticBatchError("invalid_semantic_batch_input")
+    try:
+        payload = json.loads(prompt, object_pairs_hook=_unique_pairs)
+        if type(payload) is not dict or set(payload) != {"targets", "evidence"}:
+            raise ValueError
+        targets, entries = payload["targets"], payload["evidence"]
+        if (type(targets) is not list or not 1 <= len(targets) <= 8
+                or type(entries) is not list or not 1 <= len(entries) <= limits.target_rows
+                or any(type(t) is not dict or set(t) != {"id", "kind", "label"}
+                       or type(t["id"]) is not int or t["id"] != i
+                       or type(t["kind"]) is not str or type(t["label"]) is not str
+                       for i, t in enumerate(targets))
+                or any(type(row) is not dict or set(row) != {"id", "text"}
+                       or type(row["id"]) is not int or not 1 <= row["id"] <= 4096
+                       or type(row["text"]) is not str or not 1 <= len(row["text"]) <= 16000
+                       for row in entries)):
+            raise ValueError
+        first = entries[0]["id"]
+        if [row["id"] for row in entries] != list(range(first, first + len(entries))):
+            raise ValueError
+        positive = _json({"results": [{"id": row["id"], "matches": list(range(len(targets)))}
+                                     for row in entries]})
+        compact_bytes = _size(positive)
+        budget = max(256, 2 * compact_bytes + 128) if limits.adaptive_output else limits.response_bytes
+        if (compact_bytes > budget or budget > limits.response_bytes
+                or _size(SYSTEM_PROMPT) + _size(prompt) + budget
+                   + limits.envelope_reserve_bytes > limits.context_bytes):
+            return None
+        return budget
+    except (ValueError, TypeError, RecursionError):
+        raise SemanticBatchError("invalid_semantic_batch_input") from None
+
+
+def _build_batch(header, entries, limits):
+    prompt = _json({"targets": header, "evidence": entries})
+    budget = response_budget_for_prompt(prompt, limits)
+    if budget is None:
+        return None
+    if limits._fits_model is not None:
+        try:
+            fits = limits._fits_model(prompt, SYSTEM_PROMPT)
+        except Exception:
+            raise SemanticBatchError("semantic_batch_model_capacity_unverified") from None
+        if type(fits) is not bool:
+            raise SemanticBatchError("semantic_batch_model_capacity_unverified")
+        if not fits:
+            return None
+    return SemanticBatch(entries[0]["id"], len(entries), len(header), prompt, budget)
+
+
 def plan_semantic_batches(targets, passages, limits):
     """Plan all batches before IO, preserving every exact original passage.
 
     Quarter of configured report row cap is a target, not a four-call promise.
-    Split earlier when full encoded prompt plus fixed output/envelope reserve
+    Split earlier when full encoded prompt plus output/envelope reserve
     would exceed capacity, or compact all-positive output would not fit.
     No evidence truncation, silent dropping, or over-budget partial plan.
     """
@@ -112,26 +175,7 @@ def plan_semantic_batches(targets, passages, limits):
     rows = []
 
     def build(entries):
-        prompt = _json({"targets": header, "evidence": entries})
-        # Reserve enough output for every entry, even when all targets match.
-        positive = _json({"results": [{"id": row["id"],
-                                      "matches": list(range(len(targets)))}
-                                     for row in entries]})
-        if (_size(positive) > limits.response_bytes
-                or _size(SYSTEM_PROMPT) + _size(prompt) + limits.response_bytes
-                   + limits.envelope_reserve_bytes > limits.context_bytes):
-            return None
-        if limits._fits_model is not None:
-            try:
-                fits = limits._fits_model(prompt, SYSTEM_PROMPT)
-            except Exception:
-                raise SemanticBatchError("semantic_batch_model_capacity_unverified") from None
-            if type(fits) is not bool:
-                raise SemanticBatchError("semantic_batch_model_capacity_unverified")
-            if not fits:
-                return None
-        return SemanticBatch(entries[0]["id"], len(entries), len(targets),
-                             prompt, limits.response_bytes)
+        return _build_batch(header, entries, limits)
 
     def append(batch):
         if batch is None or len(result) >= limits.max_batches:
@@ -223,6 +267,8 @@ class BatchSemanticAssessor:
             recovery_reason = None
             output_bytes = None
             try:
+                if response_budget_for_prompt(batch.prompt, self.limits) != batch.response_bytes:
+                    raise SemanticBatchError("semantic_batch_capacity_drift")
                 if (self.limits._fits_model is not None
                         and self.limits._fits_model(batch.prompt, SYSTEM_PROMPT) is not True):
                     raise SemanticBatchError("semantic_batch_model_capacity_unverified")
@@ -266,11 +312,10 @@ class BatchSemanticAssessor:
                         payload = json.loads(batch.prompt, object_pairs_hook=_unique_pairs)
                         entries = payload["evidence"]
                         mid = len(entries) // 2
-                        children = tuple(
-                            SemanticBatch(part[0]["id"], len(part), batch.target_count,
-                                          _json({"targets": payload["targets"], "evidence": part}),
-                                          batch.response_bytes)
-                            for part in (entries[:mid], entries[mid:]))
+                        children = tuple(_build_batch(payload["targets"], part, self.limits)
+                                         for part in (entries[:mid], entries[mid:]))
+                        if any(child is None for child in children):
+                            raise SemanticBatchError("semantic_batch_recovery_capacity")
                         # Reserve both children before either may run. No
                         # successful previous batch is ever re-dispatched.
                         recovery_scheduled += 2
@@ -295,6 +340,8 @@ class BatchSemanticAssessor:
                         "recovery_reason": recovery_reason,
                         "rows": batch.count, "targets": batch.target_count,
                         "input_bytes": batch.input_bytes, "output_bytes": output_bytes,
+                        "response_byte_budget": batch.response_bytes,
+                        "adaptive_output": self.limits.adaptive_output,
                         "callback_attempted": attempted,
                         "elapsed_ms": int((monotonic() - started) * 1000),
                         "status": status, "provider_calls": None, "tokens": None,
