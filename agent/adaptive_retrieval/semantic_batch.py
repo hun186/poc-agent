@@ -254,7 +254,7 @@ class BatchSemanticAssessor:
                                                     or not callable(self._remember)))):
             raise SemanticBatchError("invalid_semantic_batch_assessor")
 
-    def assess(self, targets, rows):
+    def assess(self, targets, rows, *, _rank_order=(), _rank_live=None):
         if (type(rows) is not tuple or any(type(row) is not tuple or len(row) != 2
                                          for row in rows)):
             raise SemanticBatchError("invalid_semantic_batch_rows")
@@ -357,9 +357,42 @@ class BatchSemanticAssessor:
         # Each child's local ordinal retains its parent group mapping.
         pending = deque((i, batch, positions, indices, 0, False)
                         for i, (batch, positions, indices) in enumerate(batches, 1))
+        # A4 is an optional dispatch priority, NOT a change to the
+        # chosen capacity plan, target masks, canonical IDs or envelopes.
+        # Keep recovery children local and never re-dispatch a success.
+        rank_applied = False
+        if (_rank_live is not None and callable(_rank_live)
+                and type(_rank_order) is tuple and len(_rank_order) == len(rows)):
+            try:
+                keys = tuple(row[0] for row in rows)
+                rank_applied = (len(set(keys)) == len(keys)
+                    and len(set(_rank_order)) == len(keys)
+                    and set(_rank_order) == set(keys)
+                    and _rank_live() is True)
+                if rank_applied:
+                    priority = {pair: i for i, pair in enumerate(_rank_order)}
+                    def priority_key(item):
+                        _, batch, positions, _, _, _ = item
+                        selected, _ = binding(batch, positions)
+                        return min(priority[rows[i][0]] for i in selected)
+                    pending = deque(sorted(pending, key=priority_key))
+            except Exception:
+                rank_applied = False
         recovery_scheduled = 0
         attempts = 0
         while pending:
+            if rank_applied:
+                try:
+                    live = _rank_live() is True
+                except Exception:
+                    live = False
+                if not live:
+                    # No new ranked dispatch after observed revocation.
+                    # Preserve exact unexecuted envelopes and recovery IDs,
+                    # restore original planned order, no additional calls.
+                    pending = deque(sorted(pending, key=lambda item: (
+                        item[0], item[1].first_id)))
+                    rank_applied = False
             number, batch, positions, indices, depth, retried_single = pending.popleft()
             selected, bound_rows = binding(batch, positions)
             started = monotonic()
