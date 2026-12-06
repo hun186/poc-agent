@@ -231,7 +231,8 @@ class LocalDeepModels:
               timeout: float, prediction_limit: int, json_only: bool,
               _batch_response_bytes: int | None = None,
               _batch_expected_prompt_tokens: int | None = None,
-              _batch_reserve: int = 0) -> str:
+              _batch_reserve: int = 0,
+              _json_schema: dict | None = None) -> str:
         if (type(prompt) is not str or not prompt.strip()
                 or type(system_prompt) is not str or not system_prompt.strip()
                 or len(prompt) > 200000 or len(system_prompt) > 32000
@@ -260,7 +261,7 @@ class LocalDeepModels:
                             "temperature": 0},
             }
             if json_only:
-                data["format"] = "json"
+                data["format"] = "json" if _json_schema is None else _json_schema
                 data["think"] = False
             with requests.Session() as session:
                 session.trust_env = False
@@ -328,6 +329,46 @@ class LocalDeepModels:
     def plan(self, prompt: str, *, system_prompt: str, timeout: float) -> str:
         return self._call(prompt, system_prompt=system_prompt, model=self.planner_model,
                           timeout=timeout, prediction_limit=2048, json_only=True)
+
+    def prepare(self, prompt: str, *, system_prompt: str, timeout: float) -> str:
+        """Exact existing lexical templates; planner-role local model only.
+
+        This transport does not authorize the question or any transmission.
+        The private runtime's independent authorization remains mandatory.
+        """
+        from agent.es.query_terms import (
+            KEYWORD_EXTRACTION_SYSTEM_PROMPT, SYNONYM_EXPANSION_SYSTEM_PROMPT,
+        )
+        from agent.es.evidence_core.arc_private_json import _unique_pairs
+
+        if system_prompt == KEYWORD_EXTRACTION_SYSTEM_PROMPT:
+            kind = list
+            schema = {"type": "array", "items": {"type": "string"}}
+        elif system_prompt == SYNONYM_EXPANSION_SYSTEM_PROMPT:
+            kind = dict
+            schema = {"type": "object", "additionalProperties": {
+                "type": "array", "items": {"type": "string"}}}
+        else:
+            raise DeepModelError("deep_model_preparation_template_invalid")
+        if (type(prompt) is not str or type(system_prompt) is not str
+                or len(prompt) + len(system_prompt) > 32768):
+            raise DeepModelError("deep_model_preparation_prompt_limit")
+        raw = self._call(prompt, system_prompt=system_prompt, model=self.planner_model,
+                         timeout=timeout, prediction_limit=2048, json_only=True,
+                         _json_schema=schema)
+        try:
+            result = json.loads(raw, object_pairs_hook=_unique_pairs)
+            if type(result) is not kind:
+                raise ValueError
+            if kind is list:
+                if any(type(v) is not str for v in result):
+                    raise ValueError
+            elif any(type(v) is not list or any(type(t) is not str for t in v)
+                     for v in result.values()):
+                raise ValueError
+        except (ValueError, TypeError):
+            raise DeepModelError("deep_model_preparation_response_invalid") from None
+        return raw
 
     def assess(self, target: CoverageTarget, evidence: PrivateCanonicalEvidence,
                *, timeout: float) -> bool:

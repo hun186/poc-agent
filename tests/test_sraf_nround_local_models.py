@@ -329,3 +329,49 @@ def test_adaptive_capacity_rejects_reported_usage_consuming_reserve(monkeypatch)
     with pytest.raises(mod.DeepModelError):
         adapter(batch.prompt, system_prompt=SYSTEM_PROMPT, timeout=2)
     assert len(calls) == 1
+
+
+
+def test_preparation_uses_original_templates_and_distinct_json_schemas(monkeypatch):
+    from agent.es.query_terms import extract_topic_terms_llm, expand_synonyms_grouped_llm
+    m = models()
+    calls = wire(monkeypatch, Response('["甲","乙"]'), Response('{"甲":["別名"],"乙":[]}'))
+    def call(prompt, *, system_prompt):
+        return m.prepare(prompt, system_prompt=system_prompt, timeout=3)
+    assert extract_topic_terms_llm("甲與乙", model_call=call) == ["甲", "乙"]
+    assert expand_synonyms_grouped_llm("甲與乙", ["甲", "乙"], model_call=call)["甲"] == ["別名"]
+    assert len(calls) == 2
+    for url, kw in calls:
+        assert url == m.endpoint
+        assert kw["allow_redirects"] is False
+        assert kw["json"]["model"] == m.planner_model
+        assert kw["json"]["options"]["num_ctx"] == 32768
+        assert kw["json"]["options"]["num_predict"] == 2048
+        assert kw["json"]["think"] is False
+    assert calls[0][1]["json"]["format"] == {"type": "array", "items": {"type": "string"}}
+    assert calls[1][1]["json"]["format"]["type"] == "object"
+
+
+@pytest.mark.parametrize("kind,raw", [
+    ("keyword", '{}'), ("keyword", '[1]'), ("keyword", 'not JSON'),
+    ("synonym", '[]'), ("synonym", '{"甲":"乙"}'),
+    ("synonym", '{"甲":[true]}'), ("synonym", '{"甲":[],"甲":["乙"]}'),
+])
+def test_preparation_invalid_json_is_failure_not_fallback(monkeypatch, kind, raw):
+    from agent.es.query_terms import KEYWORD_EXTRACTION_SYSTEM_PROMPT, SYNONYM_EXPANSION_SYSTEM_PROMPT
+    template = KEYWORD_EXTRACTION_SYSTEM_PROMPT if kind == "keyword" else SYNONYM_EXPANSION_SYSTEM_PROMPT
+    calls = wire(monkeypatch, Response(raw))
+    with pytest.raises(mod.DeepModelError, match="^deep_model_preparation_response_invalid$"):
+        models().prepare("synthetic", system_prompt=template, timeout=2)
+    assert len(calls) == 1
+
+
+def test_preparation_unknown_template_and_over_budget_never_transmit(monkeypatch):
+    from agent.es.query_terms import KEYWORD_EXTRACTION_SYSTEM_PROMPT
+    calls = wire(monkeypatch)
+    m = models()
+    with pytest.raises(mod.DeepModelError, match="^deep_model_preparation_template_invalid$"):
+        m.prepare("synthetic", system_prompt="other", timeout=2)
+    with pytest.raises(mod.DeepModelError):
+        m.prepare("中" * 15000, system_prompt=KEYWORD_EXTRACTION_SYSTEM_PROMPT, timeout=2)
+    assert not calls
