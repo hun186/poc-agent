@@ -82,6 +82,7 @@ class DeepRoundFeedback:
     shared_cost: tuple[int, ...] = field(default=(), repr=False)
     batch_cost: DeepBatchRoundCost | None = field(default=None, repr=False)
     batch_missing_facets: tuple[tuple[int, ...], ...] = field(default=(), repr=False)
+    batch_shared_cost: tuple[int, ...] = field(default=(), repr=False)
 
     def facet_payload_for(self, constraints, latest, deficits):
         """Bounded advisory only: exact current missing positions, no labels."""
@@ -196,6 +197,18 @@ class DeepRoundFeedback:
             if (sum(row[6] for row in rows) > batch["fresh_logical_checks"]
                     or sum(row[7] for row in rows) > batch["positive_verdicts_reused"]):
                 return None
+            shared = self.batch_shared_cost
+            if (type(shared) is not tuple or len(shared) != 4
+                    or any(type(n) is not int or not 0 <= n <= cap
+                           for n, cap in zip(shared, (86400, 1, 86400000, 128)))
+                    or shared[1] != (0 if latest.number == 1 else 1)
+                    or (self.deficit_reduction is not None
+                        and sum(row[2] + row[3] for row in rows) > self.deficit_reduction)):
+                return None
+            batch["shared_round_cost"] = {
+                "es_sdk_attempts": shared[0], "planner_callback_attempts": shared[1],
+                "round_elapsed_ms_including_prior_planner": shared[2],
+                "unused_batch_slots_at_round_end": shared[3]}
             batch["missing_aspects"] = output
             batch["guidance"] = (
                 "批次呼叫及耗時為整輪共享成本，邏輯覆核次數不是模型呼叫。"
@@ -307,6 +320,12 @@ class DeepPlannerHint:
         if type(self.feedback) is DeepRoundFeedback:
             feedback = self.feedback.payload_for(constraints, latest)
             if feedback is not None:
+                batch = feedback.get("batch_semantic_cost")
+                if batch is not None and tuple(
+                        (row["remaining_evidence_deficit"], row["remaining_source_deficit"])
+                        for row in batch["missing_aspects"]) != deficits:
+                    # Do not pass a mismatched advisory to the planner.
+                    return result
                 result["previous_round_outcome"] = feedback
         return result
 
