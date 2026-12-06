@@ -280,7 +280,8 @@ def test_explicit_ordinary_only_disabled_deep_holds_existing_queue(tmp_path, mon
 
 
 @pytest.mark.parametrize("mode", ["valid", "missing_authorizer", "wrong_models",
-                                  "fixed_output", "bad_budget", "wrong_type"])
+                                  "fixed_output", "bad_budget", "wrong_type",
+                                  "wrong_preparation", "wrong_preparation_models"])
 def test_private_compatible_composition_requires_complete_exact_bindings(
         tmp_path, monkeypatch, mode):
     import os
@@ -310,8 +311,10 @@ def test_private_compatible_composition_requires_complete_exact_bindings(
         )
         if mode == "wrong_type":
             return {}
+        preparation = (forbid if mode == "wrong_preparation" else
+                       replace(models).prepare if mode == "wrong_preparation_models" else models.prepare)
         return PrivateAdaptiveBindings(
-            forbid, None if mode == "missing_authorizer" else deny,
+            preparation, None if mode == "missing_authorizer" else deny,
             batch, deny, 0 if mode == "bad_budget" else 32,
         )
 
@@ -336,7 +339,8 @@ def test_private_compatible_composition_requires_complete_exact_bindings(
         assert runtime._semantic_batch_limits is runtime._semantic_batch_call.limits
         assert runtime._semantic_batch_limits.adaptive_output is True
         assert runtime._semantic_batch_request_limit == 32
-        assert runtime._preparation_call is forbid
+        assert runtime._preparation_call.__self__ is config.models
+        assert runtime._preparation_call.__func__ is type(config.models).prepare
         assert runtime._check_preparation_egress is deny
         assert runtime._check_semantic_batch_egress is deny
         assert all((

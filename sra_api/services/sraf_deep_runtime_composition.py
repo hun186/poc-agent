@@ -25,12 +25,14 @@ class PrivateAdaptiveBindings:
     semantic_batch_request_limit: int
 
     def runtime_options(self, models):
-        from api.services.sraf_nround_local_models import LocalSemanticBatchTransport
+        from api.services.sraf_nround_local_models import LocalDeepModels, LocalSemanticBatchTransport
 
         batch = self.semantic_batch_transport
         if (type(batch) is not LocalSemanticBatchTransport
                 or batch.models is not models
                 or batch.adaptive_output is not True
+                or getattr(self.preparation_call, "__self__", None) is not models
+                or getattr(self.preparation_call, "__func__", None) is not LocalDeepModels.prepare
                 or not all(callable(v) for v in (
                     self.preparation_call, self.check_preparation_egress,
                     self.check_semantic_batch_egress))

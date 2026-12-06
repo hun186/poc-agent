@@ -65,27 +65,7 @@ def _parse_explicit_core_terms_query(q: str) -> List[str] | None:
     return terms
 
 
-# ===== LLM：抽主題詞 =====
-
-def extract_topic_terms_llm(q: str, *, model_call: Callable[..., str] | None = None) -> List[str]:
-    """
-    通用關鍵字萃取器：
-    使用 LLM 從自然語言查詢中抽取「重要主題詞 / 關鍵詞」，
-    可用在任何領域。
-
-    - 回傳：list[str]，每個元素是一個關鍵詞或短語
-    - 若無法判斷關鍵詞，回傳空陣列 []
-    """
-    q = (q or "").strip()
-    if not q:
-        return []
-
-    # Explicit trusted callers supply their own transport and authorization.
-    # The ordinary path retains its existing environment gate.
-    if model_call is None and not os.getenv("TOPIC_LLM_URL"):
-        return []
-
-    system_prompt = textwrap.dedent("""
+KEYWORD_EXTRACTION_SYSTEM_PROMPT = textwrap.dedent("""
     你是一個「通用查詢關鍵字萃取器」。
     使用者會給你一段查詢句子或自然語言描述，請只做一件事：
 
@@ -111,60 +91,7 @@ def extract_topic_terms_llm(q: str, *, model_call: Callable[..., str] | None = N
     6. 原則上不超過 8 個，沒有最低數量要求；寧可少給也不要亂給。
     """).strip()
 
-    user_prompt = textwrap.dedent(f"""
-    使用者查詢如下：
-    {q}
-    """).strip()
-
-    try:
-        raw = (call_llm if model_call is None else model_call)(user_prompt, system_prompt=system_prompt)
-        if not raw and model_call is None:
-            return []
-
-        data = json.loads(raw)
-        if not isinstance(data, list):
-            if model_call is not None:
-                raise ValueError("invalid_topic_response")
-            return []
-        if model_call is not None and any(type(x) is not str for x in data):
-            raise ValueError("invalid_topic_response")
-
-        out: List[str] = []
-        for x in data:
-            if isinstance(x, str):
-                s = x.strip()
-                if not s:
-                    continue
-                out.append(s)
-        #print("out in _extract_topic_terms_llm", out)
-        return out
-    except Exception as e:
-        if model_call is not None:
-            raise
-        print(f"[ES tools] LLM topic extractor 失敗：{e}")
-        return []
-
-def expand_synonyms_grouped_llm(q: str, core_terms: List[str], *,
-                                model_call: Callable[..., str] | None = None) -> Dict[str, List[str]]:
-    """
-    用既有 LLM 呼叫依完整 query context，針對核心詞產生等價或近等價
-    名稱變體，並合併真正等價的語意軸。
-
-    要求 LLM：
-    - 若覺得某些 core term 其實是互為同義詞（或其中一個只是別名 / 英譯），
-      請只保留一個代表核心詞當 key，其餘全部放到該 key 的同義詞陣列中。
-    """
-    q = (q or "").strip()
-    core_terms = [t.strip() for t in (core_terms or []) if t and t.strip()]
-    if not q or not core_terms:
-        return {}
-
-    if model_call is None and not os.getenv("TOPIC_LLM_URL"):
-        return {}
-
-    core_list = ", ".join(f'"{t}"' for t in core_terms)
-
-    system_prompt = textwrap.dedent("""
+SYNONYM_EXPANSION_SYSTEM_PROMPT = textwrap.dedent("""
     你是一個「文本檢索查詢關鍵詞同義詞擴充器」。
 
     使用者會提供：
@@ -229,6 +156,84 @@ def expand_synonyms_grouped_llm(q: str, core_terms: List[str], *,
     - 優先選 core_terms 列表中較前面出現，且較自然、常用的寫法。
     - key 必須逐字來自 core_terms；不得自行創造 representative key。
     """).strip()
+
+
+# ===== LLM：抽主題詞 =====
+
+def extract_topic_terms_llm(q: str, *, model_call: Callable[..., str] | None = None) -> List[str]:
+    """
+    通用關鍵字萃取器：
+    使用 LLM 從自然語言查詢中抽取「重要主題詞 / 關鍵詞」，
+    可用在任何領域。
+
+    - 回傳：list[str]，每個元素是一個關鍵詞或短語
+    - 若無法判斷關鍵詞，回傳空陣列 []
+    """
+    q = (q or "").strip()
+    if not q:
+        return []
+
+    # Explicit trusted callers supply their own transport and authorization.
+    # The ordinary path retains its existing environment gate.
+    if model_call is None and not os.getenv("TOPIC_LLM_URL"):
+        return []
+
+    system_prompt = KEYWORD_EXTRACTION_SYSTEM_PROMPT
+
+    user_prompt = textwrap.dedent(f"""
+    使用者查詢如下：
+    {q}
+    """).strip()
+
+    try:
+        raw = (call_llm if model_call is None else model_call)(user_prompt, system_prompt=system_prompt)
+        if not raw and model_call is None:
+            return []
+
+        data = json.loads(raw)
+        if not isinstance(data, list):
+            if model_call is not None:
+                raise ValueError("invalid_topic_response")
+            return []
+        if model_call is not None and any(type(x) is not str for x in data):
+            raise ValueError("invalid_topic_response")
+
+        out: List[str] = []
+        for x in data:
+            if isinstance(x, str):
+                s = x.strip()
+                if not s:
+                    continue
+                out.append(s)
+        #print("out in _extract_topic_terms_llm", out)
+        return out
+    except Exception as e:
+        if model_call is not None:
+            raise
+        print(f"[ES tools] LLM topic extractor 失敗：{e}")
+        return []
+
+def expand_synonyms_grouped_llm(q: str, core_terms: List[str], *,
+                                model_call: Callable[..., str] | None = None) -> Dict[str, List[str]]:
+    """
+    用既有 LLM 呼叫依完整 query context，針對核心詞產生等價或近等價
+    名稱變體，並合併真正等價的語意軸。
+
+    要求 LLM：
+    - 若覺得某些 core term 其實是互為同義詞（或其中一個只是別名 / 英譯），
+      請只保留一個代表核心詞當 key，其餘全部放到該 key 的同義詞陣列中。
+    """
+    q = (q or "").strip()
+    core_terms = [t.strip() for t in (core_terms or []) if t and t.strip()]
+    if not q or not core_terms:
+        return {}
+
+    if model_call is None and not os.getenv("TOPIC_LLM_URL"):
+        return {}
+
+    core_list = ", ".join(f'"{t}"' for t in core_terms)
+
+    system_prompt = SYNONYM_EXPANSION_SYSTEM_PROMPT
 
     user_prompt = textwrap.dedent(f"""
     查詢句子（query）：
