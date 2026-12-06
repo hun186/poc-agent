@@ -27,12 +27,13 @@ import logging
 from dataclasses import dataclass, field
 from copy import deepcopy
 from typing import Any, Callable
+from time import monotonic_ns
 
 from .contracts import QueryConstraints
 from .coordinator import AdaptiveRequestCoordinator
 from .coverage_evaluator import CoverageTarget, RequestWideCoverageEvaluator
 from .evidence_ledger import CanonicalReportEvidence, PrivateCanonicalEvidence, _digest, _es_source_keys
-from .arc_deep_planner_hint import hint_scope_enabled
+from .arc_deep_planner_hint import DeepBatchRoundCost, hint_scope_enabled
 from .planner import BoundNextRoundPlan
 from .private_semantic_binding import prepare_private_semantic_grant
 from .semantic_batch import BatchSemanticAssessor, SemanticBatchLimits, SYSTEM_PROMPT as BATCH_SYSTEM_PROMPT
@@ -121,6 +122,7 @@ def run_trusted_nround(
                 type(_batch_limits) is not SemanticBatchLimits
                 or not callable(_batch_authorize) or not callable(_batch_call)
                 or semantic_assessor is not None or job_scope_binding is None
+                or _observation_capture is not None  # legacy scalar comparison schema
                 or coordinator._arc_deep_semantic_rank_enabled is True
                 or coordinator._arc_deep_evidence_relax_enabled is True))
             or (job_scope_binding is None and
@@ -280,6 +282,9 @@ def run_trusted_nround(
             # accepts a separate trusted semantic assessor's boolean verdict.
             staged_semantic_keys: set[tuple[str, str, int, str]] = set()
             batch_reuse_receipt = None
+            batch_plan_counts = None
+            batch_attempts = batch_input_bytes = batch_elapsed_ms = 0
+            batch_output_bytes = 0
             batch_claims_before = coordinator._budget.semantic_batches_claimed
 
             def semantic_key(target, evidence, pair):
@@ -392,7 +397,30 @@ def run_trusted_nround(
                     timeout = coordinator._budget.claim_semantic_batch(frozen.round_number)
                     if timeout < 1:
                         raise TrustedNroundExecutionError("semantic_batch_budget_denied")
-                    return _batch_call(prompt, system_prompt=system_prompt, timeout=timeout)
+                    nonlocal batch_attempts, batch_input_bytes, batch_output_bytes, batch_elapsed_ms
+                    batch_attempts += 1
+                    batch_input_bytes += len(prompt.encode("utf-8")) + len(system_prompt.encode("utf-8"))
+                    started = monotonic_ns()
+                    try:
+                        raw = _batch_call(prompt, system_prompt=system_prompt, timeout=timeout)
+                        if batch_output_bytes is not None:
+                            if type(raw) is not str:
+                                batch_output_bytes = None
+                            else:
+                                try:
+                                    batch_output_bytes += len(raw.encode("utf-8"))
+                                except UnicodeError:
+                                    batch_output_bytes = None
+                        return raw
+                    except BaseException:
+                        batch_output_bytes = None
+                        raise
+                    finally:
+                        batch_elapsed_ms += max(0, monotonic_ns() - started) // 1000000
+
+                def observe_batch(rows, planned, attempts, fresh, reused):
+                    nonlocal batch_plan_counts
+                    batch_plan_counts = (rows, planned, attempts, fresh, reused)
 
                 def reuse_batch_targets(targets, row):
                     pair, evidence = row
@@ -438,6 +466,7 @@ def run_trusted_nround(
 
                 batch_assessor = BatchSemanticAssessor(
                     _batch_limits, authorize_batch, call_batch,
+                    _observe_completed=observe_batch,
                     **({"_reuse_targets": reuse_batch_targets, "_remember": remember_batch}
                        if coordinator._arc_deep_semantic_reuse_enabled is True else {}))
 
@@ -608,9 +637,16 @@ def run_trusted_nround(
                     }, sort_keys=True, separators=(",", ":")))
                 except Exception:
                     pass
+            batch_cost = None
+            if batch_plan_counts is not None:
+                rows, planned, attempted, fresh, reused = batch_plan_counts
+                if attempted == batch_attempts == coordinator._budget.semantic_batches_claimed - batch_claims_before:
+                    batch_cost = DeepBatchRoundCost(rows, planned, attempted, batch_input_bytes,
+                        batch_output_bytes, batch_elapsed_ms, fresh, reused)
             feedback = observe_completed_round(measurement, coordinator=coordinator,
                                     fetched=fetched, record=record, evaluator=evaluator,
-                                    conditional_skips=grant._arc_a6_conditional_skips)
+                                    conditional_skips=grant._arc_a6_conditional_skips,
+                                    batch_mode=batch_assessor is not None, batch_cost=batch_cost)
             if feedback is not None:
                 coordinator._attach_round_feedback(feedback)
             progress = coordinator.safe_progress()
