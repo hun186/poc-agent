@@ -280,11 +280,13 @@ class BatchSemanticAssessor:
     _reuse_targets: Callable[..., frozenset[int]] | None = field(default=None, repr=False)
     _remember: Callable[..., None] | None = field(default=None, repr=False)
     _observe_completed: Callable[..., None] | None = field(default=None, repr=False)
+    _observe_dispatch: Callable[..., None] | None = field(default=None, repr=False)
 
     def __post_init__(self):
         if (type(self.limits) is not SemanticBatchLimits
                 or not callable(self.authorize) or not callable(self.call)
                 or (self._observe_completed is not None and not callable(self._observe_completed))
+                or (self._observe_dispatch is not None and not callable(self._observe_dispatch))
                 or (self._reuse_targets is None) != (self._remember is None)
                 or (self._reuse_targets is not None and (not callable(self._reuse_targets)
                                                     or not callable(self._remember)))):
@@ -443,6 +445,7 @@ class BatchSemanticAssessor:
                     pending = deque(sorted(pending, key=priority_key))
             except Exception:
                 rank_applied = False
+        split_events = retry_events = invalid_responses = transient_errors = 0
         recovery_before = 0 if _round_state is None else _round_state.recovery
         recovery_scheduled = recovery_before
         attempts = 0
@@ -516,6 +519,10 @@ class BatchSemanticAssessor:
                         successful.append((batch, bound_rows))
                         status = "completed"
                 if recovery_reason is not None:
+                    if recovery_reason == "invalid_response":
+                        invalid_responses += 1
+                    else:
+                        transient_errors += 1
                     remaining = self.limits.max_recovery_calls - recovery_scheduled
                     if batch.count > 1 and remaining >= 2:
                         payload = json.loads(batch.prompt, object_pairs_hook=_unique_pairs)
@@ -528,11 +535,13 @@ class BatchSemanticAssessor:
                         # Reserve both children before either may run. No
                         # successful previous batch is ever re-dispatched.
                         recovery_scheduled += 2
+                        split_events += 1
                         for child in reversed(children):
                             pending.appendleft((number, child, positions, indices, depth + 1, False))
                         status = "split_scheduled"
                     elif batch.count == 1 and not retried_single and remaining >= 1:
                         recovery_scheduled += 1
+                        retry_events += 1
                         pending.appendleft((number, batch, positions, indices, depth + 1, True))
                         status = "retry_scheduled"
                     else:
@@ -586,4 +595,10 @@ class BatchSemanticAssessor:
             except Exception:
                 # Count-only observation is not semantic authority.
                 pass
+        if self._observe_dispatch is not None:
+            try:
+                self._observe_dispatch(len(batches), rank_dispatched, int(rank_fallback),
+                    split_events, retry_events, invalid_responses, transient_errors)
+            except Exception:
+                pass  # optional observation is not authority
         return final
