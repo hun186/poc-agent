@@ -90,3 +90,38 @@ def test_truth_oracle_uses_independent_exact_text_linked_date_and_target():
     assert not assess(entity, passage(wrong))
     assert not assess(entity, SimpleNamespace(text="unlabelled passage", date_iso=c.date))
     assert not assess(SimpleNamespace(kind="aspect", label="unrelated"), passage(positive))
+
+
+def test_cooperative_controlled_callback_uses_only_question_vocabulary_and_history():
+    import json
+    from types import SimpleNamespace
+    from tools.sraf_benchmark_multiround import proposal_callback
+
+    # No relevance labels, source documents or truth assessor are available.
+    case = SimpleNamespace(entity="海岬港", core_terms=("貨運", "延誤"),
+                           expansion=("船期積壓", "泊位等候"))
+    old, new = proposal_callback(case), proposal_callback(case, cooperative=True)
+    history = [{"search_terms": list(case.core_terms), "missing_aspects": ["貨運 延誤"]}]
+
+    def call(callback):
+        return json.loads(callback("data\n" + json.dumps({"prior_rounds": history}),
+                                   system_prompt="test"))
+
+    baseline = call(old)
+    first = call(new)
+    assert baseline["optional_terms"] == ["船期積壓"]
+    assert "replacement_core_terms" not in baseline
+    assert first["replacement_core_terms"] == ["海岬港"]
+    assert first["optional_terms"] == ["貨運", "延誤", "船期積壓"]
+    assert first["replacement_term_groups"] == [
+        ["海岬港"], ["貨運", "延誤", "船期積壓"]]
+    assert first["target_aspects"] == baseline["target_aspects"]
+    history.append({"search_terms": first["replacement_core_terms"] + first["optional_terms"],
+                    "missing_aspects": ["貨運 延誤"]})
+    second = call(new)
+    assert second["optional_terms"] == ["貨運", "延誤", "船期積壓", "泊位等候"]
+    assert second["replacement_term_groups"][1] == second["optional_terms"]
+    history.append({"search_terms": second["replacement_core_terms"] + second["optional_terms"],
+                    "missing_aspects": ["貨運 延誤"]})
+    assert call(new) == {"action": "stop", "reason_code": "NO_EXPECTED_GAIN",
+                         "optional_terms": [], "target_aspects": []}

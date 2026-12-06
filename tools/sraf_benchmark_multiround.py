@@ -1,4 +1,4 @@
-"""Controlled true SRAF N-round A/B on the disposable benchmark index.
+"""Controlled true SRAF N-round pairs on the disposable benchmark index.
 
 A already runs the real iterative planner/coverage loop. B additionally enables
 selected ARC features. Both receive the same deterministic history-aware
@@ -31,6 +31,9 @@ _FLAGS = ("hint", "candidate_expansion", "pressure_query", "feedback",
           "strategy_memory", "strategy_switch", "cost_choice",
           "stagnation_reconsideration")
 _COORD = ("semantic_reuse", "evidence_relax", "a6_conditional_semantics")
+# Same compatible ARC features on both sides of the cooperative-only pair.
+# The original A/B pair remains unchanged and retains all its old flags.
+_COOPERATIVE_FLAGS = ("hint", "feedback", "facet_feedback", "semantic_stop", "strategy_memory")
 _CONFIG = {"rounds": 4, "max_es": 80, "max_planner": 3, "page_size": 50,
            "max_pages": 20, "semantic_cap": 512, "min_support": 4,
            "total_seconds": 300, "reserve_seconds": 15}
@@ -47,7 +50,7 @@ def _digest(value):
                                      separators=(",", ":")).encode("ascii")).hexdigest()
 
 
-def proposal_callback(case):
+def proposal_callback(case, *, cooperative=False):
     """Only query vocabulary and observed history; no relevant IDs or truth."""
     terms = tuple(case.expansion)
 
@@ -60,9 +63,19 @@ def proposal_callback(case):
         if not remaining or not missing:
             return json.dumps({"action": "stop", "reason_code": "NO_EXPECTED_GAIN",
                                "optional_terms": [], "target_aspects": []})
-        return json.dumps({"action": "search", "reason_code": "COVERAGE_GAP",
-                           "optional_terms": remaining[:1], "target_aspects": missing},
-                          ensure_ascii=False)
+        proposal = {"action": "search", "reason_code": "COVERAGE_GAP",
+                    "optional_terms": remaining[:1], "target_aspects": missing}
+        if cooperative:
+            # Use only the question vocabulary, supplied alternatives and
+            # observed history, never truth labels or candidate document IDs.
+            # Keep the entity as a separate group. Topic expressions are
+            # alternatives, not independent required concepts in these cases.
+            selected = [t for t in terms if t.casefold() in seen or t == remaining[0]]
+            optional = [*case.core_terms, *selected]
+            proposal.update(optional_terms=optional,
+                            replacement_core_terms=[case.entity],
+                            replacement_term_groups=[[case.entity], optional])
+        return json.dumps(proposal, ensure_ascii=False)
 
     return propose
 
@@ -79,7 +92,7 @@ def truth_assessor(case, docs, facet):
     return assess
 
 
-def run_controlled_pairs(client, index, docs, cases, corpus_digest):
+def run_controlled_pairs(client, index, docs, cases, corpus_digest, *, cooperative=False):
     # Only invoked after the disposable runner's node/index checks and write
     # block. Recheck before executing, never trust arbitrary configured hosts.
     info = client.info().body
@@ -90,7 +103,7 @@ def run_controlled_pairs(client, index, docs, cases, corpus_digest):
     old = {k: os.environ.get(k) for k in _ENV}
     os.environ.update(_ENV)
     try:
-        return _run(client, index, docs, cases, corpus_digest)
+        return _run(client, index, docs, cases, corpus_digest, cooperative=cooperative)
     finally:
         for key, value in old.items():
             if value is None:
@@ -99,12 +112,19 @@ def run_controlled_pairs(client, index, docs, cases, corpus_digest):
                 os.environ[key] = value
 
 
-def _run(client, index, docs, cases, corpus_digest):
+def _run(client, index, docs, cases, corpus_digest, *, cooperative=False):
     attempts, observed = {}, {}
+    flags = _COOPERATIVE_FLAGS if cooperative else _FLAGS
+    policies = {
+        arm: {**{key: cooperative or arm == "candidate" for key in (*flags, *_COORD)},
+              **({"cooperative_lexical": arm == "candidate"} if cooperative else {})}
+        for arm in ("baseline", "candidate")
+    }
     known = {d["uuid"] for d in docs}
     for case in cases:
         for arm in ("baseline", "candidate"):
-            advanced = arm == "candidate"
+            advanced = cooperative or arm == "candidate"
+            replace_lexical = cooperative and arm == "candidate"
             scope = QueryConstraints(
                 question=case.question,
                 event_date=DateWindow(case.date, case.date, "day", "explicit_user", case.date),
@@ -115,8 +135,10 @@ def _run(client, index, docs, cases, corpus_digest):
                 generation_reserve_seconds=_CONFIG["reserve_seconds"],
                 max_rounds=_CONFIG["rounds"], max_es_calls=_CONFIG["max_es"],
                 max_planner_calls=_CONFIG["max_planner"])
-            planner = AdaptiveRetrievalPlanner(proposal_callback(case), max_rounds=_CONFIG["rounds"],
-                **{"_arc_deep_" + key + "_enabled": advanced for key in _FLAGS})
+            planner = AdaptiveRetrievalPlanner(
+                proposal_callback(case, cooperative=replace_lexical), max_rounds=_CONFIG["rounds"],
+                **{"_arc_deep_" + key + "_enabled": advanced for key in flags},
+                **({"_cooperative_lexical_enabled": True} if replace_lexical else {}))
             c = AdaptiveRequestCoordinator(constraints=scope, budget=budget, planner=planner,
                 term_groups=((case.entity,), *((term,) for term in case.core_terms)),
                 effective_terms=(case.entity, *case.core_terms),
@@ -147,12 +169,11 @@ def _run(client, index, docs, cases, corpus_digest):
                 attest_whole_query_scope=attest, query_for_snippet=case.question,
                 max_rounds=_CONFIG["rounds"], page_size=_CONFIG["page_size"],
                 max_pages=_CONFIG["max_pages"], max_semantic_checks_per_round=_CONFIG["semantic_cap"])
-    policies = {arm: {key: arm == "candidate" for key in (*_FLAGS, *_COORD)}
-                for arm in ("baseline", "candidate")}
     manifest = {"schema": "sraf_arc_deep_private_plan_v1",
         "snapshot_digest": corpus_digest,
-        "common_config_digest": _digest([_CONFIG, _ENV, "controlled-history-proposal-v1",
-                                          "exact-text-date-truth-v1"]),
+        "common_config_digest": _digest([_CONFIG, _ENV,
+            "controlled-cooperative-proposal-v1" if cooperative else "controlled-history-proposal-v1",
+            "exact-text-date-truth-v1"]),
         "baseline_policy_digest": _digest(policies["baseline"]),
         "candidate_policy_digest": _digest(policies["candidate"]),
         "cases": [{"case_ordinal": c.ordinal, "case_digest": _digest([c.question, c.date]),
@@ -189,6 +210,21 @@ def _run(client, index, docs, cases, corpus_digest):
                             "attested_retrieved_relevant_documents": len(seen & case.relevant),
                             "semantic_recall": (coverage["semantic_sources"] / len(case.relevant)
                                                 if coverage is not None else None)}
+                if cooperative:
+                    coordinator = attempts[(case.ordinal, arm)]["coordinator"]
+                    executed = coordinator._executed_lexical
+                    # Actual completed, ledger-bound strategy readback, not
+                    # merely a configured feature flag or model proposal.
+                    if arm == "candidate":
+                        _require(len(executed) == len(coordinator.history)
+                                 and all(e.record is record for e, record in
+                                         zip(executed, coordinator.history)),
+                                 "cooperative_history_not_attested")
+                        completed = sum(e.record.number > 1 for e in executed)
+                    else:
+                        _require(not executed, "unexpected_cooperative_history")
+                        completed = 0
+                    row[arm]["completed_cooperative_rounds"] = completed
                 if coverage is not None:
                     _require(coverage["semantic_sources"] <= len(seen & case.relevant),
                              "truth_source_count_mismatch")
@@ -197,9 +233,14 @@ def _run(client, index, docs, cases, corpus_digest):
         comparable = (receipt["status"] == "ALL_DECLARED_ATTEMPTS_RETURNED"
                       and inspection is not None
                       and inspection["evaluation"]["both_returned_observed_cases"] == len(cases))
+        if cooperative:
+            comparable = comparable and all(
+                row["candidate"] is not None
+                and row["candidate"]["completed_cooperative_rounds"] > 0 for row in rows)
         return {"scope": "actual_es_actual_loop_controlled_callbacks_not_real_llm",
                 "policies": policies, "configuration": _CONFIG,
-                "planner": "same_history_aware_fixed_vocabulary_callback",
+                "planner": ("controlled_history_aware_cooperative_partition_vs_optional_only"
+                            if cooperative else "same_history_aware_fixed_vocabulary_callback"),
                 "semantic_assessor": "independent_exact_text_and_event_date_truth",
                 "same_write_blocked_synthetic_index": True,
                 "llm_executed": False, "all_attempts_comparable": comparable,
