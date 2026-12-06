@@ -6,6 +6,7 @@ LLM, no provider tokens, no factual report-quality or causal superiority claim.
 """
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
@@ -76,7 +77,24 @@ def _batch_result(prompt, batch, rows, oracle):
     return json.dumps({"results": results}, ensure_ascii=False)
 
 
-def _run_arm(client, index, docs, case, advanced, root, *, min_support=2):
+def _preparation_response(prompt, system_prompt, *, question, vocabulary):
+    """Controlled answer uses only literal query-side words, never truth or hits."""
+    _require(bool(vocabulary) and all(term in question for term in vocabulary),
+             "invalid_worker_preparation_boundary")
+    if (system_prompt.startswith("你是一個「通用查詢關鍵字萃取器」。")
+            and prompt == "使用者查詢如下：\n" + question):
+        return "keywords", json.dumps(list(vocabulary), ensure_ascii=False)
+    core_list = ", ".join(f'"{term}"' for term in vocabulary)
+    if (system_prompt.startswith("你是一個「文本檢索查詢關鍵詞同義詞擴充器」。")
+            and prompt == ("查詢句子（query）：\n" + question
+                           + "\n\n核心關鍵詞（core_terms）：\n[" + core_list + "]")):
+        # Neutral model aliases; real manual/script expansion still runs.
+        return "synonyms", "{}"
+    raise ValueError("invalid_worker_preparation_boundary")
+
+
+def _run_arm(client, index, docs, case, advanced, root, *, min_support=2, prepare=False):
+    _require(not prepare or advanced, "invalid_worker_preparation_boundary")
     # Imports only in the isolated experiment. The real Worker, store, report
     # generator and exporter remain in use. No default provider is injected.
     from docx import Document
@@ -114,6 +132,9 @@ def _run_arm(client, index, docs, case, advanced, root, *, min_support=2):
     counted = _CountedES(client, index, {d["uuid"] for d in docs},
                          case.wrong_date, counts, violations)
     authorized = {}
+    preparation_calls, prepared_objects = [], []
+    question = case.question
+    vocabulary = (case.entity, *case.core_terms)
 
     def planner(prompt, *, system_prompt, timeout):
         calls["planner"] += 1
@@ -131,6 +152,22 @@ def _run_arm(client, index, docs, case, advanced, root, *, min_support=2):
 
     def branches(live, constraints, names):
         return owner(live, index) and constraints == scope and names == ("CANONICAL_MAIN",)
+
+    def authorize_preparation(live, constraints, prompt, system_prompt):
+        if not prepare or not branches(live, constraints, ("CANONICAL_MAIN",)) or any(counts.values()):
+            violations.append("preparation_scope")
+            return False
+        _preparation_response(prompt, system_prompt, question=question, vocabulary=vocabulary)
+        return True
+
+    def preparation_call(prompt, *, system_prompt, timeout):
+        stage, response = _preparation_response(
+            prompt, system_prompt, question=question, vocabulary=vocabulary)
+        _require(prepare and not any(counts.values()) and timeout >= 1
+                 and tuple(preparation_calls + [stage]) in (("keywords",), ("keywords", "synonyms")),
+                 "invalid_worker_preparation_boundary")
+        preparation_calls.append(stage)
+        return response
 
     def authorize(live, constraints, batch, rows, sources, system_prompt):
         if not branches(live, constraints, ("CANONICAL_MAIN",)):
@@ -170,6 +207,8 @@ def _run_arm(client, index, docs, case, advanced, root, *, min_support=2):
     runtime = AdaptiveJobRuntime(lambda: counted, planner, scalar, owner, branches, report,
         report_model_id="controlled-report:synthetic",
         _cooperative_lexical_enabled=advanced,
+        _preparation_call=preparation_call if prepare else None,
+        _check_preparation_egress=authorize_preparation if prepare else None,
         _arc_deep_hint_enabled=advanced, _arc_deep_feedback_enabled=advanced,
         _arc_deep_semantic_reuse_enabled=advanced, _arc_deep_semantic_rank_enabled=advanced,
         _arc_deep_evidence_relax_enabled=advanced, _arc_deep_report_tighten_enabled=advanced,
@@ -193,6 +232,8 @@ def _run_arm(client, index, docs, case, advanced, root, *, min_support=2):
     def build_coordinator(**kwargs):
         coordinator = AdaptiveRequestCoordinator(**kwargs)
         coordinators.append(coordinator)
+        if kwargs.get('_prepared_initial') is not None:
+            prepared_objects.append(kwargs['_prepared_initial'])
         return coordinator
 
     reports = root / "reports"
@@ -213,8 +254,9 @@ def _run_arm(client, index, docs, case, advanced, root, *, min_support=2):
     # Establish actual completed multi-round coverage even for a task that
     # correctly does not publish a report. No fabricated zero recall.
     active = [e for e in evaluators if e.safe_audit()["round"] > 0]
-    _require(len(active) == len(coordinators) == 1, "invalid_worker_benchmark_coverage")
-    evaluator, coordinator = active[0], coordinators[0]
+    _require(len(active) == 1 and len(coordinators) == (2 if prepare else 1),
+             "invalid_worker_benchmark_coverage")
+    evaluator, coordinator = active[0], coordinators[-1]
     audit = evaluator.safe_audit()
     number = checkpoint["completed_rounds"]
     facets = evaluator._facet_counts_for_round(number)
@@ -233,6 +275,28 @@ def _run_arm(client, index, docs, case, advanced, root, *, min_support=2):
                  "invalid_worker_benchmark_coverage")
     else:
         _require(not executed, "invalid_worker_benchmark_coverage")
+    preparation_observation = None
+    if prepare:
+        _require(preparation_calls == ["keywords", "synonyms"]
+                 and len(prepared_objects) == 1 and not coordinators[0].history
+                 and bool(executed), "invalid_worker_preparation_boundary")
+        prepared = prepared_objects[0]
+        first = executed[0]
+        _require(prepared._budget is coordinator._budget
+                 and prepared.constraints is coordinator._constraints
+                 and prepared.model_calls_claimed == coordinator._budget.preparation_calls_claimed == 2
+                 and first.core == prepared.core_terms
+                 and first.core != scope.original_core_terms
+                 and first.optional == ()
+                 and first.groups == tuple(tuple(sorted(g)) for g in prepared.term_groups)
+                 and first.effective == prepared.effective_terms,
+                 "invalid_worker_preparation_boundary")
+        preparation_observation = {"controlled_callbacks_by_role": {"keywords": 1, "synonyms": 1},
+                                   "claims": 2, "executed_first_round_adopted": True,
+                                   "original_core_count": len(scope.original_core_terms),
+                                   "prepared_core_count": len(prepared.core_terms),
+                                   "prepared_group_count": len(prepared.term_groups),
+                                   "effective_term_count": len(prepared.effective_terms)}
     outcome = {"job_status": persisted.status, "terminal_reason": checkpoint["termination"],
                "completed_rounds": checkpoint["completed_rounds"], "es_sdk_attempts": sum(counts.values()),
                "callbacks": calls, "elapsed_ms": elapsed, "report_delivered": False,
@@ -245,6 +309,8 @@ def _run_arm(client, index, docs, case, advanced, root, *, min_support=2):
                "completed_cooperative_rounds": sum(row.record.number > 1 for row in executed),
                "report_input_sources": None, "false_positive_sources": None,
                "report_source_recall": None, "retrieval_receipt": None}
+    if prepare:
+        outcome["preparation"] = preparation_observation
     if persisted.status != "completed":
         # Safe lack of sufficient evidence is a valid experimental outcome;
         # unexpected failures are not quietly counted as negative quality.
@@ -274,6 +340,10 @@ def _run_arm(client, index, docs, case, advanced, root, *, min_support=2):
              and sum(row["batch_callbacks" if advanced else "scalar_callbacks"]
                      for row in receipt["rounds"]) == calls["batch" if advanced else "scalar"],
              "invalid_worker_benchmark_receipt")
+    if prepare:
+        _require(receipt["stages"]["preparation_status"] == "completed"
+                 and receipt["stages"]["preparation_claims"] == len(preparation_calls),
+                 "invalid_worker_preparation_boundary")
     doc = Document(files[0])
     rendered = "\n".join(p.text for p in doc.paragraphs) + "\n" + "\n".join(
         cell.text for table in doc.tables for row in table.rows for cell in row.cells)
@@ -347,6 +417,44 @@ def run_controlled_worker_pair(client, index, docs, cases, corpus_digest, *, min
                                     "provider_context_discovery", "real_model_quality"],
                 "cases": rows, "full_abc_comparable": False,
                 "same_write_blocked_synthetic_index": True}
+    finally:
+        for key, value in old.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+def run_controlled_prepared_worker(client, index, docs, cases, corpus_digest):
+    """Separate one-case preparation wiring probe; not a matched A/B/C cohort."""
+    from tools.sraf_benchmark_ordinary_worker import _loopback_only
+    matches = [case for case in cases if case.scenario == "already_sufficient"]
+    _require(len(matches) == 1, "invalid_worker_preparation_boundary")
+    case = matches[0]
+    # Retain the original corpus and case truth; the input variant is disclosed.
+    natural = replace(case, question=f"請整理{case.date} {case.entity}的"
+                      f"{''.join(case.core_terms)}情形，並附上可核對的來源。")
+    old = {key: os.environ.get(key) for key in _POLICY}
+    os.environ.update(_POLICY)
+    violations = []
+    try:
+        with _loopback_only(violations):
+            info = client.info().body
+            _require(info["cluster_name"] == CLUSTER and info["version"]["number"] == SERVER_VERSION
+                     and index.startswith("sraf-benchmark-"), "invalid_controlled_benchmark_scope")
+            _require(client.indices.get_settings(index=index).body[index]["settings"]["index"]["blocks"]["write"]
+                     == "true", "benchmark_index_not_readonly")
+            with TemporaryDirectory(prefix="sraf-prepared-worker-") as tmp:
+                outcome = _run_arm(client, index, docs, natural, True, Path(tmp) / "C",
+                                   min_support=4, prepare=True)
+        _require(not violations and outcome["report_delivered"]
+                 and outcome["completed_rounds"] == 1,
+                 "invalid_worker_preparation_boundary")
+        return {"scope": "actual_worker_controlled_preparation_probe_not_matched_abc",
+                "corpus_digest": corpus_digest, "case": case.ordinal,
+                "question_variant": "natural_language_explicit_date",
+                "scope_intent_prebound": True, "llm_executed": False,
+                "full_abc_comparable": False, "C": outcome}
     finally:
         for key, value in old.items():
             if value is None:

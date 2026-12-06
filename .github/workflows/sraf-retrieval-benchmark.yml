@@ -76,6 +76,9 @@ jobs:
         run: |
           python -m tools.sraf_retrieval_benchmark --run-isolated --documents 1000 --seed 42 --top-k 10 --worker-pair --worker-min-support 4 --ordinary-worker
           python -m tools.sraf_retrieval_benchmark --run-isolated --documents 1000 --seed 43 --top-k 10 --worker-pair --worker-min-support 4 --ordinary-worker --suite challenge
+      - name: Actual C Worker natural question preparation probe (controlled callbacks)
+        run: |
+          python -m tools.sraf_retrieval_benchmark --run-isolated --documents 1000 --seed 43 --top-k 10 --suite challenge --prepared-worker
       - name: Remove disposable ES container
         if: always()
         run: docker rm -f sraf-benchmark-es || true
