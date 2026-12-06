@@ -282,10 +282,21 @@ class BatchSemanticAssessor:
         # Cache reuse is not an egress grant. Revalidate the exact canonical
         # source/prompt under the same current policy, without a provider call
         # or paid batch quota. Keep these envelopes for the final recheck.
+        def recheck_reuse():
+            # The trusted request-local cache is immutable during a dispatch
+            # except for complete invalidation on revocation. Check its live
+            # scope before any further IO; every cached row is checked again
+            # individually at the final merge below.
+            if cached_positions and self._reuse_row(
+                    targets, original_rows[cached_positions[0]]) is not True:
+                raise SemanticBatchError("semantic_batch_reuse_revoked")
+
         for batch in cached_batches:
+            recheck_reuse()
             bound = cached_rows[batch.first_id - 1:batch.first_id - 1 + batch.count]
             if self.authorize(batch, bound) is not True:
                 raise SemanticBatchError("semantic_batch_reuse_denied")
+            recheck_reuse()
             successful.append((batch, bound))
         # Entries carry the original batch ordinal, depth and a singleton
         # retry marker. Children retain exact original global evidence IDs.
@@ -308,6 +319,7 @@ class BatchSemanticAssessor:
                     raise SemanticBatchError("semantic_batch_model_capacity_unverified")
                 if self.authorize(batch, bound_rows) is not True:
                     raise SemanticBatchError("semantic_batch_denied")
+                recheck_reuse()
                 status = "transport_failed"
                 attempted = True
                 attempts += 1
@@ -322,6 +334,7 @@ class BatchSemanticAssessor:
                 status = "revoked"
                 if self.authorize(batch, bound_rows) is not True:
                     raise SemanticBatchError("semantic_batch_denied")
+                recheck_reuse()
                 if transient:
                     status = "transient_transport_failure"
                     recovery_reason = status
@@ -389,6 +402,7 @@ class BatchSemanticAssessor:
         for batch, bound_rows in successful:
             if self.authorize(batch, bound_rows) is not True:
                 raise SemanticBatchError("semantic_batch_denied")
+            recheck_reuse()
         combined = [None] * len(original_rows)
         for position, verdict in zip(fresh_positions, results):
             combined[position] = verdict
