@@ -329,3 +329,75 @@ def test_ordinary_benchmark_requires_bc_pair():
     with pytest.raises(SystemExit) as exc:
         main(["--run-isolated", "--ordinary-worker"])
     assert exc.value.code == 2
+
+def _matched_receipt_fixture():
+    digest = "synthetic-test"
+    ordinary = {"corpus_digest": digest, "llm_executed": False, "cases": []}
+    pair = {"corpus_digest": digest, "llm_executed": False,
+            "same_write_blocked_synthetic_index": True, "coverage_profile": "four_source_stress", "cases": []}
+    for case, truth in ((1, 4), (2, 2)):
+        delivered = case == 1
+        ordinary["cases"].append({"case": case, "A": {
+            "report_delivered": delivered, "word_published": True,
+            "report_input_sources": 5 if delivered else None,
+            "false_positive_sources": 3 if delivered else None,
+            "relevant_report_input_sources": 2 if delivered else None,
+            "report_source_recall": .5 if delivered else None,
+            "semantic_source_recall": None, "completed_rounds": None,
+            "elapsed_ms": 10, "es_sdk_attempts": 1,
+            "callbacks": {"data_agent": 2, "report": int(delivered), "router": 1, "synonyms": 1}}})
+        row = {"case": case, "truth_documents": truth}
+        for arm in ("B", "C"):
+            success = delivered and arm == "C"
+            supported = 4 if success else 2
+            row[arm] = {"report_delivered": success,
+                        "report_input_sources": supported if success else None,
+                        "false_positive_sources": 0 if success else None,
+                        "report_source_recall": 1.0 if success else None,
+                        "coverage": {"semantic_sources": supported, "false_positive_sources": 0,
+                                     "semantic_source_recall": supported / truth},
+                        "completed_rounds": 2, "elapsed_ms": 20, "es_sdk_attempts": 5,
+                        "callbacks": {"batch": int(arm == "C"), "planner": 1,
+                                      "report": int(success), "scalar": 10 if arm == "B" else 0}}
+        pair["cases"].append(row)
+    return ordinary, pair
+
+
+def test_matched_receipt_keeps_missing_and_different_measurement_scopes():
+    from tools.sraf_retrieval_benchmark import matched_worker_receipt
+    ordinary, pair = _matched_receipt_fixture()
+    result = matched_worker_receipt(ordinary, pair)
+    a, b, c = (result["arms"][key] for key in ("A", "B", "C"))
+    assert result["truth_sources"] == 6 and result["full_abc_comparable"] is False
+    assert a["word_publications"] == 2 and a["warning_only_word_publications"] == 1
+    assert a["semantic"] is None and a["completed_rounds"] is None
+    assert a["report_input"]["micro_precision"] == .4
+    assert a["report_input"]["micro_recall_observed_cases"] == .5
+    assert a["report_input"]["micro_recall_all_cases"] is None
+    assert b["report_input"]["sources"] is None and b["report_input"]["micro_precision"] is None
+    assert b["semantic"]["micro_recall"] == 4 / 6
+    assert c["semantic"]["micro_recall"] == 1
+    assert c["report_input"]["micro_recall_observed_cases"] == 1
+    assert c["report_input"]["micro_recall_all_cases"] is None
+    assert c["controlled_callbacks_by_role"]["batch"] == 2
+
+
+@pytest.mark.parametrize("mutation", ["digest", "order", "duplicates", "impossible", "missing", "callback"])
+def test_matched_receipt_rejects_inconsistent_observations(mutation):
+    from tools.sraf_retrieval_benchmark import matched_worker_receipt
+    ordinary, pair = _matched_receipt_fixture()
+    if mutation == "digest":
+        ordinary["corpus_digest"] = "other"
+    elif mutation == "order":
+        ordinary["cases"].reverse()
+    elif mutation == "duplicates":
+        ordinary["cases"][1]["case"] = pair["cases"][1]["case"] = 1
+    elif mutation == "impossible":
+        pair["cases"][0]["C"]["coverage"]["semantic_sources"] = 5
+    elif mutation == "missing":
+        pair["cases"][1]["B"]["report_input_sources"] = 0
+    else:
+        ordinary["cases"][0]["A"]["callbacks"]["report"] = 0
+    with pytest.raises(ValueError, match="invalid_matched_worker_receipt"):
+        matched_worker_receipt(ordinary, pair)
+

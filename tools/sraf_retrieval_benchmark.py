@@ -38,6 +38,106 @@ def metrics(ids, relevant):
             "reciprocal_rank": 1 / matches[0] if matches else 0.0}
 
 
+
+def matched_worker_receipt(ordinary, worker):
+    """Aggregate attested matched-case observations, without equating policies."""
+    reason = "invalid_matched_worker_receipt"
+
+    def require(condition):
+        _require(condition, reason)
+
+    def count(value):
+        require(type(value) is int and value >= 0)
+        return value
+
+    a_rows, bc_rows = ordinary["cases"], worker["cases"]
+    ids = [row["case"] for row in a_rows]
+    require(bool(ids) and all(type(i) is int and i > 0 for i in ids)
+            and len(set(ids)) == len(ids)
+            and ids == [row["case"] for row in bc_rows]
+            and ordinary["corpus_digest"] == worker["corpus_digest"]
+            and ordinary["llm_executed"] is False and worker["llm_executed"] is False
+            and worker["same_write_blocked_synthetic_index"] is True)
+    truth = [count(row["truth_documents"]) for row in bc_rows]
+    require(all(truth))
+    total_truth = sum(truth)
+    arms = {}
+    for arm in ("A", "B", "C"):
+        outcomes = [row[arm] for row in (a_rows if arm == "A" else bc_rows)]
+        delivered = published = inputs = relevant = incorrect = delivered_truth = 0
+        semantic = semantic_incorrect = 0
+        elapsed = attempts = 0
+        rounds = None if arm == "A" else 0
+        callback_names = ("data_agent", "report", "router", "synonyms") if arm == "A" else (
+            "batch", "planner", "report", "scalar")
+        callbacks = dict.fromkeys(callback_names, 0)
+        for row, denominator in zip(outcomes, truth):
+            success = row["report_delivered"]
+            require(type(success) is bool)
+            word = row["word_published"] if arm == "A" else success
+            require(type(word) is bool and (not success or word))
+            published += int(word)
+            delivered += int(success)
+            if success:
+                n = count(row["report_input_sources"])
+                fp = count(row["false_positive_sources"])
+                require(fp <= n and n - fp <= denominator and n > 0)
+                require(row["report_source_recall"] == (n - fp) / denominator)
+                if arm == "A":
+                    require(count(row["relevant_report_input_sources"]) == n - fp)
+                inputs += n
+                incorrect += fp
+                relevant += n - fp
+                delivered_truth += denominator
+            else:
+                require(all(row[key] is None for key in (
+                    "report_input_sources", "false_positive_sources", "report_source_recall")))
+            if arm != "A":
+                coverage = row["coverage"]
+                supported = count(coverage["semantic_sources"])
+                fp = count(coverage["false_positive_sources"])
+                require(fp <= supported and supported - fp <= denominator)
+                require(coverage["semantic_source_recall"] == (supported - fp) / denominator)
+                semantic += supported - fp
+                semantic_incorrect += fp
+                rounds += count(row["completed_rounds"])
+            else:
+                require(row["semantic_source_recall"] is None and row["completed_rounds"] is None)
+            elapsed += count(row["elapsed_ms"])
+            attempts += count(row["es_sdk_attempts"])
+            require(set(row["callbacks"]) == set(callback_names))
+            require(count(row["callbacks"]["report"]) == int(success))
+            for key in callback_names:
+                callbacks[key] += count(row["callbacks"][key])
+        arms[arm] = {
+            "case_count": len(ids), "synthesized_reports": delivered,
+            "word_publications": published, "warning_only_word_publications": published - delivered,
+            "report_input": {
+                "observed_cases": delivered, "unobserved_cases": len(ids) - delivered,
+                "truth_sources_in_observed_cases": delivered_truth,
+                "sources": inputs if delivered else None,
+                "relevant_sources": relevant if delivered else None,
+                "incorrect_sources": incorrect if delivered else None,
+                "micro_precision": relevant / inputs if inputs else None,
+                "micro_recall_observed_cases": relevant / delivered_truth if delivered_truth else None,
+                "micro_recall_all_cases": relevant / total_truth if delivered == len(ids) else None},
+            "semantic": None if arm == "A" else {
+                "observed_cases": len(ids), "truth_sources": total_truth,
+                "relevant_sources": semantic, "incorrect_sources": semantic_incorrect,
+                "micro_recall": semantic / total_truth},
+            "completed_rounds": rounds, "es_sdk_attempts": attempts,
+            "controlled_callbacks_by_role": callbacks, "summed_worker_elapsed_ms": elapsed}
+    return {
+        "schema": "sraf_matched_worker_receipt_v1",
+        "corpus_digest": worker["corpus_digest"], "case_ordinals": ids,
+        "truth_sources": total_truth, "coverage_profile": worker["coverage_profile"],
+        "same_write_blocked_synthetic_index": True, "llm_executed": False,
+        "full_abc_comparable": False,
+        "readiness_policies_equivalent": False,
+        "scope": "controlled_worker_observations_not_provider_cost_or_prose_quality",
+        "arms": arms}
+
+
 def _complete(response):
     shards = response["_shards"]
     _require(response.get("timed_out") is False and shards["failed"] == 0
@@ -170,7 +270,8 @@ def run(documents, seed, top_k, *, multi_round=False, suite="original", worker_p
             **({"controlled_multiround": paired,
                 "controlled_cooperative_multiround": cooperative_paired} if multi_round else {}),
             **({"controlled_worker_pair": worker} if worker_pair else {}),
-            **({"controlled_ordinary_worker": ordinary} if ordinary_worker else {})}
+            **({"controlled_ordinary_worker": ordinary,
+                "matched_worker_receipt": matched_worker_receipt(ordinary, worker)} if ordinary_worker else {})}
 
 
 # Only repository-owned fixed module names and source line numbers are
@@ -269,7 +370,7 @@ def main(argv=None):
                               "ordinary_benchmark_network_denied", "ordinary_benchmark_scope_denied",
                               "ordinary_benchmark_source_denied", "ordinary_benchmark_boundary_denied",
                               "ordinary_benchmark_report_projection", "ordinary_benchmark_execution",
-                              "ordinary_benchmark_truth_binding", "ordinary_benchmark_delivery", "ordinary_benchmark_case_mismatch"
+                              "ordinary_benchmark_truth_binding", "ordinary_benchmark_delivery", "ordinary_benchmark_case_mismatch", "invalid_matched_worker_receipt"
                           } else "see_isolated_test_contract",
                           "source_locations": _safe_failure_locations(exc)}), file=sys.stderr)
         return 2
