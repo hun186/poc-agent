@@ -24,18 +24,24 @@ class PrivateAdaptiveBindings:
     check_semantic_batch_egress: Callable
     semantic_batch_request_limit: int
 
-    def runtime_options(self, models):
+    def runtime_options(self, models, scope):
         from api.services.sraf_nround_local_models import LocalDeepModels, LocalSemanticBatchTransport
+        from api.services.sraf_deep_model_egress import PrivateModelEgressPolicy
 
         batch = self.semantic_batch_transport
+        egress = getattr(self.check_preparation_egress, "__self__", None)
         if (type(batch) is not LocalSemanticBatchTransport
                 or batch.models is not models
                 or batch.adaptive_output is not True
                 or getattr(self.preparation_call, "__self__", None) is not models
                 or getattr(self.preparation_call, "__func__", None) is not LocalDeepModels.prepare
-                or not all(callable(v) for v in (
-                    self.preparation_call, self.check_preparation_egress,
-                    self.check_semantic_batch_egress))
+                or type(egress) is not PrivateModelEgressPolicy
+                or egress.models is not models or egress.scope is not scope
+                or getattr(self.check_preparation_egress, "__func__", None)
+                   is not PrivateModelEgressPolicy.check_preparation
+                or getattr(self.check_semantic_batch_egress, "__self__", None) is not egress
+                or getattr(self.check_semantic_batch_egress, "__func__", None)
+                   is not PrivateModelEgressPolicy.check_batch
                 or type(self.semantic_batch_request_limit) is not int
                 or not 1 <= self.semantic_batch_request_limit <= 128):
             raise ValueError("deep_private_adaptive_bindings_invalid")
@@ -57,6 +63,31 @@ class PrivateAdaptiveBindings:
             _check_semantic_batch_egress=self.check_semantic_batch_egress,
             _semantic_batch_request_limit=self.semantic_batch_request_limit,
         )
+
+
+def build_private_adaptive_bindings(models, scope, *, current_grants: Callable,
+                                    report_row_limit: int, prediction_limit: int,
+                                    max_batches: int, max_recovery_calls: int,
+                                    semantic_batch_request_limit: int) -> PrivateAdaptiveBindings:
+    """Bind the independent policy and local transports to one exact snapshot.
+
+    The caller supplies the trusted live grant reader and explicit capacities;
+    this function neither creates grants nor activates the API lifespan.
+    """
+    from api.services.sraf_deep_model_egress import PrivateModelEgressPolicy
+    from api.services.sraf_nround_local_models import LocalSemanticBatchTransport
+
+    policy = PrivateModelEgressPolicy(scope, models, current_grants)
+    batch = LocalSemanticBatchTransport(
+        models, report_row_limit=report_row_limit, prediction_limit=prediction_limit,
+        max_batches=max_batches, max_recovery_calls=max_recovery_calls, adaptive_output=True,
+    )
+    bindings = PrivateAdaptiveBindings(
+        models.prepare, policy.check_preparation, batch, policy.check_batch,
+        semantic_batch_request_limit,
+    )
+    bindings.runtime_options(models, scope)
+    return bindings
 
 
 @dataclass(repr=False)
@@ -100,7 +131,7 @@ def compose_deep_runtime(config: DeepStartupConfig, env: Mapping[str, str],
         bindings = _private_adaptive_factory(models, policy)
         if type(bindings) is not PrivateAdaptiveBindings:
             raise ValueError("deep_private_adaptive_bindings_invalid")
-        options = bindings.runtime_options(models)
+        options = bindings.runtime_options(models, policy)
     connection = build_deep_es_connection(env, project_root=project_root)
     try:
         runtime = AdaptiveJobRuntime(

@@ -166,3 +166,5 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 - #718 private C composition verified. [ ] Candidate explicit local lexical preparation transport; verify wire shape and capacity, then independent production egress grants and isolated actual lifespan/Worker integration. No live model, new env flag or production activation.
 
 - #719 local lexical transport verified. [ ] Independent private egress policy candidate: verify exact-head tests, then bind actual policy to private composition and isolated Worker, design trusted grant provisioning/revocation with separate authority. No new startup flag, live provider or automatic activation.
+
+- #720 independent egress policy verified. [ ] Candidate exact policy binding and actual Worker negative integration; verify CI/review, then positive isolated E2E and scalable trusted grants (do not widen document allowlist implicitly), startup opt-in separately authorized. No live provider/production activation.
