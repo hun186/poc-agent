@@ -549,7 +549,7 @@ def test_worker_rejects_local_batch_capacity_mismatch():
     assert runtime._semantic_batch_limits is adapter.limits
 
 
-@pytest.mark.parametrize("case", ["reuse", "disabled", "modified", "partial", "revoked", "denied", "second_job"])
+@pytest.mark.parametrize("case", ["reuse", "disabled", "modified", "partial", "partial_split", "revoked", "denied", "second_job"])
 def test_actual_worker_batch_reuse_completed_exact_rows_only(tmp_path, monkeypatch, caplog, case):
     from agent.adaptive_retrieval.semantic_batch import SemanticBatchLimits
     from test_sraf_nround_es_pit_adapter import _page
@@ -580,9 +580,10 @@ def test_actual_worker_batch_reuse_completed_exact_rows_only(tmp_path, monkeypat
             return True
         def call(prompt, *, system_prompt, timeout):
             number = checkpoint.get_public(job.job_id)["round_number"]
-            entries = json.loads(prompt)["evidence"]
+            payload = json.loads(prompt)
+            entries = payload["evidence"]
             calls.append((key, number, len(entries)))
-            matches = [0] if case == "partial" and number == 1 else [0, 1]
+            matches = [0] if case in ("partial", "partial_split") and number == 1 else list(range(len(payload["targets"])))
             return json.dumps({"results": [{"id": row["id"], "matches": matches} for row in entries]})
         def planner(prompt, **kwargs):
             return json.dumps({"action": "search", "reason_code": "COVERAGE_GAP",
@@ -593,9 +594,10 @@ def test_actual_worker_batch_reuse_completed_exact_rows_only(tmp_path, monkeypat
             lambda j, c, branches: j.prompt == c.question and branches == ("CANONICAL_MAIN",),
             lambda *a, **k: reports.append(key) or "依來源1與來源2分析。",
             _arc_deep_semantic_reuse_enabled=case != "disabled",
-            _semantic_batch_limits=SemanticBatchLimits(120, 65536, 4096, adaptive_output=True),
+            _semantic_batch_limits=SemanticBatchLimits(8 if case == "partial_split" else 120,
+                65536, 4096, adaptive_output=True),
             _semantic_batch_call=call, _check_semantic_batch_egress=authorize,
-            _semantic_batch_request_limit=2)
+            _semantic_batch_request_limit=3 if case == "partial_split" else 2)
         root = tmp_path / key
         ReportJobWorker(store, root, adaptive_runtime=runtime).execute(store.claim_next())
         persisted = store.get(job.job_id)
@@ -610,6 +612,15 @@ def test_actual_worker_batch_reuse_completed_exact_rows_only(tmp_path, monkeypat
         assert calls == [("first", 1, 2)] and not reports
     elif case == "revoked":
         assert not reports and calls == [("first", 1, 2)]
+    elif case == "partial_split":
+        assert calls == [("first", 1, 2), ("first", 2, 2), ("first", 2, 2)]
+        assert reports == ["first"]
+        receipts = [json.loads(row.getMessage().split("SRAF_ARC_DEEP_BATCH_REUSE=", 1)[1])
+                    for row in caplog.records if row.getMessage().startswith("SRAF_ARC_DEEP_BATCH_REUSE=")]
+        assert receipts[1]["partially_reused_rows"] == 2
+        assert receipts[1]["positive_verdicts_reused"] == 2
+        assert receipts[1]["fresh_logical_checks"] == 6
+        assert receipts[1]["batch_calls_claimed"] == 2
     else:
         expected = {"disabled": 4, "partial": 4, "modified": 3}.get(case, 2)
         assert calls[:2] == [("first", 1, 2), ("first", 2, expected)]
