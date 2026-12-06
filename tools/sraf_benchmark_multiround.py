@@ -20,6 +20,7 @@ from agent.adaptive_retrieval.arc_deep_pair_journal import prepare_journal
 from agent.adaptive_retrieval.arc_deep_paired_eval import _arm
 from agent.adaptive_retrieval.contracts import QueryConstraints, DateWindow
 from agent.adaptive_retrieval.coordinator import AdaptiveRequestCoordinator
+from agent.adaptive_retrieval.evidence_ledger import _digest as _source_digest
 from agent.adaptive_retrieval.coverage_evaluator import RequestWideCoverageEvaluator
 from agent.adaptive_retrieval.planner import AdaptiveRetrievalPlanner
 from agent.adaptive_retrieval.request_budget import RequestAdmissionBudget
@@ -53,6 +54,10 @@ def _digest(value):
 def proposal_callback(case, *, cooperative=False):
     """Only query vocabulary and observed history; no relevant IDs or truth."""
     terms = tuple(case.expansion)
+    # Capture only query-side inputs. The callback never retains the truth
+    # object or a reference to relevant/wrong-date identities.
+    core, entity = tuple(case.core_terms), case.entity
+    concept_groups = tuple(getattr(case, "concept_groups", ()))
 
     def propose(prompt, *, system_prompt):
         payload = json.loads(prompt.split("\n", 1)[1])
@@ -71,10 +76,12 @@ def proposal_callback(case, *, cooperative=False):
             # Keep the entity as a separate group. Topic expressions are
             # alternatives, not independent required concepts in these cases.
             selected = [t for t in terms if t.casefold() in seen or t == remaining[0]]
-            optional = [*case.core_terms, *selected]
+            optional = [*core, *selected]
+            groups = ([[t for t in group if t in optional] for group in concept_groups]
+                      if concept_groups else [optional])
             proposal.update(optional_terms=optional,
-                            replacement_core_terms=[case.entity],
-                            replacement_term_groups=[[case.entity], optional])
+                            replacement_core_terms=[entity],
+                            replacement_term_groups=[[entity], *groups])
         return json.dumps(proposal, ensure_ascii=False)
 
     return propose
@@ -92,7 +99,8 @@ def truth_assessor(case, docs, facet):
     return assess
 
 
-def run_controlled_pairs(client, index, docs, cases, corpus_digest, *, cooperative=False):
+def run_controlled_pairs(client, index, docs, cases, corpus_digest, *, cooperative=False,
+                         challenge=False):
     # Only invoked after the disposable runner's node/index checks and write
     # block. Recheck before executing, never trust arbitrary configured hosts.
     info = client.info().body
@@ -103,7 +111,8 @@ def run_controlled_pairs(client, index, docs, cases, corpus_digest, *, cooperati
     old = {k: os.environ.get(k) for k in _ENV}
     os.environ.update(_ENV)
     try:
-        return _run(client, index, docs, cases, corpus_digest, cooperative=cooperative)
+        return _run(client, index, docs, cases, corpus_digest, cooperative=cooperative,
+                    challenge=challenge)
     finally:
         for key, value in old.items():
             if value is None:
@@ -112,7 +121,7 @@ def run_controlled_pairs(client, index, docs, cases, corpus_digest, *, cooperati
                 os.environ[key] = value
 
 
-def _run(client, index, docs, cases, corpus_digest, *, cooperative=False):
+def _run(client, index, docs, cases, corpus_digest, *, cooperative=False, challenge=False):
     attempts, observed = {}, {}
     flags = _COOPERATIVE_FLAGS if cooperative else _FLAGS
     policies = {
@@ -173,7 +182,8 @@ def _run(client, index, docs, cases, corpus_digest, *, cooperative=False):
         "snapshot_digest": corpus_digest,
         "common_config_digest": _digest([_CONFIG, _ENV,
             "controlled-cooperative-proposal-v1" if cooperative else "controlled-history-proposal-v1",
-            "exact-text-date-truth-v1"]),
+            "exact-text-date-truth-v1", *(
+                ["challenge-v1-independent-concepts-and-source-identity"] if challenge else [])]),
         "baseline_policy_digest": _digest(policies["baseline"]),
         "candidate_policy_digest": _digest(policies["candidate"]),
         "cases": [{"case_ordinal": c.ordinal, "case_digest": _digest([c.question, c.date]),
@@ -192,6 +202,8 @@ def _run(client, index, docs, cases, corpus_digest, *, cooperative=False):
         rows = []
         for case in cases:
             row = {"case": case.ordinal, "truth_documents": len(case.relevant)}
+            if challenge:
+                row["scenario"] = case.scenario
             for arm in ("baseline", "candidate"):
                 file = directory / ("%s-%03d-%s.json" % ("result", case.ordinal, arm))
                 if not file.exists():
@@ -228,15 +240,36 @@ def _run(client, index, docs, cases, corpus_digest, *, cooperative=False):
                 if coverage is not None:
                     _require(coverage["semantic_sources"] <= len(seen & case.relevant),
                              "truth_source_count_mismatch")
+                    if challenge:
+                        # Ground truth IDs never enter the planner. Independently
+                        # attest every committed semantic source digest, not only
+                        # an aggregate count that could hide a false positive.
+                        evaluator = attempts[(case.ordinal, arm)]["evaluator"]
+                        supported = {source for pairs in evaluator._support.values()
+                                     for _, source in pairs}
+                        relevant = {_source_digest((index, docid))
+                                    for docid in seen & case.relevant}
+                        false_count = len(supported - relevant)
+                        row[arm]["semantic_false_positive_sources"] = false_count
+                        _require(len(supported) == coverage["semantic_sources"]
+                                 and not false_count, "semantic_source_identity_mismatch")
+                        row[arm]["attested_retrieved_nonrelevant_documents"] = len(
+                            seen - case.relevant)
             rows.append(row)
         inspection = receipt["inspection"]
         comparable = (receipt["status"] == "ALL_DECLARED_ATTEMPTS_RETURNED"
                       and inspection is not None
                       and inspection["evaluation"]["both_returned_observed_cases"] == len(cases))
+        cooperative_observed = False
         if cooperative:
-            comparable = comparable and all(
-                row["candidate"] is not None
-                and row["candidate"]["completed_cooperative_rounds"] > 0 for row in rows)
+            entered = [row["candidate"] is not None
+                       and row["candidate"]["completed_cooperative_rounds"] > 0
+                       for row in rows]
+            cooperative_observed = any(entered)
+            # Original fixture intentionally requires execution in every case.
+            # The challenge also includes already-sufficient and impossible
+            # cases: a safe bounded stop is a valid comparable outcome.
+            comparable = comparable and (cooperative_observed if challenge else all(entered))
         return {"scope": "actual_es_actual_loop_controlled_callbacks_not_real_llm",
                 "policies": policies, "configuration": _CONFIG,
                 "planner": ("controlled_history_aware_cooperative_partition_vs_optional_only"
@@ -245,4 +278,6 @@ def _run(client, index, docs, cases, corpus_digest, *, cooperative=False):
                 "same_write_blocked_synthetic_index": True,
                 "llm_executed": False, "all_attempts_comparable": comparable,
                 "batch_status": receipt["status"], "cases": rows,
+                **({"challenge_suite": True,
+                    "cooperative_execution_observed": cooperative_observed} if challenge else {}),
                 "evaluation": inspection["evaluation"] if inspection is not None else None}
