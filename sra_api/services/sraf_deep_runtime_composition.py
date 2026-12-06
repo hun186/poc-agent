@@ -38,7 +38,9 @@ def compose_deep_runtime(config: DeepStartupConfig, env: Mapping[str, str],
     from api.services.sraf_adaptive_job_runtime import AdaptiveJobRuntime
 
     policy = DeepScopePolicy(config.policy.grants, config.policy.max_active_jobs)
-    models = config.models
+    # Only explicit operator opt-in permits metadata IO. No inference or
+    # batch-pilot activation, and no change to public/ordinary dispatch.
+    models = config.models.discover_contexts() if config.context_discovery else config.models
     connection = build_deep_es_connection(env, project_root=project_root)
     try:
         runtime = AdaptiveJobRuntime(

@@ -184,3 +184,115 @@ def test_batch_conservative_fence_without_tokenizer_and_no_implicit_provider(mon
     with pytest.raises(mod.DeepModelError):
         adapter("question", system_prompt="wrong", timeout=2)
     assert len(calls) == 1
+
+
+def metadata_wire(monkeypatch, *responses):
+    calls = []
+    queue = iter(responses)
+    class Session:
+        trust_env = True
+        def __enter__(self):
+            return self
+        def __exit__(self, *_):
+            return False
+        def dispatch(self, method, url, **kw):
+            assert self.trust_env is False and kw["allow_redirects"] is False and kw["stream"] is True
+            calls.append((method, url, kw))
+            item = next(queue)
+            if isinstance(item, Exception):
+                raise item
+            response = Response("")
+            if type(item) is dict:
+                response.data = json.dumps(item).encode()
+            else:
+                response.status_code = item
+            return response
+        def post(self, url, **kw):
+            return self.dispatch("POST", url, **kw)
+        def get(self, url, **kw):
+            return self.dispatch("GET", url, **kw)
+    monkeypatch.setattr(mod.requests, "Session", Session)
+    return calls
+
+
+def show_context(native, default=None):
+    return {"model_info": {"general.architecture": "qwen3", "qwen3.context_length": native,
+                           "qwen3.vision.context_length": 1},
+            "parameters": "" if default is None else f"num_ctx {default}"}
+
+
+def test_context_discovery_deduplicates_caps_per_model_and_never_increases(monkeypatch, caplog):
+    original = mod.LocalDeepModels("http://127.0.0.1:11434", "plan", "sem", "plan", 65536)
+    running = {"models": [{"name": "plan:latest", "model": "plan:latest", "context_length": 32768},
+                          {"name": "other", "context_length": 1024}]}
+    calls = metadata_wire(monkeypatch, running, show_context(131072, 16384),
+                          show_context(262144, 49152))
+    m = original.discover_contexts()
+    assert original.context_for("sem") == 65536 and not original._model_contexts
+    assert m.num_ctx == 65536 and m.context_for("plan") == 32768 and m.context_for("sem") == 49152
+    assert [(method, url.rsplit("/", 1)[-1]) for method, url, _ in calls] == [
+        ("GET", "ps"), ("POST", "show"), ("POST", "show")]
+    assert [kw["json"] for _, _, kw in calls[1:]] == [
+        {"model": "plan", "verbose": False}, {"model": "sem", "verbose": False}]
+    assert mod.LocalSemanticBatchTransport(m, 120).limits.context_bytes == 49152
+    assert '"effective":32768' in caplog.text and '"effective":49152' in caplog.text
+    assert "127.0.0.1" not in caplog.text and '"model":' not in caplog.text
+
+
+def test_context_metadata_lower_native_and_unloaded_fallback(monkeypatch):
+    original = models()
+    calls = metadata_wire(monkeypatch, {"models": []},
+                          show_context(8192, 65536), show_context(131072, 16384),
+                          show_context(262144, 262144))
+    m = original.discover_contexts()
+    assert m.context_for(original.planner_model) == 8192
+    assert m.context_for(original.semantic_model) == 16384
+    assert m.context_for(original.report_model) == 32768
+    assert len(calls) == 4
+    sent = wire(monkeypatch, Response('{"action":"stop"}'))
+    m.plan("question", system_prompt="system", timeout=3)
+    assert sent[0][1]["json"]["options"]["num_ctx"] == 8192
+
+
+def test_context_metadata_unavailable_retains_operator_cap(monkeypatch, caplog):
+    calls = metadata_wire(monkeypatch, 302, mod.requests.ConnectionError("PRIVATE_METADATA_ERROR"),
+                          {"model_info": {"general.architecture": "x", "x.context_length": True},
+                           "parameters": "num_ctx bogus"}, 404)
+    m = models().discover_contexts()
+    assert all(m.context_for(name) == 32768 for name in
+               (m.planner_model, m.semantic_model, m.report_model))
+    assert len(calls) == 4
+    assert '"metadata_available":false' in caplog.text
+    assert "PRIVATE_METADATA_ERROR" not in caplog.text
+
+
+def test_detected_smaller_context_never_silently_restores_original_cap(monkeypatch):
+    calls = metadata_wire(monkeypatch, {"models": []}, show_context(2048),
+                          show_context(2048), show_context(2048))
+    m = models().discover_contexts()
+    assert m.context_for(m.semantic_model) == 2048
+    with pytest.raises(mod.DeepModelError):
+        mod.LocalSemanticBatchTransport(m, 120)
+    with pytest.raises(mod.DeepModelError):
+        m.report("report", system_prompt="system", timeout=3, model=m.report_model,
+                 stage="report", extra_params={"options": {}})
+    assert len(calls) == 4
+
+
+def test_metadata_dependency_and_programming_failures_are_not_capacity_fallback(monkeypatch):
+    import builtins
+    real_import = builtins.__import__
+    def missing(name, *args, **kwargs):
+        if name == "agent.es.evidence_core.arc_private_json":
+            raise ImportError("synthetic parser failure")
+        return real_import(name, *args, **kwargs)
+    calls = metadata_wire(monkeypatch)
+    with monkeypatch.context() as ctx:
+        ctx.setattr(builtins, "__import__", missing)
+        with pytest.raises(ImportError, match="synthetic parser failure"):
+            models().discover_contexts()
+    assert not calls
+    calls = metadata_wire(monkeypatch, RuntimeError("synthetic programming failure"))
+    with pytest.raises(RuntimeError, match="synthetic programming failure"):
+        models().discover_contexts()
+    assert len(calls) == 1
