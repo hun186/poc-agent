@@ -525,7 +525,7 @@ def _run_arm(client, index, docs, case, advanced, root, *, min_support=2, prepar
             "compiled_from_original_question": True, "persisted_intent_readback": True,
             "worker_policy_recheck": True, "unsupported_prompt_rejected": True,
             "date_precision": scope.event_date.precision, "topic_count": len(scope.original_core_terms),
-            aspect_count": len(intent.target_aspects), "controlled_principal": http_headers is None}
+            "aspect_count": len(intent.target_aspects), "controlled_principal": http_headers is None}
     if facet_observation is not None:
         outcome["facet_truth_observation"] = facet_observation
     if http_app is not None:
