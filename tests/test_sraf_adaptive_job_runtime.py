@@ -609,7 +609,7 @@ def test_actual_worker_batch_reuse_completed_exact_rows_only(tmp_path, monkeypat
     if case == "denied":
         assert calls == [("first", 1, 2)] and not reports
     elif case == "revoked":
-        assert not reports and calls[0] == ("first", 1, 2)
+        assert not reports and calls == [("first", 1, 2)]
     else:
         expected = {"disabled": 4, "partial": 4, "modified": 3}.get(case, 2)
         assert calls[:2] == [("first", 1, 2), ("first", 2, expected)]
