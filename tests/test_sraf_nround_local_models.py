@@ -255,7 +255,7 @@ def test_context_metadata_lower_native_and_unloaded_fallback(monkeypatch):
 
 
 def test_context_metadata_unavailable_retains_operator_cap(monkeypatch, caplog):
-    calls = metadata_wire(monkeypatch, 302, RuntimeError("PRIVATE_METADATA_ERROR"),
+    calls = metadata_wire(monkeypatch, 302, mod.requests.ConnectionError("PRIVATE_METADATA_ERROR"),
                           {"model_info": {"general.architecture": "x", "x.context_length": True},
                            "parameters": "num_ctx bogus"}, 404)
     m = models().discover_contexts()
@@ -277,3 +277,22 @@ def test_detected_smaller_context_never_silently_restores_original_cap(monkeypat
         m.report("report", system_prompt="system", timeout=3, model=m.report_model,
                  stage="report", extra_params={"options": {}})
     assert len(calls) == 4
+
+
+def test_metadata_dependency_and_programming_failures_are_not_capacity_fallback(monkeypatch):
+    import builtins
+    real_import = builtins.__import__
+    def missing(name, *args, **kwargs):
+        if name == "agent.es.evidence_core.arc_private_json":
+            raise ImportError("synthetic parser failure")
+        return real_import(name, *args, **kwargs)
+    calls = metadata_wire(monkeypatch)
+    with monkeypatch.context() as ctx:
+        ctx.setattr(builtins, "__import__", missing)
+        with pytest.raises(ImportError, match="synthetic parser failure"):
+            models().discover_contexts()
+    assert not calls
+    calls = metadata_wire(monkeypatch, RuntimeError("synthetic programming failure"))
+    with pytest.raises(RuntimeError, match="synthetic programming failure"):
+        models().discover_contexts()
+    assert len(calls) == 1
