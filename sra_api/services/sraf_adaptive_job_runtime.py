@@ -18,6 +18,7 @@ from agent.adaptive_retrieval.coverage_evaluator import RequestWideCoverageEvalu
 from agent.adaptive_retrieval.job_checkpoint import NroundCheckpointStore
 from agent.adaptive_retrieval.planner import AdaptiveRetrievalPlanner
 from agent.adaptive_retrieval.request_budget import RequestAdmissionBudget
+from agent.adaptive_retrieval.semantic_batch import SemanticBatchLimits
 from api.services.report_job_store import ADAPTIVE_JOB_OPTION, ADAPTIVE_OWNER_BINDING, ReportJob, ReportJobStore
 from api.services.report_job_service import DEFAULT_REPORT_MODEL, create_job
 from api.services.sraf_nround_claimed_job_runner import execute_claimed_nround_job
@@ -135,6 +136,11 @@ class AdaptiveJobRuntime:
     # Explicit paired private callbacks; no planner/ordinary transport fallback.
     _preparation_call: Callable[..., str] | None = None
     _check_preparation_egress: Callable[[ReportJob, QueryConstraints, str, str], bool] | None = None
+    # Private all-or-none composition. Never derived from HTTP/env/model.
+    _semantic_batch_limits: SemanticBatchLimits | None = None
+    _semantic_batch_call: Callable[..., str] | None = None
+    _check_semantic_batch_egress: Callable[..., bool] | None = None
+    _semantic_batch_request_limit: int = 0
 
     def __post_init__(self):
         if (type(self._arc_deep_hint_enabled) is not bool
@@ -157,6 +163,19 @@ class AdaptiveJobRuntime:
                     or not callable(self._preparation_call)
                     or not callable(self._check_preparation_egress)))):
             raise ValueError("adaptive_runtime_preparation_invalid")
+        batch = self._semantic_batch_limits is not None
+        if (type(self._semantic_batch_request_limit) is not int
+                or (not batch and (self._semantic_batch_request_limit != 0
+                    or self._semantic_batch_call is not None
+                    or self._check_semantic_batch_egress is not None))
+                or (batch and (type(self._semantic_batch_limits) is not SemanticBatchLimits
+                    or not callable(self._semantic_batch_call)
+                    or not callable(self._check_semantic_batch_egress)
+                    or not 1 <= self._semantic_batch_request_limit <= 128
+                    or self._arc_deep_semantic_reuse_enabled
+                    or self._arc_deep_semantic_rank_enabled
+                    or self._arc_deep_evidence_relax_enabled))):
+            raise ValueError("adaptive_runtime_semantic_batch_invalid")
         if not all(callable(v) for v in (
             self.es_client_factory, self.planner_call, self.semantic_assessor,
             self.check_owner_index, self.check_question_branches, self.report_call,
@@ -181,7 +200,8 @@ class AdaptiveJobRuntime:
         if public is None or public["state"] != "QUEUED":
             raise ValueError("adaptive_checkpoint_unverified")
         prepare = self._preparation_call is not None and c.keyword_policy == "flexible"
-        budget = RequestAdmissionBudget(max_preparation_calls=2 if prepare else 0)
+        budget = RequestAdmissionBudget(max_preparation_calls=2 if prepare else 0,
+                                        max_semantic_batch_calls=self._semantic_batch_request_limit)
         def policy_check():
             live = store.get(job.job_id)
             if (live is None or live != job
@@ -266,6 +286,15 @@ class AdaptiveJobRuntime:
             check_live()
             return adopted, client
 
+        def authorize_semantic_batch(batch, rows, sources, system_prompt):
+            policy_check()
+            live = store.get(job.job_id)
+            if (live != job or self._check_semantic_batch_egress(
+                    live, c, batch, rows, sources, system_prompt) is not True):
+                return False
+            policy_check()
+            return True
+
         coordinator = make_coordinator()
         evaluator = RequestWideCoverageEvaluator(constraints=c, target_aspects=intent.target_aspects)
         outcome = execute_claimed_nround_job(
@@ -274,7 +303,12 @@ class AdaptiveJobRuntime:
             authorized_indexes=c.allowed_indexes,
             es_client=None if prepare else self.es_client_factory(),
             _prepare_initial=prepare_initial if prepare else None,
-            semantic_assessor=guarded_semantic, check_owner_index=self.check_owner_index,
+            semantic_assessor=guarded_semantic if self._semantic_batch_limits is None else None,
+            _batch_limits=self._semantic_batch_limits,
+            _batch_authorize=authorize_semantic_batch if self._semantic_batch_limits is not None else None,
+            _batch_call=self._semantic_batch_call,
+            max_semantic_checks_per_round=4096 if self._semantic_batch_limits is not None else 512,
+            check_owner_index=self.check_owner_index,
             report_call=self.report_call, report_model_id=self.report_model_id,
             check_question_branches=self.check_question_branches,
             query_for_snippet=c.question[:2048],
