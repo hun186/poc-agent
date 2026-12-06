@@ -87,3 +87,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - Batch strategy candidate compares count/byte costs, not provider billing, token usage or fixed-snapshot causal quality. Incomplete/revoked, mixed-mode or reuse-only zero-gain observations abstain. Actual hosted CI pending; no live provider or production deployment performed. Legacy paired capture still scalar-only.
 
 - A4 candidate changes only dispatch priority; immutable batch composition and full coverage remain. No early termination within a round, no claimed reduction in total inference work, no live provider quality test. A6 remains incompatible pending coordinated bounded admission. Hosted verification pending.
+
+- A6 candidate uses conservative one-row optional waves with all targets, not mandatory-only differential subwaves. May spend extra calls relative to all-at-once, but shared caps prohibit quota multiplication. Omitted candidates never authorize witnesses or zero-gain inference. Hard egress/recovery failures remain fail-closed. Hosted CI and formal review pending.
