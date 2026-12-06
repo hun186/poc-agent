@@ -178,8 +178,7 @@ class AdaptiveJobRuntime:
                 or (batch and (type(self._semantic_batch_limits) is not SemanticBatchLimits
                     or not callable(self._semantic_batch_call)
                     or not callable(self._check_semantic_batch_egress)
-                    or not 1 <= self._semantic_batch_request_limit <= 128
-                    or self._arc_deep_evidence_relax_enabled))):
+                    or not 1 <= self._semantic_batch_request_limit <= 128))):
             raise ValueError("adaptive_runtime_semantic_batch_invalid")
         if batch:
             from api.services.sraf_nround_local_models import LocalSemanticBatchTransport
