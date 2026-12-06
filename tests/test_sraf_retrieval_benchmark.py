@@ -455,3 +455,34 @@ def test_matched_receipt_invalid_reason_is_exact_allowlisted_string():
     with pytest.raises(ValueError) as exc:
         matched_worker_receipt(ordinary, pair)
     assert str(exc.value) == "invalid_matched_worker_receipt"
+
+
+
+def test_natural_stress_requires_challenge_suite():
+    from tools.sraf_retrieval_benchmark import main
+    with pytest.raises(SystemExit) as exc:
+        main(["--run-isolated", "--natural-stress-worker"])
+    assert exc.value.code == 2
+
+
+def test_natural_stress_requires_completed_adaptive_round_not_only_proposal():
+    from tools.sraf_benchmark_worker_pair import _verify_natural_stress
+    row = {"completed_rounds": 2, "completed_cooperative_rounds": 1,
+           "callbacks": {"planner": 1}}
+    _verify_natural_stress("independent_concepts", row)
+    for key in ("completed_rounds", "completed_cooperative_rounds"):
+        with pytest.raises(ValueError, match="worker_benchmark_multiround_not_observed"):
+            _verify_natural_stress("independent_concepts", {**row, key: 0})
+    with pytest.raises(ValueError, match="worker_benchmark_multiround_not_observed"):
+        _verify_natural_stress("independent_concepts", {**row, "callbacks": {"planner": 0}})
+
+
+def test_natural_stress_requires_safe_sparse_non_delivery():
+    from tools.sraf_benchmark_worker_pair import _verify_natural_stress
+    row = {"report_delivered": False, "terminal_reason": "NO_EXPECTED_GAIN",
+           "coverage": {"missing_targets": 1}}
+    _verify_natural_stress("sparse_truth", row)
+    for changes in ({"report_delivered": True}, {"terminal_reason": "ERROR"},
+                    {"coverage": {"missing_targets": 0}}):
+        with pytest.raises(ValueError, match="invalid_worker_benchmark_sparse_stop"):
+            _verify_natural_stress("sparse_truth", {**row, **changes})

@@ -146,7 +146,8 @@ def _complete(response):
 
 
 def run(documents, seed, top_k, *, multi_round=False, suite="original", worker_pair=False,
-        worker_min_support=2, ordinary_worker=False, prepared_worker=False, natural_admission_worker=False):
+        worker_min_support=2, ordinary_worker=False, prepared_worker=False, natural_admission_worker=False,
+        natural_stress_worker=False):
     # Only explicit worker_pair imports the controlled report path; never
     # use application ES configuration for this benchmark.
     from elasticsearch import Elasticsearch, helpers
@@ -163,6 +164,8 @@ def run(documents, seed, top_k, *, multi_round=False, suite="original", worker_p
     _require(type(prepared_worker) is bool and (not prepared_worker or suite == "challenge"),
              "invalid_worker_preparation_boundary")
     _require(type(natural_admission_worker) is bool and (not natural_admission_worker or suite == "challenge"),
+             "invalid_worker_natural_admission")
+    _require(type(natural_stress_worker) is bool and (not natural_stress_worker or suite == "challenge"),
              "invalid_worker_natural_admission")
     docs, cases, digest = generate_corpus(documents, seed, suite=suite)
     known = {d["uuid"] for d in docs}
@@ -272,6 +275,12 @@ def run(documents, seed, top_k, *, multi_round=False, suite="original", worker_p
             from tools.sraf_benchmark_worker_pair import run_controlled_prepared_worker
             natural_admission = run_controlled_prepared_worker(
                 client, index, docs, cases, digest, natural_admission=True)
+        natural_stress = None
+        if natural_stress_worker:
+            from tools.sraf_benchmark_worker_pair import run_controlled_prepared_worker
+            natural_stress = [run_controlled_prepared_worker(
+                client, index, docs, cases, digest, natural_admission=True, scenario=scenario)
+                for scenario in ("independent_concepts", "sparse_truth")]
         _require(client.count(index=index).body["count"] == documents, "final_count_mismatch")
     return {"schema": "sraf_retrieval_benchmark_query_diagnostics_v1",
             "corpus_version": CHALLENGE_VERSION if suite == "challenge" else VERSION,
@@ -285,6 +294,7 @@ def run(documents, seed, top_k, *, multi_round=False, suite="original", worker_p
             **({"controlled_worker_pair": worker} if worker_pair else {}),
             **({"controlled_prepared_worker": prepared} if prepared_worker else {}),
             **({"controlled_natural_admission_worker": natural_admission} if natural_admission_worker else {}),
+            **({"controlled_natural_stress_worker": natural_stress} if natural_stress_worker else {}),
             **({"controlled_ordinary_worker": ordinary,
                 "matched_worker_receipt": matched_worker_receipt(ordinary, worker)} if ordinary_worker else {})}
 
@@ -341,7 +351,11 @@ def main(argv=None):
                         help="separate challenge C natural-language preparation wiring probe")
     parser.add_argument("--natural-admission-worker", action="store_true",
                         help="separate bounded natural-question admission plus C Worker probe")
+    parser.add_argument("--natural-stress-worker", action="store_true",
+                        help="separate bounded natural admission multi-round and sparse C probes")
     args = parser.parse_args(argv)
+    if args.natural_stress_worker and args.suite != "challenge":
+        parser.error("--natural-stress-worker requires --suite challenge")
     if args.natural_admission_worker and args.suite != "challenge":
         parser.error("--natural-admission-worker requires --suite challenge")
     if args.prepared_worker and args.suite != "challenge":
@@ -361,7 +375,8 @@ def main(argv=None):
         report = run(args.documents, args.seed, args.top_k, multi_round=args.multi_round,
                      suite=args.suite, worker_pair=args.worker_pair,
                      worker_min_support=args.worker_min_support, ordinary_worker=args.ordinary_worker,
-                     prepared_worker=args.prepared_worker, natural_admission_worker=args.natural_admission_worker)
+                     prepared_worker=args.prepared_worker, natural_admission_worker=args.natural_admission_worker,
+                     natural_stress_worker=args.natural_stress_worker)
         print(json.dumps(report, sort_keys=True))
         if args.multi_round and not all(report[key]["all_attempts_comparable"] for key in (
                 "controlled_multiround", "controlled_cooperative_multiround")):
