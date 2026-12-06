@@ -11,6 +11,7 @@ import argparse
 from copy import deepcopy
 import json
 import os
+from pathlib import Path
 import sys
 import uuid
 from time import monotonic
@@ -151,6 +152,37 @@ def run(documents, seed, top_k, *, multi_round=False, suite="original"):
                 "controlled_cooperative_multiround": cooperative_paired} if multi_round else {})}
 
 
+# Only repository-owned fixed module names and source line numbers are
+# emitted. No traceback text, local variables, file paths, exception message,
+# query body, endpoint, corpus content or arbitrary caller data is logged.
+_DIAGNOSTIC_ROOT = Path(__file__).resolve().parent.parent
+_DIAGNOSTIC_MODULES = frozenset((
+    "tools/sraf_retrieval_benchmark.py",
+    "tools/sraf_benchmark_multiround.py",
+    "agent/adaptive_retrieval/arc_deep_pair_batch.py",
+    "agent/adaptive_retrieval/arc_deep_pair_journal.py",
+    "agent/adaptive_retrieval/arc_deep_paired_eval.py",
+    "agent/adaptive_retrieval/trusted_execution_loop.py",
+    "agent/adaptive_retrieval/request_budget.py",
+    "agent/es/evidence_core/arc_private_json.py",
+))
+
+
+def _safe_failure_locations(exc):
+    result = []
+    frame = exc.__traceback__
+    while frame is not None:
+        try:
+            relative = Path(frame.tb_frame.f_code.co_filename).resolve().relative_to(
+                _DIAGNOSTIC_ROOT).as_posix()
+        except (ValueError, OSError):
+            relative = None
+        if relative in _DIAGNOSTIC_MODULES:
+            result.append({"module": relative, "line": frame.tb_lineno})
+        frame = frame.tb_next
+    return result[-12:]
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--documents", type=int, default=1000)
@@ -187,8 +219,15 @@ def main(argv=None):
                               "pit_cleanup_failed",
                               "final_count_mismatch", "invalid_top_k", "invalid_benchmark_size_or_seed",
                               "cooperative_history_not_attested", "unexpected_cooperative_history",
-                              "invalid_benchmark_suite", "semantic_source_identity_mismatch"
-                          } else "see_isolated_test_contract"}), file=sys.stderr)
+                              "invalid_benchmark_suite", "semantic_source_identity_mismatch",
+                              "invalid_ranked_ids", "invalid_controlled_benchmark_scope",
+                              "benchmark_index_not_readonly", "truth_source_count_mismatch",
+                              "invalid_deep_pair_journal", "invalid_deep_pair_observation",
+                              "private_directory_required", "private_directory_unsupported",
+                              "private_input_required", "private_input_unsupported",
+                              "invalid_request_admission_clock"
+                          } else "see_isolated_test_contract",
+                          "source_locations": _safe_failure_locations(exc)}), file=sys.stderr)
         return 2
     return 0
 

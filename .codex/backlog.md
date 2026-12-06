@@ -133,3 +133,5 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 - #694 context discovery verified merged. Candidate per-batch adaptive output budget/child recalculation and private Worker integration. [ ] actual tokenizer/model template and measured calibration; [ ] cross-round cache, A6/rank composition, startup policy, unified receipts and A/B/C. No production activation.
 
 - #695 adaptive capacity verified merged. Candidate batch full-positive row reuse through existing private same-request cache and live reauthorization; partial-positive row still reviewed completely. Remaining: exact per-target missing-only batching, rank/A6 composition, batch-aware feedback and unified receipts/Word, real tokenizer/provider calibration and live acceptance. No deployment.
+
+- #696 batch reuse verified merged (same-HEAD isolated ES retry PASS; initial cause unknown). Candidate missing-target mask grouping with conservative cost comparison and aggregate batch/recovery caps. Next: batch-aware feedback/resource receipts, A4/A6 collaboration, trusted runtime activation and full A/B/C; real provider calibration separately authorized.

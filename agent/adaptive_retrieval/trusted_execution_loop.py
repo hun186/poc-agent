@@ -394,52 +394,51 @@ def run_trusted_nround(
                         raise TrustedNroundExecutionError("semantic_batch_budget_denied")
                     return _batch_call(prompt, system_prompt=system_prompt, timeout=timeout)
 
-                def reuse_batch_row(targets, row):
+                def reuse_batch_targets(targets, row):
                     pair, evidence = row
                     if not reuse_enabled():
                         positive_semantic_keys.clear()
                         staged_semantic_keys.clear()
-                        return False
+                        return frozenset()
                     # Verify identity, not just label equality; freshly
                     # canonicalized pair includes exact ES source digest.
                     if targets is not evaluator.targets or pair[1] not in source_map:
                         raise TrustedNroundExecutionError("semantic_batch_reuse_identity")
-                    return all(semantic_key(target, evidence, pair) in positive_semantic_keys
-                               for target in targets)
+                    return frozenset(i for i, target in enumerate(targets)
+                                     if semantic_key(target, evidence, pair) in positive_semantic_keys)
 
-                def remember_batch(targets, rows, verdicts, reused_positions):
+                def remember_batch(targets, rows, verdicts, reused_masks):
                     nonlocal batch_reuse_receipt
                     check_batch_live()
                     if not reuse_enabled():
                         positive_semantic_keys.clear()
                         staged_semantic_keys.clear()
-                        if reused_positions:
+                        if any(reused_masks):
                             raise TrustedNroundExecutionError("semantic_reuse_scope_revoked")
                     else:
-                        reused = set(reused_positions)
-                        for position, ((pair, evidence), indices) in enumerate(zip(rows, verdicts)):
-                            if position in reused:
-                                if not reuse_batch_row(targets, (pair, evidence)):
-                                    raise TrustedNroundExecutionError("semantic_reuse_scope_revoked")
-                                for target in targets:
-                                    note_semantic_reuse(coordinator, target)
-                            else:
-                                # Stage only actual positive decisions from
-                                # a completely validated and reauthorized
-                                # round; never store negative/unknown values.
-                                for index in sorted(indices):
-                                    if len(staged_semantic_keys) < reuse_capacity:
-                                        staged_semantic_keys.add(semantic_key(targets[index], evidence, pair))
+                        for (pair, evidence), indices, mask in zip(rows, verdicts, reused_masks):
+                            if mask and not mask <= reuse_batch_targets(targets, (pair, evidence)):
+                                raise TrustedNroundExecutionError("semantic_reuse_scope_revoked")
+                            for index in sorted(mask):
+                                note_semantic_reuse(coordinator, targets[index])
+                            # Stage only newly confirmed positive decisions.
+                            for index in sorted(indices - mask):
+                                if len(staged_semantic_keys) < reuse_capacity:
+                                    staged_semantic_keys.add(semantic_key(targets[index], evidence, pair))
+                    full = sum(len(mask) == len(targets) for mask in reused_masks)
+                    reused = sum(map(len, reused_masks))
                     batch_reuse_receipt = {
                         "canonical_rows": len(rows),
-                        "reused_rows": len(reused_positions),
-                        "fresh_rows": len(rows) - len(reused_positions),
-                        "positive_verdicts_reused": len(reused_positions) * len(targets),
+                        "reused_rows": full,
+                        "partially_reused_rows": sum(0 < len(mask) < len(targets) for mask in reused_masks),
+                        "fresh_rows": len(rows) - full,
+                        "positive_verdicts_reused": reused,
+                        "fresh_logical_checks": len(rows) * len(targets) - reused,
                     }
 
                 batch_assessor = BatchSemanticAssessor(
                     _batch_limits, authorize_batch, call_batch,
-                    **({"_reuse_row": reuse_batch_row, "_remember": remember_batch}
+                    **({"_reuse_targets": reuse_batch_targets, "_remember": remember_batch}
                        if coordinator._arc_deep_semantic_reuse_enabled is True else {}))
 
             # Reserve BOTH bounded scans atomically before semantic work.
@@ -502,7 +501,7 @@ def run_trusted_nround(
                     job_scope_binding.clear_optional_review_sources(frozen)
             if batch_assessor is not None:
                 check_batch_live()
-                if (batch_reuse_receipt is not None and batch_reuse_receipt["reused_rows"]
+                if (batch_reuse_receipt is not None and batch_reuse_receipt["positive_verdicts_reused"]
                         and not reuse_enabled()):
                     raise TrustedNroundExecutionError("semantic_reuse_scope_revoked")
             if review_binding is not None:

@@ -241,14 +241,14 @@ class BatchSemanticAssessor:
     authorize: Callable[..., bool]
     call: Callable[..., str]
     # Paired trusted request-local hooks, never populated from model output.
-    _reuse_row: Callable[..., bool] | None = field(default=None, repr=False)
+    _reuse_targets: Callable[..., frozenset[int]] | None = field(default=None, repr=False)
     _remember: Callable[..., None] | None = field(default=None, repr=False)
 
     def __post_init__(self):
         if (type(self.limits) is not SemanticBatchLimits
                 or not callable(self.authorize) or not callable(self.call)
-                or (self._reuse_row is None) != (self._remember is None)
-                or (self._reuse_row is not None and (not callable(self._reuse_row)
+                or (self._reuse_targets is None) != (self._remember is None)
+                or (self._reuse_targets is not None and (not callable(self._reuse_targets)
                                                     or not callable(self._remember)))):
             raise SemanticBatchError("invalid_semantic_batch_assessor")
 
@@ -256,56 +256,110 @@ class BatchSemanticAssessor:
         if (type(rows) is not tuple or any(type(row) is not tuple or len(row) != 2
                                          for row in rows)):
             raise SemanticBatchError("invalid_semantic_batch_rows")
-        # Separate full-positive cached rows from unresolved rows. Never
-        # reinterpret a partial positive or missing verdict as a negative.
-        # The dispatch-local ordinals of the two partitions are independent;
-        # both are mapped back to exact original row positions.
-        original_rows = rows
-        cached_positions = []
-        fresh_positions = []
+        # Only exact positive targets from a completed round may be reused.
+        # Compare an all-target plan for unresolved rows with a missing-mask
+        # plan BEFORE authorization or IO. Never spend extra calls merely to
+        # reduce the number of logical checks.
         if (type(targets) is not tuple or not 1 <= len(targets) <= 8
                 or any(type(t) is not CoverageTarget for t in targets)
                 or len(rows) > 4096
-                or any(type(row[1]) is not PrivateCanonicalEvidence for row in rows)):
+                or any(type(row[1]) is not PrivateCanonicalEvidence
+                       or type(row[1].text) is not str or not 1 <= len(row[1].text) <= 16000
+                       for row in rows)):
             raise SemanticBatchError("invalid_semantic_batch_input")
-        for position, row in enumerate(rows):
-            reused = False if self._reuse_row is None else self._reuse_row(targets, row)
-            if type(reused) is not bool:
-                raise SemanticBatchError("invalid_semantic_batch_reuse")
-            (cached_positions if reused else fresh_positions).append(position)
-        rows = tuple(original_rows[i] for i in fresh_positions)
-        cached_rows = tuple(original_rows[i] for i in cached_positions)
-        batches = plan_semantic_batches(targets, tuple(row[1] for row in rows), self.limits)
-        cached_batches = plan_semantic_batches(targets, tuple(row[1] for row in cached_rows), self.limits)
-        results = []
-        successful = []
-        # Cache reuse is not an egress grant. Revalidate the exact canonical
-        # source/prompt under the same current policy, without a provider call
-        # or paid batch quota. Keep these envelopes for the final recheck.
-        def recheck_reuse():
-            # The trusted request-local cache is immutable during a dispatch
-            # except for complete invalidation on revocation. Check its live
-            # scope before any further IO; every cached row is checked again
-            # individually at the final merge below.
-            if cached_positions and self._reuse_row(
-                    targets, original_rows[cached_positions[0]]) is not True:
-                raise SemanticBatchError("semantic_batch_reuse_revoked")
+        all_targets = frozenset(range(len(targets)))
 
-        for batch in cached_batches:
+        def lookup(row):
+            mask = frozenset() if self._reuse_targets is None else self._reuse_targets(targets, row)
+            if (type(mask) is not frozenset or any(type(i) is not int for i in mask)
+                    or not mask <= all_targets):
+                raise SemanticBatchError("invalid_semantic_batch_reuse")
+            return mask
+
+        masks = tuple(lookup(row) for row in rows)
+        baseline_masks = tuple(mask if mask == all_targets else frozenset() for mask in masks)
+
+        def plan_groups(used_masks, *, cached):
+            groups = {}
+            for position, mask in enumerate(used_masks):
+                indices = tuple(sorted(mask if cached else all_targets - mask))
+                if indices:
+                    groups.setdefault(indices, []).append(position)
+            planned = []
+            for indices, positions in sorted(groups.items()):
+                subset = tuple(targets[i] for i in indices)
+                positions = tuple(positions)
+                batches = plan_semantic_batches(subset, tuple(rows[i][1] for i in positions), self.limits)
+                if len(planned) + len(batches) > self.limits.max_batches:
+                    raise SemanticBatchError("semantic_batch_capacity_exceeded")
+                planned.extend((batch, positions, indices) for batch in batches)
+            return tuple(planned)
+
+        def plan(used_masks):
+            try:
+                return (plan_groups(used_masks, cached=False), plan_groups(used_masks, cached=True))
+            except SemanticBatchError as exc:
+                if str(exc) not in ("semantic_batch_capacity_exceeded",
+                                    "semantic_batch_single_row_over_capacity"):
+                    raise
+                return None
+
+        baseline = plan(baseline_masks)
+        chosen_masks = baseline_masks
+        chosen = baseline
+        if masks != baseline_masks:
+            differential = plan(masks)
+            if differential is not None:
+                def cost(items):
+                    # Conservative byte allowance, NOT provider token/cost
+                    # measurement. Compare the actual planned fresh envelopes.
+                    return (len(items), sum(b.input_bytes + b.response_bytes
+                                            + self.limits.envelope_reserve_bytes for b, _, _ in items))
+                if (baseline is None or (cost(differential[0]) <= cost(baseline[0])
+                        and cost(differential[0])[1] < cost(baseline[0])[1])):
+                    chosen_masks, chosen = masks, differential
+        if chosen is None:
+            raise SemanticBatchError("semantic_batch_capacity_exceeded")
+        batches, cached_batches = chosen
+        cached_positions = tuple(i for i, mask in enumerate(chosen_masks) if mask)
+        successful = []
+        combined = [set(mask) for mask in chosen_masks]
+        finished = set()
+
+        def recheck_reuse():
+            # Trusted caller's cache is immutable during dispatch except
+            # complete invalidation on scope revocation. Every reused mask
+            # is also checked individually before final publication.
+            if cached_positions:
+                i = cached_positions[0]
+                if not chosen_masks[i] <= lookup(rows[i]):
+                    raise SemanticBatchError("semantic_batch_reuse_revoked")
+
+        def binding(batch, positions):
+            selected = positions[batch.first_id - 1:batch.first_id - 1 + batch.count]
+            if len(selected) != batch.count:
+                raise SemanticBatchError("invalid_semantic_batch_binding")
+            return selected, tuple(rows[i] for i in selected)
+
+        # Authorize exact cached target/passage envelopes, without inference
+        # or paid quota. Repeat all these grants at final merge.
+        for batch, positions, _ in cached_batches:
             recheck_reuse()
-            bound = cached_rows[batch.first_id - 1:batch.first_id - 1 + batch.count]
+            _, bound = binding(batch, positions)
             if self.authorize(batch, bound) is not True:
                 raise SemanticBatchError("semantic_batch_reuse_denied")
             recheck_reuse()
             successful.append((batch, bound))
-        # Entries carry the original batch ordinal, depth and a singleton
-        # retry marker. Children retain exact original global evidence IDs.
-        pending = deque((i, batch, 0, False) for i, batch in enumerate(batches, 1))
+
+        # One queue and shared recovery counter for ALL missing-target masks.
+        # Each child's local ordinal retains its parent group mapping.
+        pending = deque((i, batch, positions, indices, 0, False)
+                        for i, (batch, positions, indices) in enumerate(batches, 1))
         recovery_scheduled = 0
         attempts = 0
         while pending:
-            number, batch, depth, retried_single = pending.popleft()
-            bound_rows = rows[batch.first_id - 1:batch.first_id - 1 + batch.count]
+            number, batch, positions, indices, depth, retried_single = pending.popleft()
+            selected, bound_rows = binding(batch, positions)
             started = monotonic()
             status = "denied"
             attempted = False
@@ -350,7 +404,11 @@ class BatchSemanticAssessor:
                     except SemanticBatchError:
                         recovery_reason = status
                     else:
-                        results.extend(verdicts)
+                        for position, verdict in zip(selected, verdicts):
+                            if position in finished:
+                                raise SemanticBatchError("duplicate_semantic_batch_result")
+                            combined[position].update(indices[i] for i in verdict)
+                            finished.add(position)
                         successful.append((batch, bound_rows))
                         status = "completed"
                 if recovery_reason is not None:
@@ -367,11 +425,11 @@ class BatchSemanticAssessor:
                         # successful previous batch is ever re-dispatched.
                         recovery_scheduled += 2
                         for child in reversed(children):
-                            pending.appendleft((number, child, depth + 1, False))
+                            pending.appendleft((number, child, positions, indices, depth + 1, False))
                         status = "split_scheduled"
                     elif batch.count == 1 and not retried_single and remaining >= 1:
                         recovery_scheduled += 1
-                        pending.appendleft((number, batch, depth + 1, True))
+                        pending.appendleft((number, batch, positions, indices, depth + 1, True))
                         status = "retry_scheduled"
                     else:
                         status = "recovery_exhausted"
@@ -397,22 +455,16 @@ class BatchSemanticAssessor:
                     pass
         # No partial grant: verify complete ordered coverage and reauthorize
         # each exact successful batch, including children, before publication.
-        if len(results) != len(rows):
+        if finished != {i for i, mask in enumerate(chosen_masks) if mask != all_targets}:
             raise SemanticBatchError("semantic_batch_unreviewed")
         for batch, bound_rows in successful:
             if self.authorize(batch, bound_rows) is not True:
                 raise SemanticBatchError("semantic_batch_denied")
             recheck_reuse()
-        combined = [None] * len(original_rows)
-        for position, verdict in zip(fresh_positions, results):
-            combined[position] = verdict
         for position in cached_positions:
-            if self._reuse_row(targets, original_rows[position]) is not True:
+            if not chosen_masks[position] <= lookup(rows[position]):
                 raise SemanticBatchError("semantic_batch_reuse_revoked")
-            combined[position] = frozenset(range(len(targets)))
-        if any(item is None for item in combined):
-            raise SemanticBatchError("semantic_batch_unreviewed")
-        final = tuple(combined)
+        final = tuple(frozenset(item) for item in combined)
         if self._remember is not None:
-            self._remember(targets, original_rows, final, tuple(cached_positions))
+            self._remember(targets, rows, final, chosen_masks)
         return final
