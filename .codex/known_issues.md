@@ -91,3 +91,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - A6 candidate uses conservative one-row optional waves with all targets, not mandatory-only differential subwaves. May spend extra calls relative to all-at-once, but shared caps prohibit quota multiplication. Omitted candidates never authorize witnesses or zero-gain inference. Hard egress/recovery failures remain fail-closed. Hosted CI and formal review pending.
 
 - Candidate retrieval execution receipt only covers fully observed successful retrieval; excludes initial preparation, report generation and Word export time, provider tokens and causal quality metrics. Missing/invalid receipt cannot block a valid report and cannot be counted as zero. A4 granular dispatch and detailed fallback reasons remain separate logs. Hosted verification pending.
+
+- Stage timing candidate excludes queue and prior Worker setup; preparation claims are not actual provider calls; final export time is only available after committed Word. Missing optional stage detail is unknown, no provider usage inference. A4 granular fallback and full controlled A/B/C remain open.

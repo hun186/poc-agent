@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 import json
 import logging
 import os
-from time import perf_counter
+from time import perf_counter, perf_counter_ns
 from pathlib import Path
 from typing import Any, Callable
 
@@ -133,6 +133,8 @@ def execute_claimed_nround_job(
     a production Worker. No live activation is performed by this function.
     """
     lease: str | None = None
+    job_started = perf_counter_ns()
+    preparation_elapsed_ms = 0
     try:
         if (type(report_store) is not ReportJobStore
                 or type(checkpoint_store) is not NroundCheckpointStore
@@ -184,7 +186,9 @@ def execute_claimed_nround_job(
             if not check_preparation_lease():
                 raise ClaimedNroundJobExecutionError("nround_preparation_lease_denied")
             original = coordinator
+            preparation_started = perf_counter_ns()
             candidate, es_client = _prepare_initial(check_preparation_lease)
+            preparation_elapsed_ms = (perf_counter_ns() - preparation_started) // 1000000
             if (type(candidate) is not AdaptiveRequestCoordinator
                     or candidate._constraints is not constraints
                     or candidate._budget is not original._budget
@@ -298,6 +302,8 @@ def execute_claimed_nround_job(
             # coordinator and exact terminal revision, never HTTP input.
             from agent import report_agent
             try:
+                generation_started = perf_counter_ns()
+                report_callbacks = report_callback_ms = 0
                 verify_generation()
                 sources: dict[str, str] = {}
                 # Validate the complete original receipt BEFORE optional
@@ -317,7 +323,9 @@ def execute_claimed_nround_job(
 
                 rows = result._report_rows
                 selected = rows
+                selection_outcome = "not_enabled"
                 if tighten_enabled():
+                    selection_outcome = "unchanged"
                     try:
                         # Do not claim coverage preservation across the
                         # downstream existing hard row cap. If it cannot
@@ -326,15 +334,23 @@ def execute_claimed_nround_job(
                         if len(rows) <= cap:
                             selected = evaluator._select_report_rows(
                                 rows, completed_rounds=completed_rounds)
+                            if len(selected) < len(rows):
+                                selection_outcome = "reduced"
+                        else:
+                            selection_outcome = "row_cap_baseline"
                     except Exception:
                         selected = rows
+                        selection_outcome = "selection_error_baseline"
                 if not tighten_enabled():
                     selected = rows
+                    if selection_outcome != "not_enabled":
+                        selection_outcome = "scope_revoked_baseline"
                 snippets = [row.report_snippet() for row in selected]
                 if not snippets:
                     raise ClaimedNroundJobExecutionError("nround_report_no_evidence")
 
                 def guarded_report_call(prompt: str, **kwargs) -> str:
+                    nonlocal report_callbacks, report_callback_ms
                     if (type(prompt) is not str or len(prompt) > 200_000
                             or kwargs.get("stage") != "report"):
                         raise ClaimedNroundJobExecutionError("nround_report_input_limit")
@@ -345,7 +361,12 @@ def execute_claimed_nround_job(
                     kwargs["timeout"] = min(float(kwargs["timeout"]), remaining)
                     if kwargs["timeout"] <= 0:
                         raise ClaimedNroundJobExecutionError("nround_report_budget_denied")
-                    answer = (report_call if report_call is not None else report_agent.call_llm)(prompt, **kwargs)
+                    callback_started = perf_counter_ns()
+                    report_callbacks += 1
+                    try:
+                        answer = (report_call if report_call is not None else report_agent.call_llm)(prompt, **kwargs)
+                    finally:
+                        report_callback_ms += (perf_counter_ns() - callback_started) // 1000000
                     verify_generation()
                     if (coordinator._budget.snapshot().remaining_seconds < 1
                             or type(answer) is not str or not answer.strip()):
@@ -368,10 +389,24 @@ def execute_claimed_nround_job(
                 # Attach only the trusted count-only observation, after report
                 # generation. No telemetry enters the report model prompt.
                 try:
-                    if result._execution_receipt is not None:
+                    if (result._execution_receipt is not None
+                            and arc_shadow_enabled("SRAF_ARC_DEEP_RESOURCE_METRICS")):
                         from_usage = output["evidence_usage"]
+                        generation_elapsed_ms = (perf_counter_ns() - generation_started) // 1000000
+                        pre_export_elapsed_ms = (perf_counter_ns() - job_started) // 1000000
                         from_usage["retrieval_execution"] = {
                             **result._execution_receipt,
+                            "stages": {
+                                "scope": "claimed_runner_before_word_export",
+                                "preparation_status": "completed" if _prepare_initial is not None else "not_requested",
+                                "preparation_claims": coordinator._budget.preparation_calls_claimed,
+                                "preparation_elapsed_ms": preparation_elapsed_ms,
+                                "generation_elapsed_ms": generation_elapsed_ms,
+                                "report_callbacks": report_callbacks,
+                                "report_callback_elapsed_ms": report_callback_ms,
+                                "pre_export_elapsed_ms": pre_export_elapsed_ms,
+                                "selection_outcome": selection_outcome,
+                            },
                             "report_selection": {
                                 "available_rows": len(rows),
                                 "selected_rows": len(selected),
@@ -402,6 +437,7 @@ def execute_claimed_nround_job(
             # Never accept externally supplied report text, bytes or Job ID.
             # The real synthesis closure consumes the same one-shot budget.
             from api.services.export_word_service import ExportWordService
+            from api.core.presenters.evidence_usage import safe_evidence_usage
             admitted = False
             try:
                 if not isinstance(reports_root, Path) or not reports_root.is_dir():
@@ -415,11 +451,14 @@ def execute_claimed_nround_job(
                 if not admitted:
                     raise ClaimedNroundJobExecutionError("nround_word_not_admitted")
                 scope.recheck_export_policy()
+                export_started = perf_counter_ns()
                 content, _ = ExportWordService().build_docx_bytes(output, filename=claimed_job.filename)
+                export_elapsed_ms = (perf_counter_ns() - export_started) // 1000000
                 scope.recheck_export_policy()
                 if (coordinator._budget.snapshot().remaining_seconds < 1
                         or coordinator.safe_progress() != result.progress):
                     raise ClaimedNroundJobExecutionError("nround_word_budget_denied")
+                commit_started = perf_counter_ns()
                 if not checkpoint_store.commit_docx_for_terminal_job(
                     report_store, claimed_job, expected_revision=revision,
                     completed_rounds=completed_rounds,
@@ -431,6 +470,26 @@ def execute_claimed_nround_job(
                     ),
                 ):
                     raise ClaimedNroundJobExecutionError("nround_word_commit_denied")
+                # A DOCX cannot contain its own final serialization and commit
+                # time. Record these only after the actual successful commit;
+                # never regenerate the file or change the terminal Job.
+                try:
+                    if arc_shadow_enabled("SRAF_ARC_DEEP_RESOURCE_METRICS"):
+                        observed = safe_evidence_usage(output["evidence_usage"]).get("retrieval_execution", {})
+                        stages = observed.get("stages")
+                        if stages is not None:
+                            _LOG.warning("SRAF_ARC_DEEP_JOB_STAGE_COST=%s", json.dumps({
+                                "schema": "sraf_retrieval_job_stage_cost_v1",
+                                **stages,
+                                "scope": "claimed_runner_to_committed_word_excludes_queue",
+                                "retrieval_elapsed_ms": observed["retrieval_elapsed_ms"],
+                                "word_build_elapsed_ms": export_elapsed_ms,
+                                "word_commit_elapsed_ms": (perf_counter_ns() - commit_started) // 1000000,
+                                "total_elapsed_ms": (perf_counter_ns() - job_started) // 1000000,
+                                "word_bytes": len(content),
+                            }, sort_keys=True, separators=(",", ":")))
+                except Exception:
+                    pass
             except Exception:
                 if admitted:
                     try:

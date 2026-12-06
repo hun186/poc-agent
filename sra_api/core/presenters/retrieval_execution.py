@@ -34,6 +34,33 @@ def _valid(value, maximum):
     return type(value) is int and 0 <= value <= maximum
 
 
+def _safe_stages(raw, retrieval_elapsed_ms, selection):
+    """Optional bounded stage counters; invalid detail never erases retrieval."""
+    if (type(raw) is not dict or raw.get("scope") != "claimed_runner_before_word_export"
+            or type(raw.get("preparation_status")) is not str
+            or raw["preparation_status"] not in ("completed", "not_requested")
+            or type(raw.get("selection_outcome")) is not str
+            or raw["selection_outcome"] not in ("not_enabled", "unchanged", "reduced",
+                "row_cap_baseline", "selection_error_baseline", "scope_revoked_baseline")):
+        return None
+    caps = {"preparation_claims": 2, "preparation_elapsed_ms": 86400000,
+            "generation_elapsed_ms": 86400000, "report_callbacks": 1,
+            "report_callback_elapsed_ms": 86400000, "pre_export_elapsed_ms": 86400000}
+    values = {key: raw.get(key) for key in caps}
+    if (any(not _valid(value, caps[key]) for key, value in values.items())
+            or (raw["preparation_status"] == "not_requested"
+                and (values["preparation_claims"] or values["preparation_elapsed_ms"]))
+            or values["report_callbacks"] != 1
+            or values["report_callback_elapsed_ms"] > values["generation_elapsed_ms"]
+            or values["preparation_elapsed_ms"] + retrieval_elapsed_ms
+                + values["generation_elapsed_ms"] > values["pre_export_elapsed_ms"]
+            or (raw["selection_outcome"] == "reduced") != (selection["status"] == "reduced")):
+        return None
+    return {"scope": "claimed_runner_before_word_export",
+            "preparation_status": raw["preparation_status"],
+            "selection_outcome": raw["selection_outcome"], **values}
+
+
 def safe_retrieval_execution(raw, progress, usage):
     """Reconcile exact round numbers and canonical counts with clean progress."""
     if (type(raw) is not dict or raw.get("schema") != "sraf_retrieval_execution_v1"
@@ -123,10 +150,13 @@ def safe_retrieval_execution(raw, progress, usage):
             or counts["llm_input_rows"] != usage.get("llm_input")
             or selected.get("status") != ("reduced" if counts["selected_rows"] < counts["available_rows"] else "unchanged")):
         return {}
+    selection = {**counts, "status": selected["status"]}
+    stages = _safe_stages(raw.get("stages"), elapsed, selection)
     return {"schema": "sraf_retrieval_execution_v1",
             "scope": "completed_retrieval_callback_observations", "mode": raw["mode"],
             "rounds": clean, "retrieval_elapsed_ms": elapsed,
-            "report_selection": {**counts, "status": selected["status"]}}
+            "report_selection": selection,
+            **({"stages": stages} if stages is not None else {})}
 
 
 def retrieval_execution_rows(raw, progress, usage):
@@ -172,4 +202,23 @@ def retrieval_execution_rows(raw, progress, usage):
     lines.append(("報告證據交付", f"可用 {selection['available_rows']} 段／"
                   f"選取 {selection['selected_rows']} 段／實際傳入報告 LLM "
                   f"{selection['llm_input_rows']} 段；非最終引用正確性驗證"))
+    stages = receipt.get("stages")
+    if stages is not None:
+        preparation = ("已完成" if stages["preparation_status"] == "completed"
+                       else "未請求")
+        lines.append(("前置詞彙整備",
+                      f"{preparation}；已核准整備呼叫 {stages['preparation_claims']} 次；"
+                      f"整備階段 {stages['preparation_elapsed_ms']} ms（含 ES 客戶端準備，如有）"))
+        lines.append(("報告生成階段",
+                      f"報告回呼 {stages['report_callbacks']} 次；"
+                      f"回呼耗時 {stages['report_callback_elapsed_ms']} ms；"
+                      f"含選取與整理共 {stages['generation_elapsed_ms']} ms"))
+        outcome = {"not_enabled": "未啟用選取收緊", "unchanged": "保留原證據",
+                   "reduced": "已收緊選取", "row_cap_baseline": "超過選取容量；保留原證據",
+                   "selection_error_baseline": "選取異常；保留原證據",
+                   "scope_revoked_baseline": "選取授權撤銷；保留原證據"}[stages["selection_outcome"]]
+        lines.append(("報告選取處置", outcome))
+        lines.append(("匯出前任務耗時",
+                      f"已領取任務的執行器起點至匯出前 {stages['pre_export_elapsed_ms']} ms；"
+                      "不含排隊及 Word 最終產製／寫入；後者成功後另計入執行紀錄"))
     return lines

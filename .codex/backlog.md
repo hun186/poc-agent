@@ -145,3 +145,5 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 - #700 A4 dispatch priority accepted. Candidate A6 strict-first optional waves and aggregate omitted-work observations. Next unify task-level observations and Word execution receipts, A/B/C controlled benchmark, real provider calibration and separately authorized activation. Conditional mandatory-only subwave and wider cost-aware optional batching remain follow-ups.
 
 - #701 A6 staged batch integration accepted. Candidate unified count-only retrieval receipt and shared Word/Markdown presentation. Next complete preparation/report/export and detailed rank/Fallback receipts, batch-aware paired capture and full controlled A/B/C, then separately authorized provider/production acceptance. A6 larger cost-aware waves remain follow-up.
+
+- #702 unified retrieval receipt accepted. Candidate stage timing and report selection disposition; next detailed A4/Fallback count-only integration and controlled original A/basic multiround B/full adaptive C comparison. Keep provider/production acceptance separate; do not proliferate new features.
