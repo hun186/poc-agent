@@ -155,6 +155,10 @@ def run(documents, seed, top_k, *, multi_round=False, suite="original", worker_p
         if ordinary_worker:
             from tools.sraf_benchmark_ordinary_worker import run_controlled_ordinary_worker
             ordinary = run_controlled_ordinary_worker(client, index, docs, cases, digest)
+            _require(ordinary["corpus_digest"] == worker["corpus_digest"]
+                     and [r["case"] for r in ordinary["cases"]] == [r["case"] for r in worker["cases"]],
+                     "ordinary_benchmark_case_mismatch")
+            worker["A"] = {"status": "executed_separately", "section": "controlled_ordinary_worker"}
         _require(client.count(index=index).body["count"] == documents, "final_count_mismatch")
     return {"schema": "sraf_retrieval_benchmark_query_diagnostics_v1",
             "corpus_version": CHALLENGE_VERSION if suite == "challenge" else VERSION,
@@ -265,7 +269,7 @@ def main(argv=None):
                               "ordinary_benchmark_network_denied", "ordinary_benchmark_scope_denied",
                               "ordinary_benchmark_source_denied", "ordinary_benchmark_boundary_denied",
                               "ordinary_benchmark_report_projection", "ordinary_benchmark_execution",
-                              "ordinary_benchmark_truth_binding", "ordinary_benchmark_delivery"
+                              "ordinary_benchmark_truth_binding", "ordinary_benchmark_delivery", "ordinary_benchmark_case_mismatch"
                           } else "see_isolated_test_contract",
                           "source_locations": _safe_failure_locations(exc)}), file=sys.stderr)
         return 2
