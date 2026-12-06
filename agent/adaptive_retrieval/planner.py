@@ -519,6 +519,9 @@ class AdaptiveRetrievalPlanner:
             memory = strategy_history_payload(constraints, history, hint)
             if memory is None:
                 return None
+            if (hint.feedback.batch_cost is not None
+                    and hint.feedback.batch_shared_cost[3] < 1):
+                return None
             latest = history[-1]
             mode = pressure_query_mode(hint, constraints, latest)
             if mode == "focus" and self.history_pressure_switch_allowed(constraints, history, hint):
@@ -587,6 +590,8 @@ class AdaptiveRetrievalPlanner:
             facet_data = hint.feedback.facet_payload_for(
                 constraints, latest, hint.missing_target_deficits)
             return (feedback is not None and facet_data is not None
+                    and (facet_data.get("assessment_mode") != "batch"
+                         or facet_data["shared_round_cost"]["unused_batch_slots_at_round_end"] > 0)
                     and type(feedback["target_deficit_reduction"]) is int
                     and feedback["target_deficit_reduction"] > 0)
         except Exception:
