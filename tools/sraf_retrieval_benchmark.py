@@ -132,10 +132,12 @@ def run(documents, seed, top_k, *, multi_round=False):
         finally:
             _require(client.close_point_in_time(id=pit).body["succeeded"] is True,
                      "pit_cleanup_failed")
-        paired = None
+        paired = cooperative_paired = None
         if multi_round:
             from tools.sraf_benchmark_multiround import run_controlled_pairs
             paired = run_controlled_pairs(client, index, docs, cases, digest)
+            cooperative_paired = run_controlled_pairs(client, index, docs, cases, digest,
+                                                      cooperative=True)
         _require(client.count(index=index).body["count"] == documents, "final_count_mismatch")
     return {"schema": "sraf_retrieval_benchmark_query_diagnostics_v1",
             "corpus_version": VERSION, "corpus_digest": digest, "seed": seed,
@@ -143,7 +145,8 @@ def run(documents, seed, top_k, *, multi_round=False):
             "scope": "actual_es_fixed_query_diagnostics_not_multiround_ab",
             "same_read_only_pit_chain": True, "llm_executed": False,
             "production_data": False, "cases": rows,
-            **({"controlled_multiround": paired} if multi_round else {})}
+            **({"controlled_multiround": paired,
+                "controlled_cooperative_multiround": cooperative_paired} if multi_round else {})}
 
 
 def main(argv=None):
@@ -165,7 +168,8 @@ def main(argv=None):
     try:
         report = run(args.documents, args.seed, args.top_k, multi_round=args.multi_round)
         print(json.dumps(report, sort_keys=True))
-        if args.multi_round and not report["controlled_multiround"]["all_attempts_comparable"]:
+        if args.multi_round and not all(report[key]["all_attempts_comparable"] for key in (
+                "controlled_multiround", "controlled_cooperative_multiround")):
             return 2
     except Exception as exc:
         # The corpus is synthetic, but avoid emitting arbitrary transport
@@ -177,7 +181,8 @@ def main(argv=None):
                               "indexed_count_mismatch", "ground_truth_readback_failed", "incomplete_search", "unexpected_hit_identity",
                               "wrong_event_date_retrieved", "unbound_canonical_evidence",
                               "pit_cleanup_failed",
-                              "final_count_mismatch", "invalid_top_k", "invalid_benchmark_size_or_seed"
+                              "final_count_mismatch", "invalid_top_k", "invalid_benchmark_size_or_seed",
+                              "cooperative_history_not_attested", "unexpected_cooperative_history"
                           } else "see_isolated_test_contract"}), file=sys.stderr)
         return 2
     return 0
