@@ -357,3 +357,28 @@ def test_optional_stage_receipt_preserves_retrieval_and_never_fabricates_export_
     assert "智慧檢索資源觀測" in rendered
     assert ("匯出前任務耗時" in rendered) is (case == "valid")
     assert "PRIVATE_STAGE_SECRET" not in rendered and "900" not in rendered
+
+
+@pytest.mark.parametrize("case", ["valid", "bad_rank", "bad_recovery", "secret", "missing"])
+def test_batch_dispatch_detail_is_bounded_and_optional(case):
+    receipt, progress, usage = _execution_sample()
+    row = receipt["rounds"][0]
+    row.update(batch_callbacks=3, batch_planned=1, batch_recovery=2)
+    if case != "missing":
+        row["batch_dispatch"] = {
+            "rank_status": "permutation_available", "ranked_initial_dispatches": 1,
+            "rank_fallback_waves": 1, "split_events": 1, "singleton_retries": 0,
+            "invalid_responses": 1, "transient_transport_errors": 0,
+            "private": "PRIVATE_DISPATCH"}
+        if case == "bad_rank":
+            row["batch_dispatch"]["ranked_initial_dispatches"] = 2
+        elif case == "bad_recovery":
+            row["batch_dispatch"]["split_events"] = 0
+        elif case == "secret":
+            row["batch_dispatch"]["rank_status"] = "PRIVATE_DISPATCH"
+    clean = safe_retrieval_execution(receipt, progress, usage)
+    assert clean
+    assert ("batch_dispatch" in clean["rounds"][0]) is (case == "valid")
+    rendered = repr(retrieval_execution_rows(clean, progress, usage))
+    assert ("排序優先派送 1 批" in rendered) is (case == "valid")
+    assert "PRIVATE_DISPATCH" not in rendered

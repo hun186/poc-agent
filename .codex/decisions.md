@@ -184,3 +184,5 @@
 - #698–702 verified: one attested completed-round planner hint, distinct callback versus logical costs; same-mode adjacent comparison only, fresh checks for every missing facet before zero-gain inference, unknown cost abstains. Preserve hard scope/budget and one-shot rescue. A4 immutable dispatch order with revocation fallback; A6 strict-first shared cap and AND admission, omitted work not negative. Unified count-only report receipt never grants authority. Full prior decisions archived at .codex/archive/decisions.md-20261206-job-stage-receipt.md.
 
 - Stage timing: measure within existing claimed runner, preparation claims are not provider calls; report callback boundaries and generation wall time separately. Word shows only pre-export facts; log actual build/commit and runner-to-commit elapsed after successful publication, no second export or changed commit behavior. Missing/invalid optional stages never erase a valid retrieval receipt.
+
+- Completed batch dispatch/fallback counters supplement the existing receipt; no log scraping, no new authority, no change to inference or recovery policy. Missing optional details do not invalidate core receipt.

@@ -282,6 +282,7 @@ def run_trusted_nround(
             staged_semantic_keys: set[tuple[str, str, int, str]] = set()
             batch_reuse_receipt = None
             batch_plan_counts = None
+            batch_dispatch_counts = None
             batch_attempts = batch_input_bytes = batch_elapsed_ms = 0
             batch_output_bytes = 0
             batch_claims_before = coordinator._budget.semantic_batches_claimed
@@ -428,6 +429,11 @@ def run_trusted_nround(
                             old_attempts + attempts, tuple(x+y for x,y in zip(old_fresh, fresh)),
                             tuple(x+y for x,y in zip(old_reused, reused)))
 
+                def observe_dispatch(*counts):
+                    nonlocal batch_dispatch_counts
+                    batch_dispatch_counts = (counts if batch_dispatch_counts is None else
+                        tuple(x+y for x,y in zip(batch_dispatch_counts, counts)))
+
                 def reuse_batch_targets(targets, row):
                     pair, evidence = row
                     if not reuse_enabled():
@@ -477,7 +483,7 @@ def run_trusted_nround(
 
                 batch_assessor = BatchSemanticAssessor(
                     _batch_limits, authorize_batch, call_batch,
-                    _observe_completed=observe_batch,
+                    _observe_completed=observe_batch, _observe_dispatch=observe_dispatch,
                     **({"_reuse_targets": reuse_batch_targets, "_remember": remember_batch}
                        if coordinator._arc_deep_semantic_reuse_enabled is True else {}))
 
@@ -664,7 +670,8 @@ def run_trusted_nround(
                                     conditional_skips=grant._arc_a6_conditional_skips,
                                     batch_mode=batch_assessor is not None, batch_cost=batch_cost,
                                     a6_counts=(len(grant._arc_a6_pairs), grant._arc_a6_tested_count,
-                                               approved_a6, grant._arc_a6_budget_skipped))
+                                               approved_a6, grant._arc_a6_budget_skipped),
+                                    batch_dispatch=(grant._rank_observation, batch_dispatch_counts))
             if feedback is not None:
                 coordinator._attach_round_feedback(feedback)
             progress = coordinator.safe_progress()

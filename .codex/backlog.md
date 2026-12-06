@@ -147,3 +147,5 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 - #701 A6 staged batch integration accepted. Candidate unified count-only retrieval receipt and shared Word/Markdown presentation. Next complete preparation/report/export and detailed rank/Fallback receipts, batch-aware paired capture and full controlled A/B/C, then separately authorized provider/production acceptance. A6 larger cost-aware waves remain follow-up.
 
 - #702 unified retrieval receipt accepted. Candidate stage timing and report selection disposition; next detailed A4/Fallback count-only integration and controlled original A/basic multiround B/full adaptive C comparison. Keep provider/production acceptance separate; do not proliferate new features.
+
+- #703 stage timing accepted. Candidate completed batch rank/fallback receipt. Next full controlled A/B/C original/basic/advanced comparison including actual report/Word and independent source truth; real provider and production acceptance separate.

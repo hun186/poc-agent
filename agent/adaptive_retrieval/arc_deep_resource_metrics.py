@@ -325,7 +325,7 @@ def note_semantic_reuse(coordinator, target=None):
 
 def observe_completed_round(measurement, *, coordinator, fetched, record, evaluator,
                             conditional_skips=(), batch_mode=False, batch_cost=None,
-                            a6_counts=(0, 0, 0, 0)):
+                            a6_counts=(0, 0, 0, 0), batch_dispatch=None):
     """Count-only observed gains, after attested assessment and checkpoint.
 
     Attribution is to the executed strategy, not a causal A/B estimate.
@@ -410,6 +410,23 @@ def observe_completed_round(measurement, *, coordinator, fetched, record, evalua
             if not batch_mode or batch is not None:
                 if batch is not None and batch["omitted_optional_rows"] != candidates - tested:
                     raise ValueError("invalid_execution_batch_omissions")
+                dispatch = None
+                if batch is not None and type(batch_dispatch) is tuple and len(batch_dispatch) == 2:
+                    rank_status, counters = batch_dispatch
+                    if (rank_status in ("not_requested", "scope_disabled",
+                            "permutation_available", "no_valid_permutation")
+                            and type(counters) is tuple and len(counters) == 7
+                            and all(type(n) is int and 0 <= n <= 32 for n in counters)):
+                        planned, ranked, revoked, splits, retries, invalid, transient = counters
+                        if (planned == batch["planned_batches"] and ranked <= planned
+                                and revoked <= planned
+                                and 2*splits + retries == batch["recovery_callback_attempts"]
+                                and splits + retries == invalid + transient
+                                and (rank_status == "permutation_available" or not (ranked or revoked))):
+                            dispatch = {"rank_status": rank_status, "ranked_initial_dispatches": ranked,
+                                "rank_fallback_waves": revoked, "split_events": splits,
+                                "singleton_retries": retries, "invalid_responses": invalid,
+                                "transient_transport_errors": transient}
                 measurement.execution_rounds.append({
                     "round": number, "strategy": mode,
                     "new_canonical": delta[0], "new_sources": delta[1],
@@ -431,6 +448,7 @@ def observe_completed_round(measurement, *, coordinator, fetched, record, evalua
                     "a6_candidates": candidates, "a6_tested": tested, "a6_approved": approved,
                     "a6_budget_skipped": budget_skipped,
                     "elapsed_ms": result["elapsed_ms_including_prior_planner"],
+                    **({"batch_dispatch": dispatch} if dispatch is not None else {}),
                 })
         except Exception:
             # Missing row invalidates the complete task receipt, not retrieval.

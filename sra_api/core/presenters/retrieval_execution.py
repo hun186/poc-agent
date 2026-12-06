@@ -61,6 +61,25 @@ def _safe_stages(raw, retrieval_elapsed_ms, selection):
             "selection_outcome": raw["selection_outcome"], **values}
 
 
+def _safe_dispatch(raw, row):
+    if (type(raw) is not dict or type(raw.get("rank_status")) is not str
+            or raw["rank_status"] not in ("not_requested", "scope_disabled",
+                    "permutation_available", "no_valid_permutation")):
+        return None
+    keys = ("ranked_initial_dispatches", "rank_fallback_waves", "split_events",
+            "singleton_retries", "invalid_responses", "transient_transport_errors")
+    values = {key: raw.get(key) for key in keys}
+    if any(not _valid(n, 32) for n in values.values()):
+        return None
+    ranked, revoked, splits, retries, invalid, transient = values.values()
+    if (ranked > row["batch_planned"] or revoked > row["batch_planned"]
+            or 2*splits + retries != row["batch_recovery"]
+            or splits + retries != invalid + transient
+            or (raw["rank_status"] != "permutation_available" and (ranked or revoked))):
+        return None
+    return {"rank_status": raw["rank_status"], **values}
+
+
 def safe_retrieval_execution(raw, progress, usage):
     """Reconcile exact round numbers and canonical counts with clean progress."""
     if (type(raw) is not dict or raw.get("schema") != "sraf_retrieval_execution_v1"
@@ -137,7 +156,9 @@ def safe_retrieval_execution(raw, progress, usage):
                     and previous_remaining != data["remaining_targets"] + data["newly_covered_targets"])):
             return {}
         previous_remaining = data["remaining_targets"]
-        clean.append({"round": i, "strategy": row["strategy"], **data})
+        dispatch = _safe_dispatch(row.get("batch_dispatch"), data) if raw["mode"] == "batch" else None
+        clean.append({"round": i, "strategy": row["strategy"], **data,
+                      **({"batch_dispatch": dispatch} if dispatch is not None else {})})
     if previous_remaining != 0 or sum(row["elapsed_ms"] for row in clean) > elapsed:
         return {}
     selected = raw.get("report_selection")
@@ -189,6 +210,16 @@ def retrieval_execution_rows(raw, progress, usage):
                        f"新語意判斷 {row['fresh_logical_checks']} 次；"
                        f"批次輸入 {row['batch_input_bytes']} bytes／"
                        f"輸出 {'未觀測' if output is None else str(output) + ' bytes'}")
+        dispatch = row.get("batch_dispatch")
+        if dispatch is not None:
+            label = {"not_requested": "未請求排序", "scope_disabled": "排序範圍未啟用",
+                     "no_valid_permutation": "無完整有效排序；維持原序",
+                     "permutation_available": "取得有效排序"}[dispatch["rank_status"]]
+            detail += (f"；A4 {label}；排序優先派送 {dispatch['ranked_initial_dispatches']} 批；"
+                       f"排序撤銷恢復原序 {dispatch['rank_fallback_waves']} 波；"
+                       f"局部切割 {dispatch['split_events']} 次／單筆重試 {dispatch['singleton_retries']} 次；"
+                       f"無效回應 {dispatch['invalid_responses']} 次／"
+                       f"暫時性傳輸異常 {dispatch['transient_transport_errors']} 次")
         if row["a6_candidates"]:
             detail += (f"；A6 候選 {row['a6_candidates']}／覆核 {row['a6_tested']}／准入 {row['a6_approved']}；"
                        f"因額度略過 {row['a6_budget_skipped']}；"
