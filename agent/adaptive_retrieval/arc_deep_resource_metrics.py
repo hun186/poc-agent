@@ -7,7 +7,7 @@ claim, LLM inference, public API changes, or report synthesis measurement.
 from __future__ import annotations
 
 from agent.arc_mode import arc_shadow_enabled
-from .arc_deep_planner_hint import DeepRoundFeedback
+from .arc_deep_planner_hint import DeepBatchRoundCost, DeepRoundFeedback
 
 from contextvars import ContextVar
 import json
@@ -158,6 +158,31 @@ class DeepRetrievalMeasurement:
             # No stale comparison after a missing or inconsistent round.
             self._facet_evaluator = None
 
+    def observe_batch_facets(self, evaluator, record, cost):
+        """Same immutable target order and attested cumulative support."""
+        if (self._facet_evaluator is not evaluator or evaluator.targets is not self._facet_targets
+                or len(cost.fresh_by_target) != len(self._facet_targets)):
+            return None
+        current = evaluator._facet_counts_for_round(record.number)
+        previous = self._facet_previous
+        if current is None or len(current) != len(previous):
+            return None
+        missing, labels = [], []
+        for i, (before, after) in enumerate(zip(previous, current)):
+            e0, s0, eg0, sg0 = before
+            e1, s1, eg1, sg1 = after
+            if not (0 <= e0 <= e1 <= 16384 and 0 <= s0 <= s1 <= 16384
+                    and 0 <= eg1 <= eg0 <= 20 and 0 <= sg1 <= sg0 <= 10):
+                return None
+            if eg1 or sg1:
+                labels.append(self._facet_targets[i].label)
+                missing.append((e1-e0, s1-s0, eg0-eg1, sg0-sg1, eg1, sg1,
+                                cost.fresh_by_target[i], cost.reused_by_target[i]))
+        if tuple(labels) != record.missing_aspects:
+            return None
+        self._facet_previous = current
+        return tuple(missing)
+
     def report(self, status):
         return {"schema": "sraf_arc_deep_retrieval_resource_v1",
                 "scope": "trusted_deep_retrieval_before_report_generation",
@@ -272,7 +297,7 @@ def note_semantic_reuse(coordinator, target=None):
 
 
 def observe_completed_round(measurement, *, coordinator, fetched, record, evaluator,
-                            conditional_skips=()):
+                            conditional_skips=(), batch_mode=False, batch_cost=None):
     """Count-only observed gains, after attested assessment and checkpoint.
 
     Attribution is to the executed strategy, not a causal A/B estimate.
@@ -345,6 +370,23 @@ def observe_completed_round(measurement, *, coordinator, fetched, record, evalua
         measurement._last_round_ns = now
         reused = measurement._semantic_reused - measurement._last_semantic_reused
         measurement._last_semantic_reused = measurement._semantic_reused
+        if batch_mode:
+            # Do not pass a batch round through the scalar cost comparison.
+            # Missing/invalid receipt is unknown, never zero-cost feedback.
+            if type(batch_cost) is not DeepBatchRoundCost or batch_cost.payload() is None:
+                return None
+            facets = measurement.observe_batch_facets(evaluator, record, batch_cost)
+            if facets is None:
+                return None
+            receipt = batch_cost.payload()
+            _LOG.warning("SRAF_ARC_DEEP_BATCH_ROUND_COST=%s", json.dumps({
+                "round": number, "applied_strategy": mode,
+                "new_canonical_evidence": delta[0], "new_semantic_evidence": delta[2],
+                "new_semantic_sources": delta[3], "target_deficit_reduction": reduction,
+                "es_attempts_by_kind": attempts, "planner_callback_attempts": call_delta[0],
+                **receipt}, sort_keys=True, separators=(",", ":")))
+            return DeepRoundFeedback(coordinator._constraints, record, mode, delta, reduction,
+                batch_cost=batch_cost, batch_missing_facets=facets)
         if measurement._capture is not None:
             measurement._capture.rounds.append(dict(result, es_attempts_by_kind=dict(attempts)))
         _LOG.warning("SRAF_ARC_DEEP_ROUND_OUTCOME=%s", json.dumps(
