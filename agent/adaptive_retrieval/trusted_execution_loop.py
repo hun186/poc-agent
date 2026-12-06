@@ -61,6 +61,7 @@ class TrustedNroundExecutionResult:
     rounds: tuple[CompletedSingleQueryRound, ...] = field(repr=False)
     progress: dict[str, object] = field(repr=False)
     _report_rows: tuple[CanonicalReportEvidence, ...] = field(default=(), repr=False)
+    _execution_receipt: dict | None = field(default=None, repr=False)
 
     def safe_audit(self) -> dict[str, object]:
         return {
@@ -657,10 +658,13 @@ def run_trusted_nround(
                     batch_cost = DeepBatchRoundCost(rows, planned, attempted, batch_input_bytes,
                         batch_output_bytes, batch_elapsed_ms, fresh, reused,
                         omitted_rows=len(grant._arc_a6_pairs) - grant._arc_a6_tested_count)
+            approved_a6 = sum(row.pair in grant._arc_a6_pairs for row in grant._report_rows)
             feedback = observe_completed_round(measurement, coordinator=coordinator,
                                     fetched=fetched, record=record, evaluator=evaluator,
                                     conditional_skips=grant._arc_a6_conditional_skips,
-                                    batch_mode=batch_assessor is not None, batch_cost=batch_cost)
+                                    batch_mode=batch_assessor is not None, batch_cost=batch_cost,
+                                    a6_counts=(len(grant._arc_a6_pairs), grant._arc_a6_tested_count,
+                                               approved_a6, grant._arc_a6_budget_skipped))
             if feedback is not None:
                 coordinator._attach_round_feedback(feedback)
             progress = coordinator.safe_progress()
@@ -695,7 +699,9 @@ def run_trusted_nround(
             raise TrustedNroundExecutionError("round_execution_unverified")
         result = TrustedNroundExecutionResult(
             rounds=tuple(completed), progress=progress,
-            _report_rows=tuple(report_rows.values()) if progress["termination"] == "SUFFICIENT" else ())
+            _report_rows=tuple(report_rows.values()) if progress["termination"] == "SUFFICIENT" else (),
+            _execution_receipt=(measurement.execution_receipt(progress, batch_mode=_batch_limits is not None)
+                                if measurement is not None else None))
         measurement_status = ("completed" if progress["termination"] == "SUFFICIENT"
                               else "cancelled" if progress["termination"] == "CANCELLED" else "failed")
         return result
