@@ -28,6 +28,7 @@ class RequestAdmissionBudget:
         self, *, total_seconds: int = 2400, generation_reserve_seconds: int = 600,
         max_rounds: int = 8, max_es_calls: int = 24,
         max_planner_calls: int = 6, max_preparation_calls: int = 0,
+        max_semantic_batch_calls: int = 0,
         clock: Callable[[], float] = monotonic,
     ) -> None:
         if (type(total_seconds) is not int or not 1 <= total_seconds <= 86400
@@ -38,6 +39,7 @@ class RequestAdmissionBudget:
                 or type(max_planner_calls) is not int or not 0 <= max_planner_calls <= 100
                 or type(max_preparation_calls) is not int or not 0 <= max_preparation_calls <= 2
                 or max_preparation_calls > max_planner_calls
+                or type(max_semantic_batch_calls) is not int or not 0 <= max_semantic_batch_calls <= 128
                 or not callable(clock)):
             raise ValueError("invalid_request_admission_budget")
         self._clock = clock
@@ -50,6 +52,8 @@ class RequestAdmissionBudget:
         self._used = {"round": 0, "es": 0, "planner": 0}
         self._max_preparation = max_preparation_calls
         self._preparation_used = 0
+        self._max_semantic_batches = max_semantic_batch_calls
+        self._semantic_batches_used = 0
         # Request-local, once-only claim for one completed Evidence history.
         # A strategy claim is nonrefundable, even if the planner fails.
         self._strategy_claimed_after = -1
@@ -110,6 +114,35 @@ class RequestAdmissionBudget:
     def preparation_calls_claimed(self) -> int:
         with self._lock:
             return self._preparation_used
+
+    def claim_semantic_batch(self, round_number: int) -> int:
+        """One request-wide nonrefundable batch attempt, not a witness count.
+
+        Only the current searching round before strategy/report admission.
+        A separate trusted caller must check exact live scope/egress before
+        and after IO. The return is a whole-second timeout, not cancellation.
+        """
+        if type(round_number) is not int or round_number < 1:
+            return 0
+        with self._lock:
+            try:
+                now = self._read_time()
+                remaining = int(self._retrieval_end - now)
+            except Exception:
+                return 0
+            if (now < self._start or remaining < 1
+                    or self._used["round"] != round_number
+                    or self._strategy_claimed_after >= round_number
+                    or self._report_generation_claimed
+                    or self._semantic_batches_used >= self._max_semantic_batches):
+                return 0
+            self._semantic_batches_used += 1
+            return min(remaining, 60)
+
+    @property
+    def semantic_batches_claimed(self) -> int:
+        with self._lock:
+            return self._semantic_batches_used
 
     def admit_optional_es(self, round_number: int) -> bool:
         """Charge one nonessential ES call without consuming the last two slots.

@@ -35,6 +35,7 @@ from .evidence_ledger import CanonicalReportEvidence, PrivateCanonicalEvidence, 
 from .arc_deep_planner_hint import hint_scope_enabled
 from .planner import BoundNextRoundPlan
 from .private_semantic_binding import prepare_private_semantic_grant
+from .semantic_batch import BatchSemanticAssessor, SemanticBatchLimits, SYSTEM_PROMPT as BATCH_SYSTEM_PROMPT
 from .worker_scope_binding import WorkerScopeBinding
 from .arc_deep_resource_metrics import (DeepAttemptCapture, begin_measurement, finish_measurement,
                                         measured_semantic_callback,
@@ -96,6 +97,9 @@ def run_trusted_nround(
     max_semantic_checks_per_round: int = 512,
     checkpoint_sink: Callable[[dict[str, object]], bool] | None = None,
     _observation_capture: DeepAttemptCapture | None = None,
+    _batch_limits: SemanticBatchLimits | None = None,
+    _batch_authorize: Callable[..., bool] | None = None,
+    _batch_call: Callable[..., str] | None = None,
 ) -> TrustedNroundExecutionResult:
     """Execute bounded real client calls but NEVER claim independent RBAC.
 
@@ -111,7 +115,15 @@ def run_trusted_nround(
             or type(evaluator) is not RequestWideCoverageEvaluator
             or coordinator._constraints is not constraints
             or evaluator._constraints is not constraints
-            or not callable(semantic_assessor)
+            or (_batch_limits is None and not callable(semantic_assessor))
+            or (_batch_limits is None and (_batch_authorize is not None or _batch_call is not None))
+            or (_batch_limits is not None and (
+                type(_batch_limits) is not SemanticBatchLimits
+                or not callable(_batch_authorize) or not callable(_batch_call)
+                or semantic_assessor is not None or job_scope_binding is None
+                or coordinator._arc_deep_semantic_reuse_enabled is True
+                or coordinator._arc_deep_semantic_rank_enabled is True
+                or coordinator._arc_deep_evidence_relax_enabled is True))
             or (job_scope_binding is None and
                 not callable(attest_whole_query_scope))
             or (job_scope_binding is not None and (
@@ -348,6 +360,39 @@ def run_trusted_nround(
                         staged_semantic_keys.add(key)
                 return verdict
 
+            batch_assessor = None
+            if _batch_limits is not None:
+                source_map = dict(zip(_es_source_keys(list(fetched.hits)),
+                                      ((hit["_index"], hit["_id"]) for hit in fetched.hits)))
+
+                def check_batch_live():
+                    job_scope_binding.recheck_semantic_authorization(frozen)
+                    state = coordinator.safe_progress()
+                    snapshot = coordinator._budget.snapshot()
+                    if (state["phase"] != "SEARCHING"
+                            or state["round"] != frozen.round_number
+                            or snapshot.remaining_seconds <= snapshot.generation_reserve_seconds
+                            or coordinator._active_lexical_strategy(frozen.round_number, next_plan)
+                               is not lexical_strategy):
+                        raise TrustedNroundExecutionError("semantic_batch_scope_expired")
+
+                def authorize_batch(batch, rows):
+                    check_batch_live()
+                    sources = tuple(sorted({source_map[pair[1]] for pair, _ in rows}))
+                    if _batch_authorize(batch, rows, sources, BATCH_SYSTEM_PROMPT) is not True:
+                        return False
+                    check_batch_live()
+                    return True
+
+                def call_batch(prompt, *, system_prompt):
+                    check_batch_live()
+                    timeout = coordinator._budget.claim_semantic_batch(frozen.round_number)
+                    if timeout < 1:
+                        raise TrustedNroundExecutionError("semantic_batch_budget_denied")
+                    return _batch_call(prompt, system_prompt=system_prompt, timeout=timeout)
+
+                batch_assessor = BatchSemanticAssessor(_batch_limits, authorize_batch, call_batch)
+
             # Reserve BOTH bounded scans atomically before semantic work.
             # Revalidation must not compete with unrelated ARC diagnostics.
             a6_scope = None
@@ -382,7 +427,8 @@ def run_trusted_nround(
                     effective_terms=list(lexical_strategy.effective_terms),
                     query_for_snippet=query_for_snippet,
                     complete=True,
-                    assessor=guarded_semantic_assessor,
+                    assessor=guarded_semantic_assessor if batch_assessor is None else None,
+                    **({"_batch_assessor": batch_assessor} if batch_assessor is not None else {}),
                     max_semantic_checks=max_semantic_checks_per_round,
                     **({"_arc_deep_a6_scope": a6_scope} if a6_scope is not None else {}),
                     **({"_arc_a6_conditional_scope": lambda: (
@@ -404,6 +450,8 @@ def run_trusted_nround(
             finally:
                 if job_scope_binding is not None:
                     job_scope_binding.clear_optional_review_sources(frozen)
+            if batch_assessor is not None:
+                check_batch_live()
             if review_binding is not None:
                 # Independent review-egress denial alone is optional, but
                 # revocation of the underlying owner/index/branch policy

@@ -432,3 +432,92 @@ def test_worker_original_preparation_under_owned_lease(tmp_path, monkeypatch, mo
 def test_preparation_callbacks_require_explicit_cooperative_pair(kwargs):
     with pytest.raises(ValueError, match="adaptive_runtime_preparation_invalid"):
         AdaptiveJobRuntime(*(lambda *a: None for _ in range(6)), **kwargs)
+
+
+@pytest.mark.parametrize("mode", ["success", "deny", "revoke", "invalid", "budget", "lease_lost"])
+def test_actual_worker_semantic_batches_no_scalar_fallback(tmp_path, monkeypatch, mode):
+    from agent.adaptive_retrieval.semantic_batch import SemanticBatchLimits, SYSTEM_PROMPT
+    from docx import Document
+    import api.services.report_job_worker as worker_mod
+    monkeypatch.setenv("SRAF_ARC_MODE", "off")
+    def forbid(*args, **kwargs):
+        raise AssertionError("scalar or ordinary fallback forbidden")
+    monkeypatch.setattr(worker_mod, "execute_agent_turn", forbid)
+    store = _queue(tmp_path)
+    job, _ = _submit(store)
+    checkpoint = NroundCheckpointStore(store.db_path)
+    fake = FakeES(_verified_page("A"), _verified_page("B"))
+    grants, calls, reports = [], [], []
+    active = [True]
+
+    def authorize(live, scope, batch, rows, sources, system_prompt):
+        state = checkpoint.get_public(job.job_id)
+        assert live == store.get(job.job_id) and live.status == "running"
+        assert scope.question == live.prompt and system_prompt == SYSTEM_PROMPT
+        assert state["state"] == "RUNNING" and state["round_number"] in (1, 2)
+        assert len(rows) == batch.count
+        expected = "PRIVATE_DOC_A" if state["round_number"] == 1 else "PRIVATE_DOC_B"
+        assert sources == (("news_test", expected),)
+        assert all("PRIVATE_DOC" not in row["text"] for row in json.loads(batch.prompt)["evidence"])
+        grants.append(batch.prompt)
+        return mode != "deny" and active[0]
+
+    def call(prompt, *, system_prompt, timeout):
+        assert prompt in grants and 0 < timeout <= 60 and system_prompt == SYSTEM_PROMPT
+        payload = json.loads(prompt)
+        calls.append(payload)
+        if mode == "revoke":
+            active[0] = False
+        if mode == "lease_lost":
+            checkpoint.interrupt_running()
+        if mode == "invalid":
+            return "{}"
+        return json.dumps({"results": [{"id": row["id"], "matches": [0, 1]}
+                                      for row in payload["evidence"]]})
+
+    def planner(prompt, **kwargs):
+        return json.dumps({"action": "search", "reason_code": "COVERAGE_GAP",
+                           "optional_terms": ["聯合國聲明"], "target_aspects": ["外交回應"]},
+                          ensure_ascii=False)
+
+    runtime = AdaptiveJobRuntime(
+        lambda: fake, planner, forbid,
+        lambda j, i: j.owner_id == "owner" and i == "news_test",
+        lambda j, c, branches: j.prompt == c.question and branches == ("CANONICAL_MAIN",),
+        lambda *a, **k: reports.append(1) or "依來源1與來源2分析。",
+        _semantic_batch_limits=SemanticBatchLimits(120, 65536, 4096),
+        _semantic_batch_call=call, _check_semantic_batch_egress=authorize,
+        _semantic_batch_request_limit=1 if mode == "budget" else 4,
+    )
+    root = tmp_path / "reports"
+    ReportJobWorker(store, root, adaptive_runtime=runtime).execute(store.claim_next())
+    persisted = store.get(job.job_id)
+    assert persisted.options == job.options
+    if mode == "success":
+        assert len(calls) == 2 and sum(len(p["evidence"]) for p in calls) == 4
+        assert len(fake.searches) == 2 and reports == [1]
+        assert persisted.status == "completed"
+        assert "多輪分析範圍" in "\n".join(
+            p.text for p in Document(root / persisted.docx_basename).paragraphs)
+    else:
+        assert persisted.status == "failed" and not reports and not list(root.glob("*.docx"))
+        assert len(calls) == (0 if mode == "deny" else 1)
+        assert len(fake.searches) == (2 if mode == "budget" else 1)
+
+
+@pytest.mark.parametrize("extra", [
+    {"_arc_deep_semantic_reuse_enabled": True},
+    {"_arc_deep_semantic_rank_enabled": True},
+    {"_arc_deep_evidence_relax_enabled": True},
+    {"_semantic_batch_request_limit": 0},
+    {"_semantic_batch_call": None},
+    {"_check_semantic_batch_egress": None},
+])
+def test_batch_runtime_rejects_unverified_combinations(extra):
+    from agent.adaptive_retrieval.semantic_batch import SemanticBatchLimits
+    kwargs = dict(_semantic_batch_limits=SemanticBatchLimits(120, 65536, 4096),
+                  _semantic_batch_call=lambda **k: "", _check_semantic_batch_egress=lambda *a: True,
+                  _semantic_batch_request_limit=4)
+    kwargs.update(extra)
+    with pytest.raises(ValueError, match="adaptive_runtime_semantic_batch_invalid"):
+        AdaptiveJobRuntime(*(lambda *a: None for _ in range(6)), **kwargs)

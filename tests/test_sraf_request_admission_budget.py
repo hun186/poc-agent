@@ -216,3 +216,25 @@ def test_preparation_atomic_cap_and_no_extra_slots():
 def test_invalid_preparation_caps_are_rejected(kwargs):
     with pytest.raises(ValueError):
         RequestAdmissionBudget(**kwargs)
+
+
+def test_semantic_batch_admission_is_request_wide_nonrefundable_and_round_bound():
+    from agent.adaptive_retrieval.request_budget import RequestAdmissionBudget
+    clock = [0.0]
+    b = RequestAdmissionBudget(total_seconds=100, generation_reserve_seconds=20,
+                               max_semantic_batch_calls=2, clock=lambda: clock[0])
+    assert b.claim_semantic_batch(1) == 0
+    assert b.admit("round")
+    assert b.claim_semantic_batch(2) == 0
+    assert b.claim_semantic_batch(1) == 60
+    assert b.claim_next_strategy(1)
+    assert b.claim_semantic_batch(1) == 0
+    assert b.admit("round")
+    assert b.claim_semantic_batch(2) == 60
+    assert b.claim_semantic_batch(2) == 0 and b.semantic_batches_claimed == 2
+    c = RequestAdmissionBudget(total_seconds=100, generation_reserve_seconds=20,
+                               max_semantic_batch_calls=2, clock=lambda: clock[0])
+    assert c.admit("round")
+    clock[0] = 80
+    assert c.claim_semantic_batch(1) == 0
+    assert c.semantic_batches_claimed == 0
