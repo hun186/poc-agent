@@ -47,6 +47,7 @@ class CanonicalSemanticGrant:
     _arc_a6_budget_skipped: int = field(default=0, repr=False)
     _arc_a6_test_budget: int = field(default=0, repr=False)
     _arc_a6_conditional_skips: tuple[int, ...] = field(default=(), repr=False)
+    _rank_observation: str = field(default="not_requested", repr=False)
 
     def semantic_verifier(
         self, target: CoverageTarget, witness: EvidenceFacetWitness,
@@ -167,6 +168,10 @@ def prepare_private_semantic_grant(
         )
         if set(captured) != obs.evidence_source_pairs:
             raise ValueError("incomplete_capture")
+        rank_observation = ("not_requested" if not _arc_semantic_rank_enabled else
+            "scope_disabled" if rank_order is None else
+            "permutation_available" if rank_order and len(rank_order) == len(captured)
+            and set(rank_order) == set(captured) else "no_valid_permutation")
         targets = evaluator.targets
         conditional_skips = [0] * len(targets)
         if len(captured) * len(targets) > max_semantic_checks:
@@ -393,4 +398,5 @@ def prepare_private_semantic_grant(
         _arc_a6_pairs=frozenset(a6_pairs), _arc_a6_tested_count=a6_tested,
         _arc_a6_budget_skipped=a6_budget_skipped, _arc_a6_test_budget=a6_test_budget,
         _arc_a6_conditional_skips=tuple(conditional_skips) if any(conditional_skips) else (),
+        _rank_observation=rank_observation,
     )
