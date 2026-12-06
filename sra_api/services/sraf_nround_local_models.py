@@ -96,8 +96,9 @@ class ModelContextSnapshot:
 
 def _metadata_request(endpoint, path, *, model=None, deadline):
     """One bounded metadata-only call to the already validated private origin."""
+    from agent.es.evidence_core.arc_private_json import _unique_pairs
+
     try:
-        from agent.es.evidence_core.arc_private_json import _unique_pairs
         remaining = deadline - monotonic()
         if remaining <= 0:
             return None
@@ -120,8 +121,9 @@ def _metadata_request(endpoint, path, *, model=None, deadline):
             return None
         obj = json.loads(body, object_pairs_hook=_unique_pairs)
         return obj if type(obj) is dict else None
-    except Exception:
-        # No raw metadata, endpoint, model name or exception text in logs.
+    except (requests.RequestException, ValueError):
+        # Expected transport or malformed metadata only. Programming and
+        # dependency errors must not silently become a capacity fallback.
         return None
 
 
@@ -237,6 +239,8 @@ class LocalDeepModels:
             raise DeepModelError("deep_model_input_invalid")
         effective_ctx = self.context_for(model)
         batch_mode = _batch_response_bytes is not None
+        if batch_mode:
+            from agent.es.evidence_core.arc_private_json import _unique_pairs
         attempted = False
         prompt_tokens = completion_tokens = None
         status = "rejected"
@@ -273,7 +277,6 @@ class LocalDeepModels:
             if monotonic() >= end:
                 raise DeepModelError("deep_model_deadline")
             if batch_mode:
-                from agent.es.evidence_core.arc_private_json import _unique_pairs
                 obj = json.loads(body, object_pairs_hook=_unique_pairs)
             else:
                 obj = json.loads(body)
