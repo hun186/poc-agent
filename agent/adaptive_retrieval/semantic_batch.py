@@ -227,6 +227,42 @@ def validate_semantic_batch(raw, batch):
         raise SemanticBatchError("invalid_semantic_batch_response") from None
 
 
+class _BatchRoundState:
+    """Private single-round shared allowance for staged strict/A6 assessment.
+
+    No persistence or external grant. Every completed wave remains private
+    until finish reauthorizes every exact successful envelope and reused mask.
+    """
+    def __init__(self, assessor, targets, remaining_calls):
+        if type(assessor) is not BatchSemanticAssessor or not callable(remaining_calls):
+            raise SemanticBatchError("invalid_semantic_batch_round")
+        self.assessor = assessor
+        self.targets = targets
+        self.remaining_calls = remaining_calls
+        self.planned = self.cached = self.recovery = 0
+        self.pairs = set()
+        self.successful = []
+        self.reused = []
+        self.closed = False
+
+    def finish(self):
+        if self.closed:
+            raise SemanticBatchError("invalid_semantic_batch_round")
+        self.closed = True
+        try:
+            for batch, rows in self.successful:
+                if self.assessor.authorize(batch, rows) is not True:
+                    raise SemanticBatchError("semantic_batch_denied")
+            for row, mask in self.reused:
+                live = self.assessor._reuse_targets(self.targets, row)
+                if type(live) is not frozenset or not mask <= live:
+                    raise SemanticBatchError("semantic_batch_reuse_revoked")
+        finally:
+            self.successful.clear()
+            self.reused.clear()
+            self.pairs.clear()
+
+
 @dataclass(frozen=True, repr=False)
 class BatchSemanticAssessor:
     """Private explicit transport and exact per-batch authorization.
@@ -254,7 +290,13 @@ class BatchSemanticAssessor:
                                                     or not callable(self._remember)))):
             raise SemanticBatchError("invalid_semantic_batch_assessor")
 
-    def assess(self, targets, rows, *, _rank_order=(), _rank_live=None):
+    def assess(self, targets, rows, *, _rank_order=(), _rank_live=None,
+               _round_state=None, _optional=False):
+        if (type(_optional) is not bool or (_optional and _round_state is None)
+                or (_round_state is not None and (
+                    type(_round_state) is not _BatchRoundState or _round_state.closed
+                    or _round_state.assessor is not self or _round_state.targets is not targets))):
+            raise SemanticBatchError("invalid_semantic_batch_round")
         if (type(rows) is not tuple or any(type(row) is not tuple or len(row) != 2
                                          for row in rows)):
             raise SemanticBatchError("invalid_semantic_batch_rows")
@@ -270,6 +312,11 @@ class BatchSemanticAssessor:
                        for row in rows)):
             raise SemanticBatchError("invalid_semantic_batch_input")
         all_targets = frozenset(range(len(targets)))
+        if _round_state is not None:
+            keys = {row[0] for row in rows}
+            if (len(keys) != len(rows) or keys & _round_state.pairs
+                    or len(keys) + len(_round_state.pairs) > 4096):
+                raise SemanticBatchError("invalid_semantic_batch_round")
 
         def lookup(row):
             mask = frozenset() if self._reuse_targets is None else self._reuse_targets(targets, row)
@@ -288,11 +335,14 @@ class BatchSemanticAssessor:
                 if indices:
                     groups.setdefault(indices, []).append(position)
             planned = []
+            allowance = self.limits.max_batches
+            if _round_state is not None:
+                allowance -= _round_state.cached if cached else _round_state.planned
             for indices, positions in sorted(groups.items()):
                 subset = tuple(targets[i] for i in indices)
                 positions = tuple(positions)
                 batches = plan_semantic_batches(subset, tuple(rows[i][1] for i in positions), self.limits)
-                if len(planned) + len(batches) > self.limits.max_batches:
+                if len(planned) + len(batches) > allowance:
                     raise SemanticBatchError("semantic_batch_capacity_exceeded")
                 planned.extend((batch, positions, indices) for batch in batches)
             return tuple(planned)
@@ -321,8 +371,21 @@ class BatchSemanticAssessor:
                         and cost(differential[0])[1] < cost(baseline[0])[1])):
                     chosen_masks, chosen = masks, differential
         if chosen is None:
+            if _optional:
+                return None  # No authorization, inference or staged verdict yet.
             raise SemanticBatchError("semantic_batch_capacity_exceeded")
         batches, cached_batches = chosen
+        if _round_state is not None:
+            remaining = _round_state.remaining_calls()
+            if type(remaining) is not int or not 0 <= remaining <= 128:
+                raise SemanticBatchError("invalid_semantic_batch_round")
+            if len(batches) > remaining:
+                if _optional:
+                    return None
+                raise SemanticBatchError("semantic_batch_capacity_exceeded")
+            _round_state.planned += len(batches)
+            _round_state.cached += len(cached_batches)
+            _round_state.pairs.update(keys)
         cached_positions = tuple(i for i, mask in enumerate(chosen_masks) if mask)
         successful = []
         combined = [set(mask) for mask in chosen_masks]
@@ -380,7 +443,8 @@ class BatchSemanticAssessor:
                     pending = deque(sorted(pending, key=priority_key))
             except Exception:
                 rank_applied = False
-        recovery_scheduled = 0
+        recovery_before = 0 if _round_state is None else _round_state.recovery
+        recovery_scheduled = recovery_before
         attempts = 0
         while pending:
             if rank_applied:
@@ -508,6 +572,10 @@ class BatchSemanticAssessor:
             if not chosen_masks[position] <= lookup(rows[position]):
                 raise SemanticBatchError("semantic_batch_reuse_revoked")
         final = tuple(frozenset(item) for item in combined)
+        if _round_state is not None:
+            _round_state.recovery = recovery_scheduled
+            _round_state.successful.extend(successful)
+            _round_state.reused.extend((rows[i], chosen_masks[i]) for i in cached_positions)
         if self._remember is not None:
             self._remember(targets, rows, final, chosen_masks)
         if self._observe_completed is not None:
