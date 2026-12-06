@@ -6,6 +6,7 @@ on:
       - 'tools/sraf_benchmark_corpus.py'
       - 'tools/sraf_benchmark_multiround.py'
       - 'tools/sraf_benchmark_worker_pair.py'
+      - 'tools/sraf_benchmark_ordinary_worker.py'
       - 'sra_api/services/sraf_adaptive_job_runtime.py'
       - 'sra_api/services/sraf_nround_claimed_job_runner.py'
       - 'sra_api/core/presenters/retrieval_execution.py'
@@ -71,6 +72,10 @@ jobs:
         run: |
           python -m tools.sraf_retrieval_benchmark --run-isolated --documents 1000 --seed 42 --top-k 10 --worker-pair --worker-min-support 4
           python -m tools.sraf_retrieval_benchmark --run-isolated --documents 1000 --seed 43 --top-k 10 --worker-pair --worker-min-support 4 --suite challenge
+      - name: Actual ordinary A alongside controlled B/C on same read-only index
+        run: |
+          python -m tools.sraf_retrieval_benchmark --run-isolated --documents 1000 --seed 42 --top-k 10 --worker-pair --worker-min-support 4 --ordinary-worker
+          python -m tools.sraf_retrieval_benchmark --run-isolated --documents 1000 --seed 43 --top-k 10 --worker-pair --worker-min-support 4 --ordinary-worker --suite challenge
       - name: Remove disposable ES container
         if: always()
         run: docker rm -f sraf-benchmark-es || true
