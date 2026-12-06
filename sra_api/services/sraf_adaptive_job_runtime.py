@@ -132,6 +132,9 @@ class AdaptiveJobRuntime:
     _arc_deep_evidence_relax_enabled: bool = False
     # Private trusted composition only; not configured by Job/API/env.
     _cooperative_lexical_enabled: bool = False
+    # Explicit paired private callbacks; no planner/ordinary transport fallback.
+    _preparation_call: Callable[..., str] | None = None
+    _check_preparation_egress: Callable[[ReportJob, QueryConstraints, str, str], bool] | None = None
 
     def __post_init__(self):
         if (type(self._arc_deep_hint_enabled) is not bool
@@ -148,6 +151,12 @@ class AdaptiveJobRuntime:
                 or ((self._arc_deep_candidate_expansion_enabled or self._arc_deep_pressure_query_enabled
                      or self._arc_deep_feedback_enabled) and not self._arc_deep_hint_enabled)):
             raise ValueError("adaptive_runtime_arc_pilot_invalid")
+        if ((self._preparation_call is None) != (self._check_preparation_egress is None)
+                or (self._preparation_call is not None and (
+                    not self._cooperative_lexical_enabled
+                    or not callable(self._preparation_call)
+                    or not callable(self._check_preparation_egress)))):
+            raise ValueError("adaptive_runtime_preparation_invalid")
         if not all(callable(v) for v in (
             self.es_client_factory, self.planner_call, self.semantic_assessor,
             self.check_owner_index, self.check_question_branches, self.report_call,
@@ -171,7 +180,8 @@ class AdaptiveJobRuntime:
         public = checkpoint.get_public(job.job_id)
         if public is None or public["state"] != "QUEUED":
             raise ValueError("adaptive_checkpoint_unverified")
-        budget = RequestAdmissionBudget()
+        prepare = self._preparation_call is not None and c.keyword_policy == "flexible"
+        budget = RequestAdmissionBudget(max_preparation_calls=2 if prepare else 0)
         def policy_check():
             live = store.get(job.job_id)
             if (live is None or live != job
@@ -201,24 +211,69 @@ class AdaptiveJobRuntime:
             if budget.snapshot().remaining_seconds <= remaining.generation_reserve_seconds:
                 raise ValueError("adaptive_semantic_deadline")
             return result
-        coordinator = AdaptiveRequestCoordinator(
-            constraints=c, term_groups=intent.term_groups, effective_terms=intent.effective_terms,
-            budget=budget, _arc_deep_semantic_reuse_enabled=self._arc_deep_semantic_reuse_enabled,
-            _arc_deep_semantic_rank_enabled=self._arc_deep_semantic_rank_enabled,
-            _arc_deep_report_tighten_enabled=self._arc_deep_report_tighten_enabled,
-            _arc_deep_evidence_relax_enabled=self._arc_deep_evidence_relax_enabled,
-            planner=AdaptiveRetrievalPlanner(
-                guarded_planner, _arc_deep_hint_enabled=self._arc_deep_hint_enabled,
-                _arc_deep_candidate_expansion_enabled=self._arc_deep_candidate_expansion_enabled,
-                _arc_deep_pressure_query_enabled=self._arc_deep_pressure_query_enabled,
-                _arc_deep_feedback_enabled=self._arc_deep_feedback_enabled,
-                _cooperative_lexical_enabled=self._cooperative_lexical_enabled),
-        )
+        planner = AdaptiveRetrievalPlanner(
+            guarded_planner, _arc_deep_hint_enabled=self._arc_deep_hint_enabled,
+            _arc_deep_candidate_expansion_enabled=self._arc_deep_candidate_expansion_enabled,
+            _arc_deep_pressure_query_enabled=self._arc_deep_pressure_query_enabled,
+            _arc_deep_feedback_enabled=self._arc_deep_feedback_enabled,
+            _cooperative_lexical_enabled=self._cooperative_lexical_enabled)
+
+        def make_coordinator(prepared=None):
+            return AdaptiveRequestCoordinator(
+                constraints=c,
+                term_groups=intent.term_groups if prepared is None else prepared.term_groups,
+                effective_terms=intent.effective_terms if prepared is None else prepared.effective_terms,
+                budget=budget, planner=planner, _prepared_initial=prepared,
+                _arc_deep_semantic_reuse_enabled=self._arc_deep_semantic_reuse_enabled,
+                _arc_deep_semantic_rank_enabled=self._arc_deep_semantic_rank_enabled,
+                _arc_deep_report_tighten_enabled=self._arc_deep_report_tighten_enabled,
+                _arc_deep_evidence_relax_enabled=self._arc_deep_evidence_relax_enabled,
+            )
+
+        def prepare_initial(check_lease):
+            from agent.adaptive_retrieval.query_preparation import prepare_query_terms
+            def check_live():
+                policy_check()
+                if check_lease() is not True:
+                    raise ValueError("adaptive_preparation_lease_denied")
+            def authorize(scope, prompt, system_prompt):
+                check_live()
+                if scope is not c:
+                    return False
+                live = store.get(job.job_id)
+                if (live != job or self._check_preparation_egress(
+                        live, c, prompt, system_prompt) is not True):
+                    return False
+                check_live()
+                return True
+            def call(prompt, *, system_prompt, timeout):
+                check_live()
+                if not authorize(c, prompt, system_prompt):
+                    raise ValueError("adaptive_preparation_denied")
+                remaining = budget.snapshot()
+                timeout = min(timeout, remaining.remaining_seconds -
+                              remaining.generation_reserve_seconds)
+                if timeout < 1:
+                    raise ValueError("adaptive_preparation_deadline")
+                return self._preparation_call(prompt, system_prompt=system_prompt,
+                                              timeout=timeout)
+            prepared = prepare_query_terms(
+                constraints=c, budget=budget, authorize_prompt=authorize,
+                model_call=call)
+            check_live()
+            adopted = make_coordinator(prepared)
+            client = self.es_client_factory()
+            check_live()
+            return adopted, client
+
+        coordinator = make_coordinator()
         evaluator = RequestWideCoverageEvaluator(constraints=c, target_aspects=intent.target_aspects)
         outcome = execute_claimed_nround_job(
             report_store=store, checkpoint_store=checkpoint, claimed_job=job,
             coordinator=coordinator, constraints=c, evaluator=evaluator,
-            authorized_indexes=c.allowed_indexes, es_client=self.es_client_factory(),
+            authorized_indexes=c.allowed_indexes,
+            es_client=None if prepare else self.es_client_factory(),
+            _prepare_initial=prepare_initial if prepare else None,
             semantic_assessor=guarded_semantic, check_owner_index=self.check_owner_index,
             report_call=self.report_call, report_model_id=self.report_model_id,
             check_question_branches=self.check_question_branches,
