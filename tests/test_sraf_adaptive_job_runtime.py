@@ -680,6 +680,10 @@ def test_actual_worker_batch_cost_reaches_next_planner_without_scalar_cost(tmp_p
             assert cost["input_bytes"] == sum(len(p.encode("utf-8")) + len(s.encode("utf-8")) for p, s in calls)
             assert cost["provider_llm_calls"] is None and cost["prompt_tokens"] is None
             assert cost["missing_aspects"] and "PRIVATE" not in json.dumps(cost)
+            shared = cost["shared_round_cost"]
+            assert shared["es_sdk_attempts"] == 3
+            assert shared["planner_callback_attempts"] == 0
+            assert shared["unused_batch_slots_at_round_end"] == (1 if mode == "recover" else 3)
         return json.dumps({"action": "search", "reason_code": "COVERAGE_GAP",
                            "optional_terms": ["聯合國聲明"], "target_aspects": ["外交回應"]}, ensure_ascii=False)
     runtime = AdaptiveJobRuntime(lambda: fake, planner, forbid,
