@@ -86,8 +86,40 @@ class DeepRoundFeedback:
 
     def facet_payload_for(self, constraints, latest, deficits):
         """Bounded advisory only: exact current missing positions, no labels."""
-        if self.batch_cost is not None or self.payload_for(constraints, latest) is None:
+        outcome = self.payload_for(constraints, latest)
+        if outcome is None:
             return None
+        if self.batch_cost is not None:
+            batch = outcome["batch_semantic_cost"]
+            rows = batch["missing_aspects"]
+            if (not rows or type(deficits) is not tuple or tuple(
+                    (row["remaining_evidence_deficit"], row["remaining_source_deficit"])
+                    for row in rows) != deficits):
+                return None
+            output = []
+            for row in rows:
+                if row["evidence_deficit_reduction"] or row["source_deficit_reduction"]:
+                    signal = "deficit_progress"
+                elif row["new_semantic_evidence"] or row["new_semantic_sources"]:
+                    signal = "support_without_deficit_reduction"
+                elif row["fresh_logical_checks"] and batch["batch_callback_attempts"]:
+                    signal = "no_observed_gain_change_approach"
+                elif row["positive_verdicts_reused"]:
+                    signal = "reuse_only_no_new_gain"
+                else:
+                    signal = "unobserved"
+                output.append({**row, "observed_signal": signal})
+            return {
+                "scope": "previous_joint_round_observation_not_causal_or_exclusion",
+                "assessment_mode": "batch",
+                "missing_aspects": output,
+                "shared_round_cost": {
+                    **batch["shared_round_cost"],
+                    "batch_callback_attempts": batch["batch_callback_attempts"],
+                    "input_bytes": batch["input_bytes"],
+                    "output_bytes": batch["output_bytes"],
+                    "recovery_callback_attempts": batch["recovery_callback_attempts"],
+                }}
         rows, cost = self.missing_facet_outcomes, self.shared_cost
         if (type(rows) is not tuple or not rows
                 or len(rows) != len(latest.missing_aspects)
@@ -216,7 +248,8 @@ class DeepRoundFeedback:
                 "僅重用或未觀測不代表無效，不可因此排除必要面向或降低門檻。")
             # Existing scalar-only stopping/comparison heuristics must not
             # infer a paid witness call from a logical batch verdict.
-            stalled = stalled and batch["fresh_logical_checks"] > 0
+            stalled = stalled and bool(output) and all(
+                row["fresh_logical_checks"] > 0 for row in output)
         return {"scope": "observed_previous_round_not_causal",
                 "applied_strategy": self.mode,
                 "new_canonical_evidence": self.gains[0],
@@ -465,6 +498,7 @@ def verified_semantic_stagnation(constraints, history, previous, current):
                 or history[-2].missing_aspects != history[-1].missing_aspects
                 or previous.missing_target_deficits != current.missing_target_deficits):
             return False
+        modes = set()
         for hint, record in zip((previous, current), history[-2:]):
             if (record.newly_verified_evidence <= 0
                     or hint.payload_for(constraints, record) is None
@@ -481,7 +515,8 @@ def verified_semantic_stagnation(constraints, history, previous, current):
                     or any(row["observed_signal"] != "no_observed_gain_change_approach"
                            for row in facets["missing_aspects"])):
                 return False
-        return True
+            modes.add(facets.get("assessment_mode", "scalar"))
+        return len(modes) == 1
     except Exception:
         return False
 
@@ -518,7 +553,8 @@ def strategy_history_observation(constraints, record, hint):
                 "new_semantic_sources": outcome["new_semantic_sources"],
                 "newly_covered_targets": outcome["newly_covered_targets"],
                 "deficit_reduction": outcome["target_deficit_reduction"],
-                "shared_round_cost": facets["shared_round_cost"]}
+                "shared_round_cost": facets["shared_round_cost"],
+                **({"assessment_mode": "batch"} if facets.get("assessment_mode") == "batch" else {})}
     except Exception:
         return None
 
@@ -550,7 +586,8 @@ def strategy_history_payload(constraints, history, current):
                     or hint.missing_target_deficits != current.missing_target_deficits):
                 break
             observation = strategy_history_observation(constraints, record, hint)
-            if observation is None:
+            if (observation is None or (rows and
+                    observation.get("assessment_mode", "scalar") != rows[0].get("assessment_mode", "scalar"))):
                 break
             rows.append(observation)
         if len(rows) < 2:
@@ -654,7 +691,8 @@ def history_pressure_cost_comparison(constraints, history, hint):
                 # An unsatisfied count cannot gain support without reducing
                 # its gap. No saturated evidence facet or newly satisfied
                 # target may enter this comparison.
-                if (item["semantic_callback_attempts"] < 1
+                if (item.get("fresh_logical_checks" if facets.get("assessment_mode") == "batch"
+                             else "semantic_callback_attempts", 0) < 1
                         or item.get("conditional_witness_checks_omitted", 0)
                         or eg <= 0 or e != er
                         or (sg > 0 and s != sr)):
@@ -673,7 +711,18 @@ def history_pressure_cost_comparison(constraints, history, hint):
         a5, a6 = sorted(rows, key=lambda row: row["strategy"])
         gain_keys = ("new_semantic_evidence", "new_semantic_sources",
                      "newly_covered_targets", "deficit_reduction")
+        modes = {row.get("assessment_mode", "scalar") for row in rows}
+        if len(modes) != 1:
+            return None
         cost_keys = ("es_sdk_attempts", "planner_callback_attempts", "semantic_callback_attempts")
+        if modes == {"batch"}:
+            # Compare measured callback boundaries and actual payload bytes,
+            # not logical checks or inferred provider billing. Unknown
+            # output volume cannot establish a cost dominance claim.
+            cost_keys = ("es_sdk_attempts", "planner_callback_attempts",
+                         "batch_callback_attempts", "input_bytes", "output_bytes")
+            if any(row["shared_round_cost"][key] is None for row in rows for key in cost_keys):
+                return None
         gains = [tuple(row[key] for key in gain_keys)
                  + tuple(value for group in row["facet_gains"] for value in group)
                  for row in (a5, a6)]
