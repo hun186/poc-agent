@@ -144,6 +144,12 @@ class RequestAdmissionBudget:
         with self._lock:
             return self._semantic_batches_used
 
+    @property
+    def remaining_semantic_batch_calls(self) -> int:
+        """Read-only unused slots, not permission or remaining time."""
+        with self._lock:
+            return self._max_semantic_batches - self._semantic_batches_used
+
     def admit_optional_es(self, round_number: int) -> bool:
         """Charge one nonessential ES call without consuming the last two slots.
 

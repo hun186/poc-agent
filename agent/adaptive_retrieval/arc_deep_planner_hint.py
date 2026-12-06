@@ -28,6 +28,49 @@ def hint_scope_enabled():
 
 
 @dataclass(frozen=True)
+class DeepBatchRoundCost:
+    """Count-only completed batch boundary receipt, not provider billing."""
+    rows: int
+    planned_batches: int
+    callback_attempts: int
+    input_bytes: int
+    output_bytes: int | None
+    elapsed_ms: int
+    fresh_by_target: tuple[int, ...]
+    reused_by_target: tuple[int, ...]
+
+    def payload(self):
+        counts = (self.rows, self.planned_batches, self.callback_attempts,
+                  self.input_bytes, self.elapsed_ms)
+        if (any(type(n) is not int or not 0 <= n <= cap for n, cap in zip(
+                counts, (4096, 32, 48, 48 * 1048576, 86400000)))
+                or (self.output_bytes is not None and (type(self.output_bytes) is not int
+                    or not 0 <= self.output_bytes <= 48 * 1048576))
+                or type(self.fresh_by_target) is not tuple
+                or type(self.reused_by_target) is not tuple
+                or not 1 <= len(self.fresh_by_target) == len(self.reused_by_target) <= 8
+                or any(type(f) is not int or type(r) is not int or f < 0 or r < 0
+                       or f + r != self.rows
+                       for f, r in zip(self.fresh_by_target, self.reused_by_target))
+                or not self.planned_batches <= self.callback_attempts <= self.planned_batches + 16
+                or bool(sum(self.fresh_by_target)) != bool(self.planned_batches)
+                or bool(self.input_bytes) != bool(self.callback_attempts)):
+            return None
+        return {
+            "scope": "completed_round_shared_batch_callback_cost_not_provider_billing",
+            "canonical_rows": self.rows,
+            "planned_batches": self.planned_batches,
+            "batch_callback_attempts": self.callback_attempts,
+            "recovery_callback_attempts": self.callback_attempts - self.planned_batches,
+            "fresh_logical_checks": sum(self.fresh_by_target),
+            "positive_verdicts_reused": sum(self.reused_by_target),
+            "input_bytes": self.input_bytes, "output_bytes": self.output_bytes,
+            "callback_elapsed_ms": self.elapsed_ms,
+            "provider_llm_calls": None, "prompt_tokens": None, "completion_tokens": None,
+        }
+
+
+@dataclass(frozen=True)
 class DeepRoundFeedback:
     """Exact request/round-bound, count-only observed outcome; not causal."""
     constraints: QueryConstraints = field(repr=False)
@@ -37,10 +80,13 @@ class DeepRoundFeedback:
     deficit_reduction: int | None
     missing_facet_outcomes: tuple[tuple[int, ...], ...] = field(default=(), repr=False)
     shared_cost: tuple[int, ...] = field(default=(), repr=False)
+    batch_cost: DeepBatchRoundCost | None = field(default=None, repr=False)
+    batch_missing_facets: tuple[tuple[int, ...], ...] = field(default=(), repr=False)
+    batch_shared_cost: tuple[int, ...] = field(default=(), repr=False)
 
     def facet_payload_for(self, constraints, latest, deficits):
         """Bounded advisory only: exact current missing positions, no labels."""
-        if self.payload_for(constraints, latest) is None:
+        if self.batch_cost is not None or self.payload_for(constraints, latest) is None:
             return None
         rows, cost = self.missing_facet_outcomes, self.shared_cost
         if (type(rows) is not tuple or not rows
@@ -120,6 +166,57 @@ class DeepRoundFeedback:
         # Unknown deficit reduction and partial facet progress must abstain.
         stalled = (latest.number >= 2 and self.mode != "baseline"
                    and not any(self.gains[2:]) and self.deficit_reduction == 0)
+        batch = None
+        if self.batch_cost is not None:
+            if type(self.batch_cost) is not DeepBatchRoundCost:
+                return None
+            batch = self.batch_cost.payload()
+            if (batch is None or self.batch_cost.rows > latest.verified_evidence
+                    or self.gains[2] > batch["fresh_logical_checks"] + batch["positive_verdicts_reused"]):
+                return None
+            rows = self.batch_missing_facets
+            if (type(rows) is not tuple or len(rows) != len(latest.missing_aspects)
+                    or len(set(latest.missing_aspects)) != len(rows)):
+                return None
+            output = []
+            for position, row in enumerate(rows):
+                if (type(row) is not tuple or len(row) != 8
+                        or any(type(n) is not int or not 0 <= n <= cap for n, cap in zip(
+                            row, (16384, 16384, 20, 10, 20, 10, 4096, 4096)))):
+                    return None
+                e, s, er, sr, eg, sg, fresh, reused = row
+                if (not (eg or sg) or e > latest.verified_evidence or s > latest.known_sources
+                        or er > e or sr > s or er + eg > 20 or sr + sg > 10
+                        or fresh + reused != self.batch_cost.rows or max(e, s) > fresh + reused):
+                    return None
+                output.append({"missing_aspect_position": position,
+                    "new_semantic_evidence": e, "new_semantic_sources": s,
+                    "evidence_deficit_reduction": er, "source_deficit_reduction": sr,
+                    "remaining_evidence_deficit": eg, "remaining_source_deficit": sg,
+                    "fresh_logical_checks": fresh, "positive_verdicts_reused": reused})
+            if (sum(row[6] for row in rows) > batch["fresh_logical_checks"]
+                    or sum(row[7] for row in rows) > batch["positive_verdicts_reused"]):
+                return None
+            shared = self.batch_shared_cost
+            if (type(shared) is not tuple or len(shared) != 4
+                    or any(type(n) is not int or not 0 <= n <= cap
+                           for n, cap in zip(shared, (86400, 1, 86400000, 128)))
+                    or shared[1] != (0 if latest.number == 1 else 1)
+                    or (self.deficit_reduction is not None
+                        and sum(row[2] + row[3] for row in rows) > self.deficit_reduction)):
+                return None
+            batch["shared_round_cost"] = {
+                "es_sdk_attempts": shared[0], "planner_callback_attempts": shared[1],
+                "round_elapsed_ms_including_prior_planner": shared[2],
+                "unused_batch_slots_at_round_end": shared[3]}
+            batch["missing_aspects"] = output
+            batch["guidance"] = (
+                "批次呼叫及耗時為整輪共享成本，邏輯覆核次數不是模型呼叫。"
+                "優先補足證據或獨立來源缺口；有實際覆核而低增益時可改變補查方向。"
+                "僅重用或未觀測不代表無效，不可因此排除必要面向或降低門檻。")
+            # Existing scalar-only stopping/comparison heuristics must not
+            # infer a paid witness call from a logical batch verdict.
+            stalled = stalled and batch["fresh_logical_checks"] > 0
         return {"scope": "observed_previous_round_not_causal",
                 "applied_strategy": self.mode,
                 "new_canonical_evidence": self.gains[0],
@@ -128,7 +225,8 @@ class DeepRoundFeedback:
                 "new_semantic_sources": self.gains[3],
                 "newly_covered_targets": self.gains[4],
                 "target_deficit_reduction": self.deficit_reduction,
-                "avoid_immediate_repeat": stalled}
+                "avoid_immediate_repeat": stalled,
+                **({"batch_semantic_cost": batch} if batch is not None else {})}
 
 
 @dataclass(frozen=True)
@@ -222,6 +320,12 @@ class DeepPlannerHint:
         if type(self.feedback) is DeepRoundFeedback:
             feedback = self.feedback.payload_for(constraints, latest)
             if feedback is not None:
+                batch = feedback.get("batch_semantic_cost")
+                if batch is not None and tuple(
+                        (row["remaining_evidence_deficit"], row["remaining_source_deficit"])
+                        for row in batch["missing_aspects"]) != deficits:
+                    # Do not pass a mismatched advisory to the planner.
+                    return result
                 result["previous_round_outcome"] = feedback
         return result
 

@@ -243,10 +243,12 @@ class BatchSemanticAssessor:
     # Paired trusted request-local hooks, never populated from model output.
     _reuse_targets: Callable[..., frozenset[int]] | None = field(default=None, repr=False)
     _remember: Callable[..., None] | None = field(default=None, repr=False)
+    _observe_completed: Callable[..., None] | None = field(default=None, repr=False)
 
     def __post_init__(self):
         if (type(self.limits) is not SemanticBatchLimits
                 or not callable(self.authorize) or not callable(self.call)
+                or (self._observe_completed is not None and not callable(self._observe_completed))
                 or (self._reuse_targets is None) != (self._remember is None)
                 or (self._reuse_targets is not None and (not callable(self._reuse_targets)
                                                     or not callable(self._remember)))):
@@ -467,4 +469,12 @@ class BatchSemanticAssessor:
         final = tuple(frozenset(item) for item in combined)
         if self._remember is not None:
             self._remember(targets, rows, final, chosen_masks)
+        if self._observe_completed is not None:
+            try:
+                fresh = tuple(sum(i not in mask for mask in chosen_masks) for i in range(len(targets)))
+                reused = tuple(sum(i in mask for mask in chosen_masks) for i in range(len(targets)))
+                self._observe_completed(len(rows), len(batches), attempts, fresh, reused)
+            except Exception:
+                # Count-only observation is not semantic authority.
+                pass
         return final

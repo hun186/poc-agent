@@ -555,6 +555,7 @@ def test_actual_worker_batch_reuse_completed_exact_rows_only(tmp_path, monkeypat
     from test_sraf_nround_es_pit_adapter import _page
     monkeypatch.setenv("SRAF_ARC_MODE", "shadow")
     monkeypatch.setenv("SRAF_ARC_STRATEGY", "shadow")
+    monkeypatch.setenv("SRAF_ARC_DEEP_RESOURCE_METRICS", "shadow")
     for flag in ("GROUP_FREQUENCY", "RANK", "TIGHTEN", "RELAX", "DEEP_FREQUENCY", "REVIEW_DEEP"):
         monkeypatch.setenv("SRAF_ARC_" + flag, "off")
     store = _queue(tmp_path)
@@ -621,6 +622,12 @@ def test_actual_worker_batch_reuse_completed_exact_rows_only(tmp_path, monkeypat
         assert receipts[1]["positive_verdicts_reused"] == 2
         assert receipts[1]["fresh_logical_checks"] == 6
         assert receipts[1]["batch_calls_claimed"] == 2
+        costs = [json.loads(row.getMessage().split("SRAF_ARC_DEEP_BATCH_ROUND_COST=", 1)[1])
+                 for row in caplog.records if row.getMessage().startswith("SRAF_ARC_DEEP_BATCH_ROUND_COST=")]
+        assert len(costs) == 2
+        assert costs[1]["positive_verdicts_reused"] == 2
+        assert costs[1]["fresh_logical_checks"] == 6
+        assert costs[1]["batch_callback_attempts"] == 2
     else:
         expected = {"disabled": 4, "partial": 4, "modified": 3}.get(case, 2)
         assert calls[:2] == [("first", 1, 2), ("first", 2, expected)]
@@ -634,3 +641,76 @@ def test_actual_worker_batch_reuse_completed_exact_rows_only(tmp_path, monkeypat
             assert receipts[1]["reused_rows"] == 4 - expected
             assert receipts[1]["batch_calls_claimed"] == 1
     assert any(number == 2 and ("news_test", "PRIVATE_DOC_A") in sources for number, sources in grants)
+
+
+@pytest.mark.parametrize("mode", ["enabled", "off", "recover"])
+def test_actual_worker_batch_cost_reaches_next_planner_without_scalar_cost(tmp_path, monkeypatch, caplog, mode):
+    from agent.adaptive_retrieval.semantic_batch import SemanticBatchLimits
+    monkeypatch.setenv("SRAF_ARC_MODE", "shadow")
+    monkeypatch.setenv("SRAF_ARC_STRATEGY", "shadow")
+    monkeypatch.setenv("SRAF_ARC_DEEP_RESOURCE_METRICS", "off" if mode == "off" else "shadow")
+    for flag in ("GROUP_FREQUENCY", "RANK", "TIGHTEN", "RELAX", "DEEP_FREQUENCY", "REVIEW_DEEP"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "off")
+    store = _queue(tmp_path)
+    job, _ = _submit(store)
+    fake = FakeES(_verified_page("A"), _verified_page("B"))
+    calls, planner_inputs = [], []
+    def forbid(*args, **kwargs):
+        raise AssertionError("scalar fallback forbidden")
+    def call(prompt, *, system_prompt, timeout):
+        payload = json.loads(prompt)
+        calls.append((prompt, system_prompt))
+        if mode == "recover" and len(calls) == 1:
+            return "{}"
+        return json.dumps({"results": [{"id": row["id"], "matches": list(range(len(payload["targets"])))}
+                                     for row in payload["evidence"]]})
+    def planner(prompt, **kwargs):
+        payload = json.loads(prompt.split("\n", 1)[1])
+        planner_inputs.append(payload)
+        outcome = payload.get("arc_advisory_read_only", {}).get("previous_round_outcome", {})
+        cost = outcome.get("batch_semantic_cost")
+        if mode == "off":
+            assert cost is None
+        else:
+            assert cost["batch_callback_attempts"] == (3 if mode == "recover" else 1)
+            assert cost["planned_batches"] == 1
+            assert cost["recovery_callback_attempts"] == (2 if mode == "recover" else 0)
+            assert cost["canonical_rows"] == 2
+            assert cost["fresh_logical_checks"] == 4 and cost["positive_verdicts_reused"] == 0
+            assert cost["input_bytes"] == sum(len(p.encode("utf-8")) + len(s.encode("utf-8")) for p, s in calls)
+            assert cost["provider_llm_calls"] is None and cost["prompt_tokens"] is None
+            assert cost["missing_aspects"] and "PRIVATE" not in json.dumps(cost)
+            shared = cost["shared_round_cost"]
+            assert shared["es_sdk_attempts"] == 3
+            assert shared["planner_callback_attempts"] == 0
+            assert shared["unused_batch_slots_at_round_end"] == (1 if mode == "recover" else 3)
+        return json.dumps({"action": "search", "reason_code": "COVERAGE_GAP",
+                           "optional_terms": ["聯合國聲明"], "target_aspects": ["外交回應"]}, ensure_ascii=False)
+    runtime = AdaptiveJobRuntime(lambda: fake, planner, forbid,
+        lambda j, i: j.owner_id == "owner" and i == "news_test",
+        lambda j, c, branches: j.prompt == c.question and branches == ("CANONICAL_MAIN",),
+        lambda *a, **k: "依來源1與來源2分析。",
+        _arc_deep_hint_enabled=True, _arc_deep_feedback_enabled=True,
+        _semantic_batch_limits=SemanticBatchLimits(120, 65536, 4096, adaptive_output=True,
+            max_recovery_calls=2 if mode == "recover" else 0),
+        _semantic_batch_call=call, _check_semantic_batch_egress=lambda *a: True,
+        _semantic_batch_request_limit=4)
+    root = tmp_path / "reports"
+    ReportJobWorker(store, root, adaptive_runtime=runtime).execute(store.claim_next())
+    assert store.get(job.job_id).status == "completed"
+    assert len(planner_inputs) == 1 and len(calls) == (4 if mode == "recover" else 2)
+    assert bool(list(root.glob("*.docx")))
+    observed = [json.loads(row.getMessage().split("SRAF_ARC_DEEP_BATCH_ROUND_COST=", 1)[1])
+                for row in caplog.records if row.getMessage().startswith("SRAF_ARC_DEEP_BATCH_ROUND_COST=")]
+    assert len(observed) == (0 if mode == "off" else 2)
+
+
+def test_batch_round_cost_invalid_or_inconsistent_counts_abstain():
+    from agent.adaptive_retrieval.arc_deep_planner_hint import DeepBatchRoundCost
+    cost = DeepBatchRoundCost(2, 1, 1, 512, 128, 3, (1, 2), (1, 0))
+    assert cost.payload()["fresh_logical_checks"] == 3
+    for changes in ({"callback_attempts": 0}, {"input_bytes": 0},
+                    {"fresh_by_target": (0, 2)}, {"rows": True},
+                    {"callback_attempts": 18}, {"output_bytes": -1}):
+        assert replace(cost, **changes).payload() is None
+    assert replace(cost, output_bytes=None).payload()["output_bytes"] is None
