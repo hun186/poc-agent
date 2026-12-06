@@ -187,7 +187,7 @@ def nround_progress_rows(raw: Any) -> list[tuple[str, str]]:
     ))
     lines.append((
         "多輪資料判讀限制",
-        "上述為協調器階段計數；不是 ES 召回率、人工語義相關度、"
+        "上述為協調器階段計數；不是實際 ES 召回率、人工語義相關度、"
         "LLM Token 消耗或最終 Word 引用數。"
         "此欄本身不證明正式環境實機驗收；未實作持久化恢復。",
     ))
