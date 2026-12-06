@@ -466,10 +466,29 @@ def run_controlled_worker_pair(client, index, docs, cases, corpus_digest, *, min
                 os.environ[key] = value
 
 
-def run_controlled_prepared_worker(client, index, docs, cases, corpus_digest, *, natural_admission=False):
+def _verify_natural_stress(scenario, outcome):
+    """Require observed adaptive execution, not merely a proposed strategy."""
+    if scenario == "independent_concepts":
+        _require(outcome["completed_rounds"] > 1
+                 and outcome["completed_cooperative_rounds"] > 0
+                 and outcome["callbacks"]["planner"] > 0,
+                 "worker_benchmark_multiround_not_observed")
+    elif scenario == "sparse_truth":
+        _require(not outcome["report_delivered"]
+                 and outcome["terminal_reason"] in _SAFE_STOPS
+                 and outcome["coverage"]["missing_targets"] > 0,
+                 "invalid_worker_benchmark_sparse_stop")
+    else:
+        raise ValueError("invalid_worker_natural_admission")
+
+
+def run_controlled_prepared_worker(client, index, docs, cases, corpus_digest, *, natural_admission=False,
+                                   scenario="already_sufficient"):
     """Separate one-case preparation wiring probe; not a matched A/B/C cohort."""
+    _require(scenario == "already_sufficient" or (natural_admission and scenario in
+             ("independent_concepts", "sparse_truth")), "invalid_worker_natural_admission")
     from tools.sraf_benchmark_ordinary_worker import _loopback_only
-    matches = [case for case in cases if case.scenario == "already_sufficient"]
+    matches = [case for case in cases if case.scenario == scenario]
     _require(len(matches) == 1, "invalid_worker_preparation_boundary")
     case = matches[0]
     # Retain the original corpus and case truth; the input variant is disclosed.
@@ -512,12 +531,16 @@ def run_controlled_prepared_worker(client, index, docs, cases, corpus_digest, *,
                 else:
                     outcome = _run_arm(client, index, docs, natural, True, Path(tmp) / "C",
                                        min_support=4, prepare=True)
-        _require(not violations and outcome["report_delivered"]
-                 and outcome["completed_rounds"] == 1,
-                 "invalid_worker_preparation_boundary")
+        _require(not violations, "invalid_worker_preparation_boundary")
+        if scenario == "already_sufficient":
+            _require(outcome["report_delivered"] and outcome["completed_rounds"] == 1
+                     and outcome["callbacks"]["planner"] == 0,
+                     "invalid_worker_preparation_boundary")
+        else:
+            _verify_natural_stress(scenario, outcome)
         return {"scope": ("actual_natural_scope_admission_worker_probe_not_matched_abc"
                           if natural_admission else "actual_worker_controlled_preparation_probe_not_matched_abc"),
-                "corpus_digest": corpus_digest, "case": case.ordinal,
+                "corpus_digest": corpus_digest, "case": case.ordinal, "scenario": scenario,
                 "question_variant": "bounded_natural_scope_grammar" if natural_admission else "natural_language_explicit_date",
                 "scope_intent_prebound": not natural_admission, "llm_executed": False,
                 "full_abc_comparable": False, "C": outcome}
