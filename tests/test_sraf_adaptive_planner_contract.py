@@ -657,3 +657,81 @@ def test_arc_semantic_stall_rescue_is_bounded_and_uses_verified_progress(monkeyp
 def test_arc_semantic_stop_requires_explicit_facet_feedback():
     with pytest.raises(ValueError, match="invalid_arc_semantic_stop_pilot"):
         AdaptiveRetrievalPlanner(lambda *a, **k: "", _arc_deep_semantic_stop_enabled=True)
+
+
+@pytest.mark.parametrize("case", ["fresh", "reuse_only", "mixed_modes", "unknown", "revoked"])
+def test_batch_history_and_stagnation_require_fresh_same_mode_observations(monkeypatch, case):
+    from dataclasses import replace
+    from agent.adaptive_retrieval.arc_deep_planner_hint import (
+        DeepBatchRoundCost, DeepRoundFeedback, DeepPlannerHint,
+        verified_semantic_stagnation, strategy_history_payload)
+    for flag in ("MODE", "STRATEGY", "DEEP_RESOURCE_METRICS"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "shadow")
+    scope = make_scope()
+    history = tuple(replace(round1(), number=i, verified_evidence=2*i, known_sources=i)
+                    for i in range(1, 4))
+    def build(record, *, scalar=False, reused=False):
+        if scalar:
+            feedback = DeepRoundFeedback(scope, record, "baseline", (2, 1, 0, 0, 0), 0,
+                missing_facet_outcomes=((0, 0, 0, 0, 2, 2, 2, 0),),
+                shared_cost=(3, 1, 2, 10))
+        else:
+            cost = DeepBatchRoundCost(2, 0 if reused else 1, 0 if reused else 1,
+                0 if reused else 500, 0 if reused else 100, 10,
+                (0 if reused else 2,), (2 if reused else 0,))
+            feedback = DeepRoundFeedback(scope, record, "baseline", (2, 1, 0, 0, 0), 0,
+                batch_cost=cost, batch_missing_facets=((0, 0, 0, 0, 2, 2,
+                    0 if reused else 2, 2 if reused else 0),),
+                batch_shared_cost=(3, 1, 10, 5))
+        return DeepPlannerHint(scope, record, "inspect_semantic_support_gap", 1, 2, 0, 0,
+            missing_target_deficits=((2, 2),), feedback=feedback)
+    previous = build(history[1], scalar=case == "mixed_modes")
+    current = build(history[2], reused=case == "reuse_only")
+    if case == "unknown":
+        current = replace(current, feedback=None)
+    if case == "revoked":
+        monkeypatch.setenv("SRAF_ARC_STRATEGY", "off")
+    current = replace(current, prior_strategy_hints=(previous,))
+    assert verified_semantic_stagnation(scope, history, previous, current) is (case == "fresh")
+    memory = strategy_history_payload(scope, history, current)
+    assert (memory is not None) is (case == "fresh")
+    if memory:
+        assert [row["assessment_mode"] for row in memory["rounds"]] == ["batch", "batch"]
+        assert all(row["shared_round_cost"]["batch_callback_attempts"] == 1 for row in memory["rounds"])
+
+
+@pytest.mark.parametrize("case", ["dominates", "more_bytes", "unknown_bytes", "mixed_modes", "no_fresh"])
+def test_batch_pressure_comparison_uses_shared_calls_and_payload_not_logical_checks(monkeypatch, case):
+    from dataclasses import replace
+    from agent.adaptive_retrieval.arc_deep_local_advisory import LocalPressureAdvisory
+    from agent.adaptive_retrieval.arc_deep_planner_hint import (
+        DeepBatchRoundCost, DeepRoundFeedback, DeepPlannerHint, history_pressure_cost_comparison)
+    for flag in ("MODE", "STRATEGY", "DEEP_RESOURCE_METRICS", "TIGHTEN", "RELAX"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "shadow")
+    scope = make_scope()
+    history = tuple(replace(round1(), number=i, verified_evidence=100*i,
+                    newly_verified_evidence=40, known_sources=40*i) for i in range(1, 4))
+    def hint(record, mode, gap, calls, input_bytes, output_bytes, scalar=False, reuse=False):
+        if scalar:
+            feedback = DeepRoundFeedback(scope, record, mode, (40, 20, 1, 1, 0), 2,
+                missing_facet_outcomes=((1, 1, 1, 1, *gap, 40, 0),), shared_cost=(3, 1, 40, 10))
+        else:
+            cost = DeepBatchRoundCost(40, calls, calls, input_bytes, output_bytes, 10,
+                (0 if reuse else 40, 40), (40 if reuse else 0, 0))
+            feedback = DeepRoundFeedback(scope, record, mode, (40, 20, 1, 1, 0), 2,
+                batch_cost=cost, batch_missing_facets=((1, 1, 1, 1, *gap,
+                    0 if reuse else 40, 40 if reuse else 0),), batch_shared_cost=(3, 1, 10, 5))
+        return DeepPlannerHint(scope, record, "inspect_high_volume_coverage_gap",
+            20, 40, 5, 5, missing_target_deficits=(gap,),
+            pressure_advisory=LocalPressureAdvisory(high=(40,),
+                retained=(("all_text_axes", 20, 8),)), feedback=feedback)
+    previous = hint(history[1], "a5_focus", (3, 2), 2, 2000, 500, scalar=case == "mixed_modes")
+    current = hint(history[2], "a6_expand", (2, 1), 1,
+        3000 if case == "more_bytes" else 1000,
+        None if case == "unknown_bytes" else 250, reuse=case == "no_fresh")
+    current = replace(current, prior_strategy_hints=(previous,))
+    result = history_pressure_cost_comparison(scope, history, current)
+    assert (result is not None) is (case == "dominates")
+    if result:
+        assert result["preferred_strategy"] == "a6_expand"
+        assert [row["shared_round_cost"]["batch_callback_attempts"] for row in result["rounds"]] == [2, 1]

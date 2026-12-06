@@ -141,6 +141,9 @@ class AdaptiveJobRuntime:
     _semantic_batch_call: Callable[..., str] | None = None
     _check_semantic_batch_egress: Callable[..., bool] | None = None
     _semantic_batch_request_limit: int = 0
+    # Explicit private pilot enabling existing history/stop decisions on
+    # measured batch receipts. No public option or production startup flag.
+    _arc_deep_batch_decision_enabled: bool = False
 
     def __post_init__(self):
         if (type(self._arc_deep_hint_enabled) is not bool
@@ -164,6 +167,10 @@ class AdaptiveJobRuntime:
                     or not callable(self._check_preparation_egress)))):
             raise ValueError("adaptive_runtime_preparation_invalid")
         batch = self._semantic_batch_limits is not None
+        if (type(self._arc_deep_batch_decision_enabled) is not bool
+                or (self._arc_deep_batch_decision_enabled and not (
+                    batch and self._arc_deep_hint_enabled and self._arc_deep_feedback_enabled))):
+            raise ValueError("adaptive_runtime_batch_decision_invalid")
         if (type(self._semantic_batch_request_limit) is not int
                 or (not batch and (self._semantic_batch_request_limit != 0
                     or self._semantic_batch_call is not None
@@ -240,6 +247,16 @@ class AdaptiveJobRuntime:
             _arc_deep_candidate_expansion_enabled=self._arc_deep_candidate_expansion_enabled,
             _arc_deep_pressure_query_enabled=self._arc_deep_pressure_query_enabled,
             _arc_deep_feedback_enabled=self._arc_deep_feedback_enabled,
+            _arc_deep_facet_feedback_enabled=self._arc_deep_batch_decision_enabled,
+            _arc_deep_semantic_stop_enabled=self._arc_deep_batch_decision_enabled,
+            _arc_deep_semantic_stagnation_enabled=self._arc_deep_batch_decision_enabled,
+            _arc_deep_strategy_memory_enabled=self._arc_deep_batch_decision_enabled,
+            _arc_deep_strategy_switch_enabled=(self._arc_deep_batch_decision_enabled
+                                               and self._arc_deep_pressure_query_enabled),
+            _arc_deep_cost_choice_enabled=(self._arc_deep_batch_decision_enabled
+                                           and self._arc_deep_pressure_query_enabled),
+            _arc_deep_stagnation_reconsideration_enabled=(self._arc_deep_batch_decision_enabled
+                                                          and self._arc_deep_pressure_query_enabled),
             _cooperative_lexical_enabled=self._cooperative_lexical_enabled)
 
         def make_coordinator(prepared=None):

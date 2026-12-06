@@ -137,3 +137,5 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 - #696 batch reuse verified merged (same-HEAD isolated ES retry PASS; initial cause unknown). Candidate missing-target mask grouping with conservative cost comparison and aggregate batch/recovery caps. Next: batch-aware feedback/resource receipts, A4/A6 collaboration, trusted runtime activation and full A/B/C; real provider calibration separately authorized.
 
 - #697 differential target planning accepted. Candidate batch-aware feedback through existing planner hint. Next: batch-aware history and conservative stop/cost heuristics, A4 ranking and A6 guarded admission composition, unified task/round/Word receipts and controlled A/B/C actual-loop benchmark; real provider acceptance and authorized activation remain separate.
+
+- #698 batch-aware feedback verified merged. Candidate batch history, stop and cost selection integrated through existing private planner policy. Next A4/rank and A6 guarded evidence admission with shared per-round caps, unified observation/Word receipt, A/B/C actual-loop benchmark and separately authorized startup/provider acceptance.

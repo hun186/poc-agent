@@ -714,3 +714,71 @@ def test_batch_round_cost_invalid_or_inconsistent_counts_abstain():
                     {"callback_attempts": 18}, {"output_bytes": -1}):
         assert replace(cost, **changes).payload() is None
     assert replace(cost, output_bytes=None).payload()["output_bytes"] is None
+
+
+@pytest.mark.parametrize("case", ["enabled", "disabled", "metrics_off", "progress"])
+def test_actual_worker_batch_stagnation_uses_completed_fresh_target_checks(tmp_path, monkeypatch, case):
+    from agent.adaptive_retrieval.semantic_batch import SemanticBatchLimits
+    from test_sraf_nround_es_pit_adapter import _page
+    monkeypatch.setenv("SRAF_ARC_MODE", "shadow")
+    monkeypatch.setenv("SRAF_ARC_STRATEGY", "shadow")
+    monkeypatch.setenv("SRAF_ARC_DEEP_RESOURCE_METRICS", "off" if case == "metrics_off" else "shadow")
+    for flag in ("GROUP_FREQUENCY", "RANK", "TIGHTEN", "RELAX", "DEEP_FREQUENCY", "REVIEW_DEEP"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "off")
+    store = _queue(tmp_path)
+    job, _ = _submit(store)
+    checkpoint = NroundCheckpointStore(store.db_path)
+    fourth = _page(_verified_page("D")["hits"]["hits"] + _verified_page("E")["hits"]["hits"])
+    fake = FakeES(_verified_page("A"), _verified_page("B"), _verified_page("C"), fourth)
+    calls, prompts, reports = [], [], []
+    def forbid(*args, **kwargs):
+        raise AssertionError("scalar fallback forbidden")
+    def call(prompt, *, system_prompt, timeout):
+        number = checkpoint.get_public(job.job_id)["round_number"]
+        calls.append(number)
+        payload = json.loads(prompt)
+        matches = list(range(len(payload["targets"]))) if number == 4 else (
+            [i for i, target in enumerate(payload["targets"]) if target["kind"] == "entity"] if number == 1 else
+            [i for i, target in enumerate(payload["targets"]) if target["kind"] == "aspect"]
+            if case == "progress" and number == 3 else [])
+        return json.dumps({"results": [{"id": row["id"], "matches": matches}
+                                     for row in payload["evidence"]]})
+    def planner(prompt, **kwargs):
+        prompts.append(json.loads(prompt.split("\n", 1)[1]))
+        terms = ("外交聲明", "國際回應", "外交斡旋")
+        return json.dumps({"action": "search", "reason_code": "COVERAGE_GAP",
+                           "optional_terms": [terms[len(prompts)-1]], "target_aspects": ["外交回應"]},
+                          ensure_ascii=False)
+    runtime = AdaptiveJobRuntime(lambda: fake, planner, forbid,
+        lambda j, i: j.owner_id == "owner" and i == "news_test",
+        lambda j, c, branches: j.prompt == c.question and branches == ("CANONICAL_MAIN",),
+        lambda *a, **k: reports.append(1) or "依來源1與來源2分析。",
+        _arc_deep_hint_enabled=True, _arc_deep_feedback_enabled=True,
+        _arc_deep_batch_decision_enabled=case != "disabled",
+        _semantic_batch_limits=SemanticBatchLimits(120, 65536, 4096, adaptive_output=True),
+        _semantic_batch_call=call, _check_semantic_batch_egress=lambda *a: True,
+        _semantic_batch_request_limit=4)
+    root = tmp_path / "reports"
+    ReportJobWorker(store, root, adaptive_runtime=runtime).execute(store.claim_next())
+    stopped = case == "enabled"
+    assert calls == list(range(1, 4 if stopped else 5))
+    assert len(prompts) == (2 if stopped else 3)
+    assert len(fake.searches) == len(calls)
+    if stopped:
+        assert store.get(job.job_id).status == "failed" and not reports
+        assert not list(root.glob("*.docx"))
+    else:
+        assert store.get(job.job_id).status == "completed" and reports == [1]
+        assert list(root.glob("*.docx"))
+    if case not in ("disabled", "metrics_off"):
+        facets = prompts[1]["arc_advisory_read_only"]["facet_marginal_feedback"]
+        assert facets["assessment_mode"] == "batch"
+        assert facets["shared_round_cost"]["batch_callback_attempts"] == 1
+        assert "semantic_callback_attempts" not in facets["shared_round_cost"]
+        assert all(row["fresh_logical_checks"] == 2 for row in facets["missing_aspects"])
+
+
+def test_worker_batch_decision_pilot_requires_batch_and_feedback():
+    with pytest.raises(ValueError, match="adaptive_runtime_batch_decision_invalid"):
+        AdaptiveJobRuntime(*(lambda *a: None for _ in range(6)),
+                           _arc_deep_batch_decision_enabled=True)
