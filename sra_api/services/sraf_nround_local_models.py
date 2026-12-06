@@ -6,7 +6,7 @@ models actually run locally; a private network address is not that proof.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 import ipaddress
 import json
 import math
@@ -68,6 +68,107 @@ def _model_name(model: str) -> bool:
             and not any(x in model.lower() for x in ("cloud", "://", "..")))
 
 
+def _context_value(value):
+    # Positive exact integers only, not bool, float or a text coercion.
+    return value if type(value) is int and 1 <= value <= 2147483647 else None
+
+
+@dataclass(frozen=True, repr=False)
+class ModelContextSnapshot:
+    """Reported metadata, not proof of allocated memory or model identity."""
+    model: str
+    native: int | None
+    model_default: int | None
+    loaded: int | None
+
+    def __post_init__(self):
+        if (not _model_name(self.model)
+                or any(v is not None and _context_value(v) is None
+                       for v in (self.native, self.model_default, self.loaded))):
+            raise DeepModelError("deep_model_context_snapshot_invalid")
+
+    def effective(self, configured: int) -> int:
+        # Model-file defaults are not hard maxima. Prefer a matching loaded
+        # runtime observation; if unavailable, conservatively honor default.
+        runtime = self.loaded if self.loaded is not None else self.model_default
+        return min(v for v in (configured, self.native, runtime) if v is not None)
+
+
+def _metadata_request(endpoint, path, *, model=None, deadline):
+    """One bounded metadata-only call to the already validated private origin."""
+    try:
+        from agent.es.evidence_core.arc_private_json import _unique_pairs
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            return None
+        url = endpoint.removesuffix("/api/chat") + path
+        with requests.Session() as session:
+            session.trust_env = False
+            kwargs = dict(stream=True, allow_redirects=False,
+                          timeout=(min(3.0, remaining), min(5.0, remaining)))
+            response = (session.get(url, **kwargs) if model is None else
+                        session.post(url, json={"model": model, "verbose": False}, **kwargs))
+            with response:
+                if response.status_code != 200:
+                    return None
+                body = bytearray()
+                for chunk in response.iter_content(chunk_size=8192):
+                    if monotonic() >= deadline or len(body) + len(chunk) > 1048576:
+                        return None
+                    body.extend(chunk)
+        if monotonic() >= deadline:
+            return None
+        obj = json.loads(body, object_pairs_hook=_unique_pairs)
+        return obj if type(obj) is dict else None
+    except Exception:
+        # No raw metadata, endpoint, model name or exception text in logs.
+        return None
+
+
+def _show_context(obj):
+    if type(obj) is not dict:
+        return None, None
+    info = obj.get("model_info")
+    native = None
+    if type(info) is dict:
+        arch = info.get("general.architecture")
+        if type(arch) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,80}", arch):
+            native = _context_value(info.get(arch + ".context_length"))
+    params = obj.get("parameters")
+    defaults = []
+    if type(params) is str and len(params) <= 65536:
+        for line in params.splitlines():
+            match = re.fullmatch(r"\s*num_ctx\s+([0-9]{1,10})\s*", line)
+            if match:
+                value = _context_value(int(match.group(1)))
+                if value is not None:
+                    defaults.append(value)
+    return native, min(defaults) if defaults else None
+
+
+def _canonical_model_tag(name):
+    if not _model_name(name):
+        return None
+    return name if ":" in name.rsplit("/", 1)[-1] else name + ":latest"
+
+
+def _loaded_context(obj, model):
+    if type(obj) is not dict or type(obj.get("models")) is not list or len(obj["models"]) > 256:
+        return None
+    key = _canonical_model_tag(model)
+    values = []
+    for entry in obj["models"]:
+        if type(entry) is not dict:
+            continue
+        names = [entry[k] for k in ("name", "model") if k in entry]
+        if not names or any(_canonical_model_tag(n) != key for n in names):
+            continue
+        value = _context_value(entry.get("context_length"))
+        if value is not None:
+            values.append(value)
+    return min(values) if values else None
+
+
 @dataclass(frozen=True, repr=False)
 class LocalDeepModels:
     endpoint: str
@@ -75,13 +176,54 @@ class LocalDeepModels:
     semantic_model: str
     report_model: str
     num_ctx: int
+    _model_contexts: tuple[ModelContextSnapshot, ...] = field(default=(), repr=False)
 
     def __post_init__(self):
         object.__setattr__(self, "endpoint", _endpoint(self.endpoint))
         if (not all(_model_name(x) for x in (
                 self.planner_model, self.semantic_model, self.report_model))
-                or type(self.num_ctx) is not int or not 16384 <= self.num_ctx <= 262144):
+                or type(self.num_ctx) is not int or not 16384 <= self.num_ctx <= 262144
+                or type(self._model_contexts) is not tuple or len(self._model_contexts) > 3
+                or any(type(v) is not ModelContextSnapshot or v.model not in (
+                    self.planner_model, self.semantic_model, self.report_model) for v in self._model_contexts)
+                or len({v.model for v in self._model_contexts}) != len(self._model_contexts)):
             raise DeepModelError("deep_model_config_invalid")
+
+    def context_for(self, model: str) -> int:
+        return next((v.effective(self.num_ctx) for v in self._model_contexts
+                     if v.model == model), self.num_ctx)
+
+    def discover_contexts(self) -> LocalDeepModels:
+        """Explicit operator opt-in: bounded startup metadata only, no prompts.
+
+        Snapshot each configured model once (deduplicated). On missing/failed
+        metadata preserve the explicit operator cap; never increase it. A
+        reported smaller limit is retained even when below the old config floor.
+        The snapshot is refreshed only on trusted runtime recomposition.
+        """
+        deadline = monotonic() + 10.0
+        running = _metadata_request(self.endpoint, "/api/ps", deadline=deadline)
+        receipts = []
+        for model in dict.fromkeys((self.planner_model, self.semantic_model, self.report_model)):
+            raw = _metadata_request(self.endpoint, "/api/show", model=model, deadline=deadline)
+            native, default = _show_context(raw)
+            loaded = _loaded_context(running, model)
+            receipts.append(ModelContextSnapshot(model, native, default, loaded))
+        result = replace(self, _model_contexts=tuple(receipts))
+        for role, model in (("planner", self.planner_model), ("semantic", self.semantic_model),
+                            ("report", self.report_model)):
+            receipt = next(v for v in receipts if v.model == model)
+            try:
+                _LOG.warning("SRAF_MODEL_CONTEXT=%s", json.dumps({
+                    "role": role, "configured": self.num_ctx, "native": receipt.native,
+                    "model_default": receipt.model_default, "loaded": receipt.loaded,
+                    "effective": result.context_for(model),
+                    "metadata_available": any(v is not None for v in (
+                        receipt.native, receipt.model_default, receipt.loaded)),
+                }, sort_keys=True, separators=(",", ":")))
+            except Exception:
+                pass
+        return result
 
     def _call(self, prompt: str, *, system_prompt: str, model: str,
               timeout: float, prediction_limit: int, json_only: bool,
@@ -93,6 +235,7 @@ class LocalDeepModels:
                 or type(timeout) not in (float, int) or not math.isfinite(timeout)
                 or not 0 < timeout <= 2400):
             raise DeepModelError("deep_model_input_invalid")
+        effective_ctx = self.context_for(model)
         batch_mode = _batch_response_bytes is not None
         attempted = False
         prompt_tokens = completion_tokens = None
@@ -101,14 +244,14 @@ class LocalDeepModels:
         try:
             # Conservative input byte fence, not an exact tokenizer measurement.
             if (len(prompt.encode("utf-8")) + len(system_prompt.encode("utf-8"))
-                    + prediction_limit + 1024 > self.num_ctx):
+                    + prediction_limit + 1024 > effective_ctx):
                 raise DeepModelError("deep_model_context_budget")
             end = monotonic() + timeout
             data = {
                 "model": model, "stream": False,
                 "messages": [{"role": "system", "content": system_prompt},
                              {"role": "user", "content": prompt}],
-                "options": {"num_ctx": self.num_ctx, "num_predict": prediction_limit,
+                "options": {"num_ctx": effective_ctx, "num_predict": prediction_limit,
                             "temperature": 0},
             }
             if json_only:
@@ -145,8 +288,8 @@ class LocalDeepModels:
                     raise DeepModelError("deep_model_batch_identity")
                 p, c = obj.get("prompt_eval_count"), obj.get("eval_count")
                 if (type(p) is not int or type(c) is not int or p < 1 or c < 1
-                        or p + c > self.num_ctx or c > prediction_limit
-                        or p + prediction_limit > self.num_ctx):
+                        or p + c > effective_ctx or c > prediction_limit
+                        or p + prediction_limit > effective_ctx):
                     raise DeepModelError("deep_model_batch_usage_invalid")
                 prompt_tokens, completion_tokens = p, c
                 if (_batch_expected_prompt_tokens is not None
@@ -232,12 +375,12 @@ class LocalSemanticBatchTransport:
         if (type(self.models) is not LocalDeepModels
                 or type(self.prediction_limit) is not int
                 or not 512 <= self.prediction_limit <= 16384
-                or self.prediction_limit + 1024 >= self.models.num_ctx
+                or self.prediction_limit + 1024 >= self.models.context_for(self.models.semantic_model)
                 or (self.count_prompt_tokens is not None and not callable(self.count_prompt_tokens))):
             raise DeepModelError("deep_model_batch_config_invalid")
         object.__setattr__(self, "_limits", SemanticBatchLimits(
             report_row_limit=self.report_row_limit,
-            context_bytes=self.models.num_ctx,
+            context_bytes=self.models.context_for(self.models.semantic_model),
             response_bytes=self.prediction_limit,
             max_batches=self.max_batches,
             max_recovery_calls=self.max_recovery_calls,
@@ -264,16 +407,16 @@ class LocalSemanticBatchTransport:
                 or not prompt.strip() or system_prompt != SYSTEM_PROMPT
                 or len(prompt) > 200000 or len(system_prompt) > 32000
                 or len(prompt.encode("utf-8")) + len(system_prompt.encode("utf-8"))
-                   + self.prediction_limit + 1024 > self.models.num_ctx):
+                   + self.prediction_limit + 1024 > self.models.context_for(self.models.semantic_model)):
             return False
         count = self._expected_tokens(prompt, system_prompt)
-        return count is None or count + self.prediction_limit <= self.models.num_ctx
+        return count is None or count + self.prediction_limit <= self.models.context_for(self.models.semantic_model)
 
     def __call__(self, prompt, *, system_prompt, timeout):
         if not self._fits(prompt, system_prompt):
             raise DeepModelError("deep_model_batch_capacity_denied")
         expected = self._expected_tokens(prompt, system_prompt)
-        if expected is not None and expected + self.prediction_limit > self.models.num_ctx:
+        if expected is not None and expected + self.prediction_limit > self.models.context_for(self.models.semantic_model):
             raise DeepModelError("deep_model_batch_capacity_denied")
         return self.models._call(
             prompt, system_prompt=system_prompt, model=self.models.semantic_model,
