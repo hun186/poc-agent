@@ -14,6 +14,7 @@ from .contracts import QueryConstraints, RoundEvidenceSummary
 from .planner import (
     AdaptiveRetrievalPlanner, BoundNextRoundPlan,
     bind_next_round_plan, facet_terms_eligible, mixed_term_partitions, canonical_stall,
+    _cooperative_history_keys,
 )
 from .request_budget import RequestAdmissionBudget
 from .arc_deep_planner_hint import (DeepPlannerHint, candidate_expansion_advised,
@@ -68,6 +69,7 @@ def propose_budgeted_next_round(
     planner: AdaptiveRetrievalPlanner,
     _arc_hint=None,
     _arc_stagnation_reconsideration=None,
+    _executed_lexical=None,
 ) -> NextRoundAdmission:
     """Charge planner admission BEFORE its callable; never submit ES here.
 
@@ -109,6 +111,12 @@ def propose_budgeted_next_round(
         return stop("USER_KEYWORDS_LOCKED")
     if len(history) >= planner.max_rounds:
         return stop("ROUND_BUDGET_EXHAUSTED")
+    cooperative = planner._cooperative_lexical_enabled is True
+    if cooperative:
+        try:
+            _cooperative_history_keys(_executed_lexical, history)
+        except Exception:
+            return stop("UNTRUSTED_NEXT_ROUND_SCOPE")
     rescue = canonical_stall(history)
     snapshot = budget.snapshot()
     if rescue and not planner.semantic_stall_rescue_allowed(
@@ -135,6 +143,7 @@ def propose_budgeted_next_round(
         return stop("RESOURCE_BUDGET_EXHAUSTED")
     decision = planner.propose_next(
         constraints=constraints, history=history, budget=snapshot,
+        **({"_executed_lexical": _executed_lexical} if cooperative else {}),
         **({"_arc_hint": _arc_hint} if _arc_hint is not None else {}),
         **({"_arc_stagnation_reconsideration": _arc_stagnation_reconsideration}
            if _arc_stagnation_reconsideration is not None else {}),
@@ -185,6 +194,8 @@ def propose_budgeted_next_round(
             decision = replace(decision, _arc_facet_term_positions=())
         bound = bind_next_round_plan(
             constraints=constraints, history=history, decision=decision,
+            **({"_cooperative_enabled": True, "_executed_lexical": _executed_lexical}
+               if cooperative and planner._cooperative_lexical_enabled is True else {}),
         )
         if bound._arc_facet_term_positions:
             # Server-owned classification from the same trusted facet gaps.

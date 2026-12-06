@@ -24,7 +24,7 @@ from .evidence_ledger import (
     _es_source_keys,
 )
 from .next_round_gate import NextRoundAdmission, propose_budgeted_next_round
-from .planner import BoundNextRoundPlan
+from .planner import BoundNextRoundPlan, _validate_cooperative_lexical, _ExecutedLexical
 from .planner import AdaptiveRetrievalPlanner
 from .request_budget import RequestAdmissionBudget
 from .arc_deep_strategy_shadow import observe_deep_strategy, capture_deep_planner_hint
@@ -57,9 +57,8 @@ _RECOVERABLE_REPORT_STOPS = frozenset((
 class _RoundLexicalStrategy:
     """Private request-local snapshot; not a new scope or authorization.
 
-    This first migration preserves the legacy asymmetric query/filter policy.
-    It makes the actual lexical inputs immutable and shared before adding a
-    separately admitted cooperative replacement policy.
+    Legacy rounds preserve asymmetric query/filter inputs. A separately
+    admitted cooperative round replaces both from the same bound plan.
     """
 
     round_number: int
@@ -128,6 +127,8 @@ class AdaptiveRequestCoordinator:
         )
         self._budget = budget
         self._planner = planner
+        self._cooperative_requested = planner._cooperative_lexical_enabled is True
+        self._executed_lexical: tuple[_ExecutedLexical, ...] = ()
         self._arc_deep_semantic_reuse_enabled = _arc_deep_semantic_reuse_enabled
         self._arc_deep_semantic_rank_enabled = _arc_deep_semantic_rank_enabled
         self._arc_deep_report_tighten_enabled = _arc_deep_report_tighten_enabled
@@ -169,6 +170,9 @@ class AdaptiveRequestCoordinator:
     def _search_terms(self) -> tuple[str, ...]:
         return self._lexical_strategy.history_terms
 
+    def _lexical_policy_active(self) -> bool:
+        return self._cooperative_requested == (self._planner._cooperative_lexical_enabled is True)
+
     def _active_lexical_strategy(
         self, round_number: int, plan: BoundNextRoundPlan | None,
     ) -> _RoundLexicalStrategy:
@@ -181,7 +185,8 @@ class AdaptiveRequestCoordinator:
                     or strategy.round_number != round_number
                     or strategy.constraints is not self._constraints
                     or strategy.approved_plan is not plan
-                    or self._approved_plan is not plan):
+                    or self._approved_plan is not plan
+                    or not self._lexical_policy_active()):
                 raise ValueError("untrusted_round_lexical_strategy")
             return strategy
 
@@ -282,6 +287,9 @@ class AdaptiveRequestCoordinator:
             elif execution_token is not None:
                 self._terminate_locked("UNTRACKED_QUERY_ADMISSION")
                 return False
+            if not self._lexical_policy_active():
+                self._terminate_locked("UNTRUSTED_NEXT_ROUND_SCOPE")
+                return False
             if not self._budget.admit("es"):
                 self._terminate_locked("RESOURCE_BUDGET_EXHAUSTED")
                 return False
@@ -347,6 +355,7 @@ class AdaptiveRequestCoordinator:
             if (strategy.round_number != self._round
                     or strategy.constraints is not self._constraints
                     or strategy.approved_plan is not self._approved_plan
+                    or not self._lexical_policy_active()
                     or (_expected_lexical_strategy is not None
                         and strategy is not _expected_lexical_strategy)):
                 self._terminate_locked("EVIDENCE_VALIDATION_FAILED")
@@ -433,7 +442,8 @@ class AdaptiveRequestCoordinator:
                 raise ValueError("coverage_evaluator_required")
             with self._lock:
                 if (self._phase != "ASSESSING"
-                        or self._lexical_strategy is not strategy):
+                        or self._lexical_strategy is not strategy
+                        or not self._lexical_policy_active()):
                     raise ValueError("round_was_cancelled")
                 check_a6_commit_window()
                 record = self._ledger.append(
@@ -442,6 +452,12 @@ class AdaptiveRequestCoordinator:
                     coverage_sufficient=coverage_sufficient,
                     request_wide_attested=request_wide_attested,
                 )
+                if self._cooperative_requested:
+                    self._executed_lexical += (_ExecutedLexical(
+                        record, strategy.core_terms, strategy.optional_terms,
+                        tuple(tuple(sorted(g)) for g in strategy.term_groups),
+                        strategy.effective_terms,
+                    ),)
                 # Capture before publishing ASSESSED, from this exact ledger
                 # record and the real evaluator, not from logs or a model.
                 self._arc_hint = None
@@ -496,6 +512,11 @@ class AdaptiveRequestCoordinator:
                     round_number=self._round,
                 )
             history = self._ledger.history
+            if not self._lexical_policy_active():
+                self._terminate_locked("UNTRUSTED_NEXT_ROUND_SCOPE")
+                return NextRoundAdmission(approved=False, reason="UNTRUSTED_NEXT_ROUND_SCOPE",
+                                          round_number=min(32, self._round + 1))
+            executed = self._executed_lexical
             hint, self._arc_hint = self._arc_hint, None
             previous, self._arc_previous_feedback_hint = self._arc_previous_feedback_hint, None
             prior, self._arc_strategy_history = self._arc_strategy_history, ()
@@ -541,6 +562,7 @@ class AdaptiveRequestCoordinator:
             admission = propose_budgeted_next_round(
                 constraints=self._constraints, history=history,
                 budget=self._budget, planner=self._planner,
+                **({"_executed_lexical": executed} if self._cooperative_requested else {}),
                 **({"_arc_hint": hint} if hint is not None else {}),
                 **({"_arc_stagnation_reconsideration": reconsideration}
                    if reconsideration is not None else {}),
@@ -563,21 +585,48 @@ class AdaptiveRequestCoordinator:
             elif (admission.plan is None
                   or admission.plan.constraints is not self._constraints
                   or admission.round_number != self._round + 1
-                  or self._budget.rounds_started != self._round + 1):
+                  or self._budget.rounds_started != self._round + 1
+                  or ((admission.plan._cooperative_lexical is not None)
+                      != (self._planner._cooperative_lexical_enabled is True))
+                  or not self._lexical_policy_active()):
                 self._terminate_locked("UNTRUSTED_NEXT_ROUND_SCOPE")
                 return NextRoundAdmission(
                     approved=False, reason="UNTRUSTED_NEXT_ROUND_SCOPE",
                     round_number=min(32, self._round + 1),
                 )
             else:
+                plan = admission.plan
+                lexical = plan._cooperative_lexical
+                updates = {}
+                if lexical is not None:
+                    try:
+                        validated = _validate_cooperative_lexical(
+                            lexical.core_terms, lexical.term_groups, plan.optional_terms)
+                        if self._constraints.keyword_policy != "flexible" or lexical != validated:
+                            raise ValueError("invalid_cooperative_lexical")
+                        combined = validated.core_terms + plan.optional_terms
+                        updates = dict(
+                            core_terms=validated.core_terms,
+                            term_groups=tuple(frozenset(g) for g in validated.term_groups),
+                            effective_terms=combined,
+                        )
+                    except Exception:
+                        self._terminate_locked("UNTRUSTED_NEXT_ROUND_SCOPE")
+                        return NextRoundAdmission(
+                            approved=False, reason="UNTRUSTED_NEXT_ROUND_SCOPE",
+                            round_number=min(32, self._round + 1),
+                        )
+                else:
+                    combined = plan.optional_terms
                 self._round = admission.round_number
                 self._es_slots_this_round = 0
                 self._lexical_strategy = replace(
                     self._lexical_strategy,
                     round_number=admission.round_number,
-                    optional_terms=admission.plan.optional_terms,
-                    history_terms=admission.plan.optional_terms,
-                    approved_plan=admission.plan,
+                    optional_terms=plan.optional_terms,
+                    history_terms=combined,
+                    approved_plan=plan,
+                    **updates,
                 )
                 self._approved_plan = admission.plan
                 self._phase = "SEARCHING"
