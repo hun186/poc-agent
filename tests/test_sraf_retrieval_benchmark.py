@@ -523,3 +523,42 @@ def test_multifacet_truth_is_distinct_and_date_bound():
             passage = SimpleNamespace(date_iso=case.date, text=text)
             assert assess(target, passage) == (identity in expected)
             assert not assess(target, SimpleNamespace(date_iso="2024-01-15", text=text))
+
+
+def test_natural_matched_requires_challenge_suite():
+    from tools.sraf_retrieval_benchmark import main
+    with pytest.raises(SystemExit) as exc:
+        main(["--run-isolated", "--natural-matched-worker"])
+    assert exc.value.code == 2
+
+
+def test_natural_matched_prompt_binding_rejects_mismatch_and_prebound_scope():
+    import hashlib
+    from copy import deepcopy
+    from tools.sraf_benchmark_worker_pair import _natural_question_case, _verify_natural_matched_questions
+    from tools.sraf_benchmark_corpus import generate_corpus
+    _, cases, digest = generate_corpus(100, 43, suite="challenge")
+    natural = [_natural_question_case(case) for case in cases]
+    ordinary = {"cases": [], "corpus_digest": digest}
+    pair = {"cases": [], "corpus_digest": digest}
+    for case in natural:
+        question_digest = hashlib.sha256(case.question.encode("utf-8")).hexdigest()
+        base = {"question_digest": question_digest,
+                "natural_admission": {"compiled_from_original_question": True}}
+        ordinary["cases"].append({"case": case.ordinal, "A": {"question_digest": question_digest}})
+        pair["cases"].append({"case": case.ordinal, "truth_documents": len(case.relevant),
+            "B": deepcopy(base), "C": {**deepcopy(base), "preparation": {
+                "executed_first_round_adopted": True}}})
+    _verify_natural_matched_questions(ordinary, pair, natural)
+    for mutation in ("digest", "scope", "order", "preparation"):
+        bad = deepcopy(pair)
+        if mutation == "digest":
+            bad["cases"][0]["B"]["question_digest"] = "different"
+        elif mutation == "scope":
+            bad["cases"][0]["B"]["natural_admission"]["compiled_from_original_question"] = False
+        elif mutation == "order":
+            bad["cases"].reverse()
+        else:
+            bad["cases"][0]["B"]["preparation"] = {}
+        with pytest.raises(ValueError, match="invalid_worker_natural_admission"):
+            _verify_natural_matched_questions(ordinary, bad, natural)
