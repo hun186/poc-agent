@@ -40,6 +40,7 @@ from agent.adaptive_retrieval.coverage_evaluator import (
 )
 from agent.adaptive_retrieval.evidence_ledger import PrivateCanonicalEvidence
 from agent.adaptive_retrieval.job_checkpoint import NroundCheckpointStore
+from agent.adaptive_retrieval.semantic_batch import SemanticBatchLimits
 from agent.adaptive_retrieval.trusted_execution_loop import (
     TrustedNroundExecutionResult, run_trusted_nround,
 )
@@ -120,6 +121,9 @@ def execute_claimed_nround_job(
     check_frequency_scope: Callable[[ReportJob, QueryConstraints], bool] | None = None,
     check_review_egress: Callable[[ReportJob, QueryConstraints, str, tuple[str, ...], str, str, bool | str], bool] | None = None,
     _prepare_initial: Callable[[Callable[[], bool]], tuple[AdaptiveRequestCoordinator, Any]] | None = None,
+    _batch_limits: SemanticBatchLimits | None = None,
+    _batch_authorize: Callable[..., bool] | None = None,
+    _batch_call: Callable[..., str] | None = None,
 ) -> ClaimedNroundRetrieval:
     """Run an explicitly claimed and pre-registered N-round sidecar job.
 
@@ -136,7 +140,11 @@ def execute_claimed_nround_job(
                 or type(coordinator) is not AdaptiveRequestCoordinator
                 or type(constraints) is not QueryConstraints
                 or type(evaluator) is not RequestWideCoverageEvaluator
-                or not callable(semantic_assessor)
+                or (_batch_limits is None and not callable(semantic_assessor))
+                or (_batch_limits is None and (_batch_authorize is not None or _batch_call is not None))
+                or (_batch_limits is not None and (type(_batch_limits) is not SemanticBatchLimits
+                    or semantic_assessor is not None or not callable(_batch_authorize)
+                    or not callable(_batch_call)))
                 or (report_call is not None and not callable(report_call))
                 or (report_model_id is not None and (not callable(report_call)
                     or type(report_model_id) is not str or not 1 <= len(report_model_id) <= 128
@@ -217,6 +225,8 @@ def execute_claimed_nround_job(
             authorized_indexes=authorized_indexes,
             es_client=es_client,
             semantic_assessor=semantic_assessor,
+            _batch_limits=_batch_limits, _batch_authorize=_batch_authorize,
+            _batch_call=_batch_call,
             attest_whole_query_scope=None,
             query_for_snippet=query_for_snippet,
             job_scope_binding=binding,
