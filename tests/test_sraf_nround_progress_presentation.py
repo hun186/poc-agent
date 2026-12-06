@@ -12,6 +12,7 @@ from api.core.presenters.evidence_usage import (
 from api.core.presenters.nround_progress import (
     nround_progress_rows, safe_nround_progress,
 )
+from api.core.presenters.retrieval_execution import safe_retrieval_execution, retrieval_execution_rows
 from test_sraf_evidence_usage_presentation import _usage, _output, _render_both
 
 
@@ -227,7 +228,6 @@ def test_sanitizer_is_no_side_effect_and_does_not_reflect_ids():
 
 
 # Unified execution receipt tests: collected by the existing report CI lane.
-from api.core.presenters.retrieval_execution import safe_retrieval_execution, retrieval_execution_rows
 
 
 def _execution_sample(mode="batch"):
@@ -298,3 +298,35 @@ def test_receipt_never_implies_completion_from_partial_or_wrong_selection():
     assert not safe_retrieval_execution(receipt, {**progress, "completed_rounds": 2}, usage)
     assert not safe_retrieval_execution(receipt, progress, {**usage, "llm_input": 1})
     assert not safe_retrieval_execution(None, progress, usage)
+
+
+@pytest.mark.parametrize("mode", ["scalar", "batch"])
+def test_execution_receipt_shared_word_markdown_and_raw_json(mode):
+    receipt, _, _ = _execution_sample(mode)
+    progress = sample()
+    progress.update(round=1, completed_rounds=1)
+    progress["canonical_evidence_history"] = [{
+        "round": 1, "candidate_sources": 3, "parser_output": 4,
+        "validated_rows": 3, "fallback": 1, "verified_in_round": 3,
+        "new_verified": 3, "new_sources": 2, "cumulative_verified": 3,
+        "cumulative_sources": 2, "complete": True, "request_wide_attested": True,
+    }]
+    usage = {**_usage(), "incoming": 2, "strong": 2, "weak": 0,
+             "picked": 2, "compressed": 2, "incoming_identified_sources": 2,
+             "nround_progress": progress, "retrieval_execution": receipt}
+    receipt["rounds"][0]["secret"] = "PRIVATE_RECEIPT_SECRET"
+    output = _output(usage)
+    original = copy.deepcopy(output)
+    clean = safe_evidence_usage(usage)
+    assert "retrieval_execution" in clean
+    md, paragraphs = _render_both(output)
+    assert output == original
+    for label, value in retrieval_execution_rows(clean["retrieval_execution"],
+                                                  clean["nround_progress"], clean):
+        assert f"{label}：{value}" in md
+        assert f"{label}：{value}" in paragraphs
+    assert "PRIVATE_RECEIPT_SECRET" not in md + "\n".join(paragraphs)
+    receipt["rounds"][0]["new_canonical"] = 5
+    md, paragraphs = _render_both(output)
+    assert "未取得完整資源回執" in md + "\n".join(paragraphs)
+    assert "智慧檢索資源觀測：" not in md + "\n".join(paragraphs)
