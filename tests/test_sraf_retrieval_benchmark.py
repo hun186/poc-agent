@@ -190,3 +190,27 @@ def test_challenge_truth_rejects_single_concept_and_hypothetical_distractors():
             passage = SimpleNamespace(text=d["rawInfo"]["content"],
                 date_iso=block["Event"][0]["time_iso"])
             assert oracle(target, passage) is (d["uuid"] in case.relevant)
+
+
+@pytest.mark.parametrize("reason,expected", [
+    ("invalid_deep_pair_journal", "invalid_deep_pair_journal"),
+    ("invalid_deep_pair_observation", "invalid_deep_pair_observation"),
+    ("private_directory_required", "private_directory_required"),
+    ("PRIVATE_UNTRUSTED_MESSAGE", "see_isolated_test_contract"),
+])
+def test_isolated_failure_diagnostic_only_discloses_fixed_reason_and_repo_locations(monkeypatch, capsys, reason, expected):
+    import json
+    from tools import sraf_retrieval_benchmark as benchmark
+    def fail(*args, **kwargs):
+        raise ValueError(reason)
+    monkeypatch.setattr(benchmark, "run", fail)
+    assert benchmark.main(["--run-isolated", "--multi-round"]) == 2
+    result = json.loads(capsys.readouterr().err)
+    assert result["status"] == "BENCHMARK_FAILED"
+    assert result["reason"] == expected
+    assert result["source_locations"]
+    assert all(row["module"] in benchmark._DIAGNOSTIC_MODULES
+               and type(row["line"]) is int and row["line"] > 0
+               for row in result["source_locations"])
+    assert "PRIVATE_UNTRUSTED_MESSAGE" not in json.dumps(result)
+    assert all(not row["module"].startswith("/") for row in result["source_locations"])
