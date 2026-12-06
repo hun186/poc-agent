@@ -107,3 +107,80 @@ def test_truncation_redirect_overflow_and_report_model_mismatch(monkeypatch):
     with pytest.raises(mod.DeepModelError):
         m.plan("中" * 20000, system_prompt="system", timeout=2)
     assert len(calls) == 3
+
+
+def batch_response(content, *, prompt_tokens=100, completion_tokens=25, model="semantic:local", reason="stop"):
+    response = Response(content, reason=reason)
+    obj = json.loads(response.data)
+    obj.update(model=model, prompt_eval_count=prompt_tokens, eval_count=completion_tokens)
+    response.data = json.dumps(obj).encode()
+    return response
+
+
+def test_local_batch_planner_and_transport_share_limits_and_large_json(monkeypatch, caplog):
+    from agent.adaptive_retrieval.semantic_batch import plan_semantic_batches, validate_semantic_batch, SYSTEM_PROMPT
+    adapter = mod.LocalSemanticBatchTransport(models(), 500, prediction_limit=8192,
+                                              count_prompt_tokens=lambda p, s: 1000)
+    targets = tuple(CoverageTarget("aspect", str(i)) for i in range(8))
+    passages = tuple(PrivateCanonicalEvidence("資料", "2025-01-01", (), ()) for _ in range(125))
+    batch, = plan_semantic_batches(targets, passages, adapter.limits)
+    raw = json.dumps({"results": [{"id": i, "matches": list(range(8))}
+                                  for i in range(1, 126)]})
+    assert 4096 < len(raw) < adapter.limits.response_bytes
+    calls = wire(monkeypatch, batch_response(raw, prompt_tokens=1000, completion_tokens=2000))
+    assert validate_semantic_batch(adapter(batch.prompt, system_prompt=SYSTEM_PROMPT, timeout=10),
+                                   batch) == (frozenset(range(8)),) * 125
+    data = calls[0][1]["json"]
+    assert data["options"]["num_ctx"] == adapter.limits.context_bytes == 32768
+    assert data["options"]["num_predict"] == 8192
+    assert data["model"] == "semantic:local" and data["format"] == "json"
+    assert data["think"] is False
+    assert '"prompt_tokens":1000' in caplog.text
+    assert '"completion_tokens":2000' in caplog.text
+    assert "資料" not in caplog.text and "semantic:local" not in caplog.text
+
+
+def test_local_tokenizer_capacity_splits_before_io(monkeypatch):
+    from agent.adaptive_retrieval.semantic_batch import plan_semantic_batches, SYSTEM_PROMPT
+    calls = wire(monkeypatch)
+    def counter(prompt, system):
+        assert system == SYSTEM_PROMPT
+        return 1000 + 3000 * len(json.loads(prompt)["evidence"])
+    adapter = mod.LocalSemanticBatchTransport(models(), 500, prediction_limit=4096,
+                                              count_prompt_tokens=counter)
+    targets = (CoverageTarget("entity", "甲"),)
+    passages = tuple(PrivateCanonicalEvidence("資料", "2025-01-01", (), ()) for _ in range(20))
+    batches = plan_semantic_batches(targets, passages, adapter.limits)
+    assert [b.count for b in batches] == [9, 9, 2]
+    assert not calls
+    with pytest.raises(mod.DeepModelError):
+        adapter(json.dumps({"evidence": [1] * 10}), system_prompt=SYSTEM_PROMPT, timeout=1)
+    assert not calls
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"prompt_tokens": None}, {"prompt_tokens": True}, {"completion_tokens": 8193},
+    {"prompt_tokens": 30000}, {"prompt_tokens": 999}, {"model": "other"}, {"reason": "length"},
+])
+def test_batch_provider_rejects_missing_drifted_or_truncated_usage(monkeypatch, kwargs):
+    from agent.adaptive_retrieval.semantic_batch import SYSTEM_PROMPT
+    values = dict(prompt_tokens=1000, completion_tokens=25)
+    values.update(kwargs)
+    calls = wire(monkeypatch, batch_response('{"results":[]}', **values))
+    adapter = mod.LocalSemanticBatchTransport(models(), 120, prediction_limit=8192,
+                                              count_prompt_tokens=lambda p, s: 1000)
+    with pytest.raises(mod.DeepModelError):
+        adapter('{"evidence":[]}', system_prompt=SYSTEM_PROMPT, timeout=2)
+    assert len(calls) == 1
+
+
+def test_batch_conservative_fence_without_tokenizer_and_no_implicit_provider(monkeypatch):
+    from agent.adaptive_retrieval.semantic_batch import SYSTEM_PROMPT
+    adapter = mod.LocalSemanticBatchTransport(models(), 120)
+    calls = wire(monkeypatch, batch_response('{"results":[]}', prompt_tokens=100))
+    assert adapter('{"evidence":[]}', system_prompt=SYSTEM_PROMPT, timeout=2) == '{"results":[]}'
+    with pytest.raises(mod.DeepModelError):
+        adapter("中" * 15000, system_prompt=SYSTEM_PROMPT, timeout=2)
+    with pytest.raises(mod.DeepModelError):
+        adapter("question", system_prompt="wrong", timeout=2)
+    assert len(calls) == 1

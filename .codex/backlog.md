@@ -125,3 +125,5 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 - #690 canonical batch binding verified merged. Candidate actual private Worker batch path + request quota, exact source/prompt grant and controlled Word regression. Remaining P0 actual transport/token enforcement, cache/rank/A6 composition, bounded recovery and explicit missing results. No live egress/deployment.
 
 - #691 Worker batch callback/egress/request quota verified merged. Next candidate batch-local bounded split/retry; no partial grant on exhausted recovery. [ ] provider adapter and context/token enforcement; [ ] bounded cache/A6 composition; [ ] explicit unknown/finite report policy and sanitized end-to-end receipts. No live deployment.
+
+- #692 local recovery verified merged. Candidate explicit local batch transport and aligned planner/model capacity, optional trusted local tokenizer and provider usage. [ ] verified installed tokenizer/template and real provider private acceptance; [ ] actual startup composition and independent model/source egress authorization; [ ] cache/A6 and unknown coverage/Word trace. No live deployment.

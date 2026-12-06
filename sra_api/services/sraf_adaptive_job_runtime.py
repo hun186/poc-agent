@@ -176,6 +176,11 @@ class AdaptiveJobRuntime:
                     or self._arc_deep_semantic_rank_enabled
                     or self._arc_deep_evidence_relax_enabled))):
             raise ValueError("adaptive_runtime_semantic_batch_invalid")
+        if batch:
+            from api.services.sraf_nround_local_models import LocalSemanticBatchTransport
+            if (type(self._semantic_batch_call) is LocalSemanticBatchTransport
+                    and self._semantic_batch_limits is not self._semantic_batch_call.limits):
+                raise ValueError("adaptive_runtime_semantic_batch_capacity_mismatch")
         if not all(callable(v) for v in (
             self.es_client_factory, self.planner_call, self.semantic_assessor,
             self.check_owner_index, self.check_question_branches, self.report_call,

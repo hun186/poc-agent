@@ -529,3 +529,20 @@ def test_batch_runtime_rejects_unverified_combinations(extra):
     kwargs.update(extra)
     with pytest.raises(ValueError, match="adaptive_runtime_semantic_batch_invalid"):
         AdaptiveJobRuntime(*(lambda *a: None for _ in range(6)), **kwargs)
+
+
+def test_worker_rejects_local_batch_capacity_mismatch():
+    from api.services.sraf_nround_local_models import LocalDeepModels, LocalSemanticBatchTransport
+    from agent.adaptive_retrieval.semantic_batch import SemanticBatchLimits
+    adapter = LocalSemanticBatchTransport(
+        LocalDeepModels("http://127.0.0.1:11434", "p", "s", "r", 32768), 120)
+    with pytest.raises(ValueError, match="adaptive_runtime_semantic_batch_capacity_mismatch"):
+        AdaptiveJobRuntime(*(lambda *a: None for _ in range(6)),
+                           _semantic_batch_limits=SemanticBatchLimits(120, 65536, 4096),
+                           _semantic_batch_call=adapter, _check_semantic_batch_egress=lambda *a: True,
+                           _semantic_batch_request_limit=4)
+    runtime = AdaptiveJobRuntime(*(lambda *a: None for _ in range(6)),
+                           _semantic_batch_limits=adapter.limits,
+                           _semantic_batch_call=adapter, _check_semantic_batch_egress=lambda *a: True,
+                           _semantic_batch_request_limit=4)
+    assert runtime._semantic_batch_limits is adapter.limits

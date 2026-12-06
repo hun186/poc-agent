@@ -57,6 +57,8 @@ class SemanticBatchLimits:
     max_batches: int = 16
     envelope_reserve_bytes: int = 1024
     max_recovery_calls: int = 0
+    # Trusted, local-only capacity function; no provider IO in planning.
+    _fits_model: Callable[[str, str], bool] | None = field(default=None, repr=False)
 
     def __post_init__(self):
         if (type(self.report_row_limit) is not int or not 1 <= self.report_row_limit <= 500
@@ -64,6 +66,7 @@ class SemanticBatchLimits:
                 or type(self.response_bytes) is not int or not 128 <= self.response_bytes <= 65536
                 or type(self.max_batches) is not int or not 1 <= self.max_batches <= 32
                 or type(self.max_recovery_calls) is not int or not 0 <= self.max_recovery_calls <= 16
+                or (self._fits_model is not None and not callable(self._fits_model))
                 or type(self.envelope_reserve_bytes) is not int
                 or not 256 <= self.envelope_reserve_bytes <= 16384
                 or self.response_bytes + self.envelope_reserve_bytes + _size(SYSTEM_PROMPT)
@@ -118,6 +121,15 @@ def plan_semantic_batches(targets, passages, limits):
                 or _size(SYSTEM_PROMPT) + _size(prompt) + limits.response_bytes
                    + limits.envelope_reserve_bytes > limits.context_bytes):
             return None
+        if limits._fits_model is not None:
+            try:
+                fits = limits._fits_model(prompt, SYSTEM_PROMPT)
+            except Exception:
+                raise SemanticBatchError("semantic_batch_model_capacity_unverified") from None
+            if type(fits) is not bool:
+                raise SemanticBatchError("semantic_batch_model_capacity_unverified")
+            if not fits:
+                return None
         return SemanticBatch(entries[0]["id"], len(entries), len(targets),
                              prompt, limits.response_bytes)
 
@@ -211,6 +223,9 @@ class BatchSemanticAssessor:
             recovery_reason = None
             output_bytes = None
             try:
+                if (self.limits._fits_model is not None
+                        and self.limits._fits_model(batch.prompt, SYSTEM_PROMPT) is not True):
+                    raise SemanticBatchError("semantic_batch_model_capacity_unverified")
                 if self.authorize(batch, bound_rows) is not True:
                     raise SemanticBatchError("semantic_batch_denied")
                 status = "transport_failed"
