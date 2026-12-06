@@ -725,6 +725,8 @@ def test_actual_worker_batch_cost_reaches_next_planner_without_scalar_cost(tmp_p
         assert "供應端 Token 未觀測" in rendered
         assert "前置詞彙整備" in rendered and "已核准整備呼叫 0 次" in rendered
         assert "報告回呼 1 次" in rendered and "匯出前任務耗時" in rendered
+        assert f"局部切割 {int(mode == 'recover')} 次" in rendered
+        assert f"無效回應 {int(mode == 'recover')} 次" in rendered
     stage_logs = [json.loads(row.getMessage().split("=", 1)[1]) for row in caplog.records
                   if row.getMessage().startswith("SRAF_ARC_DEEP_JOB_STAGE_COST=")]
     assert len(stage_logs) == (0 if mode == "off" else 1)
@@ -826,6 +828,7 @@ def test_actual_worker_a4_batch_priority_preserves_all_rows_and_capacity(tmp_pat
     monkeypatch.setenv("SRAF_ARC_STRATEGY", "shadow")
     monkeypatch.setenv("SRAF_ARC_GROUP_FREQUENCY", "shadow")
     monkeypatch.setenv("SRAF_ARC_GROUP_FREQUENCY_MAX_HITS", "16" if case == "limited" else "128")
+    monkeypatch.setenv("SRAF_ARC_DEEP_RESOURCE_METRICS", "shadow")
     for flag in ("DEEP_FREQUENCY", "REVIEW_DEEP", "TIGHTEN", "RELAX"):
         monkeypatch.setenv("SRAF_ARC_" + flag, "off")
     monkeypatch.setenv("SRAF_EVIDENCE_RESCUE", "0")
@@ -881,6 +884,14 @@ def test_actual_worker_a4_batch_priority_preserves_all_rows_and_capacity(tmp_pat
         assert store.get(job.job_id).status == "completed"
         assert reports == [1] and list(root.glob("*.docx"))
         assert len(fake.searches) == 1 and len(calls) == 12
+        from docx import Document
+        doc = Document(next(root.glob("*.docx")))
+        rendered = "\n".join(p.text for p in doc.paragraphs) + "\n" + "\n".join(
+            cell.text for table in doc.tables for row in table.rows for cell in row.cells)
+        expected_ranked = (12 if enabled and case == "pilot" else
+                           1 if enabled and case == "revoked" else 0)
+        assert f"排序優先派送 {expected_ranked} 批" in rendered
+        assert f"排序撤銷恢復原序 {int(enabled and case == 'revoked')} 波" in rendered
         return calls
     baseline = execute(False, "baseline")
     actual = execute(True, "ranked")
