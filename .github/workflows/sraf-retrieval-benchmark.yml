@@ -85,6 +85,9 @@ jobs:
       - name: Natural admission adaptive deficit and sparse truth (controlled callbacks)
         run: |
           python -m tools.sraf_retrieval_benchmark --run-isolated --documents 1000 --seed 43 --top-k 10 --suite challenge --natural-stress-worker
+      - name: Natural admission separate multi-aspect truth (controlled callbacks)
+        run: |
+          python -m tools.sraf_retrieval_benchmark --run-isolated --documents 1000 --seed 43 --top-k 10 --suite challenge --natural-multifacet-worker
       - name: Remove disposable ES container
         if: always()
         run: docker rm -f sraf-benchmark-es || true
