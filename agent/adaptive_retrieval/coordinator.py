@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from threading import Lock
 from dataclasses import dataclass, field, replace
-from typing import Any, Callable
+from typing import Any, Callable, TYPE_CHECKING
 
 from agent.arc_mode import arc_shadow_enabled
 from .contracts import QueryConstraints, RoundEvidenceSummary, _bounded_text
@@ -27,6 +27,9 @@ from .next_round_gate import NextRoundAdmission, propose_budgeted_next_round
 from .planner import BoundNextRoundPlan, _validate_cooperative_lexical, _ExecutedLexical
 from .planner import AdaptiveRetrievalPlanner
 from .request_budget import RequestAdmissionBudget
+
+if TYPE_CHECKING:
+    from .query_preparation import PreparedQueryTerms
 from .arc_deep_strategy_shadow import observe_deep_strategy, capture_deep_planner_hint
 from .arc_deep_planner_hint import (hint_scope_enabled, DeepRoundFeedback, DeepPlannerHint,
                                     verified_semantic_stagnation, strategy_history_observation)
@@ -69,6 +72,7 @@ class _RoundLexicalStrategy:
     effective_terms: tuple[str, ...]
     history_terms: tuple[str, ...]
     approved_plan: BoundNextRoundPlan | None = field(repr=False)
+    prepared_initial: PreparedQueryTerms | None = field(default=None, repr=False)
 
 
 class AdaptiveRequestCoordinator:
@@ -91,6 +95,7 @@ class AdaptiveRequestCoordinator:
         _arc_deep_report_tighten_enabled: bool = False,
         _arc_deep_evidence_relax_enabled: bool = False,
         _arc_deep_a6_conditional_semantics_enabled: bool = False,
+        _prepared_initial: PreparedQueryTerms | None = None,
     ) -> None:
         if (type(constraints) is not QueryConstraints
                 or type(budget) is not RequestAdmissionBudget
@@ -116,14 +121,27 @@ class AdaptiveRequestCoordinator:
             groups.append(checked)
         for term in effective_terms:
             _bounded_text(term, limit=100)
+        core = constraints.original_core_terms
+        if _prepared_initial is not None:
+            from .query_preparation import validate_initial_preparation
+            validate_initial_preparation(_prepared_initial, constraints)
+            window = budget.snapshot()
+            if (planner._cooperative_lexical_enabled is not True
+                    or _prepared_initial._budget is not budget
+                    or budget.rounds_started != 0
+                    or window.remaining_seconds <= window.generation_reserve_seconds
+                    or term_groups != _prepared_initial.term_groups
+                    or effective_terms != _prepared_initial.effective_terms):
+                raise ValueError("initial_preparation_unverified")
+            core = _prepared_initial.core_terms
         self._constraints = constraints
         self._lexical_strategy = _RoundLexicalStrategy(
             round_number=1, constraints=constraints,
-            core_terms=constraints.original_core_terms, optional_terms=(),
+            core_terms=core, optional_terms=(),
             term_groups=tuple(frozenset(group) for group in groups),
             effective_terms=effective_terms,
-            history_terms=constraints.original_core_terms,
-            approved_plan=None,
+            history_terms=core,
+            approved_plan=None, prepared_initial=_prepared_initial,
         )
         self._budget = budget
         self._planner = planner
@@ -625,7 +643,7 @@ class AdaptiveRequestCoordinator:
                     round_number=admission.round_number,
                     optional_terms=plan.optional_terms,
                     history_terms=combined,
-                    approved_plan=plan,
+                    approved_plan=plan, prepared_initial=None,
                     **updates,
                 )
                 self._approved_plan = admission.plan

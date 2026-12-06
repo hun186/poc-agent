@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from agent.es.query_terms import compute_effective_terms
-from .contracts import QueryConstraints, _bounded_text
+from .contracts import QueryConstraints, _bounded_text, _terms
 from .request_budget import RequestAdmissionBudget
 
 
@@ -24,6 +24,7 @@ class PreparedQueryTerms:
     effective_terms: tuple[str, ...]
     term_groups: tuple[tuple[str, ...], ...]
     model_calls_claimed: int
+    _budget: RequestAdmissionBudget
 
 
 def prepare_query_terms(
@@ -113,4 +114,43 @@ def prepare_query_terms(
     if budget.preparation_calls_claimed != len(prompts):
         raise ValueError("query_preparation_accounting_mismatch")
     return PreparedQueryTerms(constraints, core, synonyms, manual, manual_terms,
-                              effective, ordered_groups, len(prompts))
+                              effective, ordered_groups, len(prompts), budget)
+
+
+def validate_initial_preparation(prepared: PreparedQueryTerms, constraints: QueryConstraints) -> None:
+    """Validate the actual first-round lexical contract, not authorize IO.
+
+    The round ledger retains up to eight core terms; all bounded aliases are
+    stored separately in the executed lexical snapshot. No silent truncation.
+    """
+    if (type(prepared) is not PreparedQueryTerms
+            or prepared.constraints is not constraints
+            or constraints.keyword_policy != "flexible"
+            or type(prepared._budget) is not RequestAdmissionBudget
+            or type(prepared.model_calls_claimed) is not int
+            or not 1 <= prepared.model_calls_claimed <= 2
+            or prepared._budget.preparation_calls_claimed != prepared.model_calls_claimed
+            or not prepared.core_terms
+            or _terms(prepared.core_terms) != prepared.core_terms
+            or type(prepared.term_groups) is not tuple
+            or len(prepared.term_groups) != len(prepared.core_terms)
+            or type(prepared.grouped_synonyms) is not tuple
+            or type(prepared.effective_terms) is not tuple
+            or not 1 <= len(prepared.effective_terms) <= 64):
+        raise ValueError("initial_preparation_unverified")
+    aliases = {}
+    for entry in prepared.grouped_synonyms:
+        if (type(entry) is not tuple or len(entry) != 2
+                or entry[0] not in prepared.core_terms or entry[0] in aliases
+                or type(entry[1]) is not tuple or not 1 <= len(entry[1]) <= 31):
+            raise ValueError("initial_preparation_unverified")
+        aliases[entry[0]] = entry[1]
+    groups = tuple((core, *aliases.get(core, ())) for core in prepared.core_terms)
+    if (prepared.term_groups != groups
+            or any(len(set(g)) != len(g) for g in groups)
+            or any(_bounded_text(t, limit=100) != t for g in groups for t in g)):
+        raise ValueError("initial_preparation_unverified")
+    effective = tuple(dict.fromkeys((*prepared.core_terms,
+                                   *(t for g in groups for t in g[1:]))))
+    if prepared.effective_terms != effective:
+        raise ValueError("initial_preparation_unverified")
