@@ -116,3 +116,96 @@ def test_exact_literal_contract_and_unbounded_date():
     assert i.target_aspects == ("外交回應", "合作進展")
     with pytest.raises(DeepScopeDenied):
         DeepOwnerGrant("owner", "stamp", ("news*",))
+
+
+
+def _egress_fixture(tmp_path, monkeypatch):
+    from hashlib import sha256
+    from api.services.sraf_deep_model_egress import DeepModelEgressGrant, PrivateModelEgressPolicy
+    from api.services.sraf_nround_local_models import LocalDeepModels
+    auth, store, scope, owner, _ = setup(tmp_path, monkeypatch)
+    scope.admit(store, principal=owner, prompt=QUESTION, idempotency_key="egress")
+    job = store.claim_next()
+    intent = AdaptiveJobIntent.from_options(job.options, job.prompt)
+    models = LocalDeepModels("http://127.0.0.1:11434", "planner:local", "semantic:local",
+                            "report:local", 32768)
+    common = dict(owner_id=job.owner_id, owner_binding=job.metadata[ADAPTIVE_OWNER_BINDING],
+                  question_sha256=sha256(job.prompt.encode()).hexdigest(), endpoint=models.endpoint)
+    prep = DeepModelEgressGrant(**common, model=models.planner_model, purpose="preparation")
+    batch = DeepModelEgressGrant(**common, model=models.semantic_model, purpose="semantic_batch",
+                                 sources=(("news_test", "allowed"),))
+    grants = [prep, batch]
+    policy = PrivateModelEgressPolicy(scope, models, lambda: tuple(grants))
+    return auth, job, intent, policy, grants
+
+
+def test_independent_preparation_egress_exact_question_and_revocation(tmp_path, monkeypatch):
+    from agent.es.query_terms import (
+        KEYWORD_EXTRACTION_SYSTEM_PROMPT, SYNONYM_EXPANSION_SYSTEM_PROMPT,
+        render_keyword_prompt, render_synonym_prompt, _build_keyword_extraction_input,
+    )
+    auth, job, intent, policy, grants = _egress_fixture(tmp_path, monkeypatch)
+    c = intent.constraints
+    prompt = render_keyword_prompt(_build_keyword_extraction_input(job.prompt.strip()))
+    synonym = render_synonym_prompt(job.prompt.strip(), ("外交", "合作"))
+    check = policy.check_preparation
+    assert check(job, c, prompt, KEYWORD_EXTRACTION_SYSTEM_PROMPT)
+    assert check(job, c, synonym, SYNONYM_EXPANSION_SYSTEM_PROMPT)
+    assert not check(job, c, prompt + " extra", KEYWORD_EXTRACTION_SYSTEM_PROMPT)
+    assert not check(job, c, synonym + " extra", SYNONYM_EXPANSION_SYSTEM_PROMPT)
+    assert not check(job, c, prompt, "other")
+    prep = grants[0]
+    for changed in (replace(prep, model="other"), replace(prep, endpoint="http://127.0.0.2:11434/api/chat"),
+                    replace(prep, question_sha256="0"*64), replace(prep, owner_binding="0"*64)):
+        grants[0] = changed
+        assert not check(job, c, prompt, KEYWORD_EXTRACTION_SYSTEM_PROMPT)
+    grants[0] = prep
+    grants.append(prep)
+    assert not check(job, c, prompt, KEYWORD_EXTRACTION_SYSTEM_PROMPT)
+    grants.pop()
+    grants.pop(0)
+    assert policy.scope.check_owner_index(job, "news_test")
+    assert not check(job, c, prompt, KEYWORD_EXTRACTION_SYSTEM_PROMPT)
+    grants.insert(0, prep)
+    auth.reject_user("owner", rejected_by="operator")
+    assert not check(job, c, prompt, KEYWORD_EXTRACTION_SYSTEM_PROMPT)
+
+
+def test_independent_batch_egress_exact_source_text_target_and_revocation(tmp_path, monkeypatch):
+    from agent.adaptive_retrieval.coverage_evaluator import RequestWideCoverageEvaluator
+    from agent.adaptive_retrieval.evidence_ledger import PrivateCanonicalEvidence, _digest
+    from agent.adaptive_retrieval.semantic_batch import (
+        plan_semantic_batches, SemanticBatchLimits, SYSTEM_PROMPT,
+    )
+    _, job, intent, policy, grants = _egress_fixture(tmp_path, monkeypatch)
+    c = intent.constraints
+    targets = RequestWideCoverageEvaluator(constraints=c, target_aspects=intent.target_aspects).targets
+    passage = PrivateCanonicalEvidence("synthetic evidence", "2023-08-03", (), ())
+    sources = (("news_test", "allowed"),)
+    rows = ((("a"*64, _digest(sources[0])), passage),)
+    batch, = plan_semantic_batches(targets, (passage,), SemanticBatchLimits(120, 32768, 4096))
+    check = policy.check_batch
+    assert check(job, c, batch, rows, sources, SYSTEM_PROMPT)
+    # Differential target masks may legitimately carry only a subset.
+    masked, = plan_semantic_batches(targets[1:], (passage,), SemanticBatchLimits(120, 32768, 4096))
+    assert check(job, c, masked, rows, sources, SYSTEM_PROMPT)
+    foreign = (("news_test", "not-allowed"),)
+    assert not check(job, c, batch, ((("a"*64, _digest(foreign[0])), passage),), foreign, SYSTEM_PROMPT)
+    assert not check(job, c, batch, rows, foreign, SYSTEM_PROMPT)
+    assert not check(job, c, batch, ((rows[0][0], replace(passage, text="altered")),), sources, SYSTEM_PROMPT)
+    assert not check(job, c, replace(batch, prompt=batch.prompt.replace(targets[0].label, "ungranted target")),
+                     rows, sources, SYSTEM_PROMPT)
+    assert not check(job, c, batch, rows, sources, "other")
+    grants.pop()
+    assert policy.scope.check_owner_index(job, "news_test")
+    assert not check(job, c, batch, rows, sources, SYSTEM_PROMPT)
+
+
+def test_model_egress_snapshot_failure_denies(tmp_path, monkeypatch):
+    from agent.es.query_terms import KEYWORD_EXTRACTION_SYSTEM_PROMPT, render_keyword_prompt
+    _, job, intent, policy, _ = _egress_fixture(tmp_path, monkeypatch)
+    def unavailable():
+        raise RuntimeError("synthetic grant source unavailable")
+    policy = replace(policy, current_grants=unavailable)
+    assert not policy.check_preparation(job, intent.constraints, render_keyword_prompt(job.prompt),
+                                        KEYWORD_EXTRACTION_SYSTEM_PROMPT)
