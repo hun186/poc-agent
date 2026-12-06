@@ -567,3 +567,42 @@ def test_ranked_batch_dispatch_keeps_exact_plan_and_recovers_without_repeating_s
     assert completed == [(6, 3, len(calls), (6, 6), (0, 0))]
     for first, pairs in grants:
         assert pairs == tuple(row[0] for row in rows[first-1:first-1+len(pairs)])
+
+
+@pytest.mark.parametrize("case", ["cap", "recovery", "revoked"])
+def test_staged_batch_round_shares_caps_and_reauthorizes_all_waves(case):
+    from agent.adaptive_retrieval.semantic_batch import (
+        BatchSemanticAssessor, SemanticBatchError, _BatchRoundState)
+    targets, passages = _batch_fixture(4)
+    rows = tuple(((str(i), "source"), p) for i, p in enumerate(passages))
+    calls, grants = [], []
+    live = [True]
+    def authorize(batch, bound):
+        grants.append(tuple(row[0] for row in bound))
+        return live[0] or bound[0][0] != rows[0][0]
+    def call(prompt, *, system_prompt):
+        payload = json.loads(prompt)
+        calls.append(payload)
+        if case == "recovery" and len(calls) in (1, 4):
+            return "{}"
+        return json.dumps({"results": [{"id": row["id"], "matches": [0, 1]}
+                                      for row in payload["evidence"]]})
+    assessor = BatchSemanticAssessor(_batch_limits(report_row_limit=8, max_batches=2,
+        max_recovery_calls=2 if case == "recovery" else 0), authorize, call)
+    state = _BatchRoundState(assessor, targets, lambda: 8-len(calls))
+    assert assessor.assess(targets, rows[:2], _round_state=state) == (frozenset({0, 1}),) * 2
+    if case == "recovery":
+        with pytest.raises(SemanticBatchError):
+            assessor.assess(targets, rows[2:3], _round_state=state, _optional=True)
+        assert len(calls) == 4
+        return
+    assert assessor.assess(targets, rows[2:3], _round_state=state, _optional=True)
+    assert assessor.assess(targets, rows[3:], _round_state=state, _optional=True) is None
+    assert len(calls) == 2
+    if case == "revoked":
+        live[0] = False
+        with pytest.raises(SemanticBatchError):
+            state.finish()
+    else:
+        state.finish()
+        assert grants.count(tuple(row[0] for row in rows[:2])) == 4
