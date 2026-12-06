@@ -240,19 +240,53 @@ class BatchSemanticAssessor:
     limits: SemanticBatchLimits
     authorize: Callable[..., bool]
     call: Callable[..., str]
+    # Paired trusted request-local hooks, never populated from model output.
+    _reuse_row: Callable[..., bool] | None = field(default=None, repr=False)
+    _remember: Callable[..., None] | None = field(default=None, repr=False)
 
     def __post_init__(self):
         if (type(self.limits) is not SemanticBatchLimits
-                or not callable(self.authorize) or not callable(self.call)):
+                or not callable(self.authorize) or not callable(self.call)
+                or (self._reuse_row is None) != (self._remember is None)
+                or (self._reuse_row is not None and (not callable(self._reuse_row)
+                                                    or not callable(self._remember)))):
             raise SemanticBatchError("invalid_semantic_batch_assessor")
 
     def assess(self, targets, rows):
         if (type(rows) is not tuple or any(type(row) is not tuple or len(row) != 2
                                          for row in rows)):
             raise SemanticBatchError("invalid_semantic_batch_rows")
+        # Separate full-positive cached rows from unresolved rows. Never
+        # reinterpret a partial positive or missing verdict as a negative.
+        # The dispatch-local ordinals of the two partitions are independent;
+        # both are mapped back to exact original row positions.
+        original_rows = rows
+        cached_positions = []
+        fresh_positions = []
+        if (type(targets) is not tuple or not 1 <= len(targets) <= 8
+                or any(type(t) is not CoverageTarget for t in targets)
+                or len(rows) > 4096
+                or any(type(row[1]) is not PrivateCanonicalEvidence for row in rows)):
+            raise SemanticBatchError("invalid_semantic_batch_input")
+        for position, row in enumerate(rows):
+            reused = False if self._reuse_row is None else self._reuse_row(targets, row)
+            if type(reused) is not bool:
+                raise SemanticBatchError("invalid_semantic_batch_reuse")
+            (cached_positions if reused else fresh_positions).append(position)
+        rows = tuple(original_rows[i] for i in fresh_positions)
+        cached_rows = tuple(original_rows[i] for i in cached_positions)
         batches = plan_semantic_batches(targets, tuple(row[1] for row in rows), self.limits)
+        cached_batches = plan_semantic_batches(targets, tuple(row[1] for row in cached_rows), self.limits)
         results = []
         successful = []
+        # Cache reuse is not an egress grant. Revalidate the exact canonical
+        # source/prompt under the same current policy, without a provider call
+        # or paid batch quota. Keep these envelopes for the final recheck.
+        for batch in cached_batches:
+            bound = cached_rows[batch.first_id - 1:batch.first_id - 1 + batch.count]
+            if self.authorize(batch, bound) is not True:
+                raise SemanticBatchError("semantic_batch_reuse_denied")
+            successful.append((batch, bound))
         # Entries carry the original batch ordinal, depth and a singleton
         # retry marker. Children retain exact original global evidence IDs.
         pending = deque((i, batch, 0, False) for i, batch in enumerate(batches, 1))
@@ -355,4 +389,16 @@ class BatchSemanticAssessor:
         for batch, bound_rows in successful:
             if self.authorize(batch, bound_rows) is not True:
                 raise SemanticBatchError("semantic_batch_denied")
-        return tuple(results)
+        combined = [None] * len(original_rows)
+        for position, verdict in zip(fresh_positions, results):
+            combined[position] = verdict
+        for position in cached_positions:
+            if self._reuse_row(targets, original_rows[position]) is not True:
+                raise SemanticBatchError("semantic_batch_reuse_revoked")
+            combined[position] = frozenset(range(len(targets)))
+        if any(item is None for item in combined):
+            raise SemanticBatchError("semantic_batch_unreviewed")
+        final = tuple(combined)
+        if self._remember is not None:
+            self._remember(targets, original_rows, final, tuple(cached_positions))
+        return final
