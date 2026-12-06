@@ -85,3 +85,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - #696/#697 isolated ES benchmark intermittent sanitized ValueError: subsequent CI passed; exact root cause unknown. #697 now emits fixed allowlisted source locations/reasons. Batch candidate feedback does not imply provider billing/token measurement or complete A/B/C; scalar-only history/stop and paired capture intentionally abstain for batch mode until adapted. Connector-only changes; Hosted CI is required for executable validation.
 
 - Batch strategy candidate compares count/byte costs, not provider billing, token usage or fixed-snapshot causal quality. Incomplete/revoked, mixed-mode or reuse-only zero-gain observations abstain. Actual hosted CI pending; no live provider or production deployment performed. Legacy paired capture still scalar-only.
+
+- A4 candidate changes only dispatch priority; immutable batch composition and full coverage remain. No early termination within a round, no claimed reduction in total inference work, no live provider quality test. A6 remains incompatible pending coordinated bounded admission. Hosted verification pending.
