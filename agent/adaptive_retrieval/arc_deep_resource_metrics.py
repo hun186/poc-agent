@@ -386,7 +386,10 @@ def observe_completed_round(measurement, *, coordinator, fetched, record, evalua
                 "es_attempts_by_kind": attempts, "planner_callback_attempts": call_delta[0],
                 **receipt}, sort_keys=True, separators=(",", ":")))
             return DeepRoundFeedback(coordinator._constraints, record, mode, delta, reduction,
-                batch_cost=batch_cost, batch_missing_facets=facets)
+                batch_cost=batch_cost, batch_missing_facets=facets,
+                batch_shared_cost=(sum(attempts.values()), call_delta[0],
+                    result["elapsed_ms_including_prior_planner"],
+                    coordinator._budget.remaining_semantic_batch_calls))
         if measurement._capture is not None:
             measurement._capture.rounds.append(dict(result, es_attempts_by_kind=dict(attempts)))
         _LOG.warning("SRAF_ARC_DEEP_ROUND_OUTCOME=%s", json.dumps(
