@@ -121,7 +121,6 @@ def run_trusted_nround(
                 type(_batch_limits) is not SemanticBatchLimits
                 or not callable(_batch_authorize) or not callable(_batch_call)
                 or semantic_assessor is not None or job_scope_binding is None
-                or coordinator._arc_deep_semantic_reuse_enabled is True
                 or coordinator._arc_deep_semantic_rank_enabled is True
                 or coordinator._arc_deep_evidence_relax_enabled is True))
             or (job_scope_binding is None and
@@ -280,6 +279,13 @@ def run_trusted_nround(
             # validity. The grant cannot invent passage/source pairs; it only
             # accepts a separate trusted semantic assessor's boolean verdict.
             staged_semantic_keys: set[tuple[str, str, int, str]] = set()
+            batch_reuse_receipt = None
+            batch_claims_before = coordinator._budget.semantic_batches_claimed
+
+            def semantic_key(target, evidence, pair):
+                index = next(i for i, item in enumerate(evaluator.targets) if item is target)
+                return (*pair, index, _digest((target.kind, target.label, evidence.text,
+                        evidence.date_iso, evidence.matched_event_times, evidence.event_ids)))
             def guarded_semantic_assessor(
                 target: CoverageTarget, evidence: PrivateCanonicalEvidence,
                 pair=None,
@@ -318,10 +324,7 @@ def run_trusted_nround(
                 if pair is not None and reuse_enabled():
                     # Include all exact private assessor input fields, not only
                     # the canonical digest (which normalizes temporal ordering).
-                    index = next(i for i, item in enumerate(evaluator.targets) if item is target)
-                    key = (*pair, index, _digest((
-                        target.kind, target.label, evidence.text, evidence.date_iso,
-                        evidence.matched_event_times, evidence.event_ids)))
+                    key = semantic_key(target, evidence, pair)
                 elif pair is not None:
                     positive_semantic_keys.clear()
                     staged_semantic_keys.clear()
@@ -391,7 +394,53 @@ def run_trusted_nround(
                         raise TrustedNroundExecutionError("semantic_batch_budget_denied")
                     return _batch_call(prompt, system_prompt=system_prompt, timeout=timeout)
 
-                batch_assessor = BatchSemanticAssessor(_batch_limits, authorize_batch, call_batch)
+                def reuse_batch_row(targets, row):
+                    pair, evidence = row
+                    if not reuse_enabled():
+                        positive_semantic_keys.clear()
+                        staged_semantic_keys.clear()
+                        return False
+                    # Verify identity, not just label equality; freshly
+                    # canonicalized pair includes exact ES source digest.
+                    if targets is not evaluator.targets or pair[1] not in source_map:
+                        raise TrustedNroundExecutionError("semantic_batch_reuse_identity")
+                    return all(semantic_key(target, evidence, pair) in positive_semantic_keys
+                               for target in targets)
+
+                def remember_batch(targets, rows, verdicts, reused_positions):
+                    nonlocal batch_reuse_receipt
+                    check_batch_live()
+                    if not reuse_enabled():
+                        positive_semantic_keys.clear()
+                        staged_semantic_keys.clear()
+                        if reused_positions:
+                            raise TrustedNroundExecutionError("semantic_reuse_scope_revoked")
+                    else:
+                        reused = set(reused_positions)
+                        for position, ((pair, evidence), indices) in enumerate(zip(rows, verdicts)):
+                            if position in reused:
+                                if not reuse_batch_row(targets, (pair, evidence)):
+                                    raise TrustedNroundExecutionError("semantic_reuse_scope_revoked")
+                                for target in targets:
+                                    note_semantic_reuse(coordinator, target)
+                            else:
+                                # Stage only actual positive decisions from
+                                # a completely validated and reauthorized
+                                # round; never store negative/unknown values.
+                                for index in sorted(indices):
+                                    if len(staged_semantic_keys) < reuse_capacity:
+                                        staged_semantic_keys.add(semantic_key(targets[index], evidence, pair))
+                    batch_reuse_receipt = {
+                        "canonical_rows": len(rows),
+                        "reused_rows": len(reused_positions),
+                        "fresh_rows": len(rows) - len(reused_positions),
+                        "positive_verdicts_reused": len(reused_positions) * len(targets),
+                    }
+
+                batch_assessor = BatchSemanticAssessor(
+                    _batch_limits, authorize_batch, call_batch,
+                    **({"_reuse_row": reuse_batch_row, "_remember": remember_batch}
+                       if coordinator._arc_deep_semantic_reuse_enabled is True else {}))
 
             # Reserve BOTH bounded scans atomically before semantic work.
             # Revalidation must not compete with unrelated ARC diagnostics.
@@ -439,7 +488,8 @@ def run_trusted_nround(
                     **({"_arc_semantic_rank_enabled": True}
                        if coordinator._arc_deep_semantic_rank_enabled is True else {}),
                     **({"_pair_assessor": guarded_semantic_assessor}
-                       if coordinator._arc_deep_semantic_reuse_enabled is True else {}),
+                       if coordinator._arc_deep_semantic_reuse_enabled is True
+                       and batch_assessor is None else {}),
                     **({"deep_rank_frequency": deep_rank_frequency} if deep_rank_frequency is not None else {}),
                 )
             try:
@@ -452,6 +502,9 @@ def run_trusted_nround(
                     job_scope_binding.clear_optional_review_sources(frozen)
             if batch_assessor is not None:
                 check_batch_live()
+                if (batch_reuse_receipt is not None and batch_reuse_receipt["reused_rows"]
+                        and not reuse_enabled()):
+                    raise TrustedNroundExecutionError("semantic_reuse_scope_revoked")
             if review_binding is not None:
                 # Independent review-egress denial alone is optional, but
                 # revocation of the underlying owner/index/branch policy
@@ -546,6 +599,16 @@ def run_trusted_nround(
             else:
                 positive_semantic_keys.clear()
             staged_semantic_keys.clear()
+            if batch_reuse_receipt is not None:
+                try:
+                    _LOG.warning("SRAF_ARC_DEEP_BATCH_REUSE=%s", json.dumps({
+                        "round": record.number, **batch_reuse_receipt,
+                        "batch_calls_claimed": coordinator._budget.semantic_batches_claimed - batch_claims_before,
+                        "scope": "completed_attested_same_request_round",
+                        "provider_llm_calls": None, "prompt_tokens": None,
+                    }, sort_keys=True, separators=(",", ":")))
+                except Exception:
+                    pass
             feedback = observe_completed_round(measurement, coordinator=coordinator,
                                     fetched=fetched, record=record, evaluator=evaluator,
                                     conditional_skips=grant._arc_a6_conditional_skips)
