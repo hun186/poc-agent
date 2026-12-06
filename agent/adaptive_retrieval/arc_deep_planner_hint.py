@@ -38,12 +38,15 @@ class DeepBatchRoundCost:
     elapsed_ms: int
     fresh_by_target: tuple[int, ...]
     reused_by_target: tuple[int, ...]
+    omitted_rows: int = 0
 
     def payload(self):
         counts = (self.rows, self.planned_batches, self.callback_attempts,
                   self.input_bytes, self.elapsed_ms)
         if (any(type(n) is not int or not 0 <= n <= cap for n, cap in zip(
                 counts, (4096, 32, 48, 48 * 1048576, 86400000)))
+                or type(self.omitted_rows) is not int
+                or not 0 <= self.omitted_rows <= 4096 - self.rows
                 or (self.output_bytes is not None and (type(self.output_bytes) is not int
                     or not 0 <= self.output_bytes <= 48 * 1048576))
                 or type(self.fresh_by_target) is not tuple
@@ -58,7 +61,10 @@ class DeepBatchRoundCost:
             return None
         return {
             "scope": "completed_round_shared_batch_callback_cost_not_provider_billing",
-            "canonical_rows": self.rows,
+            "canonical_rows": self.rows + self.omitted_rows,
+            "assessed_rows": self.rows,
+            "omitted_optional_rows": self.omitted_rows,
+            "omitted_logical_checks": self.omitted_rows * len(self.fresh_by_target),
             "planned_batches": self.planned_batches,
             "batch_callback_attempts": self.callback_attempts,
             "recovery_callback_attempts": self.callback_attempts - self.planned_batches,
@@ -102,13 +108,19 @@ class DeepRoundFeedback:
                     signal = "deficit_progress"
                 elif row["new_semantic_evidence"] or row["new_semantic_sources"]:
                     signal = "support_without_deficit_reduction"
+                elif batch["omitted_optional_rows"]:
+                    signal = ("partially_observed_no_gain" if
+                              row["fresh_logical_checks"] or row["positive_verdicts_reused"]
+                              else "unobserved")
                 elif row["fresh_logical_checks"] and batch["batch_callback_attempts"]:
                     signal = "no_observed_gain_change_approach"
                 elif row["positive_verdicts_reused"]:
                     signal = "reuse_only_no_new_gain"
                 else:
                     signal = "unobserved"
-                output.append({**row, "observed_signal": signal})
+                output.append({**row, "observed_signal": signal,
+                    **({"conditional_witness_checks_omitted": batch["omitted_optional_rows"]}
+                       if batch["omitted_optional_rows"] else {})})
             return {
                 "scope": "previous_joint_round_observation_not_causal_or_exclusion",
                 "assessment_mode": "batch",
@@ -203,7 +215,7 @@ class DeepRoundFeedback:
             if type(self.batch_cost) is not DeepBatchRoundCost:
                 return None
             batch = self.batch_cost.payload()
-            if (batch is None or self.batch_cost.rows > latest.verified_evidence
+            if (batch is None or batch["canonical_rows"] > latest.verified_evidence
                     or self.gains[2] > batch["fresh_logical_checks"] + batch["positive_verdicts_reused"]):
                 return None
             rows = self.batch_missing_facets
@@ -248,7 +260,7 @@ class DeepRoundFeedback:
                 "僅重用或未觀測不代表無效，不可因此排除必要面向或降低門檻。")
             # Existing scalar-only stopping/comparison heuristics must not
             # infer a paid witness call from a logical batch verdict.
-            stalled = stalled and bool(output) and all(
+            stalled = stalled and not batch["omitted_optional_rows"] and bool(output) and all(
                 row["fresh_logical_checks"] > 0 for row in output)
         return {"scope": "observed_previous_round_not_causal",
                 "applied_strategy": self.mode,
