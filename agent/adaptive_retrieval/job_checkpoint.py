@@ -328,6 +328,41 @@ class NroundCheckpointStore:
         except Exception:
             raise ValueError("nround_report_job_claim_unverified") from None
 
+    def verify_preparation_lease(
+        self, report_store: ReportJobStore, claimed_job: ReportJob,
+        lease_token: str,
+    ) -> bool:
+        """Verify exact current Job and owned sidecar before round one.
+
+        No scope or model egress grant. No round or ES slot is fabricated.
+        """
+        try:
+            if (not self._same_report_job_database(report_store)
+                    or type(claimed_job) is not ReportJob
+                    or not self._valid_id(claimed_job.job_id)
+                    or type(lease_token) is not str
+                    or re.fullmatch(r"[A-Za-z0-9_-]{43}", lease_token) is None):
+                return False
+
+            def op(con):
+                if not self._running_report_job_matches(con, claimed_job):
+                    return False
+                row = con.execute(
+                    f"SELECT state,phase,lease_hash,round_number,completed_rounds,"
+                    f"es_calls_this_round,termination FROM {_TABLE} WHERE job_id=?",
+                    (claimed_job.job_id,),
+                ).fetchone()
+                return (row is not None and row["state"] == "RUNNING"
+                        and row["phase"] == "SEARCHING"
+                        and row["lease_hash"] == self._hash(lease_token)
+                        and row["round_number"] == row["completed_rounds"] == 0
+                        and row["es_calls_this_round"] == 0
+                        and row["termination"] == "NONE")
+
+            return self._write(op)
+        except Exception:
+            return False
+
     def verify_active_retrieval_lease(
         self, report_store: ReportJobStore, claimed_job: ReportJob,
         lease_token: str, *, round_number: int,
