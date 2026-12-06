@@ -312,8 +312,12 @@ def evidence_usage_rows(raw: Any) -> list[tuple[str, str]]:
     lines.extend(topic_adaptive_rows(u.get("topic_adaptive")))
     lines.extend(review_rows(u.get("review")))
     lines.extend(nround_progress_rows(u.get("nround_progress")))
-    lines.extend(retrieval_execution_rows(u.get("retrieval_execution"),
-                                         u.get("nround_progress"), u))
+    execution_lines = retrieval_execution_rows(u.get("retrieval_execution"),
+                                               u.get("nround_progress"), u)
+    lines.extend(execution_lines)
+    if (not execution_lines and u.get("nround_progress", {}).get("termination") == "SUFFICIENT"):
+        lines.append(("智慧檢索觀測狀態", "未取得完整資源回執（未啟用、缺失或未通過核對）；"
+                      "不能視為零次呼叫或零成本。"))
     citation = u.get("citation_labels")
     if citation:
         lines.append(("來源編號一致性", CITATION_STATUSES[citation["status"]]))
