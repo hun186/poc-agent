@@ -128,8 +128,7 @@ def prepare_private_semantic_grant(
             or (_batch_assessor is None and not callable(assessor))
             or (_batch_assessor is not None and (
                 type(_batch_assessor) is not BatchSemanticAssessor or assessor is not None
-                or _pair_assessor is not None or _arc_deep_a6_scope is not None
-                or _arc_semantic_rank_enabled is not False))
+                or _pair_assessor is not None or _arc_deep_a6_scope is not None))
             or (_pair_assessor is not None and not callable(_pair_assessor))
             or type(_arc_semantic_rank_enabled) is not bool
             or (_arc_a6_conditional_scope is not None and (
@@ -224,7 +223,9 @@ def prepare_private_semantic_grant(
 
         if _batch_assessor is not None:
             ordered = tuple((pair, captured[pair]) for pair in sorted(captured))
-            verdicts = _batch_assessor.assess(targets, ordered)
+            verdicts = _batch_assessor.assess(targets, ordered,
+                **({"_rank_order": tuple(rank_order), "_rank_live": semantic_rank_scope_enabled}
+                   if rank_order else {}))
             if len(verdicts) != len(ordered):
                 raise ValueError("incomplete_semantic_batch")
             for (pair, _), indices in zip(ordered, verdicts):

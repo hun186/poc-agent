@@ -525,3 +525,45 @@ def test_differential_groups_share_recovery_budget_and_never_publish_partial():
         assessor.assess(targets, rows)
     assert [len(p["evidence"]) for p in calls] == [2, 1, 1, 2]
     assert not remembered
+
+
+@pytest.mark.parametrize("case", ["rank", "revoked", "off", "invalid", "recover"])
+def test_ranked_batch_dispatch_keeps_exact_plan_and_recovers_without_repeating_success(case):
+    from agent.adaptive_retrieval.semantic_batch import BatchSemanticAssessor
+    targets, passages = _batch_fixture(6)
+    rows = tuple(((str(i), "source"), p) for i, p in enumerate(passages))
+    # Three two-row envelopes: rank the final batch before the first two.
+    order = tuple(rows[i][0] for i in (4, 5, 2, 3, 0, 1))
+    if case == "invalid":
+        order = order[:-1] + (order[0],)
+    live = [case != "off"]
+    calls, grants, completed = [], [], []
+    def authorize(batch, bound):
+        grants.append((batch.first_id, tuple(row[0] for row in bound)))
+        return True
+    def call(prompt, *, system_prompt):
+        payload = json.loads(prompt)
+        ids = tuple(row["id"] for row in payload["evidence"])
+        calls.append(ids)
+        if case == "revoked" and len(calls) == 1:
+            live[0] = False
+        if case == "recover" and ids == (3, 4):
+            return "{}"
+        return json.dumps({"results": [{"id": i, "matches": [i % 2]} for i in ids]})
+    assessor = BatchSemanticAssessor(
+        _batch_limits(report_row_limit=8, adaptive_output=True,
+                      max_recovery_calls=2 if case == "recover" else 0),
+        authorize, call, _observe_completed=lambda *args: completed.append(args))
+    result = assessor.assess(targets, rows, _rank_order=order, _rank_live=lambda: live[0])
+    assert result == tuple(frozenset({i % 2}) for i in range(1, 7))
+    expected = {
+        "rank": [(5, 6), (3, 4), (1, 2)],
+        "revoked": [(5, 6), (1, 2), (3, 4)],
+        "off": [(1, 2), (3, 4), (5, 6)],
+        "invalid": [(1, 2), (3, 4), (5, 6)],
+        "recover": [(5, 6), (3, 4), (3,), (4,), (1, 2)],
+    }
+    assert calls == expected[case]
+    assert completed == [(6, 3, len(calls), (6, 6), (0, 0))]
+    for first, pairs in grants:
+        assert pairs == tuple(row[0] for row in rows[first-1:first-1+len(pairs)])

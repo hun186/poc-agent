@@ -123,7 +123,6 @@ def run_trusted_nround(
                 or not callable(_batch_authorize) or not callable(_batch_call)
                 or semantic_assessor is not None or job_scope_binding is None
                 or _observation_capture is not None  # legacy scalar comparison schema
-                or coordinator._arc_deep_semantic_rank_enabled is True
                 or coordinator._arc_deep_evidence_relax_enabled is True))
             or (job_scope_binding is None and
                 not callable(attest_whole_query_scope))

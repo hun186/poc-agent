@@ -179,7 +179,6 @@ class AdaptiveJobRuntime:
                     or not callable(self._semantic_batch_call)
                     or not callable(self._check_semantic_batch_egress)
                     or not 1 <= self._semantic_batch_request_limit <= 128
-                    or self._arc_deep_semantic_rank_enabled
                     or self._arc_deep_evidence_relax_enabled))):
             raise ValueError("adaptive_runtime_semantic_batch_invalid")
         if batch:
