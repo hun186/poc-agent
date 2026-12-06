@@ -15,7 +15,7 @@ import sys
 import uuid
 from time import monotonic
 
-from tools.sraf_benchmark_corpus import VERSION, generate_corpus
+from tools.sraf_benchmark_corpus import VERSION, CHALLENGE_VERSION, generate_corpus
 
 ENDPOINT = "http://127.0.0.1:19200"
 CLUSTER = "sraf-benchmark-ephemeral"
@@ -44,7 +44,7 @@ def _complete(response):
              "incomplete_search")
 
 
-def run(documents, seed, top_k, *, multi_round=False):
+def run(documents, seed, top_k, *, multi_round=False, suite="original"):
     # Never import report_agent or use application ES configuration.
     from elasticsearch import Elasticsearch, helpers
     from agent.es.mock_es_client import MAPPING, MOCK_INDEX
@@ -53,7 +53,7 @@ def run(documents, seed, top_k, *, multi_round=False):
     from agent.adaptive_retrieval.es_pit_adapter import _query
 
     _require(type(top_k) is int and 1 <= top_k <= 100, "invalid_top_k")
-    docs, cases, digest = generate_corpus(documents, seed)
+    docs, cases, digest = generate_corpus(documents, seed, suite=suite)
     known = {d["uuid"] for d in docs}
     index = "sraf-benchmark-" + uuid.uuid4().hex
     with Elasticsearch(ENDPOINT, request_timeout=30, max_retries=0,
@@ -135,12 +135,14 @@ def run(documents, seed, top_k, *, multi_round=False):
         paired = cooperative_paired = None
         if multi_round:
             from tools.sraf_benchmark_multiround import run_controlled_pairs
-            paired = run_controlled_pairs(client, index, docs, cases, digest)
+            paired = run_controlled_pairs(client, index, docs, cases, digest,
+                                          challenge=suite == "challenge")
             cooperative_paired = run_controlled_pairs(client, index, docs, cases, digest,
-                                                      cooperative=True)
+                                                      cooperative=True, challenge=suite == "challenge")
         _require(client.count(index=index).body["count"] == documents, "final_count_mismatch")
     return {"schema": "sraf_retrieval_benchmark_query_diagnostics_v1",
-            "corpus_version": VERSION, "corpus_digest": digest, "seed": seed,
+            "corpus_version": CHALLENGE_VERSION if suite == "challenge" else VERSION,
+            "corpus_digest": digest, "seed": seed,
             "documents": documents, "top_k": top_k, "server_version": SERVER_VERSION,
             "scope": "actual_es_fixed_query_diagnostics_not_multiround_ab",
             "same_read_only_pit_chain": True, "llm_executed": False,
@@ -154,6 +156,7 @@ def main(argv=None):
     parser.add_argument("--documents", type=int, default=1000)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--top-k", type=int, default=10)
+    parser.add_argument("--suite", choices=("original", "challenge"), default="original")
     parser.add_argument("--run-isolated", action="store_true", required=True)
     parser.add_argument("--multi-round", action="store_true",
                         help="also run controlled actual multi-round paired experiment")
@@ -166,7 +169,8 @@ def main(argv=None):
     os.environ.update(SRAF_ARC_MODE="off", SRAF_STRUCTURED_FIELD_EXPANSION="off",
                       SRA_REFERENCE_TEXT_FIELD="rawInfo.content")
     try:
-        report = run(args.documents, args.seed, args.top_k, multi_round=args.multi_round)
+        report = run(args.documents, args.seed, args.top_k, multi_round=args.multi_round,
+                     suite=args.suite)
         print(json.dumps(report, sort_keys=True))
         if args.multi_round and not all(report[key]["all_attempts_comparable"] for key in (
                 "controlled_multiround", "controlled_cooperative_multiround")):
@@ -182,7 +186,8 @@ def main(argv=None):
                               "wrong_event_date_retrieved", "unbound_canonical_evidence",
                               "pit_cleanup_failed",
                               "final_count_mismatch", "invalid_top_k", "invalid_benchmark_size_or_seed",
-                              "cooperative_history_not_attested", "unexpected_cooperative_history"
+                              "cooperative_history_not_attested", "unexpected_cooperative_history",
+                              "invalid_benchmark_suite", "semantic_source_identity_mismatch"
                           } else "see_isolated_test_contract"}), file=sys.stderr)
         return 2
     return 0

@@ -56,6 +56,9 @@ jobs:
       - name: Real ES synthetic corpus retrieval diagnostics
         run: |
           python -m tools.sraf_retrieval_benchmark --run-isolated --documents 1000 --seed 42 --top-k 10 --multi-round
+      - name: Real ES independent-concept and sparse-truth challenge
+        run: |
+          python -m tools.sraf_retrieval_benchmark --run-isolated --documents 1000 --seed 43 --top-k 10 --multi-round --suite challenge
       - name: Remove disposable ES container
         if: always()
         run: docker rm -f sraf-benchmark-es || true

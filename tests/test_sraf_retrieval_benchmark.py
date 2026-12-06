@@ -125,3 +125,68 @@ def test_cooperative_controlled_callback_uses_only_question_vocabulary_and_histo
                     "missing_aspects": ["貨運 延誤"]})
     assert call(new) == {"action": "stop", "reason_code": "NO_EXPECTED_GAIN",
                          "optional_terms": [], "target_aspects": []}
+
+
+def test_challenge_corpus_is_separate_and_deterministic():
+    original = generate_corpus(1000, 42)
+    docs, cases, digest = generate_corpus(1000, 42, suite="challenge")
+    assert (docs, cases, digest) == generate_corpus(1000, 42, suite="challenge")
+    assert digest != original[2]
+    assert digest != generate_corpus(1000, 43, suite="challenge")[2]
+    assert generate_corpus(1000, 42) == original
+    assert [c.scenario for c in cases] == [
+        "independent_concepts", "already_sufficient", "sparse_truth"]
+    assert [len(c.relevant) for c in cases] == [6, 6, 2]
+    assert all(len(c.wrong_date) == 2 for c in cases)
+    by_id = {d["uuid"]: d for d in docs}
+    for case in cases:
+        assert not (case.relevant & case.wrong_date)
+        assert all(by_id[i]["multidim_event_json"][0]["Event"][0]["time_iso"] == case.date
+                   for i in case.relevant)
+        assert all(by_id[i]["multidim_event_json"][0]["Event"][0]["time_iso"] != case.date
+                   for i in case.wrong_date)
+        assert len({by_id[i]["rawInfo"]["content"] for i in case.relevant}) == len(case.relevant)
+    assert cases[0].concept_groups == (("洪水", "淹水"), ("封路", "道路管制"))
+    with pytest.raises(ValueError, match="invalid_benchmark_suite"):
+        generate_corpus(100, 42, suite="unsupported")
+
+
+def test_challenge_proposal_preserves_independent_concepts_and_stops_when_sufficient():
+    import json
+    from types import SimpleNamespace
+    from tools.sraf_benchmark_multiround import proposal_callback
+    # No truth or scenario label is provided to the controlled planner.
+    query = SimpleNamespace(entity="霧川區", core_terms=("洪水", "封路"),
+                            expansion=("淹水", "道路管制"),
+                            concept_groups=(("洪水", "淹水"), ("封路", "道路管制")))
+    propose = proposal_callback(query, cooperative=True)
+    history = [{"search_terms": list(query.core_terms), "missing_aspects": ["洪水 封路"]}]
+
+    def call():
+        return json.loads(propose("data\n" + json.dumps({"prior_rounds": history}),
+                                  system_prompt="test"))
+
+    first = call()
+    assert first["replacement_term_groups"] == [["霧川區"], ["洪水", "淹水"], ["封路"]]
+    history.append({"search_terms": first["replacement_core_terms"] + first["optional_terms"],
+                    "missing_aspects": ["洪水 封路"]})
+    second = call()
+    assert second["replacement_term_groups"] == [
+        ["霧川區"], ["洪水", "淹水"], ["封路", "道路管制"]]
+    history[-1]["missing_aspects"] = []
+    assert call()["action"] == "stop"
+
+
+def test_challenge_truth_rejects_single_concept_and_hypothetical_distractors():
+    from types import SimpleNamespace
+    from tools.sraf_benchmark_multiround import truth_assessor
+    docs, cases, _ = generate_corpus(100, 42, suite="challenge")
+    for case in cases:
+        facet = " ".join(case.core_terms)
+        oracle = truth_assessor(case, docs, facet)
+        target = SimpleNamespace(kind="aspect", label=facet)
+        for d in docs:
+            block = d["multidim_event_json"][0]
+            passage = SimpleNamespace(text=d["rawInfo"]["content"],
+                date_iso=block["Event"][0]["time_iso"])
+            assert oracle(target, passage) is (d["uuid"] in case.relevant)
