@@ -24,6 +24,7 @@ class DeepStartupConfig:
     policy: DeepGrantConfig
     models: LocalDeepModels
     chat_auto_base_url: str | None = None
+    context_discovery: bool = False
 
 
 def validate_chat_public_base(value: str) -> str:
@@ -103,6 +104,9 @@ def load_deep_startup_config(env: Mapping[str, str]) -> DeepStartupConfig | None
             raise ValueError
         chat_base = (validate_chat_public_base(_required(env, "PUBLIC_API_BASE", 512))
                      if chat_flag == "1" else None)
-        return DeepStartupConfig(policy, models, chat_base)
+        discovery = env.get("SRAF_DEEP_CONTEXT_DISCOVERY", "0")
+        if discovery not in ("0", "1"):
+            raise ValueError
+        return DeepStartupConfig(policy, models, chat_base, discovery == "1")
     except Exception:
         raise DeepStartupConfigError("deep_startup_config_invalid") from None
