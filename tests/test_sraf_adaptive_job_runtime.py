@@ -315,3 +315,115 @@ def test_cooperative_pilot_not_public_or_persisted(tmp_path):
     assert "_cooperative_lexical_enabled" not in json.dumps(job.options)
     with pytest.raises(ValidationError):
         ReportJobCreate(prompt=job.prompt, options={"_cooperative_lexical_enabled": True})
+
+
+@pytest.mark.parametrize("mode", ["success", "deny", "revoke", "lease_lost", "invalid", "locked", "default"])
+def test_worker_original_preparation_under_owned_lease(tmp_path, monkeypatch, mode):
+    from agent.adaptive_retrieval import es_pit_adapter, trusted_execution_loop
+    from agent.es import query_terms
+    import api.services.report_job_worker as worker_mod
+    from test_sraf_nround_trusted_execution_loop import _cooperative_page
+    from docx import Document
+
+    monkeypatch.setenv("SRAF_ARC_MODE", "off")
+    def forbid(*a, **k):
+        raise AssertionError("ordinary transport must not execute")
+    monkeypatch.setattr(worker_mod, "execute_agent_turn", forbid)
+    monkeypatch.setattr(query_terms, "call_llm", forbid)
+    store = _queue(tmp_path)
+    intent = _intent()
+    if mode == "locked":
+        intent = replace(intent, constraints=replace(intent.constraints, keyword_policy="user_locked"))
+    job, _ = _submit(store, intent=intent)
+    checkpoint = NroundCheckpointStore(store.db_path)
+    fake = FakeES(_verified_page("A"), _cooperative_page())
+    prompts, grants, queries, evidence_groups, plans, reports, factory = [], [], [], [], [], [], []
+    allowed = [True]
+    original_query = es_pit_adapter.build_main_query_body
+    original_grant = trusted_execution_loop.prepare_private_semantic_grant
+
+    def capture_query(**kw):
+        queries.append((tuple(kw["core_terms"]), tuple(kw["effective_terms"])))
+        return original_query(**kw)
+    def capture_grant(**kw):
+        evidence_groups.append((tuple(frozenset(g) for g in kw["term_groups"]),
+                                tuple(kw["effective_terms"])))
+        return original_grant(**kw)
+
+    def authorize(live, scope, prompt, system_prompt):
+        assert live.job_id == job.job_id and live.status == "running"
+        assert scope == intent.constraints and scope.question == live.prompt
+        state = checkpoint.get_public(job.job_id)
+        assert state["state"] == "RUNNING" and state["round_number"] == 0
+        assert state["es_calls_this_round"] == 0
+        grants.append((prompt, system_prompt))
+        return mode != "deny" and allowed[0]
+
+    def preparation(prompt, *, system_prompt, timeout):
+        assert (prompt, system_prompt) in grants and 0 < timeout <= 60
+        assert checkpoint.get_public(job.job_id)["round_number"] == 0
+        prompts.append((prompt, system_prompt))
+        if mode == "revoke":
+            allowed[0] = False
+        if mode == "lease_lost":
+            checkpoint.interrupt_running()
+        if mode == "invalid":
+            return "[1]"
+        return json.dumps(["甲軸", "乙軸"] if len(prompts) == 1 else
+                          {"乙軸": ["丙軸"]}, ensure_ascii=False)
+
+    def planner(prompt, *, system_prompt, timeout):
+        plans.append(json.loads(prompt.split("\n", 1)[1]))
+        return json.dumps({"action": "search", "reason_code": "COVERAGE_GAP",
+                           "optional_terms": ["聯合國聲明"], "target_aspects": ["外交回應"],
+                           "replacement_core_terms": ["甲軸", "外交回應"],
+                           "replacement_term_groups": [["甲軸"], ["外交回應", "聯合國聲明"]]},
+                          ensure_ascii=False)
+
+    monkeypatch.setattr(es_pit_adapter, "build_main_query_body", capture_query)
+    monkeypatch.setattr(trusted_execution_loop, "prepare_private_semantic_grant", capture_grant)
+    runtime = AdaptiveJobRuntime(
+        lambda: factory.append(1) or fake, planner,
+        lambda target, evidence, timeout: "甲軸" in evidence.text,
+        lambda j, i: j.owner_id == "owner" and i == "news_test",
+        lambda j, c, branches: c == intent.constraints and branches == ("CANONICAL_MAIN",),
+        lambda *a, **k: reports.append(1) or "依來源1與來源2分析。",
+        _cooperative_lexical_enabled=True,
+        _preparation_call=None if mode == "default" else preparation,
+        _check_preparation_egress=None if mode == "default" else authorize,
+    )
+    root = tmp_path / "reports"
+    ReportJobWorker(store, root, adaptive_runtime=runtime).execute(store.claim_next())
+    persisted = store.get(job.job_id)
+    assert persisted.options == job.options
+    if mode in ("deny", "revoke", "lease_lost", "invalid"):
+        assert len(prompts) == (0 if mode == "deny" else 1)
+        assert persisted.status == "failed"
+        assert checkpoint.get_public(job.job_id)["state"] in ("FAILED", "INTERRUPTED")
+        assert not factory and not fake.calls and not plans and not reports
+        assert not list(root.glob("*.docx"))
+        return
+    if mode in ("default", "locked"):
+        assert not prompts and not grants
+        assert queries[0][0] == intent.constraints.original_core_terms
+        return
+    assert len(prompts) == 2 and len(plans) == 1 and len(factory) == 1
+    assert queries[0][0] == ("甲軸", "乙軸")
+    assert set(queries[0][1]) == {"甲軸", "乙軸", "丙軸"}
+    assert evidence_groups[0][1] == queries[0][1]
+    assert frozenset(("乙軸", "丙軸")) in evidence_groups[0][0]
+    assert queries[1][0] == ("甲軸", "外交回應")
+    assert plans[0]["cooperative_lexical_strategy"]["previous_executed_strategies"][0]["core_terms"] == ["甲軸", "乙軸"]
+    assert persisted.status == "completed" and reports == [1]
+    assert "多輪分析範圍" in "\n".join(
+        p.text for p in Document(root / persisted.docx_basename).paragraphs)
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"_preparation_call": lambda *a: ""},
+    {"_check_preparation_egress": lambda *a: True},
+    {"_preparation_call": lambda *a: "", "_check_preparation_egress": lambda *a: True},
+])
+def test_preparation_callbacks_require_explicit_cooperative_pair(kwargs):
+    with pytest.raises(ValueError, match="adaptive_runtime_preparation_invalid"):
+        AdaptiveJobRuntime(*(lambda *a: None for _ in range(6)), **kwargs)
