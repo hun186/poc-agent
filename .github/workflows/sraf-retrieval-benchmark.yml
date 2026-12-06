@@ -91,6 +91,9 @@ jobs:
       - name: Matched natural questions through actual A/B/C Workers (controlled callbacks)
         run: |
           python -m tools.sraf_retrieval_benchmark --run-isolated --documents 1000 --seed 43 --top-k 10 --suite challenge --natural-matched-worker
+      - name: Natural signed-bearer ASGI admission to actual Worker and download
+        run: |
+          python -m tools.sraf_retrieval_benchmark --run-isolated --documents 1000 --seed 43 --top-k 10 --suite challenge --natural-http-worker
       - name: Remove disposable ES container
         if: always()
         run: docker rm -f sraf-benchmark-es || true

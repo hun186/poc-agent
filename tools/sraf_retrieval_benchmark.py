@@ -147,7 +147,8 @@ def _complete(response):
 
 def run(documents, seed, top_k, *, multi_round=False, suite="original", worker_pair=False,
         worker_min_support=2, ordinary_worker=False, prepared_worker=False, natural_admission_worker=False,
-        natural_stress_worker=False, natural_multifacet_worker=False, natural_matched_worker=False):
+        natural_stress_worker=False, natural_multifacet_worker=False, natural_matched_worker=False,
+        natural_http_worker=False):
     # Only explicit worker_pair imports the controlled report path; never
     # use application ES configuration for this benchmark.
     from elasticsearch import Elasticsearch, helpers
@@ -170,6 +171,8 @@ def run(documents, seed, top_k, *, multi_round=False, suite="original", worker_p
     _require(type(natural_multifacet_worker) is bool and (not natural_multifacet_worker or suite == "challenge"),
              "invalid_worker_natural_admission")
     _require(type(natural_matched_worker) is bool and (not natural_matched_worker or suite == "challenge"),
+             "invalid_worker_natural_admission")
+    _require(type(natural_http_worker) is bool and (not natural_http_worker or suite == "challenge"),
              "invalid_worker_natural_admission")
     docs, cases, digest = generate_corpus(documents, seed, suite=suite)
     known = {d["uuid"] for d in docs}
@@ -295,6 +298,12 @@ def run(documents, seed, top_k, *, multi_round=False, suite="original", worker_p
         if natural_matched_worker:
             from tools.sraf_benchmark_worker_pair import run_controlled_natural_matched
             natural_matched = run_controlled_natural_matched(client, index, docs, cases, digest)
+        natural_http = None
+        if natural_http_worker:
+            from tools.sraf_benchmark_worker_pair import run_controlled_prepared_worker
+            natural_http = [run_controlled_prepared_worker(
+                client, index, docs, cases, digest, natural_admission=True, http_admission=True,
+                scenario=scenario) for scenario in ("independent_concepts", "sparse_truth")]
         _require(client.count(index=index).body["count"] == documents, "final_count_mismatch")
     return {"schema": "sraf_retrieval_benchmark_query_diagnostics_v1",
             "corpus_version": CHALLENGE_VERSION if suite == "challenge" else VERSION,
@@ -311,6 +320,7 @@ def run(documents, seed, top_k, *, multi_round=False, suite="original", worker_p
             **({"controlled_natural_stress_worker": natural_stress} if natural_stress_worker else {}),
             **({"controlled_natural_multifacet_worker": natural_multifacet} if natural_multifacet_worker else {}),
             **({"controlled_natural_matched_worker": natural_matched} if natural_matched_worker else {}),
+            **({"controlled_natural_http_worker": natural_http} if natural_http_worker else {}),
             **({"controlled_ordinary_worker": ordinary,
                 "matched_worker_receipt": matched_worker_receipt(ordinary, worker)} if ordinary_worker else {})}
 
@@ -373,7 +383,11 @@ def main(argv=None):
                         help="separate two-aspect natural admission and actual C Worker probe")
     parser.add_argument("--natural-matched-worker", action="store_true",
                         help="separate matched natural A/B/C actual Worker comparison")
+    parser.add_argument("--natural-http-worker", action="store_true",
+                        help="isolated signed-bearer ASGI admission and actual Worker download")
     args = parser.parse_args(argv)
+    if args.natural_http_worker and args.suite != "challenge":
+        parser.error("--natural-http-worker requires --suite challenge")
     if args.natural_matched_worker and args.suite != "challenge":
         parser.error("--natural-matched-worker requires --suite challenge")
     if args.natural_multifacet_worker and args.suite != "challenge":
@@ -402,7 +416,8 @@ def main(argv=None):
                      prepared_worker=args.prepared_worker, natural_admission_worker=args.natural_admission_worker,
                      natural_stress_worker=args.natural_stress_worker,
                      natural_multifacet_worker=args.natural_multifacet_worker,
-                     natural_matched_worker=args.natural_matched_worker)
+                     natural_matched_worker=args.natural_matched_worker,
+                     natural_http_worker=args.natural_http_worker)
         print(json.dumps(report, sort_keys=True))
         if args.multi_round and not all(report[key]["all_attempts_comparable"] for key in (
                 "controlled_multiround", "controlled_cooperative_multiround")):

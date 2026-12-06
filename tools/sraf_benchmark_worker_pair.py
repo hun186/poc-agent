@@ -6,10 +6,12 @@ LLM, no provider tokens, no factual report-quality or causal superiority claim.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import replace
 import hashlib
 import json
 import os
+import secrets
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic_ns
@@ -123,8 +125,116 @@ def _multifacet_truth(case, docs):
     return truth, assess
 
 
+
+@contextmanager
+def _isolated_signed_identity(root, index):
+    """Temporary real AuthStore and signed bearer credentials; no live accounts."""
+    import api.services.auth_store as auth_store_module
+    from api.services.auth_support import AuthUser
+    from api.services.auth_tokens import create_token
+    from api.security.principal import optional_principal
+    from api.services.sraf_deep_scope_policy import DeepOwnerGrant, DeepScopePolicy
+
+    bootstrap = root / "bootstrap.json"
+    bootstrap.write_text('{"superusers":[]}', encoding="utf-8")
+    env = {"SRA_AUTH_USERS_FILE": str(root / "users.json"),
+           "SRA_BOOTSTRAP_SUPERUSERS_FILE": str(bootstrap),
+           "SRA_BOOTSTRAP_SUPERUSERS": "[]",
+           "SRA_BOOTSTRAP_SUPERUSER_USERNAME": "",
+           "SRA_BOOTSTRAP_SUPERUSER_PASSWORD": "",
+           "SRA_AUTH_SECRET": secrets.token_urlsafe(48),
+           "SRA_AUTH_TOKEN_TTL_SECONDS": "600",
+           "SRA_LOGIN_AUDIT_FILE": str(root / "login-audit.json"),
+           "SRA_EDITOR_AUDIT_LOG": str(root / "audit.jsonl")}
+    with patch.dict(os.environ, env):
+        auth = auth_store_module.AuthStore()
+        with patch.object(auth_store_module, "AUTH_STORE", auth):
+            name, other = "isolated-benchmark", "isolated-foreign"
+            headers = []
+            for username in (name, other):
+                auth.register(username, "Aa1!" + secrets.token_urlsafe(24))
+                auth.approve_user(username, "superuser", approved_by="isolated-test")
+                token = create_token(AuthUser(username, "superuser", "active"), auth.get_user)
+                headers.append({"Authorization": "Bearer " + token})
+            principal = optional_principal(headers[0]["Authorization"])
+            policy = DeepScopePolicy((DeepOwnerGrant(name, auth.get_user(name)["created_at"], (index,)),), 1)
+            yield (policy, principal), tuple(headers)
+
+
+def _http_admit(worker, policy, store, reports, question, headers):
+    """Use actual routers and auth dependencies; never override principal."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from api.routers import report_jobs, nround_progress, nround_admission
+
+    app = FastAPI()
+    app.include_router(report_jobs.router)
+    app.include_router(nround_progress.router)
+    app.include_router(nround_admission.router)
+    app.state.report_job_store = store
+    app.state.report_job_worker = worker
+    app.state.report_jobs_reports_root = reports
+    app.state.deep_scope_policy = policy
+    owner, foreign = headers
+    head = {**owner, "Idempotency-Key": "case"}
+    body = {"prompt": question}
+    url = "/v1/report/jobs/deep"
+    reason = "invalid_worker_natural_admission"
+    with TestClient(app) as c:
+        _require(c.post(url, json=body).status_code == 401, reason)
+        _require(c.post(url, headers={**foreign, "Idempotency-Key": "foreign"},
+                        json=body).status_code == 403, reason)
+        _require(c.post(url, headers={**owner, "Idempotency-Key": "rejected"},
+                        json={"prompt": question + "\n只限其他索引"}).status_code == 422, reason)
+        _require(store.list_owned_summaries(owner_kind="user", owner_id="isolated-benchmark") == []
+                 and store.list_owned_summaries(owner_kind="user", owner_id="isolated-foreign") == [], reason)
+        accepted = c.post(url, headers=head, json=body)
+        _require(accepted.status_code == 202 and accepted.json()["status"] == "queued", reason)
+        job_id = accepted.json()["job_id"]
+        replay = c.post(url, headers=head, json=body)
+        _require(replay.status_code == 202 and replay.json()["job_id"] == job_id, reason)
+        status = "/v1/report/jobs/" + job_id
+        _require(c.get(status, headers=owner).status_code == 200
+                 and c.get(status + "/word", headers=owner).status_code == 409, reason)
+        for suffix in ("", "/nround-progress", "/word"):
+            _require(c.get(status + suffix, headers=foreign).status_code == 404, reason)
+    job = store.get(job_id)
+    _require(job is not None and job.prompt == question and job.status == "queued", reason)
+    return app, job
+
+
+def _http_readback(app, persisted, reports, headers):
+    from fastapi.testclient import TestClient
+    owner, foreign = headers
+    status = "/v1/report/jobs/" + persisted.job_id
+    reason = "invalid_worker_natural_admission"
+    with TestClient(app) as c:
+        view = c.get(status, headers=owner)
+        progress = c.get(status + "/nround-progress", headers=owner)
+        _require(view.status_code == 200 and view.json()["status"] == persisted.status
+                 and view.json()["metadata"] == {} and view.json()["options"] == {}
+                 and view.json()["nround_progress_available"] is True
+                 and progress.status_code == 200, reason)
+        downloaded = c.get(status + "/word", headers=owner)
+        delivered = persisted.status == "completed"
+        if delivered:
+            _require(downloaded.status_code == 200 and downloaded.headers.get("cache-control") == "no-store"
+                     and downloaded.content == (reports / persisted.docx_basename).read_bytes(), reason)
+        else:
+            _require(downloaded.status_code == 409, reason)
+        for suffix in ("", "/nround-progress", "/word"):
+            _require(c.get(status + suffix, headers=foreign).status_code == 404
+                     and c.get(status + suffix).status_code == 401, reason)
+    return {"actual_asgi_routes": True, "actual_signed_bearer": True,
+            "same_worker_admission_and_execution": True, "idempotent_replay": True,
+            "owner_status_progress_readback": True, "foreign_and_unauthenticated_denied": True,
+            "download_matches_committed_word": True if delivered else None,
+            "non_delivery_download_denied": True if not delivered else None}
+
+
 def _run_arm(client, index, docs, case, advanced, root, *, min_support=2, prepare=False,
-             admission=None, multi_aspect=False):
+             admission=None, multi_aspect=False, http_headers=None):
+    _require(http_headers is None or (admission is not None and prepare), "invalid_worker_natural_admission")
     _require(admission is None or prepare or not advanced, "invalid_worker_natural_admission")
     _require(not multi_aspect or (admission is not None and prepare), "invalid_worker_natural_admission")
     _require(not prepare or advanced, "invalid_worker_preparation_boundary")
@@ -148,46 +258,12 @@ def _run_arm(client, index, docs, case, advanced, root, *, min_support=2, prepar
     root.mkdir()
     store = ReportJobStore(root / "jobs.db")
     store.initialize()
-    if admission is None:
-        scope = QueryConstraints(question=case.question,
-            event_date=DateWindow(case.date, case.date, "day", "explicit_user", case.date),
-            analysis_date=DateWindow(), allowed_indexes=(index,),
-            required_entities=(case.entity,), original_core_terms=case.core_terms)
-        facet = " ".join(case.core_terms)
-        intent = AdaptiveJobIntent(scope, ((case.entity,), *((term,) for term in case.core_terms)),
-                                   (case.entity, *case.core_terms), (facet,))
-        job, _ = create_adaptive_job(store, intent=intent, owner_id="isolated-benchmark",
-                                     idempotency_key="case", max_active_jobs=1)
-    else:
-        policy, principal = admission
-        from api.services.sraf_deep_scope_policy import DeepQuestionUnsupported
-        # Verify rejected extra prose cannot silently become a broader job.
-        try:
-            policy.admit(store, principal=principal, prompt=case.question + "\n只限其他索引",
-                         idempotency_key="rejected")
-        except DeepQuestionUnsupported:
-            pass
-        else:
-            raise ValueError("invalid_worker_natural_admission")
-        _require(store.list_owned_summaries(owner_kind="user", owner_id=principal.subject) == [],
-                 "invalid_worker_natural_admission")
-        job, created = policy.admit(store, principal=principal, prompt=case.question,
-                                    idempotency_key="case")
-        intent = AdaptiveJobIntent.from_options(job.options, job.prompt)
-        scope = intent.constraints
-        _require(created and job.prompt == case.question
-                 and scope.question == case.question
-                 and scope.allowed_indexes == (index,)
-                 and scope.event_date.start == scope.event_date.end == case.date
-                 and scope.event_date.source == "explicit_user"
-                 and scope.original_core_terms == (case.entity + "".join(case.core_terms),)
-                 and intent.target_aspects == (_MULTI_ASPECTS if multi_aspect else ("主要事件",))
-                 and not scope.required_entities
-                 and policy.check_owner_index(job, index)
-                 and not policy.check_owner_index(job, "outside-benchmark")
-                 and policy.check_question_branches(job, scope, ("CANONICAL_MAIN",)),
-                 "invalid_worker_natural_admission")
-        facet = intent.target_aspects[0]
+    # Runtime callbacks close over the actual persisted Job/scope, which
+    # are bound before any Worker execution. The HTTP path can therefore
+    # install the very same Worker used for admission and execution.
+    policy, principal = admission if admission is not None else (None, None)
+    facet = (" ".join(case.core_terms) if admission is None else
+             (_MULTI_ASPECTS[0] if multi_aspect else "主要事件"))
     facet_truth = None
     if multi_aspect:
         facet_truth, oracle = _multifacet_truth(case, docs)
@@ -274,7 +350,9 @@ def _run_arm(client, index, docs, case, advanced, root, *, min_support=2, prepar
         exports.append(output)
         return original_export(self, output, filename=filename)
 
-    runtime = AdaptiveJobRuntime(lambda: counted, planner, scalar, owner, branches, report,
+    runtime = AdaptiveJobRuntime(lambda: counted, planner, scalar,
+        policy.check_owner_index if http_headers is not None else owner,
+        policy.check_question_branches if http_headers is not None else branches, report,
         report_model_id="controlled-report:synthetic",
         _cooperative_lexical_enabled=advanced,
         _preparation_call=preparation_call if prepare else None,
@@ -307,14 +385,60 @@ def _run_arm(client, index, docs, case, advanced, root, *, min_support=2, prepar
         return coordinator
 
     reports = root / "reports"
+    worker = report_job_worker.ReportJobWorker(store, reports, adaptive_runtime=runtime)
+    http_app = None
+    if admission is None:
+        scope = QueryConstraints(question=case.question,
+            event_date=DateWindow(case.date, case.date, "day", "explicit_user", case.date),
+            analysis_date=DateWindow(), allowed_indexes=(index,),
+            required_entities=(case.entity,), original_core_terms=case.core_terms)
+        facet = " ".join(case.core_terms)
+        intent = AdaptiveJobIntent(scope, ((case.entity,), *((term,) for term in case.core_terms)),
+                                   (case.entity, *case.core_terms), (facet,))
+        job, _ = create_adaptive_job(store, intent=intent, owner_id="isolated-benchmark",
+                                     idempotency_key="case", max_active_jobs=1)
+    else:
+        if http_headers is not None:
+            http_app, job = _http_admit(worker, policy, store, reports, case.question, http_headers)
+            created = True
+        else:
+            from api.services.sraf_deep_scope_policy import DeepQuestionUnsupported
+            # Verify rejected extra prose cannot silently become a broader job.
+            try:
+                policy.admit(store, principal=principal, prompt=case.question + "\n只限其他索引",
+                             idempotency_key="rejected")
+            except DeepQuestionUnsupported:
+                pass
+            else:
+                raise ValueError("invalid_worker_natural_admission")
+            _require(store.list_owned_summaries(owner_kind="user", owner_id=principal.subject) == [],
+                     "invalid_worker_natural_admission")
+            job, created = policy.admit(store, principal=principal, prompt=case.question,
+                                        idempotency_key="case")
+        intent = AdaptiveJobIntent.from_options(job.options, job.prompt)
+        scope = intent.constraints
+        _require(created and job.prompt == case.question
+                 and scope.question == case.question
+                 and scope.allowed_indexes == (index,)
+                 and scope.event_date.start == scope.event_date.end == case.date
+                 and scope.event_date.source == "explicit_user"
+                 and scope.original_core_terms == (case.entity + "".join(case.core_terms),)
+                 and intent.target_aspects == (_MULTI_ASPECTS if multi_aspect else ("主要事件",))
+                 and not scope.required_entities
+                 and policy.check_owner_index(job, index)
+                 and not policy.check_owner_index(job, "outside-benchmark")
+                 and policy.check_question_branches(job, scope, ("CANONICAL_MAIN",)),
+                 "invalid_worker_natural_admission")
+        facet = intent.target_aspects[0]
     start = monotonic_ns()
     with patch.object(report_job_worker, "execute_agent_turn", forbid), \
             patch.object(report_agent, "call_llm", forbid), \
             patch.object(ExportWordService, "build_docx_bytes", observe_export), \
             patch.object(sraf_adaptive_job_runtime, "RequestWideCoverageEvaluator", build_evaluator), \
             patch.object(sraf_adaptive_job_runtime, "AdaptiveRequestCoordinator", build_coordinator):
-        ReportJobWorker = report_job_worker.ReportJobWorker
-        ReportJobWorker(store, reports, adaptive_runtime=runtime).execute(store.claim_next())
+        claimed = store.claim_next()
+        _require(claimed is not None and claimed.job_id == job.job_id, "invalid_worker_benchmark_execution")
+        worker.execute(claimed)
     elapsed = (monotonic_ns() - start) // 1000000
     persisted = store.get(job.job_id)
     checkpoint = NroundCheckpointStore(store.db_path).get_public(job.job_id)
@@ -401,9 +525,11 @@ def _run_arm(client, index, docs, case, advanced, root, *, min_support=2, prepar
             "compiled_from_original_question": True, "persisted_intent_readback": True,
             "worker_policy_recheck": True, "unsupported_prompt_rejected": True,
             "date_precision": scope.event_date.precision, "topic_count": len(scope.original_core_terms),
-            "aspect_count": len(intent.target_aspects), "controlled_principal": True}
+            "aspect_count": len(intent.target_aspects), "controlled_principal": http_headers is None}
     if facet_observation is not None:
         outcome["facet_truth_observation"] = facet_observation
+    if http_app is not None:
+        outcome["http_admission"] = _http_readback(http_app, persisted, reports, http_headers)
     if persisted.status != "completed":
         # Safe lack of sufficient evidence is a valid experimental outcome;
         # unexpected failures are not quietly counted as negative quality.
@@ -542,7 +668,9 @@ def _natural_question_case(case, *, multi_aspect=False):
 
 
 def run_controlled_prepared_worker(client, index, docs, cases, corpus_digest, *, natural_admission=False,
-                                   scenario="already_sufficient", multi_aspect=False, advanced=True):
+                                   scenario="already_sufficient", multi_aspect=False, advanced=True, http_admission=False):
+    _require(not http_admission or (natural_admission and advanced and not multi_aspect),
+             "invalid_worker_natural_admission")
     """Separate one-case preparation wiring probe; not a matched A/B/C cohort."""
     _require(scenario == "already_sufficient" or (natural_admission and scenario in
              ("independent_concepts", "sparse_truth")), "invalid_worker_natural_admission")
@@ -569,7 +697,12 @@ def run_controlled_prepared_worker(client, index, docs, cases, corpus_digest, *,
             _require(client.indices.get_settings(index=index).body[index]["settings"]["index"]["blocks"]["write"]
                      == "true", "benchmark_index_not_readonly")
             with TemporaryDirectory(prefix="sraf-prepared-worker-") as tmp:
-                if natural_admission:
+                if http_admission:
+                    with _isolated_signed_identity(Path(tmp), index) as (admission, headers):
+                        outcome = _run_arm(client, index, docs, natural, True, Path(tmp) / "C",
+                                           min_support=4, prepare=True, admission=admission,
+                                           http_headers=headers)
+                elif natural_admission:
                     from api.security.models import AuthPrincipal
                     from api.security.scopes import REGISTERED_SCOPES
                     import api.services.auth_store as auth_store_module
@@ -615,6 +748,7 @@ def run_controlled_prepared_worker(client, index, docs, cases, corpus_digest, *,
                 "question_variant": "bounded_natural_scope_grammar" if natural_admission else "natural_language_explicit_date",
                 "scope_intent_prebound": not natural_admission, "llm_executed": False,
                 **({"multi_aspect": True} if multi_aspect else {}),
+                **({"http_admission": True} if http_admission else {}),
                 "full_abc_comparable": False, "C": outcome}
     finally:
         for key, value in old.items():
