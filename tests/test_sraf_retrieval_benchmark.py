@@ -269,3 +269,63 @@ def test_stress_acceptance_requires_real_multiround_but_not_c_superiority(case):
         with pytest.raises(ValueError):
             _verify_stress(rows, 4)
     _verify_stress(rows, 2)  # preserve ordinary default profile
+
+
+def test_ordinary_controlled_code_only_uses_query_side_scope():
+    from tools.sraf_benchmark_ordinary_worker import _ordinary_code
+    import ast
+    code = _ordinary_code("海岬港", ("貨運", "延誤"), "2025-04-12", "sraf-benchmark-test")
+    call = ast.parse(code).body[0].value
+    assert call.func.id == "es_search_news"
+    args = {k.arg: ast.literal_eval(k.value) for k in call.keywords}
+    assert args == {"query": "核心關鍵詞組如下：海岬港、貨運、延誤",
+                    "date_from": "2025-04-12", "date_to": "2025-04-12",
+                    "index_hint": "sraf-benchmark-test",
+                    "must_selected": False, "must_high_value": False}
+
+
+def test_ordinary_es_scope_and_identity_guard():
+    from types import SimpleNamespace
+    from tools.sraf_benchmark_ordinary_worker import _OrdinaryES
+    index = "sraf-benchmark-test"
+    counts, seen, violations = {"search": 0}, set(), []
+    calls = []
+    def search(**kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(body={"timed_out": False,
+            "_shards": {"failed": 0, "total": 1, "successful": 1},
+            "hits": {"hits": [{"_index": index, "_id": "known",
+                               "_source": {"uuid": "known"}}]}})
+    es = _OrdinaryES(SimpleNamespace(search=search), index, {"known"}, counts, seen, violations)
+    with pytest.raises(ValueError, match="ordinary_benchmark_scope_denied"):
+        es.search(index="other", body={})
+    with pytest.raises(ValueError, match="ordinary_benchmark_scope_denied"):
+        es.search(index=index, body={"pit": {}})
+    assert not calls
+    es.search(index=index, body={"query": {}})
+    assert len(calls) == counts["search"] == 1 and seen == {"known"}
+    es.known = set()
+    with pytest.raises(ValueError, match="ordinary_benchmark_source_denied"):
+        es.search(index=index, body={})
+    assert violations == ["scope", "scope", "search_failure"]
+
+
+def test_ordinary_benchmark_loopback_guard_rejects_before_transport():
+    import socket
+    from tools.sraf_benchmark_ordinary_worker import _loopback_only
+    violations = []
+    with _loopback_only(violations), socket.socket() as sock:
+        with pytest.raises(ValueError, match="ordinary_benchmark_network_denied"):
+            sock.connect(("127.0.0.1", 19201))
+        with pytest.raises(ValueError, match="ordinary_benchmark_network_denied"):
+            sock.connect_ex(("192.0.2.1", 19200))
+        with pytest.raises(ValueError, match="ordinary_benchmark_network_denied"):
+            socket.getaddrinfo("example.invalid", 19200)
+    assert len(violations) == 3
+
+
+def test_ordinary_benchmark_requires_bc_pair():
+    from tools.sraf_retrieval_benchmark import main
+    with pytest.raises(SystemExit) as exc:
+        main(["--run-isolated", "--ordinary-worker"])
+    assert exc.value.code == 2
