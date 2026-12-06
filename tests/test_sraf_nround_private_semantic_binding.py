@@ -445,14 +445,14 @@ def test_cached_batch_partition_preserves_order_and_reauthorizes_without_io():
         return json.dumps({"results": [{"id": row["id"], "matches": [0]}
                                       for row in calls[-1]["evidence"]]})
     assessor = BatchSemanticAssessor(_batch_limits(adaptive_output=True), authorize, call,
-        _reuse_row=lambda ts, row: row[0][0] in ("0", "2"),
+        _reuse_targets=lambda ts, row: frozenset(range(len(ts))) if row[0][0] in ("0", "2") else frozenset(),
         _remember=lambda *args: remembered.append(args))
     verdicts = assessor.assess(targets, rows)
     assert verdicts == (frozenset({0, 1}), frozenset({0}), frozenset({0, 1}), frozenset({0}))
     assert len(calls) == 1 and len(calls[0]["evidence"]) == 2
     assert checks.count(("0", "2")) == 2
     assert checks.count(("1", "3")) == 3
-    assert remembered[0][1:] == (rows, verdicts, (0, 2))
+    assert remembered[0][1:] == (rows, verdicts, (frozenset({0, 1}), frozenset(), frozenset({0, 1}), frozenset()))
 
 
 @pytest.mark.parametrize("case", ["all", "denied", "revoked"])
@@ -469,7 +469,7 @@ def test_fully_cached_batch_no_transport_and_revocation_is_fail_closed(case):
     def forbid(*args, **kwargs):
         pytest.fail("cached rows must not consume transport quota")
     assessor = BatchSemanticAssessor(_batch_limits(), authorize, forbid,
-        _reuse_row=lambda ts, row: live[0], _remember=lambda *args: remembered.append(args))
+        _reuse_targets=lambda ts, row: frozenset(range(len(ts))) if live[0] else frozenset(), _remember=lambda *args: remembered.append(args))
     if case == "all":
         assert assessor.assess(targets, rows) == (frozenset({0, 1}),) * 2
         assert len(remembered) == 1 and len(checks) == 2
@@ -477,3 +477,51 @@ def test_fully_cached_batch_no_transport_and_revocation_is_fail_closed(case):
         with pytest.raises(SemanticBatchError):
             assessor.assess(targets, rows)
         assert not remembered
+
+
+@pytest.mark.parametrize("row_limit,expected_calls,expected_reused", [(8, 2, 2), (16, 1, 0)])
+def test_differential_reuse_compares_full_and_missing_target_batches(row_limit, expected_calls, expected_reused):
+    from agent.adaptive_retrieval.semantic_batch import BatchSemanticAssessor
+    targets, passages = _batch_fixture(4)
+    rows = tuple(((str(i), "source"), p) for i, p in enumerate(passages))
+    calls, remembered = [], []
+    def call(prompt, *, system_prompt):
+        payload = json.loads(prompt)
+        calls.append(payload)
+        return json.dumps({"results": [{"id": row["id"], "matches": [len(payload["targets"]) - 1]}
+                                       for row in payload["evidence"]]})
+    assessor = BatchSemanticAssessor(_batch_limits(report_row_limit=row_limit, adaptive_output=True),
+        lambda *_: True, call,
+        _reuse_targets=lambda ts, row: frozenset({0}) if row[0][0] in ("0", "2") else frozenset(),
+        _remember=lambda *args: remembered.append(args))
+    result = assessor.assess(targets, rows)
+    assert len(calls) == expected_calls
+    assert sum(map(len, remembered[0][3])) == expected_reused
+    if expected_reused:
+        assert result == (frozenset({0, 1}), frozenset({1}), frozenset({0, 1}), frozenset({1}))
+        assert sorted(len(p["targets"]) for p in calls) == [1, 2]
+    else:
+        assert result == (frozenset({1}),) * 4
+
+
+def test_differential_groups_share_recovery_budget_and_never_publish_partial():
+    from agent.adaptive_retrieval.semantic_batch import BatchSemanticAssessor, SemanticBatchError
+    targets, passages = _batch_fixture(4)
+    rows = tuple(((str(i), "source"), p) for i, p in enumerate(passages))
+    calls, remembered = [], []
+    def call(prompt, *, system_prompt):
+        payload = json.loads(prompt)
+        calls.append(payload)
+        if len(payload["evidence"]) == 2:
+            return "{}"
+        return json.dumps({"results": [{"id": row["id"], "matches": [0]}
+                                       for row in payload["evidence"]]})
+    assessor = BatchSemanticAssessor(
+        _batch_limits(report_row_limit=8, adaptive_output=True, max_recovery_calls=2),
+        lambda *_: True, call,
+        _reuse_targets=lambda ts, row: frozenset({0}) if row[0][0] in ("0", "2") else frozenset(),
+        _remember=lambda *args: remembered.append(args))
+    with pytest.raises(SemanticBatchError):
+        assessor.assess(targets, rows)
+    assert [len(p["evidence"]) for p in calls] == [2, 1, 1, 2]
+    assert not remembered
