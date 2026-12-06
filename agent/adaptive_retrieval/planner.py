@@ -345,12 +345,23 @@ def _build_prompt(
                                 "max_terms": 8,
                                 "max_targets": 5,
                             }
+            # Keep the existing advisory if the optional batch detail
+            # would exceed the same bounded prompt limit.
+            outcome = advisory.get("previous_round_outcome", {})
+            batch_detail = outcome.pop("batch_semantic_cost", None)
             payload["arc_advisory_read_only"] = advisory
             expanded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
             # Never lose an otherwise admissible baseline prompt just to
             # attach an optional diagnostic.
             if len(expanded) <= 10000:
                 serialized = expanded
+                if batch_detail is not None:
+                    outcome["batch_semantic_cost"] = batch_detail
+                    with_batch = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+                    if len(with_batch) <= 10000:
+                        serialized = with_batch
+                    else:
+                        outcome.pop("batch_semantic_cost", None)
                 # Optional sidecar never displaces otherwise admissible ARC
                 # guidance or changes the model response schema.
                 if (type(_arc_facet_feedback_budget) is BudgetSnapshot
