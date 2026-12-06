@@ -281,7 +281,9 @@ def test_explicit_ordinary_only_disabled_deep_holds_existing_queue(tmp_path, mon
 
 @pytest.mark.parametrize("mode", ["valid", "missing_authorizer", "wrong_models",
                                   "fixed_output", "bad_budget", "wrong_type",
-                                  "wrong_preparation", "wrong_preparation_models"])
+                                  "wrong_preparation", "wrong_preparation_models",
+                                  "wrong_policy_models", "wrong_policy_scope",
+                                  "split_policy", "generic_authorizer"])
 def test_private_compatible_composition_requires_complete_exact_bindings(
         tmp_path, monkeypatch, mode):
     import os
@@ -291,6 +293,7 @@ def test_private_compatible_composition_requires_complete_exact_bindings(
     )
     from api.services.sraf_deep_startup_config import load_deep_startup_config
     from api.services.sraf_nround_local_models import LocalSemanticBatchTransport
+    from api.services.sraf_deep_model_egress import PrivateModelEgressPolicy
 
     prepare(tmp_path, monkeypatch)
     env = dict(os.environ)
@@ -313,9 +316,16 @@ def test_private_compatible_composition_requires_complete_exact_bindings(
             return {}
         preparation = (forbid if mode == "wrong_preparation" else
                        replace(models).prepare if mode == "wrong_preparation_models" else models.prepare)
+        egress = PrivateModelEgressPolicy(
+            replace(policy) if mode == "wrong_policy_scope" else policy,
+            replace(models) if mode == "wrong_policy_models" else models,
+            lambda: (),
+        )
+        batch_policy = replace(egress) if mode == "split_policy" else egress
         return PrivateAdaptiveBindings(
-            preparation, None if mode == "missing_authorizer" else deny,
-            batch, deny, 0 if mode == "bad_budget" else 32,
+            preparation, None if mode == "missing_authorizer" else
+            deny if mode == "generic_authorizer" else egress.check_preparation,
+            batch, batch_policy.check_batch, 0 if mode == "bad_budget" else 32,
         )
 
     if mode != "valid":
@@ -341,8 +351,12 @@ def test_private_compatible_composition_requires_complete_exact_bindings(
         assert runtime._semantic_batch_request_limit == 32
         assert runtime._preparation_call.__self__ is config.models
         assert runtime._preparation_call.__func__ is type(config.models).prepare
-        assert runtime._check_preparation_egress is deny
-        assert runtime._check_semantic_batch_egress is deny
+        egress = runtime._check_preparation_egress.__self__
+        assert type(egress) is PrivateModelEgressPolicy
+        assert egress.models is config.models and egress.scope is composition.policy
+        assert runtime._check_semantic_batch_egress.__self__ is egress
+        assert runtime._check_preparation_egress.__func__ is PrivateModelEgressPolicy.check_preparation
+        assert runtime._check_semantic_batch_egress.__func__ is PrivateModelEgressPolicy.check_batch
         assert all((
             runtime._cooperative_lexical_enabled, runtime._arc_deep_hint_enabled,
             runtime._arc_deep_feedback_enabled, runtime._arc_deep_semantic_reuse_enabled,
@@ -352,5 +366,78 @@ def test_private_compatible_composition_requires_complete_exact_bindings(
         assert not runtime._arc_deep_pressure_query_enabled
         assert not runtime._arc_deep_candidate_expansion_enabled
         assert type(runtime.es_client_factory()) is Elasticsearch
+    finally:
+        composition.close()
+
+
+@pytest.mark.parametrize("mode", ["missing_grant", "revoked_after_first_response"])
+def test_composed_private_worker_denies_or_revokes_before_es(tmp_path, monkeypatch, mode):
+    import os
+    from hashlib import sha256
+    from api.security.principal import optional_principal
+    from api.services.report_job_store import ReportJobStore, ADAPTIVE_OWNER_BINDING
+    from api.services.sraf_deep_runtime_composition import (
+        compose_deep_runtime, build_private_adaptive_bindings,
+    )
+    from api.services.sraf_deep_startup_config import load_deep_startup_config
+    from api.services.sraf_deep_model_egress import DeepModelEgressGrant
+    from agent.adaptive_retrieval.job_checkpoint import NroundCheckpointStore
+    from test_sraf_nround_local_models import wire, Response
+    import api.services.report_job_worker as worker_mod
+    from agent.es import query_terms
+
+    _, headers = prepare(tmp_path, monkeypatch)
+    env = dict(os.environ)
+    env["SRAF_DEEP_CONTEXT_DISCOVERY"] = "0"
+    config = load_deep_startup_config(env)
+    grants = []
+    reads = []
+    forbidden = []
+    def current_grants():
+        reads.append(len(grants))
+        return tuple(grants)
+    def forbid(*args, **kwargs):
+        forbidden.append(1)
+        raise AssertionError("no ES or ordinary fallback after denial")
+    monkeypatch.setattr(Transport, "perform_request", forbid)
+    monkeypatch.setattr(worker_mod, "execute_agent_turn", forbid)
+    monkeypatch.setattr(query_terms, "call_llm", forbid)
+
+    class RevokingResponse(Response):
+        def iter_content(self, **kwargs):
+            yield from super().iter_content(**kwargs)
+            grants.clear()
+
+    calls = wire(monkeypatch, RevokingResponse('["外交","合作"]'))
+    composition = compose_deep_runtime(
+        config, env, project_root=tmp_path,
+        _private_adaptive_factory=lambda models, scope: build_private_adaptive_bindings(
+            models, scope, current_grants=current_grants,
+            report_row_limit=120, prediction_limit=4096, max_batches=16,
+            max_recovery_calls=2, semantic_batch_request_limit=32,
+        ),
+    )
+    try:
+        store = ReportJobStore(tmp_path / "private-worker.sqlite")
+        store.initialize()
+        principal = optional_principal(headers["Authorization"])
+        job, created = composition.policy.admit(
+            store, principal=principal, prompt=QUESTION, idempotency_key="private-egress")
+        assert created
+        if mode == "revoked_after_first_response":
+            grants.append(DeepModelEgressGrant(
+                owner_id=job.owner_id, owner_binding=job.metadata[ADAPTIVE_OWNER_BINDING],
+                question_sha256=sha256(job.prompt.encode()).hexdigest(),
+                endpoint=config.models.endpoint, model=config.models.planner_model,
+                purpose="preparation",
+            ))
+        root = tmp_path / "private-reports"
+        ReportJobWorker(store, root, adaptive_runtime=composition.runtime).execute(store.claim_next())
+        assert store.get(job.job_id).status == "failed"
+        assert NroundCheckpointStore(store.db_path).get_public(job.job_id)["state"] in ("FAILED", "INTERRUPTED")
+        assert len(calls) == (1 if mode == "revoked_after_first_response" else 0)
+        assert reads and reads[-1] == 0
+        assert not forbidden
+        assert not list(root.glob("*.docx"))
     finally:
         composition.close()
