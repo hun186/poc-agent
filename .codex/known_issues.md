@@ -93,3 +93,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - Candidate retrieval execution receipt only covers fully observed successful retrieval; excludes initial preparation, report generation and Word export time, provider tokens and causal quality metrics. Missing/invalid receipt cannot block a valid report and cannot be counted as zero. A4 granular dispatch and detailed fallback reasons remain separate logs. Hosted verification pending.
 
 - Stage timing candidate excludes queue and prior Worker setup; preparation claims are not actual provider calls; final export time is only available after committed Word. Missing optional stage detail is unknown, no provider usage inference. A4 granular fallback and full controlled A/B/C remain open.
+
+- #703 verified; stage receipt excludes queue/earlier setup. Candidate dispatch/fallback detail covers successfully completed batch rounds only, not scalar ranking or failed tasks, and cannot establish causal benefit. Missing optional detail is unknown. Hosted validation pending.
