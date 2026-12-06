@@ -158,6 +158,26 @@ SYNONYM_EXPANSION_SYSTEM_PROMPT = textwrap.dedent("""
     """).strip()
 
 
+def render_keyword_prompt(q: str) -> str:
+    """Render the existing extraction payload without modifying its text."""
+    return textwrap.dedent(f"""
+    使用者查詢如下：
+    {q}
+    """).strip()
+ 
+
+def render_synonym_prompt(q: str, core_terms) -> str:
+    """Render the existing synonym payload without modifying its text."""
+    core_list = ", ".join(f'"{t}"' for t in core_terms)
+    return textwrap.dedent(f"""
+    查詢句子（query）：
+    {q}
+
+    核心關鍵詞（core_terms）：
+    [{core_list}]
+    """).strip()
+
+
 # ===== LLM：抽主題詞 =====
 
 def extract_topic_terms_llm(q: str, *, model_call: Callable[..., str] | None = None) -> List[str]:
@@ -180,10 +200,7 @@ def extract_topic_terms_llm(q: str, *, model_call: Callable[..., str] | None = N
 
     system_prompt = KEYWORD_EXTRACTION_SYSTEM_PROMPT
 
-    user_prompt = textwrap.dedent(f"""
-    使用者查詢如下：
-    {q}
-    """).strip()
+    user_prompt = render_keyword_prompt(q)
 
     try:
         raw = (call_llm if model_call is None else model_call)(user_prompt, system_prompt=system_prompt)
@@ -231,17 +248,9 @@ def expand_synonyms_grouped_llm(q: str, core_terms: List[str], *,
     if model_call is None and not os.getenv("TOPIC_LLM_URL"):
         return {}
 
-    core_list = ", ".join(f'"{t}"' for t in core_terms)
-
     system_prompt = SYNONYM_EXPANSION_SYSTEM_PROMPT
 
-    user_prompt = textwrap.dedent(f"""
-    查詢句子（query）：
-    {q}
-
-    核心關鍵詞（core_terms）：
-    [{core_list}]
-    """).strip()
+    user_prompt = render_synonym_prompt(q, core_terms)
 
     try:
         raw = (call_llm if model_call is None else model_call)(user_prompt, system_prompt=system_prompt)
