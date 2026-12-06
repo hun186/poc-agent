@@ -434,7 +434,7 @@ def test_preparation_callbacks_require_explicit_cooperative_pair(kwargs):
         AdaptiveJobRuntime(*(lambda *a: None for _ in range(6)), **kwargs)
 
 
-@pytest.mark.parametrize("mode", ["success", "deny", "revoke", "invalid", "budget", "lease_lost"])
+@pytest.mark.parametrize("mode", ["success", "deny", "revoke", "invalid", "budget", "lease_lost", "recover", "recovery_budget", "recovery_revoke"])
 def test_actual_worker_semantic_batches_no_scalar_fallback(tmp_path, monkeypatch, mode):
     from agent.adaptive_retrieval.semantic_batch import SemanticBatchLimits, SYSTEM_PROMPT
     from docx import Document
@@ -470,7 +470,10 @@ def test_actual_worker_semantic_batches_no_scalar_fallback(tmp_path, monkeypatch
             active[0] = False
         if mode == "lease_lost":
             checkpoint.interrupt_running()
-        if mode == "invalid":
+        if mode == "invalid" or (mode in ("recover", "recovery_budget", "recovery_revoke")
+                                 and len(calls) == 1):
+            if mode == "recovery_revoke":
+                active[0] = False
             return "{}"
         return json.dumps({"results": [{"id": row["id"], "matches": [0, 1]}
                                       for row in payload["evidence"]]})
@@ -485,16 +488,21 @@ def test_actual_worker_semantic_batches_no_scalar_fallback(tmp_path, monkeypatch
         lambda j, i: j.owner_id == "owner" and i == "news_test",
         lambda j, c, branches: j.prompt == c.question and branches == ("CANONICAL_MAIN",),
         lambda *a, **k: reports.append(1) or "依來源1與來源2分析。",
-        _semantic_batch_limits=SemanticBatchLimits(120, 65536, 4096),
+        _semantic_batch_limits=SemanticBatchLimits(120, 65536, 4096,
+            max_recovery_calls=2 if mode in ("recover", "recovery_budget", "recovery_revoke") else 0),
         _semantic_batch_call=call, _check_semantic_batch_egress=authorize,
-        _semantic_batch_request_limit=1 if mode == "budget" else 4,
+        _semantic_batch_request_limit=1 if mode in ("budget", "recovery_budget") else 4,
     )
     root = tmp_path / "reports"
     ReportJobWorker(store, root, adaptive_runtime=runtime).execute(store.claim_next())
     persisted = store.get(job.job_id)
     assert persisted.options == job.options
-    if mode == "success":
-        assert len(calls) == 2 and sum(len(p["evidence"]) for p in calls) == 4
+    if mode in ("success", "recover"):
+        if mode == "recover":
+            assert [len(p["evidence"]) for p in calls] == [2, 1, 1, 2]
+            assert [row["id"] for p in calls[1:3] for row in p["evidence"]] == [1, 2]
+        else:
+            assert len(calls) == 2 and sum(len(p["evidence"]) for p in calls) == 4
         assert len(fake.searches) == 2 and reports == [1]
         assert persisted.status == "completed"
         assert "多輪分析範圍" in "\n".join(
