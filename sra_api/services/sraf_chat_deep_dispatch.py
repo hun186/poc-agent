@@ -181,13 +181,22 @@ def _prepare_ordinary_handoff_candidate(state, identity, ordinary):
                 return None
             seen.add(w.row_digest)
         builder = tuple(item.witness for item in content.rows)
-        if (builder != evidence.builder
+        final_sources = tuple(w.source for w in prompt.final)
+        final_refs = tuple(w.ref_no for w in prompt.final)
+        if (len(set(final_refs)) != len(final_refs)
+                or any(type(ref) is not int or ref <= 0 for ref in final_refs)
+                or len(set(final_sources)) != len(final_sources)
+                or set(final_sources).intersection(prompt.review_removed)
+                or set(final_sources).union(prompt.review_removed) != set(prompt.compressed)
+                or builder != evidence.builder
                 or not set(evidence.tool_selected).issubset(builder)
                 or not set(evidence.report_incoming).issubset(evidence.tool_selected)
                 or not set(prompt.picked).issubset(evidence.report_incoming)
                 or not set(prompt.compressed).issubset(prompt.picked)
                 or not set(w.source for w in prompt.final).issubset(prompt.compressed)
                 or not set(prompt.review_removed).issubset(prompt.compressed)):
+            return None
+        if replay_chat_deep_turn(state, identity, prompt=ordinary.user_message) is not None:
             return None
         initial = _observed_initial_report_ref(ordinary)
         if (initial is None or initial._snapshot_json is None
