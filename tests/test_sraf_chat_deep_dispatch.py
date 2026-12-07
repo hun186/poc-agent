@@ -471,3 +471,14 @@ def test_private_handoff_candidate_rejects_mismatch(tmp_path, monkeypatch, case)
         state.deep_scope_policy = replace(state.deep_scope_policy, max_active_jobs=1)
     assert dispatch._prepare_ordinary_handoff_candidate(state, identity, ordinary) is None
     assert state.report_job_store.list_owned_summaries(owner_kind="user", owner_id="owner") == []
+
+
+def test_private_candidate_is_not_rebuilt_for_existing_message(tmp_path, monkeypatch):
+    from api.services import sraf_chat_deep_dispatch as dispatch
+
+    _, state, identity, ordinary, _, _ = _handoff_fixture(tmp_path, monkeypatch)
+    job, created = dispatch.admit_after_ordinary(state, identity, ordinary)
+    assert created
+    assert dispatch._prepare_ordinary_handoff_candidate(state, identity, ordinary) is None
+    replay, created = dispatch.admit_after_ordinary(state, identity, ordinary)
+    assert not created and replay.job_id == job.job_id
