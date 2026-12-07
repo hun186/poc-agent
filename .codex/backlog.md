@@ -161,4 +161,4 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 
 - #716 signed-bearer ASGI/Worker/Word and safe sparse non-delivery verified (see §7.26). [ ] Runtime composition: current scalar baseline explicitly verified in candidate lifespan regression; next design trusted model/source egress and opt-in compatible C profile; pressure/candidate expansion remains mutually exclusive with cooperative lexical. No implicit activation, provider calls or deployment. [ ] Real-model calibration and independent quality/cost acceptance remain separate.
 
-- #722 composed synthetic E2E verified. [ ] Index grant candidate exact-head CI/review, then operator-owned live grant provisioning and explicit startup wiring; no live provider, real deployment or implicit widening. [ ] Real ES/provider quality/cost acceptance and remaining pressure/candidate compatibility separately.
+- #723 index grant verified. [ ] Live grant reader candidate CI/review, then explicit startup wiring and operational ACL/dataset/model certification. [ ] Real ES/LLM quality/cost, remaining pressure/candidate compatibility and formal activation separately.
