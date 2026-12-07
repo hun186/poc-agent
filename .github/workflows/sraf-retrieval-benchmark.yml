@@ -7,6 +7,9 @@ on:
       - 'tools/sraf_benchmark_multiround.py'
       - 'tools/sraf_benchmark_worker_pair.py'
       - 'tools/sraf_benchmark_ordinary_worker.py'
+      - 'tools/sraf_benchmark_handoff.py'
+      - 'sra_api/services/sraf_handoff_es_rebuild.py'
+      - 'sra_api/services/sraf_claimed_handoff.py'
       - 'sra_api/services/sraf_adaptive_job_runtime.py'
       - 'sra_api/services/sraf_nround_claimed_job_runner.py'
       - 'sra_api/core/presenters/retrieval_execution.py'
@@ -94,6 +97,10 @@ jobs:
       - name: Natural signed-bearer ASGI admission to actual Worker and download
         run: |
           python -m tools.sraf_retrieval_benchmark --run-isolated --documents 1000 --seed 43 --top-k 10 --suite challenge --natural-http-worker
+      - name: Real ES targeted handoff rebuild parity on two synthetic cohorts
+        run: |
+          python -m tools.sraf_retrieval_benchmark --run-isolated --documents 1000 --seed 42 --top-k 10 --handoff-rebuild
+          python -m tools.sraf_retrieval_benchmark --run-isolated --documents 1000 --seed 43 --top-k 10 --suite challenge --handoff-rebuild
       - name: Remove disposable ES container
         if: always()
         run: docker rm -f sraf-benchmark-es || true
