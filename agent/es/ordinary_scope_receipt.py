@@ -78,10 +78,24 @@ class OrdinaryPromptObservation:
     prompt_digest: str
 
 
-def _row_digest(row):
+@dataclass(frozen=True, repr=False)
+class OrdinaryContentRow:
+    witness: OrdinaryEvidenceWitness
+    canonical_row: bytes
+
+
+@dataclass(frozen=True, repr=False)
+class OrdinaryContentObservation:
+    session_id: str
+    request_id: str
+    question_digest: str
+    rows: tuple[OrdinaryContentRow, ...]
+
+
+def _canonical_row(row):
     if type(row) is not dict or len(row) > 32:
         raise ValueError
-    # Bound the walk before JSON serialization; do not retain raw text.
+    # Bound the walk before JSON serialization; caller controls retention.
     budget = _MAX_EVIDENCE_BYTES
     nodes = 0
 
@@ -117,6 +131,11 @@ def _row_digest(row):
                          separators=(",", ":"), allow_nan=False).encode("utf-8")
     if len(encoded) > _MAX_EVIDENCE_BYTES:
         raise ValueError
+    return encoded
+
+
+def _row_digest(row):
+    encoded = _canonical_row(row)
     return sha256(encoded).hexdigest(), len(encoded)
 
 
@@ -150,8 +169,18 @@ def _query_hash(body):
 
 class OrdinaryScopeCapture:
     """Bounded, one-use collector shared only across this turn's tool threads."""
-    def __init__(self):
+    def __init__(self, *, content_context=None):
         self._lock = Lock()
+        self._content_context = None
+        self._builder_content = None
+        self._content_observation = None
+        try:
+            if (type(content_context) is tuple and len(content_context) == 3
+                    and all(type(v) is str and 0 < len(v) <= 8192 for v in content_context)):
+                session, request, question = content_context
+                self._content_context = (session, request, sha256(question.encode("utf-8")).hexdigest())
+        except (ValueError, UnicodeError):
+            pass
         self._started = self._finished = self._transports = 0
         self._invalid = self._sealed = False
         self._scope = None
@@ -267,6 +296,7 @@ class OrdinaryScopeCapture:
         """Witness the latest actual builder output before tool/Agent mutation."""
         with self._lock:
             self._builder_witnesses = None
+            self._builder_content = None
             try:
                 if (self._sealed or self._invalid or self._source_invalid
                         or self._started != 1 or self._finished != 0
@@ -275,6 +305,7 @@ class OrdinaryScopeCapture:
                         or len(evidence_rows) > _MAX_EVIDENCE_ROWS):
                     return
                 result = {}
+                content = []
                 total = 0
                 for row in evidence_rows:
                     ordinal = row.get("__sraf_source_hit_ordinal")
@@ -287,15 +318,20 @@ class OrdinaryScopeCapture:
                     if (seen is None or seen[0] is not hit
                             or seen[1] != (hit.get("_index"), hit.get("_id"))):
                         raise ValueError
-                    digest, size = _row_digest(row)
+                    raw = _canonical_row(row)
+                    digest, size = sha256(raw).hexdigest(), len(raw)
                     total += size
                     if total > _MAX_EVIDENCE_BYTES or digest in result:
                         # Identical rows are ambiguous even when UUIDs match.
                         raise ValueError
                     result[digest] = OrdinaryEvidenceWitness(*seen[1], block, digest)
+                    if self._content_context is not None:
+                        content.append(OrdinaryContentRow(result[digest], raw))
                 self._builder_witnesses = result
+                self._builder_content = tuple(content) if self._content_context is not None else None
             except Exception:
                 self._builder_witnesses = None
+                self._builder_content = None
 
     def observe_tool_evidence(self, rows):
         """Match the final selected tool rows to exact latest builder witnesses."""
@@ -494,11 +530,25 @@ class OrdinaryScopeCapture:
                 return None
             return self._evidence_observation
 
+    def content_observation(self):
+        with self._lock:
+            if not self._sealed or self._invalid or self._source_invalid or self._prompt_invalid:
+                return None
+            return self._content_observation
+
     def seal(self):
         with self._lock:
             if self._sealed:
                 return None
             self._sealed = True
+            if (not self._invalid and not self._source_invalid and not self._prompt_invalid
+                    and self._content_context is not None and self._builder_content is not None
+                    and self._evidence_observation is not None and self._prompt_observation is not None
+                    and self._started == self._finished == 1
+                    and tuple(x.witness for x in self._builder_content) == self._evidence_observation.builder):
+                self._content_observation = OrdinaryContentObservation(*self._content_context, self._builder_content)
+            self._builder_content = None
+            self._content_context = None
             self._transport_hits.clear()
             self._builder_witnesses = None
             self._tool_witnesses = None
