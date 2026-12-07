@@ -11,7 +11,7 @@ from fastapi import Request
 from agent.agent import answer_with_routing
 from agent.es.ordinary_scope_receipt import (
     OrdinaryScopeCapture, OrdinaryScopeReceipt, OrdinarySourceObservation,
-    OrdinaryEvidenceObservation,
+    OrdinaryEvidenceObservation, OrdinaryPromptObservation,
     bind_ordinary_scope_capture,
 )
 from api.services.memory import get_memory, render_memory_text
@@ -39,6 +39,7 @@ class AgentTurnResult:
     ordinary_scope: OrdinaryScopeReceipt | None = field(default=None, repr=False)
     ordinary_sources: OrdinarySourceObservation | None = field(default=None, repr=False)
     ordinary_evidence: OrdinaryEvidenceObservation | None = field(default=None, repr=False)
+    ordinary_prompt: OrdinaryPromptObservation | None = field(default=None, repr=False)
 
 
 def _resolve_session_id(payload: Any, request: Request | None, session_id: str | None) -> str:
@@ -178,4 +179,7 @@ def execute_agent_turn(
         ordinary_evidence=(capture.evidence_observation() if capture is not None
                            and ordinary_scope is not None and output.get("mode") == "SRA_REPORT"
                            else None),
+        ordinary_prompt=(capture.prompt_observation() if capture is not None
+                         and ordinary_scope is not None and output.get("mode") == "SRA_REPORT"
+                         else None),
     )
