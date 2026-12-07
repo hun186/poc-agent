@@ -234,6 +234,33 @@ def observe_canonical_round(
         **({"_arc_deep_a6_scope": _arc_deep_a6_scope, "_arc_deep_a6_result": a6_result}
            if _arc_deep_a6_scope is not None else {}),
     )
+    return _project_built_evidence(
+        es_hits, evidence, date_from=date_from, date_to=date_to,
+        complete=complete, private_evidence=private_evidence,
+        private_report_rows=private_report_rows, builder_order=builder_order,
+        _private_rank_order=_private_rank_order, a6_result=a6_result,
+        _private_a6_pairs=_private_a6_pairs,
+    )
+
+
+def _project_built_evidence(
+    es_hits, evidence, *, date_from, date_to, complete,
+    private_evidence=None, private_report_rows=None, builder_order=None,
+    _private_rank_order=None, a6_result=None, _private_a6_pairs=None,
+) -> RoundObservation:
+    """Internal projection of actual Builder output, never external rows.
+
+    Both the normal round and the private targeted revalidation adapter
+    must run the canonical Builder before this call. In the latter path
+    complete=False; this is NOT an admissible completed round or coverage.
+    """
+    source_keys = _es_source_keys(es_hits)
+    if (type(complete) is not bool or type(evidence) is not list
+            or (private_evidence is not None and
+                (type(private_evidence) is not dict or private_evidence))
+            or (private_report_rows is not None and
+                (type(private_report_rows) is not dict or private_report_rows))):
+        raise ValueError("invalid_built_evidence_projection")
     if len(evidence) > MAX_EVIDENCE:
         raise ValueError("round_evidence_over_cap")
     evidence_keys: set[str] = set()
