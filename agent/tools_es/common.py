@@ -94,6 +94,8 @@ def propagate_requirement_acceptance(func):
                         try:
                             result = func(self, *args, **kwargs)
                             success = isinstance(result, dict) and not result.get("error")
+                            if success and func.__qualname__ == "ESSearchNews.forward":
+                                capture.observe_tool_evidence(result.get("evidence_snippets"))
                             return result
                         finally:
                             capture.end_tool(success=success)
