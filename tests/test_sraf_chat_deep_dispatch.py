@@ -588,3 +588,113 @@ def test_handoff_archive_rejects_wrong_initial_before_insert(tmp_path, monkeypat
     with pytest.raises(ValueError, match="handoff_archive_unverified"):
         _create_archive_job(store, identity, candidate, replace(ref, snapshot_sha256="0"*64), archive)
     assert store.list_owned_summaries(owner_kind="user", owner_id=identity.principal.subject) == []
+
+
+def _claimed_handoff_fixture(tmp_path, monkeypatch):
+    import json
+    from agent.es.ordinary_scope_receipt import _canonical_row
+    from api.services import sraf_chat_deep_dispatch as dispatch
+    from api.services.sraf_handoff_archive import encode_candidate
+
+    auth, state, identity, ordinary, _, _ = _handoff_fixture(tmp_path, monkeypatch)
+    candidate = dispatch._prepare_ordinary_handoff_candidate(state, identity, ordinary)
+    archive = encode_candidate(candidate)
+    store = state.report_job_store
+    queued, _ = _create_archive_job(store, identity, candidate,
+        dispatch._observed_initial_report_ref(ordinary), archive)
+    job = store.claim_next()
+    assert job.job_id == queued.job_id
+    checkpoint = NroundCheckpointStore(store.db_path)
+    lease = checkpoint.claim_for_running_report_job(store, job)
+    assert lease
+    # Synthetic fresh-source boundary: no ES or model calls. The expected
+    # fixture is explicitly reconstructed, not read from archived payload.
+    fresh = {
+        ("news_test", name): ((None, _canonical_row({
+            "uuid": "u" + str(i), "text": "fixture evidence " + str(i),
+            "date_iso": "2023-08-24"})),)
+        for i, name in enumerate(("a", "b"))
+    }
+    return auth, state, job, checkpoint, lease, archive, fresh
+
+
+def test_claimed_handoff_revalidation_reads_exact_fresh_rows(tmp_path, monkeypatch):
+    from api.services.sraf_claimed_handoff import read_revalidated_handoff
+
+    _, state, job, checkpoint, lease, archive, fresh = _claimed_handoff_fixture(tmp_path, monkeypatch)
+    calls = []
+    def rebuild(live, intent, index, document):
+        assert live == job and intent.constraints.question == job.prompt
+        calls.append((index, document))
+        return fresh[(index, document)]
+    result = read_revalidated_handoff(
+        store=state.report_job_store, checkpoint=checkpoint, job=job,
+        lease=lease, policy=state.deep_scope_policy,
+        check_document=lambda live, index, document: (index, document) in fresh,
+        rebuild_source=rebuild)
+    assert result is not None
+    assert result.archive == archive and result.rows_checked == 2 and result.sources_checked == 2
+    assert calls == [("news_test", "a"), ("news_test", "b")]
+    assert checkpoint.verify_preparation_lease(state.report_job_store, job, lease)
+    assert "fixture evidence" not in repr(result)
+
+
+@pytest.mark.parametrize("case", ["changed", "missing", "duplicate", "extra",
+                                 "denied", "denied_after", "callback_error", "corrupt"])
+def test_claimed_handoff_abstains_without_fresh_match(tmp_path, monkeypatch, case):
+    import sqlite3
+    from api.services.sraf_claimed_handoff import read_revalidated_handoff
+
+    _, state, job, checkpoint, lease, archive, fresh = _claimed_handoff_fixture(tmp_path, monkeypatch)
+    calls = []
+    def check(live, index, document):
+        return case != "denied" and not (case == "denied_after" and calls)
+    def rebuild(live, intent, index, document):
+        calls.append(document)
+        rows = fresh[(index, document)]
+        if case == "changed":
+            return ((None, b"{}"),)
+        if case == "missing":
+            return ()
+        if case == "duplicate":
+            return rows + rows
+        if case == "extra":
+            return rows + ((None, b"{}"),)
+        if case == "callback_error":
+            raise RuntimeError("fixture source unavailable")
+        return rows
+    if case == "corrupt":
+        with sqlite3.connect(state.report_job_store.db_path) as con:
+            con.execute("UPDATE sraf_chat_evidence_handoff SET archive_json=?", (b"{}",))
+    result = read_revalidated_handoff(
+        store=state.report_job_store, checkpoint=checkpoint, job=job,
+        lease=lease, policy=state.deep_scope_policy,
+        check_document=check, rebuild_source=rebuild)
+    assert result is None
+    if case in ("denied", "corrupt"):
+        assert not calls
+
+
+@pytest.mark.parametrize("case", ["wrong_lease", "revoked_before", "revoked_during", "interrupted"])
+def test_claimed_handoff_never_continues_revoked_claim(tmp_path, monkeypatch, case):
+    from api.services.sraf_claimed_handoff import read_revalidated_handoff, ClaimedHandoffDenied
+
+    auth, state, job, checkpoint, lease, archive, fresh = _claimed_handoff_fixture(tmp_path, monkeypatch)
+    calls = []
+    if case == "wrong_lease":
+        lease = "a" * 43
+    elif case == "revoked_before":
+        auth.reject_user("owner", rejected_by="operator")
+    def rebuild(live, intent, index, document):
+        calls.append(document)
+        if case == "revoked_during":
+            auth.reject_user("owner", rejected_by="operator")
+        elif case == "interrupted":
+            state.report_job_store.recover_running()
+        return fresh[(index, document)]
+    with pytest.raises(ClaimedHandoffDenied):
+        read_revalidated_handoff(
+            store=state.report_job_store, checkpoint=checkpoint, job=job,
+            lease=lease, policy=state.deep_scope_policy,
+            check_document=lambda *args: True, rebuild_source=rebuild)
+    assert len(calls) == (0 if case in ("wrong_lease", "revoked_before") else 1)
