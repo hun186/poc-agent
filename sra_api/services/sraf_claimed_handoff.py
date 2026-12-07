@@ -31,6 +31,30 @@ class RevalidatedHandoff:
     rows_checked: int
 
 
+def _handoff_guards(store, checkpoint, job, lease, policy, intent, check_document):
+    def live():
+        try:
+            if (not checkpoint.verify_preparation_lease(store, job, lease)
+                    or store.get(job.job_id) != job
+                    or not policy.check_question_branches(job, intent.constraints, ("CANONICAL_MAIN",))
+                    or not all(policy.check_owner_index(job, i) is True
+                               for i in intent.constraints.allowed_indexes)):
+                raise ValueError
+        except Exception:
+            raise ClaimedHandoffDenied("handoff_claim_denied") from None
+
+    def authorized(index, document):
+        live()
+        try:
+            permitted = check_document(job, index, document) is True
+        except Exception:
+            permitted = False
+        live()
+        return permitted
+
+    return live, authorized
+
+
 def read_revalidated_handoff(
     *, store: ReportJobStore, checkpoint: NroundCheckpointStore,
     job: ReportJob, lease: str, policy: DeepScopePolicy,
@@ -65,25 +89,7 @@ def read_revalidated_handoff(
     except Exception:
         raise ClaimedHandoffDenied("handoff_claim_denied") from None
 
-    def live():
-        try:
-            if (not checkpoint.verify_preparation_lease(store, job, lease)
-                    or store.get(job.job_id) != job
-                    or not policy.check_question_branches(job, intent.constraints, ("CANONICAL_MAIN",))
-                    or not all(policy.check_owner_index(job, i) is True
-                               for i in intent.constraints.allowed_indexes)):
-                raise ValueError
-        except Exception:
-            raise ClaimedHandoffDenied("handoff_claim_denied") from None
-
-    def authorized(index, document):
-        live()
-        try:
-            permitted = check_document(job, index, document) is True
-        except Exception:
-            permitted = False
-        live()
-        return permitted
+    live, authorized = _handoff_guards(store, checkpoint, job, lease, policy, intent, check_document)
 
     live()
     archive = store._read_handoff_archive(job_id=job.job_id, owner_id=job.owner_id,
