@@ -184,7 +184,8 @@ def _execute_chat(payload, request, principal, *, handoff=None):
                 request=request,
                 request_id=request_id,
                 trace=trace,
-                **({"capture_ordinary_scope": True} if deep_identity is not None else {}),
+                **({"capture_ordinary_scope": True, "ordinary_handoff_key": deep_identity.key}
+                   if deep_identity is not None else {}),
                 **({"scoped_chat_session": scoped} if scoped is not None else {}),
             )
             session_key = turn.session_id
