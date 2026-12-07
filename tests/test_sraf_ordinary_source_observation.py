@@ -187,3 +187,96 @@ def test_latest_builder_selection_not_stale_previous_page():
     c.observe_builder(hits[:1], [row("old")])
     c.observe_builder(hits, [row("new", ordinal=1)])
     assert finish_evidence(c, [row("old")], [row("old")]) is None
+
+
+def prompt_capture():
+    c = capture()
+    hits = [{"_index": "news_test", "_id": str(i)} for i in range(4)]
+    observed_hits(c, hits)
+    rows = [{"uuid": "u" + str(i), "text": "original text " + str(i),
+             "date_iso": "2023-08-24", "__sraf_source_hit_ordinal": i}
+            for i in range(4)]
+    c.observe_builder(hits, rows)
+    c.observe_tool_evidence(rows)
+    c.end_tool(success=True)
+    c.observe_report_evidence(rows)
+    return c, rows
+
+
+def test_actual_compression_witness_preserves_legacy_output():
+    import json
+    from copy import deepcopy
+    from agent.utils.citations import compress_evidence
+    from agent.utils.evidence_pack import filter_ev_fields
+
+    c, rows = prompt_capture()
+    c.observe_prompt_selection(rows[:3])
+    baseline = deepcopy(rows[:3])
+    expected = compress_evidence(baseline, max_samples=2)
+    actual = compress_evidence(rows[:3], max_samples=2,
+                               _observe_row=c.observe_compressed_row)
+    assert actual == expected
+    assert rows[:3] == baseline
+    packed = filter_ev_fields(actual, {"ref_no", "note", "d"})
+    packed[0]["note"] = packed[0]["note"][:5] + "…"
+    c.observe_packed_prompt_rows(packed)
+    prompt = json.dumps({"ev": packed[:1]}, ensure_ascii=False)
+    c.observe_final_prompt(prompt, review_applied=True)
+    assert c.seal() is not None
+    result = c.prompt_observation()
+    assert len(result.picked) == 3
+    assert len(result.compressed) == 2
+    assert len(result.final) == len(result.review_removed) == 1
+    assert result.final[0].source.document_id == "0"
+    assert result.final[0].note_status == "truncated"
+    assert len(result.prompt_digest) == 64
+    assert "original" not in repr(result)
+
+
+@pytest.mark.parametrize("case", ["mutated_note", "wrong_ref", "mutated_date",
+                                 "missing_without_review", "unknown_final",
+                                 "duplicate_final", "changed_after_packing"])
+def test_invalid_prompt_lineage_fails_closed(case):
+    import json
+    from copy import deepcopy
+    from agent.utils.citations import compress_evidence
+
+    c, rows = prompt_capture()
+    c.observe_prompt_selection(rows)
+    compact = compress_evidence(rows, _observe_row=c.observe_compressed_row)
+    packed = [{"ref_no": x["ref_no"], "note": x["note"], "d": x["d"]} for x in compact]
+    if case == "mutated_note":
+        packed[0]["note"] = "unrelated"
+    elif case == "wrong_ref":
+        packed[0]["ref_no"] = 9
+    elif case == "mutated_date":
+        packed[0]["d"] = "2020-01-01"
+    c.observe_packed_prompt_rows(packed)
+    final = deepcopy(packed)
+    if case == "missing_without_review":
+        final.pop()
+    elif case == "unknown_final":
+        final[0]["ref_no"] = 99
+    elif case == "duplicate_final":
+        final.append(final[0])
+    elif case == "changed_after_packing":
+        final[0]["note"] = "changed"
+    c.observe_final_prompt(json.dumps({"ev": final}), review_applied=False)
+    assert c.seal() is not None
+    assert c.evidence_observation() is not None
+    assert c.prompt_observation() is None
+
+
+def test_full_and_empty_prompt_notes_remain_distinct():
+    import json
+    from agent.utils.citations import compress_evidence
+
+    c, rows = prompt_capture()
+    c.observe_prompt_selection(rows[:2])
+    compact = compress_evidence(rows[:2], _observe_row=c.observe_compressed_row)
+    packed = [{"ref_no": x["ref_no"], "note": x["note"]} for x in compact]
+    packed[1]["note"] = "…"
+    c.observe_packed_prompt_rows(packed)
+    c.observe_final_prompt(json.dumps({"ev": packed}), review_applied=False)
+    assert c.seal() is not None
+    assert [x.note_status for x in c.prompt_observation().final] == ["full", "empty"]
