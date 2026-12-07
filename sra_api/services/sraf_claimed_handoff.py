@@ -169,3 +169,35 @@ def read_revalidated_handoff(
     if reread != archive:
         return None
     return RevalidatedHandoff(archive, len(expected), total_rows)
+
+
+def read_canonical_handoff(
+    *, store, checkpoint, job, lease, policy, check_document, client, budget,
+):
+    """Private opt-in bridge from verified archive to fresh canonical rows.
+
+    Use the concrete targeted adapter, never a caller-provided projection.
+    Discard staged rows on any failed archive/claim/content check. Returning
+    candidates grants no model egress, completed round, semantic verdict,
+    coverage or report readiness. The current runner does not call this.
+    """
+    from api.services.sraf_handoff_es_rebuild import TargetedHandoffRebuild
+
+    rebuild = TargetedHandoffRebuild(client=client, budget=budget, _collect_projection=True)
+    verified = None
+    try:
+        verified = read_revalidated_handoff(
+            store=store, checkpoint=checkpoint, job=job, lease=lease, policy=policy,
+            check_document=check_document, rebuild_batch=rebuild)
+    finally:
+        projection = rebuild._take_projection()
+    if verified is None or projection is None:
+        return None
+    observed = projection.observation
+    if (observed.complete or observed.parser_output_rows != verified.rows_checked
+            or len(observed.candidate_sources) != verified.sources_checked
+            or not observed.evidence_source_pairs
+            or {pair for pair, _ in projection.passages} != observed.evidence_source_pairs
+            or {row.pair for row in projection.report_rows} != observed.evidence_source_pairs):
+        return None
+    return projection
