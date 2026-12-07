@@ -31,6 +31,7 @@ def prepare(tmp_path, monkeypatch):
     monkeypatch.setenv("SRA_SIGNED_URL_SECRET", "synthetic-lifespan-" + "s" * 48)
     for k, v in valid().items():
         monkeypatch.setenv(k, v)
+    monkeypatch.setenv("SRAF_DEEP_ADAPTIVE_ENABLED", "0")
     monkeypatch.setenv("SRAF_DEEP_OWNER_GRANTS_JSON", json.dumps([{
         "owner_id": "owner", "account_created_at": auth.get_user("owner")["created_at"],
         "indexes": ["news_test"],
@@ -184,6 +185,7 @@ def test_shutdown_does_not_close_es_under_running_worker(tmp_path, monkeypatch):
 @pytest.mark.parametrize("bad,expected", [
     ("flag", "DEGRADED_CONFIG"),
     ("es", "DEGRADED_ES_CONFIG"),
+    ("adaptive", "DEGRADED_ADAPTIVE_CONFIG"),
 ])
 def test_opt_in_ordinary_only_holds_deep_queue_and_serves_ordinary(tmp_path, monkeypatch, bad, expected):
     from api.services.report_job_store import ReportJobStore
@@ -199,6 +201,9 @@ def test_opt_in_ordinary_only_holds_deep_queue_and_serves_ordinary(tmp_path, mon
         idempotency_key="ordinary-key", request_hash="ordinary-hash")
     if bad == "flag":
         monkeypatch.setenv("SRAF_DEEP_REPORT_ENABLED", "yes")
+    elif bad == "adaptive":
+        monkeypatch.setenv("SRAF_DEEP_ADAPTIVE_ENABLED", "1")
+        monkeypatch.setenv("SRAF_DEEP_ADAPTIVE_GRANT_FILE", str(tmp_path / "missing.json"))
     else:
         monkeypatch.setenv("SRAF_DEEP_ES_URL", "")
     executed = Event()
@@ -222,6 +227,7 @@ def test_opt_in_ordinary_only_holds_deep_queue_and_serves_ordinary(tmp_path, mon
         assert NroundCheckpointStore(store.db_path).get_public(deep.job_id)["state"] == "QUEUED"
     # Restoring configuration resumes only via the normal exact runtime.
     monkeypatch.setenv("SRAF_DEEP_REPORT_ENABLED", "1")
+    monkeypatch.setenv("SRAF_DEEP_ADAPTIVE_ENABLED", "0")
     monkeypatch.delenv("SRAF_DEEP_ES_URL", raising=False)
     executed.clear()
     with TestClient(app):
@@ -443,7 +449,7 @@ def test_composed_private_worker_denies_or_revokes_before_es(tmp_path, monkeypat
         composition.close()
 
 
-@pytest.mark.parametrize("mode", ["complete", "index_grant_complete", "index_file_complete", "index_file_revoked", "second_source_denied", "batch_revoked"])
+@pytest.mark.parametrize("mode", ["complete", "index_grant_complete", "index_file_complete", "index_file_revoked", "second_source_denied", "batch_revoked", "startup_file_complete", "startup_file_revoked"])
 def test_private_composed_lifespan_natural_question_to_word(tmp_path, monkeypatch, mode):
     """Real app lifespan and Worker thread; synthetic ES and model wire only."""
     from hashlib import sha256
@@ -499,7 +505,8 @@ def test_private_composed_lifespan_natural_question_to_word(tmp_path, monkeypatc
     grant_reads = []
     compositions = []
     original_compose = composition_mod.compose_deep_runtime
-    file_mode = mode in ("index_file_complete", "index_file_revoked")
+    startup_mode = mode in ("startup_file_complete", "startup_file_revoked")
+    file_mode = mode in ("index_file_complete", "index_file_revoked") or startup_mode
     index_mode = mode == "index_grant_complete" or file_mode
     manifest_path = tmp_path / "operator-grants.json"
     reader = OperatorEgressGrantFile(manifest_path)
@@ -539,8 +546,21 @@ def test_private_composed_lifespan_natural_question_to_word(tmp_path, monkeypatc
         compositions.append(result)
         return result
 
-    # Test-only injection of private factory into the actual startup function.
-    monkeypatch.setattr(composition_mod, "compose_deep_runtime", compose)
+    if startup_mode:
+        # Actual startup opt-in, NO injected composition or authorization callback.
+        monkeypatch.setenv("SRAF_DEEP_ADAPTIVE_ENABLED", "1")
+        monkeypatch.setenv("SRAF_DEEP_ADAPTIVE_INDEX_GRANTS", "1")
+        monkeypatch.setenv("SRAF_DEEP_ADAPTIVE_GRANT_FILE", str(manifest_path))
+        common = dict(owner_id="owner", owner_binding=active_account_binding("owner"),
+                      endpoint="http://127.0.0.1:11434/api/chat", indexes=("news_test",))
+        grants.extend((
+            DeepIndexEgressGrant(**common, model="synthetic-plan", purpose="preparation"),
+            DeepIndexEgressGrant(**common, model="synthetic-semantic", purpose="semantic_batch"),
+        ))
+        _write_egress_manifest(manifest_path, grants)
+    else:
+        # Retain test-only injection for the earlier private composition cases.
+        monkeypatch.setattr(composition_mod, "compose_deep_runtime", compose)
     calls = []
     report_inputs = []
     compressed_references = []
@@ -581,7 +601,7 @@ def test_private_composed_lifespan_natural_question_to_word(tmp_path, monkeypatc
                 calls.append("batch")
                 if mode == "batch_revoked":
                     grants.pop()
-                if mode == "index_file_revoked":
+                if mode in ("index_file_revoked", "startup_file_revoked"):
                     _write_egress_manifest(manifest_path, grants[:1])
                 result = {"results": [{"id": row["id"],
                            "matches": list(range(len(payload["targets"])))}
@@ -606,8 +626,16 @@ def test_private_composed_lifespan_natural_question_to_word(tmp_path, monkeypatc
         worker = app.state.report_job_worker
         store = app.state.report_job_store
         assert worker.thread.is_alive() and worker.store is store
-        assert worker.adaptive_runtime is compositions[0].runtime
-        assert app.state.deep_scope_policy is compositions[0].policy
+        if startup_mode:
+            runtime = worker.adaptive_runtime
+            egress = runtime._check_preparation_egress.__self__
+            assert type(egress.current_grants) is OperatorEgressGrantFile
+            assert egress.current_grants.path == manifest_path
+            assert egress.scope is app.state.deep_scope_policy
+            assert egress is runtime._check_semantic_batch_egress.__self__
+        else:
+            assert worker.adaptive_runtime is compositions[0].runtime
+            assert app.state.deep_scope_policy is compositions[0].policy
         admission = client.post("/v1/report/jobs/deep", headers=headers, json={"prompt": question})
         assert admission.status_code == 202, admission.text
         job_id = admission.json()["job_id"]
@@ -621,11 +649,11 @@ def test_private_composed_lifespan_natural_question_to_word(tmp_path, monkeypatc
         persisted = store.get(job_id)
         checkpoint = NroundCheckpointStore(store.db_path).get_public(job_id)
         assert not forbidden
-        assert grant_reads
+        assert startup_mode or grant_reads
         assert calls[:2] == ["keywords", "synonyms"]
         assert sdk_calls
         downloaded = client.get(f"/v1/report/jobs/{job_id}/word", headers=headers)
-        if mode in ("complete", "index_grant_complete", "index_file_complete"):
+        if mode in ("complete", "index_grant_complete", "index_file_complete", "startup_file_complete"):
             assert persisted.status == "completed", (status.json(), calls, checkpoint)
             assert calls == ["keywords", "synonyms", "batch", "planner", "batch", "report"]
             assert len(fake.searches) == 2
@@ -653,5 +681,30 @@ def test_private_composed_lifespan_natural_question_to_word(tmp_path, monkeypatc
             "synthetic": True,
         }, sort_keys=True))
     assert not worker.thread.is_alive()
-    assert compositions[0]._closed
+    if not startup_mode:
+        assert compositions[0]._closed
     assert app.state.deep_scope_policy is None
+
+
+@pytest.mark.parametrize("bad", ["missing", "malformed", "index_without_opt_in"])
+def test_actual_adaptive_startup_rejects_unverified_manifest(tmp_path, monkeypatch, bad):
+    from api.services.sraf_deep_runtime_composition import DeepAdaptiveCompositionError
+    from api.services.sraf_deep_model_egress import DeepIndexEgressGrant
+    from api.services.sraf_deep_scope_policy import active_account_binding
+    from test_sraf_deep_scope_policy import _write_egress_manifest
+    app, _ = prepare(tmp_path, monkeypatch)
+    path = tmp_path / "operator-grants.json"
+    monkeypatch.setenv("SRAF_DEEP_ADAPTIVE_ENABLED", "1")
+    monkeypatch.setenv("SRAF_DEEP_ADAPTIVE_GRANT_FILE", str(path))
+    monkeypatch.setenv("SRAF_DEEP_ADAPTIVE_INDEX_GRANTS", "0")
+    if bad == "malformed":
+        path.write_text("broken", encoding="utf-8")
+    elif bad == "index_without_opt_in":
+        _write_egress_manifest(path, [DeepIndexEgressGrant(
+            "owner", active_account_binding("owner"), "http://127.0.0.1:11434/api/chat",
+            "synthetic-plan", "preparation", ("news_test",))])
+    with pytest.raises(DeepAdaptiveCompositionError, match="deep_adaptive_grant_manifest_invalid"):
+        with TestClient(app):
+            pytest.fail("unverified adaptive startup")
+    assert app.state.deep_scope_policy is None
+    assert not (tmp_path / "lifespan.sqlite").exists()
