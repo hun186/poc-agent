@@ -1015,11 +1015,11 @@ def test_claimed_runner_reuses_only_current_exact_handoff_positives(tmp_path, mo
     from api.services import sraf_chat_deep_dispatch as dispatch
     from api.services.sraf_claimed_handoff import HandoffReuseContext
     from api.services.sraf_handoff_archive import encode_candidate
-    from api.services.sraf_nround_claimed_job_runner import execute_claimed_nround_job
+    from api.services.sraf_nround_claimed_job_runner import execute_claimed_nround_job, ClaimedNroundJobExecutionError
     from test_sraf_nround_es_pit_adapter import FakeES, _page
 
     monkeypatch.setenv("SRAF_ARC_MODE", "shadow")
-    monkeypatch.setenv("SRAF_ARC_STRATEGY", "1")
+    monkeypatch.setenv("SRAF_ARC_STRATEGY", "shadow")
     auth, state, identity, ordinary, _, _ = _handoff_fixture(
         tmp_path, monkeypatch, canonical=True)
     candidate = dispatch._prepare_ordinary_handoff_candidate(state, identity, ordinary)
@@ -1076,7 +1076,8 @@ def test_claimed_runner_reuses_only_current_exact_handoff_positives(tmp_path, mo
         lambda live, index, doc: doc_current[0] and index == "news_test" and doc in ("a", "b"),
         "fixture-model-revision",
         lambda live, model, transport: model_current[0] and model == "fixture-model-revision" and transport is call)
-    result = execute_claimed_nround_job(
+    def run():
+        return execute_claimed_nround_job(
         report_store=store, checkpoint_store=checkpoint, claimed_job=job,
         coordinator=coordinator, constraints=scope, evaluator=evaluator,
         authorized_indexes=scope.allowed_indexes, es_client=client, semantic_assessor=None,
@@ -1085,6 +1086,14 @@ def test_claimed_runner_reuses_only_current_exact_handoff_positives(tmp_path, mo
         query_for_snippet=scope.question[:2048],
         _batch_limits=SemanticBatchLimits(report_row_limit=100, context_bytes=32768, response_bytes=4096),
         _batch_authorize=authorize, _batch_call=call, _handoff_context=context)
+    if case in ("model_changed", "document_changed"):
+        with pytest.raises(ClaimedNroundJobExecutionError):
+            run()
+        assert not coordinator.history
+        assert len(calls) == budget.semantic_batches_claimed == 1
+        assert len(targeted) == 1
+        return
+    result = run()
     assert len(result.private_result.rounds) == budget.rounds_started == 1
     assert coordinator.safe_progress()["termination"] == "SUFFICIENT"
     assert len(client.searches) == 1
