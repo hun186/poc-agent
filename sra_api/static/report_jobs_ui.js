@@ -35,6 +35,8 @@
   let busySubmit = false;
   let currentId = '';
   let completedId = '';
+  let initialId = '';
+  let initialChecked = false;
   let pendingSubmission = null;
   let authVersion = 0;
   let downloadController = null;
@@ -180,6 +182,45 @@
   function abortDownload() {
     if (downloadController !== null) downloadController.abort();
     downloadController = null;
+    $('downloadBtn').disabled = false;
+    $('initialDownloadBtn').disabled = false;
+  }
+  function clearInitial() {
+    initialId = '';
+    initialChecked = false;
+    $('initialDownloadBtn').hidden = true;
+    $('initialReportStatus').hidden = true;
+    $('initialReportStatus').textContent = '';
+  }
+  async function readInitial(job, run, ctrl, access) {
+    if (initialChecked || job.execution_mode !== 'adaptive_multiround') return;
+    initialChecked = true;
+    const current = () => run === generation && !ctrl.signal.aborted &&
+      job.job_id === currentId && access === token();
+    const note = $('initialReportStatus');
+    note.hidden = false;
+    note.textContent = '正在核對原始初報留存…';
+    try {
+      const response = await fetch('/v1/report/jobs/' + encodeURIComponent(job.job_id) + '/initial-report', {
+        method: 'GET', headers: {Authorization: 'Bearer ' + access},
+        signal: ctrl.signal, cache: 'no-store', credentials: 'omit', redirect: 'error'
+      });
+      if (!current()) return;
+      if (!response.ok) throw new Error('initial_unavailable');
+      const data = await response.json();
+      if (!current()) return;
+      if (!data || typeof data.available !== 'boolean') throw new Error('invalid_initial');
+      initialId = data.available ? job.job_id : '';
+      $('initialDownloadBtn').hidden = !initialId;
+      note.textContent = data.available
+        ? '已核對留存的單輪初報；不必等待深度報告，可獨立下載。'
+        : '目前沒有可核實的留存初報；原 OpenWebUI 初報連結不變。';
+    } catch (_) {
+      if (!current()) return;
+      initialId = '';
+      $('initialDownloadBtn').hidden = true;
+      note.textContent = '無法確認留存初報或下載權限；可重新查詢任務。';
+    }
   }
   function stop(text) {
     generation += 1;
@@ -210,6 +251,9 @@
     $('failureMessage').textContent = hasFailure ? (failures[progress.failure_category] || '報告執行失敗（原因未分類）') : '';
     completedId = job.status === 'completed' ? currentId : '';
     $('downloadBtn').hidden = !completedId;
+    $('downloadBtn').textContent = job.execution_mode === 'adaptive_multiround'
+      ? '下載智慧深度報告 Word' : '下載已完成的 Word';
+    if (job.execution_mode !== 'adaptive_multiround') clearInitial();
   }
   function clearNround() {
     const node = $('nroundProgress');
@@ -327,7 +371,9 @@
       if (run !== generation) return;
       if (!response.ok) {
         clearNround();
+        clearInitial();
         if ([401, 403, 404].includes(response.status)) {
+          abortDownload();
           stop();
           completedId = '';
           $('downloadBtn').hidden = true;
@@ -343,6 +389,8 @@
       update(job);
       await readNround(job, run, ctrl, access);
       if (run !== generation || ctrl.signal.aborted || access !== token()) return;
+      await readInitial(job, run, ctrl, access);
+      if (run !== generation || ctrl.signal.aborted || access !== token()) return;
       if (terminal.has(job.status)) {
         stop();
         message(job.status === 'completed' ? '報告已完成，可下載 Word；內容、數據與引用仍須查核。' :
@@ -356,6 +404,7 @@
     } catch (err) {
       if (run !== generation || ctrl.signal.aborted) return;
       clearNround();
+      clearInitial();
       message('無法確認伺服器最新狀態（網路或回應格式異常）；10 秒後再試。', 'warning');
       pollLater(run, 10000);
     } finally {
@@ -378,6 +427,7 @@
     $('jobId').value = parsed;
     $('progressCard').hidden = true;
     clearNround();
+    clearInitial();
     $('downloadBtn').hidden = true;
     watching = true;
     controls();
@@ -492,29 +542,35 @@
     }
     return filename;
   }
-  async function download() {
-    if (!completedId || !safeId(completedId) || !token()) {
-      message('只有已完成的任務可以下載，且必須使用有效的 SRAF 登入狀態。', 'error');
+  async function download(initial = false) {
+    const id = initial ? initialId : completedId;
+    if (!id || !safeId(id) || !token()) {
+      message(initial ? '請先確認原始初報留存及有效的 SRAF 登入狀態。' :
+        '只有已完成的任務可以下載，且必須使用有效的 SRAF 登入狀態。', 'error');
       return;
     }
     // Reject overlapping downloads and bind the response to this identity + Job.
     if (downloadController !== null) return;
-    const id = completedId;
     const version = authVersion;
     const access = token();
     const ctrl = new AbortController();
     downloadController = ctrl;
     const stillAuthorized = () =>
       !ctrl.signal.aborted && downloadController === ctrl &&
-      authVersion === version && completedId === id;
+      access === token() && currentId === id &&
+      (initial ? authVersion === version && initialId === id : authVersion === version && completedId === id);
     $('downloadBtn').disabled = true;
+    $('initialDownloadBtn').disabled = true;
     try {
-      const response = await fetch('/v1/report/jobs/' + encodeURIComponent(id) + '/word', {
+      const response = await fetch('/v1/report/jobs/' + encodeURIComponent(id) + (initial ? '/initial-word' : '/word'), {
         method: 'GET', headers: {Authorization: 'Bearer ' + access},
         signal: ctrl.signal, cache: 'no-store', credentials: 'omit', redirect: 'error'
       });
       if (!stillAuthorized()) return;
       if (!response.ok) {
+        if (initial && [401, 403, 404].includes(response.status)) {
+          clearInitial();
+        }
         message(response.status === 401 || response.status === 403 || response.status === 404
           ? '無法下載：沒有權限或找不到成果。'
           : '下載失敗（HTTP ' + response.status + '），請確認文件是否仍可用。', 'error');
@@ -526,7 +582,8 @@
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
       anchor.href = url;
-      anchor.download = authorizedDocxFilename(response.headers.get('content-disposition'), 'report-' + id + '.docx');
+      anchor.download = authorizedDocxFilename(response.headers.get('content-disposition'),
+        (initial ? 'initial-' : 'report-') + id + '.docx');
       anchor.style.display = 'none';
       document.body.appendChild(anchor);
       anchor.click();
@@ -536,8 +593,11 @@
     } catch (_) {
       if (stillAuthorized()) message('下載連線失敗；請檢查網路與權限後再試。', 'error');
     } finally {
-      if (downloadController === ctrl) downloadController = null;
-      $('downloadBtn').disabled = false;
+      if (downloadController === ctrl) {
+        downloadController = null;
+        $('downloadBtn').disabled = false;
+        $('initialDownloadBtn').disabled = false;
+      }
     }
   }
   $('jobStatusFilter').addEventListener('change', function () {
@@ -556,7 +616,8 @@
   $('submitBtn').addEventListener('click', submit);
   $('retrySubmitBtn').addEventListener('click', retrySubmit);
   $('discardSubmitBtn').addEventListener('click', discardSubmit);
-  $('downloadBtn').addEventListener('click', download);
+  $('downloadBtn').addEventListener('click', function () { return download(false); });
+  $('initialDownloadBtn').addEventListener('click', function () { return download(true); });
   $('authToken').addEventListener('input', function () {
     ++authVersion;
     pendingSubmission = null;
@@ -564,6 +625,7 @@
     $('jobListMessage').textContent = '身分已變更；請重新讀取自己的清單。';
     $('progressCard').hidden = true;
     clearNround();
+    clearInitial();
     abortDownload();
     if (watching) stop('認證已變更；請重新查詢以確認權限。');
     completedId = '';
@@ -586,6 +648,7 @@
     clearHistory();
     $('progressCard').hidden = true;
     clearNround();
+    clearInitial();
     abortDownload();
     stop();
     controls();
