@@ -81,3 +81,7 @@ For browser/UI clients, poll existing status endpoint using existing auth and re
 
 ### Phase 1 子工項：普通 Evidence 私有來源見證（候選）
 在 #734 的實際 transport 命中物件上，透過既有 builder source-hit ordinal 與 block index 綁定 canonical Evidence row SHA256；限 256 rows、131072 bytes，私有、不可變、只保留 identity/digest，不改 public projection。最後一次 builder、工具最終選取與 ReportAgent 收件（Data Agent 返回後、壓縮前）分層核對，逐筆 exact digest；缺失、歧義、來源不符、額外/改寫列、超限或 transport 失效均不交付見證，不影響初報原有結果。尚非最終 LLM prompt 選取見證，不含來源內容快照、跨任務證據、授權或充分性；不新增 ES/LLM 呼叫、持久化來源資料、派送或重用。下一階段 final prompt 對應、可信內容與 owner/turn/當前 grant 綁定、必要性與 Worker 重驗；正式環境維持禁止啟用。實際 builder 回歸及異常情境測試已提交，最新 HEAD CI/Review 待驗收。
+
+
+### Phase 1 子工項：普通報告最終 Prompt 見證（候選）
+在 #735 已核對的 ReportAgent incoming Evidence 上，於 count selection、實際 compress_evidence ref_no 回寫前、field packing 後及 report call 返回後捕捉私有見證。以 exact digest 映射來源，區分 picked/compressed/final/review_removed；note full/truncated/empty 分開，驗證既有 prefix truncation 與 field projection，拒絕未知/重複 ref、非法改寫及非 applied review 的移除。最多 256 rows / 131072 bytes per stage，完整 prompt 512 KiB cap；只交付 immutable refs/digests/status，清除暫時 compact snapshot，不輸出/log/DB，不改普通報告/模型呼叫/深度准入。不是模型已理解或引用該證據的證明，不是來源內容快照或授權。實際 compression parity 與 synthetic tests 待 exact-head CI/review；後續 exact owner/turn/current grant/內容交接、必要性與 Worker reuse，尚未部署。
