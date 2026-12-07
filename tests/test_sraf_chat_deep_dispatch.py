@@ -366,3 +366,108 @@ def test_initial_archive_insert_failure_rolls_back_pair_and_job(http, monkeypatc
         for table in ("sraf_chat_initial_report_refs", "sraf_chat_initial_report_archive", "sraf_nround_checkpoints"):
             if con.execute("SELECT 1 FROM sqlite_master WHERE name=?", (table,)).fetchone():
                 assert con.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
+
+
+def _handoff_fixture(tmp_path, monkeypatch):
+    import json
+    from agent.es.ordinary_scope_receipt import OrdinaryScopeCapture
+    from agent.utils.citations import compress_evidence
+    from api.services import sraf_chat_deep_dispatch as dispatch
+    from test_sraf_chat_deep_turn import scoped_turn
+
+    auth, state, owner, other = configured(tmp_path, monkeypatch)
+    state.deep_chat_auto_base_url = "https://sraf.example.test"
+    identity = scoped_turn(state, owner, turn_tokens=("handoff-fixture",))
+    tid = "a" * 32
+    c = OrdinaryScopeCapture(content_context=(identity.session_key, tid, PROMPT, identity.key))
+    c.begin_tool("ESSearchNews.forward", acceptance=False)
+    body = {"query": {"match_all": {}}}
+    c.declare_search(index="news_test", date_from=RECEIPT.date_from, date_to=RECEIPT.date_to,
+                     core_terms=list(RECEIPT.core_terms), body=body, manual=False,
+                     must_high_value=False, must_selected=False, raw_query="聯合國")
+    hits = [{"_index": "news_test", "_id": "a"}, {"_index": "news_test", "_id": "b"}]
+    c.observe_transport(index="news_test", body=body, real_client=True,
+                        response={"timed_out": False, "_shards": {"failed": 0},
+                                  "hits": {"hits": hits}})
+    rows = [{"uuid": "u" + str(i), "text": "fixture evidence " + str(i),
+             "date_iso": "2023-08-24", "__sraf_source_hit_ordinal": i} for i in range(2)]
+    c.observe_builder(hits, rows)
+    c.observe_tool_evidence(rows)
+    c.end_tool(success=True)
+    c.observe_report_evidence(rows)
+    c.observe_prompt_selection(rows[:1])
+    compact = compress_evidence(rows[:1], _observe_row=c.observe_compressed_row)
+    packed = [{"ref_no": x["ref_no"], "note": x["note"]} for x in compact]
+    c.observe_packed_prompt_rows(packed)
+    c.observe_final_prompt(json.dumps({"ev": packed}), review_applied=False)
+    scope = c.seal()
+    assert scope == RECEIPT
+    out = {"mode": "SRA_REPORT", "answer": "ordinary", "session_id": identity.session_key,
+           "turn_id": tid, "request_id": tid}
+    disk = {"structured_history": {identity.session_key: {tid: out.copy()}}}
+    monkeypatch.setattr(dispatch.API_STORE, "read_raw", lambda: disk)
+    ordinary = AgentTurnResult(identity.session_key, tid, tid, PROMPT, out, {},
+                               scope, c.source_observation(), c.evidence_observation(),
+                               c.prompt_observation(), c.content_observation())
+    # Contents remain bound to the builder snapshot despite later ref_no or
+    # caller mutations, and retain candidates not used in the report prompt.
+    rows[1]["text"] = "mutated after observation"
+    return auth, state, identity, ordinary, disk, other
+
+
+def test_private_handoff_content_candidate_is_bound_and_does_not_admit(tmp_path, monkeypatch):
+    import json
+    from api.services import sraf_chat_deep_dispatch as dispatch
+    from hashlib import sha256
+
+    _, state, identity, ordinary, _, _ = _handoff_fixture(tmp_path, monkeypatch)
+    candidate = dispatch._prepare_ordinary_handoff_candidate(state, identity, ordinary)
+    assert candidate is not None
+    assert candidate.account_binding == identity.account_binding
+    assert candidate.turn_key == identity.key
+    assert candidate.initial_snapshot_digest == dispatch._observed_initial_report_ref(ordinary).snapshot_sha256
+    assert len(candidate.content.rows) == 2 and len(candidate.prompt.final) == 1
+    assert json.loads(candidate.content.rows[1].canonical_row)["text"] == "fixture evidence 1"
+    assert "ref_no" not in json.loads(candidate.content.rows[0].canonical_row)
+    assert all(sha256(x.canonical_row).hexdigest() == x.witness.row_digest
+               for x in candidate.content.rows)
+    assert "fixture evidence" not in repr(candidate)
+    assert "fixture evidence" not in repr(ordinary)
+    assert state.report_job_store.list_owned_summaries(owner_kind="user", owner_id="owner") == []
+
+
+@pytest.mark.parametrize("case", ["wrong_request", "wrong_message", "wrong_owner", "changed_question",
+                                 "mutated_bytes", "missing_snapshot", "changed_snapshot",
+                                 "missing_prompt", "wrong_index", "revoked", "runtime_changed"])
+def test_private_handoff_candidate_rejects_mismatch(tmp_path, monkeypatch, case):
+    from api.services import sraf_chat_deep_dispatch as dispatch
+    from test_sraf_chat_deep_turn import scoped_turn
+
+    auth, state, identity, ordinary, disk, other = _handoff_fixture(tmp_path, monkeypatch)
+    if case == "wrong_request":
+        ordinary = replace(ordinary, ordinary_content=replace(ordinary.ordinary_content, request_id="b"*32))
+    elif case == "wrong_message":
+        identity = scoped_turn(state, identity.principal, turn_tokens=("other-message",))
+    elif case == "wrong_owner":
+        identity = replace(identity, principal=other)
+    elif case == "changed_question":
+        ordinary = replace(ordinary, user_message=PROMPT + " ")
+    elif case == "mutated_bytes":
+        content = ordinary.ordinary_content
+        ordinary = replace(ordinary, ordinary_content=replace(content, rows=(
+            replace(content.rows[0], canonical_row=b"{}"), *content.rows[1:])))
+    elif case == "missing_snapshot":
+        disk.clear()
+    elif case == "changed_snapshot":
+        disk["structured_history"][ordinary.session_id][ordinary.turn_id]["answer"] = "different"
+    elif case == "missing_prompt":
+        ordinary = replace(ordinary, ordinary_prompt=None)
+    elif case == "wrong_index":
+        ordinary = replace(ordinary, ordinary_sources=replace(ordinary.ordinary_sources,
+                            sources=(("other_index", "a"), ("news_test", "b"))))
+    elif case == "revoked":
+        auth.reject_user("owner", rejected_by="operator")
+    elif case == "runtime_changed":
+        state.deep_scope_policy = replace(state.deep_scope_policy, max_active_jobs=1)
+    assert dispatch._prepare_ordinary_handoff_candidate(state, identity, ordinary) is None
+    assert state.report_job_store.list_owned_summaries(owner_kind="user", owner_id="owner") == []
