@@ -99,7 +99,7 @@ def _compact_time_identity(row: Dict[str, Any]) -> tuple:
     return (str(row.get("tp") or ""), str(row.get("d") or ""), tuple(sorted(set(canonical))))
 
 
-def compress_evidence(snippets: list[dict], max_samples: int = 300) -> list[dict]:
+def compress_evidence(snippets: list[dict], max_samples: int = 300, *, _observe_row=None) -> list[dict]:
     if not snippets:
         return []
 
@@ -158,9 +158,7 @@ def compress_evidence(snippets: list[dict], max_samples: int = 300) -> list[dict
     out: list[dict] = []
     for idx, s in enumerate(picked, start=1):
         # ★ 重要：把 ref_no 寫回原始 snippet，之後 build_citations 可以共用
-        s["ref_no"] = idx
-
-        out.append({
+        compact = {
             "ref_no": idx,  # 給 LLM 用來寫「來源①、②…」
             #"id": s.get("uuid"),
             "id": pick_doc_id(s),
@@ -175,7 +173,11 @@ def compress_evidence(snippets: list[dict], max_samples: int = 300) -> list[dict
          
             # （可選）debug 很好用
             "group_hits": s.get("group_hits"),
-        })
+        }
+        if _observe_row is not None:
+            _observe_row(s, compact)
+        s["ref_no"] = idx
+        out.append(compact)
     return out
 
 

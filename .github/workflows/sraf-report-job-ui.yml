@@ -33,6 +33,7 @@ on:
       - 'agent/es/evidence_core/builder.py'
       - 'agent/tools_es/common.py'
       - 'agent/report_agent.py'
+      - 'agent/utils/citations.py'
       - 'tests/test_sraf_ordinary_source_observation.py'
       - 'tests/test_sraf_openwebui_session.py'
       - 'sra_api/security/sraf_handoff_assertion.py'

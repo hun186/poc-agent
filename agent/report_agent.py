@@ -308,6 +308,10 @@ def _generate_report_from_payload(
     }
     print("[report] evidence_meta =", payload["evidence_meta"])
 
+    capture = current_ordinary_scope_capture() if not restricted else None
+    if capture is not None:
+        capture.observe_prompt_selection(picked_for_llm)
+
     # === 精簡版（給報告 LLM 用） ===
     compressed_for_llm = {
         # 給報告 LLM：用精煉問句（避免字數/格式碎念干擾）
@@ -322,7 +326,8 @@ def _generate_report_from_payload(
         **({} if restricted else {"agg": compress_stats(payload.get("stats") or {})}),
         **({"search_status": search_quality} if search_quality else {}),
         #"ev": compress_evidence(payload.get("evidence_snippets") or []),
-        "ev": compress_evidence(picked_for_llm, max_samples=MAX_EV_FOR_LLM),
+        "ev": compress_evidence(picked_for_llm, max_samples=MAX_EV_FOR_LLM,
+                                **({"_observe_row": capture.observe_compressed_row} if capture is not None else {})),
     }
 
 
@@ -409,6 +414,8 @@ def _generate_report_from_payload(
             }
         }
     compressed_for_llm["ev"] = packed["ev_slim"]
+    if capture is not None:
+        capture.observe_packed_prompt_rows(compressed_for_llm["ev"])
 
     selector_mode = packed["meta"].get("mode")
     if (packed["meta"].get("llm_used") or packed["meta"].get("llm_error")
@@ -568,6 +575,8 @@ def _generate_report_from_payload(
             stage="report",
         )
     t1 = time.perf_counter()
+    if capture is not None:
+        capture.observe_final_prompt(user_prompt, review_applied=evidence_review["status"] == "applied")
     # Post-generation checks use exactly the ref_no/note projection actually
     # sent to this report LLM. They do not alter retrieval or add model calls.
     # Source-number matching is only syntactic, NOT factual verification.

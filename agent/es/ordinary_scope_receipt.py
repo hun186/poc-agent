@@ -61,6 +61,23 @@ class OrdinaryEvidenceObservation:
     report_incoming: tuple[OrdinaryEvidenceWitness, ...]
 
 
+@dataclass(frozen=True, repr=False)
+class OrdinaryPromptRowWitness:
+    source: OrdinaryEvidenceWitness
+    ref_no: int
+    prompt_row_digest: str
+    note_status: str  # full / truncated / empty
+
+
+@dataclass(frozen=True, repr=False)
+class OrdinaryPromptObservation:
+    picked: tuple[OrdinaryEvidenceWitness, ...]
+    compressed: tuple[OrdinaryEvidenceWitness, ...]
+    final: tuple[OrdinaryPromptRowWitness, ...]
+    review_removed: tuple[OrdinaryEvidenceWitness, ...]
+    prompt_digest: str
+
+
 def _row_digest(row):
     if type(row) is not dict or len(row) > 32:
         raise ValueError
@@ -147,6 +164,12 @@ class OrdinaryScopeCapture:
         self._builder_witnesses = None
         self._tool_witnesses = None
         self._evidence_observation = None
+        self._prompt_picked = None
+        self._prompt_compressed = {}
+        self._prompt_compact_bytes = 0
+        self._prompt_packed = None
+        self._prompt_invalid = False
+        self._prompt_observation = None
 
     def invalidate(self):
         with self._lock:
@@ -323,6 +346,148 @@ class OrdinaryScopeCapture:
             except Exception:
                 self._evidence_observation = None
 
+    def observe_prompt_selection(self, rows):
+        """Bind exact pre-compression rows, before ref_no is written back."""
+        with self._lock:
+            try:
+                if (self._sealed or self._prompt_invalid or self._invalid
+                        or self._source_invalid or self._evidence_observation is None
+                        or self._prompt_picked is not None
+                        or type(rows) is not list or len(rows) > _MAX_EVIDENCE_ROWS):
+                    raise ValueError
+                incoming = {w.row_digest: w for w in self._evidence_observation.report_incoming}
+                selected = {}
+                total = 0
+                for row in rows:
+                    digest, size = _row_digest(row)
+                    total += size
+                    if digest not in incoming or digest in selected or total > _MAX_EVIDENCE_BYTES:
+                        raise ValueError
+                    selected[digest] = incoming[digest]
+                self._prompt_picked = selected
+            except Exception:
+                self._prompt_invalid = True
+
+    def observe_compressed_row(self, source, compact):
+        """Observe actual compression output while source is still unmodified."""
+        with self._lock:
+            if self._prompt_invalid:
+                return
+            try:
+                if self._sealed or self._prompt_picked is None:
+                    raise ValueError
+                digest, _ = _row_digest(source)
+                ref = compact.get("ref_no")
+                note = source.get("text")
+                if (digest not in self._prompt_picked or type(ref) is not int
+                        or ref != len(self._prompt_compressed) + 1
+                        or type(note) is not str or compact.get("note") != note
+                        or any(v[0].row_digest == digest for v in self._prompt_compressed.values())):
+                    raise ValueError
+                # Immutable bounded snapshot; later packing must be an exact
+                # projection except for the existing prefix truncations.
+                _, size = _row_digest(compact)
+                self._prompt_compact_bytes += size
+                if self._prompt_compact_bytes > _MAX_EVIDENCE_BYTES:
+                    raise ValueError
+                snapshot = json.loads(json.dumps(compact, ensure_ascii=False, allow_nan=False))
+                self._prompt_compressed[ref] = (self._prompt_picked[digest], snapshot)
+            except Exception:
+                self._prompt_invalid = True
+
+    def observe_packed_prompt_rows(self, rows):
+        """Validate field selection and note/title truncation before review."""
+        with self._lock:
+            try:
+                if (self._sealed or self._prompt_invalid or self._prompt_picked is None
+                        or self._prompt_packed is not None or type(rows) is not list
+                        or len(rows) != len(self._prompt_compressed)):
+                    raise ValueError
+                packed = {}
+                total = 0
+                for row in rows:
+                    ref = row.get("ref_no")
+                    if type(ref) is not int or ref not in self._prompt_compressed or ref in packed:
+                        raise ValueError
+                    source, original = self._prompt_compressed[ref]
+                    note = row.get("note")
+                    original_note = original["note"]
+                    if type(note) is not str:
+                        raise ValueError
+                    if note == original_note:
+                        status = "full" if note.strip(" …\\t\\r\\n") else "empty"
+                    elif note == "…":
+                        status = "empty"
+                    elif note.endswith("…") and original_note.startswith(note[:-1]):
+                        status = "truncated" if note[:-1].strip() else "empty"
+                    else:
+                        raise ValueError
+                    for key, value in row.items():
+                        if key == "note":
+                            continue
+                        if key not in original:
+                            raise ValueError
+                        if json.dumps(value, sort_keys=True, allow_nan=False) != json.dumps(original[key], sort_keys=True, allow_nan=False):
+                            if (key != "title" or type(value) is not str
+                                    or type(original[key]) is not str
+                                    or not value.endswith("…")
+                                    or not original[key].startswith(value[:-1])):
+                                raise ValueError
+                    # Structured Event time cannot be dropped by field selection.
+                    if original.get("tp") and any(k not in row for k in ("tp", "d", "times")
+                                                  if original.get(k) is not None):
+                        raise ValueError
+                    digest, size = _row_digest(row)
+                    total += size
+                    if total > _MAX_EVIDENCE_BYTES:
+                        raise ValueError
+                    packed[ref] = OrdinaryPromptRowWitness(source, ref, digest, status)
+                self._prompt_packed = packed
+            except Exception:
+                self._prompt_invalid = True
+
+    def observe_final_prompt(self, prompt, *, review_applied):
+        """Record exact report-call input after the call returns; not output quality."""
+        with self._lock:
+            self._prompt_observation = None
+            try:
+                if (self._sealed or self._prompt_invalid or self._prompt_packed is None
+                        or type(review_applied) is not bool or type(prompt) is not str
+                        or len(prompt) > 524288):
+                    return
+                encoded = prompt.encode("utf-8")
+                if len(encoded) > 524288:
+                    return
+                rows = json.loads(prompt)["ev"]
+                if type(rows) is not list or len(rows) > _MAX_EVIDENCE_ROWS:
+                    return
+                seen = set()
+                final = []
+                for row in rows:
+                    ref = row.get("ref_no")
+                    if type(ref) is not int or ref in seen or ref not in self._prompt_packed:
+                        raise ValueError
+                    w = self._prompt_packed[ref]
+                    if _row_digest(row)[0] != w.prompt_row_digest:
+                        raise ValueError
+                    seen.add(ref)
+                    final.append(w)
+                removed = tuple(w.source for ref, w in self._prompt_packed.items() if ref not in seen)
+                if removed and not review_applied:
+                    raise ValueError
+                self._prompt_observation = OrdinaryPromptObservation(
+                    tuple(self._prompt_picked.values()),
+                    tuple(v[0] for v in self._prompt_compressed.values()),
+                    tuple(final), removed, sha256(encoded).hexdigest())
+            except Exception:
+                self._prompt_observation = None
+
+    def prompt_observation(self):
+        with self._lock:
+            if not self._sealed or self._invalid or self._source_invalid or self._prompt_invalid:
+                return None
+            return self._prompt_observation
+
     def evidence_observation(self):
         with self._lock:
             if not self._sealed or self._invalid or self._source_invalid:
@@ -337,6 +502,9 @@ class OrdinaryScopeCapture:
             self._transport_hits.clear()
             self._builder_witnesses = None
             self._tool_witnesses = None
+            self._prompt_compressed.clear()
+            self._prompt_picked = None
+            self._prompt_packed = None
             if (self._invalid or self._started != 1 or self._finished != 1
                     or not 1 <= self._transports <= _MAX_TRANSPORTS):
                 self._invalid = True
