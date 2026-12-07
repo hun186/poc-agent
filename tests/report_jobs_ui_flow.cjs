@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '..', 'sra_api', 'static', 'report_jobs_ui.js'), 'utf8');
 const ids = ['authToken','prompt','filename','jobId','watchBtn','stopBtn','submitBtn','downloadBtn',
   'progressCard','message','phaseTitle','jobStatus','phaseElapsed','observation','lastChecked','failureMessage',
-  'nroundProgress','retrySubmitBtn','discardSubmitBtn','listJobsBtn','jobListMessage','jobRows','jobPrev','jobNext','jobPage','jobStatusFilter'];
+  'nroundProgress','initialReportStatus','initialDownloadBtn','retrySubmitBtn','discardSubmitBtn','listJobsBtn','jobListMessage','jobRows','jobPrev','jobNext','jobPage','jobStatusFilter'];
 const elements = Object.fromEntries(ids.map(id => [id, {
   value: '', hidden: false, disabled: false, textContent: '', className: '', handlers: {}, children: [],
   addEventListener(kind, fn) { this.handlers[kind] = fn; },
@@ -394,5 +394,65 @@ function progress(jobId, status, phase, long=false) {
   await tick();
   assert.equal(elements.nroundProgress.hidden,true);
   assert.equal(elements.nroundProgress.textContent,'');
+  // Pair availability is probed once, not during every 3-second poll.
+  elements.jobId.value = 'job-paired';
+  const paired = (status, phase) => ({...progress('job-paired',status,phase), execution_mode:'adaptive_multiround'});
+  planned.push(response(200, paired('queued','queued')), response(200,{available:true}));
+  fire('watchBtn');
+  await tick();
+  assert.equal(calls.at(-1).url,'/v1/report/jobs/job-paired/initial-report');
+  assert.equal(elements.initialDownloadBtn.hidden,false);
+  assert.equal(elements.downloadBtn.hidden,true);
+  const pairTimer = [...timers].find(([,t]) => t.delay === 3000);
+  assert.ok(pairTimer);
+  timers.delete(pairTimer[0]);
+  planned.push(response(200, paired('failed','failed')));
+  pairTimer[1].fn();
+  await tick();
+  assert.equal(calls.at(-1).url,'/v1/report/jobs/job-paired');
+  assert.equal(elements.initialDownloadBtn.hidden,false);
+  assert.equal(elements.downloadBtn.hidden,true);
+  planned.push(response(200,null,'attachment; filename="initial-report.docx"'));
+  await fire('initialDownloadBtn');
+  assert.equal(calls.at(-1).url,'/v1/report/jobs/job-paired/initial-word');
+  assert.equal(downloadedNames.at(-1),'initial-report.docx');
+  planned.push(response(404,null));
+  await fire('initialDownloadBtn');
+  assert.equal(elements.initialDownloadBtn.hidden,true);
+  // Terminal completed pair can expose both independent downloads.
+  planned.push(response(200, paired('completed','completed')),response(200,{available:true}));
+  fire('watchBtn');
+  await tick();
+  assert.equal(elements.initialDownloadBtn.hidden,false);
+  assert.equal(elements.downloadBtn.hidden,false);
+  assert.match(elements.downloadBtn.textContent,/智慧深度/);
+  let lateInitial;
+  planned.push(new Promise(resolve=>{lateInitial=resolve;}));
+  const before=downloadClicks;
+  const pendingInitial=fire('initialDownloadBtn');
+  await tick();
+  elements.authToken.value='changed-again';
+  fire('authToken','input');
+  lateInitial(response(200,null));
+  await pendingInitial;
+  assert.equal(downloadClicks,before);
+  assert.equal(elements.initialDownloadBtn.hidden,true);
+  assert.equal(elements.downloadBtn.hidden,true);
+  // A stale availability response after switching identity cannot unlock V1.
+  let lateAvailability;
+  planned.push(response(200, paired('completed','completed')), new Promise(resolve=>{lateAvailability=resolve;}));
+  fire('watchBtn');
+  await tick();
+  elements.authToken.value='other-account';
+  fire('authToken','input');
+  lateAvailability(response(200,{available:true}));
+  await tick();
+  assert.equal(elements.initialDownloadBtn.hidden,true);
+  assert.equal(elements.initialReportStatus.hidden,true);
+  planned.push(response(200, paired('completed','completed')), response(200,{available:false}));
+  fire('watchBtn');
+  await tick();
+  assert.equal(elements.initialDownloadBtn.hidden,true);
+  assert.equal(elements.downloadBtn.hidden,false);
   console.log('Report Job UI behavior PASS: owner-scope headers, live phases, terminal stops, errors, download and token change');
 })().catch(err => { console.error(err); process.exitCode = 1; });

@@ -246,3 +246,36 @@ def download_initial_word(
         "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
         "X-Content-Type-Options": "nosniff",
     })
+
+
+
+@router.get("/{job_id}/initial-report")
+def initial_report_availability(
+    job_id: str, request: Request,
+    principal: AuthPrincipal = Depends(require_scopes(REPORT_JOB_READ, REPORT_JOB_DOWNLOAD,
+                                                     REPORT_LEGACY_DOWNLOAD)),
+):
+    """Explicit selected-job probe, not part of the recurring status poll.
+
+    Check the actual bounded archive, not just the presence of a reference.
+    A positive observation is not a capability or a promise of future delivery.
+    """
+    store = _store(request)
+    job = store.get(job_id)
+    if job is None or not bound_deep_owner_matches(job, principal):
+        raise HTTPException(404, "Archived initial report unavailable")
+    binding = binding_for_principal(principal)
+    if binding is None:
+        raise HTTPException(404, "Archived initial report unavailable")
+    available = store.get_initial_report_snapshot(job_id=job_id, owner_id=principal.subject,
+                                                  owner_binding=binding) is not None
+    current = store.get(job_id)
+    if (current is None or not bound_deep_owner_matches(current, principal)
+            or binding_for_principal(principal) != binding):
+        raise HTTPException(404, "Archived initial report unavailable")
+    return Response(
+        content=('{"available":true}' if available else '{"available":false}'),
+        media_type="application/json",
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+                 "X-Content-Type-Options": "nosniff"},
+    )

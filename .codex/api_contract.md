@@ -133,3 +133,5 @@
 
 
 - Candidate GET /v1/report/jobs/{job_id}/initial-word: exact bound deep owner, REPORT_JOB_DOWNLOAD and REPORT_LEGACY_DOWNLOAD, 200 DOCX from exact bounded archived initial snapshot independently of deep status; missing/unverified/non-owner 404, insufficient scopes 403, export failure 500, no-store/no-referrer. No public archive creation, no legacy signed URL changes, no status schema change. CI/review pending.
+
+- Candidate GET /v1/report/jobs/{job_id}/initial-report: exact bound owner + REPORT_JOB_READ, REPORT_JOB_DOWNLOAD, REPORT_LEGACY_DOWNLOAD, verifies bounded original archive; 200 {available:boolean}, 403 insufficient scope, 404 missing/wrong owner, no-store/no-referrer; not a capability or guarantee. Separate selected-job request, no change to recurring status shape. CI/review pending.

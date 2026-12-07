@@ -81,7 +81,11 @@
         <p class="hint">深度報告的檢索進度依已保存的檢查點更新，不顯示假百分比或固定倒數；檢索停止與 Word 完成是不同階段。</p>
         <p id="failureMessage" class="failure" hidden></p>
         <p class="hint">階段是 Worker 持久化的檢查點；Agent 包含模型、工具及資料檢索，無法從此判斷 Ollama 是否排隊或 GPU 使用率。</p>
-        <button type="button" id="downloadBtn" hidden>下載已完成的 Word</button>
+        <p id="initialReportStatus" class="hint" hidden></p>
+        <div class="actions">
+          <button type="button" id="initialDownloadBtn" class="secondary" hidden>下載單輪初報 Word</button>
+          <button type="button" id="downloadBtn" hidden>下載已完成的 Word</button>
+        </div>
       </div>
     </section>
   </main>
