@@ -54,6 +54,13 @@ class OrdinaryEvidenceWitness:
     row_digest: str
 
 
+@dataclass(frozen=True, repr=False)
+class OrdinaryEvidenceObservation:
+    builder: tuple[OrdinaryEvidenceWitness, ...]
+    tool_selected: tuple[OrdinaryEvidenceWitness, ...]
+    report_incoming: tuple[OrdinaryEvidenceWitness, ...]
+
+
 def _row_digest(row):
     if type(row) is not dict or len(row) > 32:
         raise ValueError
@@ -310,7 +317,9 @@ class OrdinaryScopeCapture:
                         raise ValueError
                     seen.add(digest)
                     result.append(self._tool_witnesses[digest])
-                self._evidence_observation = tuple(result)
+                self._evidence_observation = OrdinaryEvidenceObservation(
+                    tuple(self._builder_witnesses.values()),
+                    tuple(self._tool_witnesses.values()), tuple(result))
             except Exception:
                 self._evidence_observation = None
 
