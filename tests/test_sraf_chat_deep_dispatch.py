@@ -801,6 +801,7 @@ def test_targeted_es_rebuild_actual_query_builder_and_evidence_builder(tmp_path,
         for row in rows:
             expected[sources[row["__sraf_source_hit_ordinal"]]].append(
                 (row.get("__sraf_block_index"), _canonical_row(row)))
+        assert rows  # non-vacuous actual canonical Evidence parity
         assert actual == {key: tuple(value) for key, value in expected.items()}
     else:
         with pytest.raises((ValueError, RuntimeError)):
