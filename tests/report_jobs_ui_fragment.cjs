@@ -10,7 +10,7 @@ const source = fs.readFileSync(
 );
 const ids = [
   'authToken', 'prompt', 'filename', 'jobId', 'watchBtn', 'stopBtn',
-  'submitBtn', 'downloadBtn', 'retrySubmitBtn', 'discardSubmitBtn',
+  'submitBtn', 'downloadBtn', 'initialDownloadBtn', 'initialReportStatus', 'retrySubmitBtn', 'discardSubmitBtn',
   'message', 'jobStatusFilter', 'listJobsBtn', 'jobPrev', 'jobNext'
 ];
 function openPage(fragment) {

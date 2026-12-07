@@ -124,3 +124,13 @@ def test_report_job_completion_is_not_misrepresented_as_content_verified():
     assert '報告已完成，可下載 Word；內容、數據與引用仍須查核。' in js
     assert '已向瀏覽器提供 Word 下載；請先核對內容及證據' in js
     assert '本機' not in html.split('id="reportContentCaveat"')[1].split('</p>')[0]
+
+
+
+def test_initial_report_pair_controls_use_separate_explicit_probe():
+    html = (STATIC / "report_jobs.html").read_text(encoding="utf-8")
+    js = (STATIC / "report_jobs_ui.js").read_text(encoding="utf-8")
+    assert 'id="initialDownloadBtn"' in html and 'id="initialReportStatus"' in html
+    assert "'/initial-report'" in js and "'/initial-word'" in js
+    assert "initialChecked || job.execution_mode !== 'adaptive_multiround'" in js
+    assert "initialId === id" in js

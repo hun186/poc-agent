@@ -257,6 +257,11 @@ def test_verified_initial_snapshot_pair_is_atomic_owner_bound_and_immutable(http
     app.include_router(report_jobs.router)
     url = "/v1/report/jobs/" + job_id + "/initial-word"
     # A queued deep report must not block the original initial Word.
+    probe = "/v1/report/jobs/" + job_id + "/initial-report"
+    available = client.get(probe)
+    assert available.status_code == 200 and available.json() == {"available": True}
+    assert available.headers["cache-control"] == "no-store"
+    assert available.headers["referrer-policy"] == "no-referrer"
     response = client.get(url)
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
@@ -265,8 +270,10 @@ def test_verified_initial_snapshot_pair_is_atomic_owner_bound_and_immutable(http
     owner = identity["principal"]
     identity["principal"] = replace(owner, scopes=owner.scopes - {REPORT_LEGACY_DOWNLOAD})
     assert client.get(url).status_code == 403
+    assert client.get(probe).status_code == 403
     identity["principal"] = replace(owner, subject="other")
     assert client.get(url).status_code == 404
+    assert client.get(probe).status_code == 404
     identity["principal"] = owner
     with sqlite3.connect(store.db_path) as con:
         con.execute("UPDATE sraf_chat_initial_report_archive SET snapshot_json=? WHERE job_id=?",
@@ -274,6 +281,7 @@ def test_verified_initial_snapshot_pair_is_atomic_owner_bound_and_immutable(http
     assert store.get_initial_report_snapshot(job_id=job_id, owner_id="owner",
                                              owner_binding=binding) is None
     assert client.get(url).status_code == 404
+    assert client.get(probe).json() == {"available": False}
 
 
 @pytest.mark.parametrize("case", ["missing", "different", "wrong_turn"])

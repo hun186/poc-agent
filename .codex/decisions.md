@@ -197,3 +197,5 @@
 
 
 - Initial retention candidate: canonical bytes from already observed exact snapshot, immutable bounded private archive in existing SQLite transaction; no automatic eviction, no latest-turn fallback or LLM reexecution. Read-time hash and current generation checks, dual existing scopes. Keep old reference-only rows honest. Capacity/retention lifecycle and UI availability separately designed; no deployment.
+
+- Selected-job paired UI: separately verify initial archive once per watch; no repeated large BLOB verification per poll. Initial and deep download have independent conditions but shared controller/authorization fencing. Original link and legacy UI remain unchanged; no fabricated availability, no new credentials. Download revalidates.

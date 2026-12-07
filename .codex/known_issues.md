@@ -110,3 +110,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 
 
 - Bounded initial archive candidate only retains new verified paired ordinary reports, not all historic/ordinary-only reports; per-row 8MiB, logical total 512MiB not disk quota, no automatic eviction or backfill. Existing API state remains capped. Availability UI, deletion/retention, backup/migration and actual disk behavior still need acceptance. No byte-identical cross-exporter Word promise.
+
+- Paired manager candidate covers selected adaptive job details, not unified all ordinary-only history; probe is point-in-time and may fail or go stale, download rechecks. No actual browser/OpenWebUI deployment acceptance. CI/review pending.
