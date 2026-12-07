@@ -242,7 +242,38 @@ def test_verified_initial_snapshot_pair_is_atomic_owner_bound_and_immutable(http
     assert message(post(client))["context"]["deep_report"]["job_id"] == job_id
     assert read() == ref  # never rebind to retry's newer initial snapshot
     disk.clear()
-    assert read() == ref  # identity survives, NOT proof of continued availability
+    assert read() == ref
+    assert store.get_initial_report_snapshot(job_id=job_id, owner_id="owner",
+                                             owner_binding=binding) == saved
+    assert store.get_initial_report_snapshot(job_id=job_id, owner_id="other",
+                                             owner_binding=binding) is None
+    assert store.get_initial_report_snapshot(job_id=job_id, owner_id="owner",
+                                             owner_binding="0" * 64) is None
+    from api.routers import report_jobs
+    from api.security.scopes import REPORT_LEGACY_DOWNLOAD
+    from io import BytesIO
+    from docx import Document
+    import sqlite3
+    app.include_router(report_jobs.router)
+    url = "/v1/report/jobs/" + job_id + "/initial-word"
+    # A queued deep report must not block the original initial Word.
+    response = client.get(url)
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["referrer-policy"] == "no-referrer"
+    assert "ordinary" in "\n".join(p.text for p in Document(BytesIO(response.content)).paragraphs)
+    owner = identity["principal"]
+    identity["principal"] = replace(owner, scopes=owner.scopes - {REPORT_LEGACY_DOWNLOAD})
+    assert client.get(url).status_code == 403
+    identity["principal"] = replace(owner, subject="other")
+    assert client.get(url).status_code == 404
+    identity["principal"] = owner
+    with sqlite3.connect(store.db_path) as con:
+        con.execute("UPDATE sraf_chat_initial_report_archive SET snapshot_json=? WHERE job_id=?",
+                    (b'{"mode":"SRA_REPORT"}', job_id))
+    assert store.get_initial_report_snapshot(job_id=job_id, owner_id="owner",
+                                             owner_binding=binding) is None
+    assert client.get(url).status_code == 404
 
 
 @pytest.mark.parametrize("case", ["missing", "different", "wrong_turn"])
@@ -283,5 +314,47 @@ def test_initial_ref_insert_failure_rolls_back_job_and_checkpoint(http, monkeypa
     assert not jobs(app)
     with sqlite3.connect(app.state.report_job_store.db_path) as con:
         for table in ("sraf_chat_initial_report_refs", "sraf_nround_checkpoints"):
+            if con.execute("SELECT 1 FROM sqlite_master WHERE name=?", (table,)).fetchone():
+                assert con.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("limit", ["single", "total"])
+def test_initial_archive_limit_does_not_evict_or_fake_retention(http, monkeypatch, limit):
+    from api.services import sraf_chat_deep_dispatch as dispatch
+    from api.services import report_job_store as store_module
+    client, app, identity, events, _ = http
+    original = chat.execute_agent_turn
+    disk = {}
+    def execute(**kw):
+        turn = original(**kw)
+        tid = "a" * 32
+        out = dict(turn.output, session_id=turn.session_id, turn_id=tid, request_id=tid)
+        disk["structured_history"] = {turn.session_id: {tid: out.copy()}}
+        return replace(turn, turn_id=tid, request_id=tid, output=out)
+    monkeypatch.setattr(chat, "execute_agent_turn", execute)
+    monkeypatch.setattr(dispatch.API_STORE, "read_raw", lambda: disk)
+    if limit == "single":
+        monkeypatch.setattr(dispatch, "_INITIAL_ARCHIVE_MAX_BYTES", 1)
+    else:
+        monkeypatch.setattr(store_module, "_INITIAL_ARCHIVE_TOTAL_BYTES", 1)
+    job_id = message(post(client))["context"]["deep_report"]["job_id"]
+    kwargs = dict(job_id=job_id, owner_id="owner", owner_binding=active_account_binding("owner"))
+    store = app.state.report_job_store
+    assert store.get_initial_report_ref(**kwargs) is not None
+    assert store.get_initial_report_snapshot(**kwargs) is None
+
+
+def test_initial_archive_insert_failure_rolls_back_pair_and_job(http, monkeypatch):
+    from api.services import sraf_chat_deep_dispatch as dispatch
+    from api.services.report_job_store import InitialReportRef, ReportJobStore
+    import sqlite3
+    client, app, identity, events, _ = http
+    monkeypatch.setattr(dispatch, "_observed_initial_report_ref",
+        lambda turn: InitialReportRef(turn.session_id, "a" * 32, "b" * 64, b"invalid"))
+    m = message(post(client))
+    assert "deep_report" not in m["context"] and "一般版正文" in m["content"]
+    assert not jobs(app)
+    with sqlite3.connect(app.state.report_job_store.db_path) as con:
+        for table in ("sraf_chat_initial_report_refs", "sraf_chat_initial_report_archive", "sraf_nround_checkpoints"):
             if con.execute("SELECT 1 FROM sqlite_master WHERE name=?", (table,)).fetchone():
                 assert con.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
