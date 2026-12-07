@@ -20,6 +20,9 @@ _INDEX = re.compile(r"[a-z0-9][a-z0-9_.-]{0,127}\Z")
 _MAX_TRANSPORTS = 32
 _MAX_OBSERVED_SOURCES = 128
 _MAX_OBSERVED_ROWS = 512
+_MAX_EVIDENCE_ROWS = 256
+_MAX_EVIDENCE_BYTES = 131072
+_PRIVATE_KEYS = frozenset(("__sraf_source_hit_ordinal", "__sraf_block_index"))
 
 
 @dataclass(frozen=True, repr=False)
@@ -41,6 +44,63 @@ class OrdinarySourceObservation:
     sources: tuple[tuple[str, str], ...]
     observed_rows: int
     observed_transports: int
+
+
+@dataclass(frozen=True, repr=False)
+class OrdinaryEvidenceWitness:
+    index: str
+    document_id: str
+    block_index: int | None
+    row_digest: str
+
+
+@dataclass(frozen=True, repr=False)
+class OrdinaryEvidenceObservation:
+    builder: tuple[OrdinaryEvidenceWitness, ...]
+    tool_selected: tuple[OrdinaryEvidenceWitness, ...]
+    report_incoming: tuple[OrdinaryEvidenceWitness, ...]
+
+
+def _row_digest(row):
+    if type(row) is not dict or len(row) > 32:
+        raise ValueError
+    # Bound the walk before JSON serialization; do not retain raw text.
+    budget = _MAX_EVIDENCE_BYTES
+    nodes = 0
+
+    def check(value, depth):
+        nonlocal budget, nodes
+        nodes += 1
+        if depth > 8 or nodes > 4096:
+            raise ValueError
+        if type(value) is str:
+            if len(value) > budget:
+                raise ValueError
+            budget -= len(value.encode("utf-8"))
+        elif type(value) in (list, dict):
+            if len(value) > 512:
+                raise ValueError
+            if type(value) is dict:
+                for k, v in value.items():
+                    if type(k) is not str:
+                        raise ValueError
+                    check(k, depth + 1)
+                    check(v, depth + 1)
+            else:
+                for item in value:
+                    check(item, depth + 1)
+        elif value is not None and type(value) not in (int, float, bool):
+            raise ValueError
+        if budget < 0:
+            raise ValueError
+
+    public = {k: v for k, v in row.items() if k not in _PRIVATE_KEYS}
+    check(public, 0)
+    encoded = json.dumps(public, ensure_ascii=False, sort_keys=True,
+                         separators=(",", ":"), allow_nan=False).encode("utf-8")
+    if len(encoded) > _MAX_EVIDENCE_BYTES:
+        raise ValueError
+    return sha256(encoded).hexdigest(), len(encoded)
 
 
 def _indexes(value):
@@ -83,6 +143,10 @@ class OrdinaryScopeCapture:
         self._source_rows = 0
         self._sources = {}
         self._source_observation = None
+        self._transport_hits = {}
+        self._builder_witnesses = None
+        self._tool_witnesses = None
+        self._evidence_observation = None
 
     def invalidate(self):
         with self._lock:
@@ -165,6 +229,7 @@ class OrdinaryScopeCapture:
                             or any(ord(ch) < 32 or ord(ch) == 127 for ch in doc_id)):
                         raise ValueError
                     key = (concrete, doc_id)
+                    self._transport_hits[id(hit)] = (hit, key)
                     if key not in self._sources:
                         if len(self._sources) >= _MAX_OBSERVED_SOURCES:
                             raise ValueError
@@ -173,14 +238,108 @@ class OrdinaryScopeCapture:
             except Exception:
                 self._source_invalid = True
                 self._sources.clear()
+                self._transport_hits.clear()
+
+    def observe_builder(self, es_hits, evidence_rows):
+        """Witness the latest actual builder output before tool/Agent mutation."""
+        with self._lock:
+            self._builder_witnesses = None
+            try:
+                if (self._sealed or self._invalid or self._source_invalid
+                        or self._started != 1 or self._finished != 0
+                        or type(es_hits) is not list or len(es_hits) > _MAX_OBSERVED_ROWS
+                        or type(evidence_rows) is not list
+                        or len(evidence_rows) > _MAX_EVIDENCE_ROWS):
+                    return
+                result = {}
+                total = 0
+                for row in evidence_rows:
+                    ordinal = row.get("__sraf_source_hit_ordinal")
+                    block = row.get("__sraf_block_index")
+                    if (type(ordinal) is not int or not 0 <= ordinal < len(es_hits)
+                            or (block is not None and (type(block) is not int or block < 0))):
+                        raise ValueError
+                    hit = es_hits[ordinal]
+                    seen = self._transport_hits.get(id(hit))
+                    if (seen is None or seen[0] is not hit
+                            or seen[1] != (hit.get("_index"), hit.get("_id"))):
+                        raise ValueError
+                    digest, size = _row_digest(row)
+                    total += size
+                    if total > _MAX_EVIDENCE_BYTES or digest in result:
+                        # Identical rows are ambiguous even when UUIDs match.
+                        raise ValueError
+                    result[digest] = OrdinaryEvidenceWitness(*seen[1], block, digest)
+                self._builder_witnesses = result
+            except Exception:
+                self._builder_witnesses = None
+
+    def observe_tool_evidence(self, rows):
+        """Match the final selected tool rows to exact latest builder witnesses."""
+        with self._lock:
+            self._tool_witnesses = None
+            try:
+                if (self._sealed or self._invalid or self._source_invalid
+                        or self._started != 1 or self._finished != 0
+                        or self._builder_witnesses is None
+                        or type(rows) is not list or len(rows) > _MAX_EVIDENCE_ROWS):
+                    return
+                result = {}
+                total = 0
+                for row in rows:
+                    digest, size = _row_digest(row)
+                    total += size
+                    if (total > _MAX_EVIDENCE_BYTES or digest in result
+                            or digest not in self._builder_witnesses):
+                        raise ValueError
+                    result[digest] = self._builder_witnesses[digest]
+                self._tool_witnesses = result
+            except Exception:
+                self._tool_witnesses = None
+
+    def observe_report_evidence(self, rows):
+        """Reconcile Data Agent output without trusting model-authored IDs."""
+        with self._lock:
+            self._evidence_observation = None
+            try:
+                if (self._sealed or self._invalid or self._source_invalid
+                        or self._finished != 1 or self._tool_witnesses is None
+                        or type(rows) is not list or len(rows) > _MAX_EVIDENCE_ROWS):
+                    return
+                result = []
+                seen = set()
+                total = 0
+                for row in rows:
+                    digest, size = _row_digest(row)
+                    total += size
+                    if (total > _MAX_EVIDENCE_BYTES or digest in seen
+                            or digest not in self._tool_witnesses):
+                        raise ValueError
+                    seen.add(digest)
+                    result.append(self._tool_witnesses[digest])
+                self._evidence_observation = OrdinaryEvidenceObservation(
+                    tuple(self._builder_witnesses.values()),
+                    tuple(self._tool_witnesses.values()), tuple(result))
+            except Exception:
+                self._evidence_observation = None
+
+    def evidence_observation(self):
+        with self._lock:
+            if not self._sealed or self._invalid or self._source_invalid:
+                return None
+            return self._evidence_observation
 
     def seal(self):
         with self._lock:
             if self._sealed:
                 return None
             self._sealed = True
+            self._transport_hits.clear()
+            self._builder_witnesses = None
+            self._tool_witnesses = None
             if (self._invalid or self._started != 1 or self._finished != 1
                     or not 1 <= self._transports <= _MAX_TRANSPORTS):
+                self._invalid = True
                 return None
             if not self._source_invalid:
                 self._source_observation = OrdinarySourceObservation(

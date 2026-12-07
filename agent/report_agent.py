@@ -5,6 +5,7 @@ import time
 import os
 from .data_agent import run_data_agent
 from agent.arc_ordinary_resource_metrics import measure_ordinary_report
+from agent.es.ordinary_scope_receipt import current_ordinary_scope_capture
 #from .tools_es import ESSearchNews, ESTimeline, ESFetchDocById
 #from .tools_stats import AggregateMonthQuarter
 from agent.llm_utils.ollama_client import call_llm  # 你既有的封裝
@@ -128,6 +129,10 @@ def ask_with_report(
             **({"_arc_a6_policy": _arc_a6_policy} if _arc_a6_policy is not None else {}),
         )
         
+    capture = current_ordinary_scope_capture()
+    if capture is not None:
+        capture.observe_report_evidence(payload.get("evidence_snippets"))
+
     # ✅ 對外仍保留原問句（你原本就強調「使用者提問一定要存在」）
     payload["question"] = original_question or "[未提供使用者提問]"
     payload["question_raw"] = original_question or "[未提供使用者提問]"

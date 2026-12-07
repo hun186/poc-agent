@@ -77,3 +77,7 @@ For browser/UI clients, poll existing status endpoint using existing auth and re
 在既有 opt-in fresh ordinary turn 的 OrdinaryScopeCapture 實際 transport observation 增加獨立 bounded concrete (_index, _id) inventory，最多 128 distinct / 512 observed rows / 32 transports。只接收 exact literal index、成功非 timeout/early termination、無失敗 shard、完整 hit identity；超限/缺失/alias mismatch 整批不提供 inventory，不截斷成假完整結果。空 observed pages 與 unknown 分開。保留既有 scope seal/admission 相容，private frozen OrdinarySourceObservation 僅隨 AgentTurnResult 回傳，不放 output/trace/DB，不是 grant、PIT、內容 digest、Evidence 或充分性。尚未綁定 owner/turn durable reference、實際 evidence witness、deep Worker 重驗/重用、智慧必要性或新派送，不能宣稱節省檢索成本。無新 ES/LLM 呼叫、設定、public API 或正式啟用。Python 3.10/3.11 focused synthetic transport regressions 加入既有 UI workflow；exact-head CI/Review pending。下一步以實際 ordinary Evidence builder 的來源/片段交集及現行深度授權核對，避免只靠 ES raw ID 推導已驗證證據。
 
 #733 已驗收合併；#734 原 HEAD 7/7 CI/Codex CLEAN，合併基底更新後須重新驗收。尚無部署。
+
+
+### Phase 1 子工項：普通 Evidence 私有來源見證（候選）
+在 #734 的實際 transport 命中物件上，透過既有 builder source-hit ordinal 與 block index 綁定 canonical Evidence row SHA256；限 256 rows、131072 bytes，私有、不可變、只保留 identity/digest，不改 public projection。最後一次 builder、工具最終選取與 ReportAgent 收件（Data Agent 返回後、壓縮前）分層核對，逐筆 exact digest；缺失、歧義、來源不符、額外/改寫列、超限或 transport 失效均不交付見證，不影響初報原有結果。尚非最終 LLM prompt 選取見證，不含來源內容快照、跨任務證據、授權或充分性；不新增 ES/LLM 呼叫、持久化來源資料、派送或重用。下一階段 final prompt 對應、可信內容與 owner/turn/當前 grant 綁定、必要性與 Worker 重驗；正式環境維持禁止啟用。實際 builder 回歸及異常情境測試已提交，最新 HEAD CI/Review 待驗收。
