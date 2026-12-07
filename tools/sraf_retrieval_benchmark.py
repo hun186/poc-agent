@@ -470,7 +470,7 @@ def main(argv=None):
                               "invalid_worker_preparation_boundary", "invalid_worker_natural_admission",
                               "handoff_benchmark_scope", "handoff_benchmark_source_set",
                               "handoff_benchmark_no_evidence", "handoff_benchmark_parity",
-                              "handoff_benchmark_missing_not_rejected"
+                              "handoff_benchmark_missing_not_rejected", "handoff_benchmark_canonical_projection"
                           } else "see_isolated_test_contract",
                           "source_locations": _safe_failure_locations(exc)}), file=sys.stderr)
         return 2

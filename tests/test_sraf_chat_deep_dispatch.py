@@ -368,7 +368,22 @@ def test_initial_archive_insert_failure_rolls_back_pair_and_job(http, monkeypatc
                 assert con.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
 
 
-def _handoff_fixture(tmp_path, monkeypatch):
+def _canonical_handoff_hits():
+    from copy import deepcopy
+    from test_sraf_topic_shadow import _hit
+
+    hits = []
+    for i, doc in enumerate(("a", "b")):
+        hit = deepcopy(_hit())
+        hit["_id"] = doc
+        hit["_source"]["uuid"] = "canonical-" + doc
+        hit["_source"]["multidim_event_json"][0]["evidence_snippets"] = [
+            {"text": "聯合國 外交回應 合作進展 " + str(i), "event_ids": ["E1"]}]
+        hits.append(hit)
+    return hits
+
+
+def _handoff_fixture(tmp_path, monkeypatch, *, canonical=False):
     import json
     from agent.es.ordinary_scope_receipt import OrdinaryScopeCapture
     from agent.utils.citations import compress_evidence
@@ -385,19 +400,31 @@ def _handoff_fixture(tmp_path, monkeypatch):
     c.declare_search(index="news_test", date_from=RECEIPT.date_from, date_to=RECEIPT.date_to,
                      core_terms=list(RECEIPT.core_terms), body=body, manual=False,
                      must_high_value=False, must_selected=False, raw_query="聯合國")
-    hits = [{"_index": "news_test", "_id": "a"}, {"_index": "news_test", "_id": "b"}]
+    hits = (_canonical_handoff_hits() if canonical else
+            [{"_index": "news_test", "_id": "a"}, {"_index": "news_test", "_id": "b"}])
     c.observe_transport(index="news_test", body=body, real_client=True,
                         response={"timed_out": False, "_shards": {"failed": 0},
                                   "hits": {"hits": hits}})
     rows = [{"uuid": "u" + str(i), "text": "fixture evidence " + str(i),
              "date_iso": "2023-08-24", "__sraf_source_hit_ordinal": i} for i in range(2)]
+    if canonical:
+        from agent.es.evidence_core.builder import build_hits_and_evidence
+        from api.services.sraf_deep_scope_policy import compile_deep_question
+        intent = compile_deep_question(PROMPT, ("news_test",))
+        _, rows, _ = build_hits_and_evidence(
+            hits, date_from=RECEIPT.date_from, date_to=RECEIPT.date_to,
+            allowed_years=None, effective_terms=list(intent.effective_terms),
+            term_groups=[set(g) for g in intent.term_groups],
+            query_for_snippet=PROMPT[:2048], original_question=PROMPT,
+            include_source_hit_ordinal=True)
+        assert {r["__sraf_source_hit_ordinal"] for r in rows} == {0, 1}
     c.observe_builder(hits, rows)
     c.observe_tool_evidence(rows)
     c.end_tool(success=True)
     c.observe_report_evidence(rows)
     c.observe_prompt_selection(rows[:1])
     compact = compress_evidence(rows[:1], _observe_row=c.observe_compressed_row)
-    packed = [{"ref_no": x["ref_no"], "note": x["note"]} for x in compact]
+    packed = compact if canonical else [{"ref_no": x["ref_no"], "note": x["note"]} for x in compact]
     c.observe_packed_prompt_rows(packed)
     c.observe_final_prompt(json.dumps({"ev": packed}), review_applied=False)
     scope = c.seal()
@@ -808,3 +835,79 @@ def test_targeted_es_rebuild_actual_query_builder_and_evidence_builder(tmp_path,
             rebuild(job, intent, sources, live, lambda *args: case != "denied")
     count = 0 if case in ("denied", "budget") else 1
     assert len(calls) == budget.handoff_es_calls_claimed == count
+
+
+@pytest.mark.parametrize("case", ["valid", "changed", "revoked", "corrupt"])
+def test_canonical_handoff_bridge_real_builder_and_claim(tmp_path, monkeypatch, case):
+    import sqlite3
+    from agent.adaptive_retrieval.evidence_ledger import (
+        observe_canonical_round, RequestWideEvidenceLedger)
+    from agent.adaptive_retrieval.request_budget import RequestAdmissionBudget
+    from api.services import sraf_chat_deep_dispatch as dispatch
+    from api.services.sraf_claimed_handoff import read_canonical_handoff, ClaimedHandoffDenied
+    from api.services.sraf_handoff_archive import encode_candidate
+
+    auth, state, identity, ordinary, _, _ = _handoff_fixture(
+        tmp_path, monkeypatch, canonical=True)
+    candidate = dispatch._prepare_ordinary_handoff_candidate(state, identity, ordinary)
+    assert candidate is not None
+    store = state.report_job_store
+    queued, _ = _create_archive_job(store, identity, candidate,
+        dispatch._observed_initial_report_ref(ordinary), encode_candidate(candidate))
+    job = store.claim_next()
+    assert job.job_id == queued.job_id
+    checkpoint = NroundCheckpointStore(store.db_path)
+    lease = checkpoint.claim_for_running_report_job(store, job)
+    assert lease
+    hits = _canonical_handoff_hits()
+    calls = []
+    class Client:
+        def options(self, **kwargs):
+            return self
+        def search(self, **kwargs):
+            calls.append(kwargs)
+            if case == "revoked":
+                auth.reject_user("owner", rejected_by="operator")
+            if case == "changed":
+                hits[0]["_source"]["multidim_event_json"][0]["evidence_snippets"][0]["text"] += " altered"
+            return {"timed_out": False, "_shards": {"total": 1, "successful": 1, "failed": 0},
+                    "hits": {"total": {"relation": "eq", "value": 2}, "hits": hits}}
+    if case == "corrupt":
+        with sqlite3.connect(store.db_path) as con:
+            con.execute("UPDATE sraf_chat_evidence_handoff SET archive_json=?", (b"{}",))
+    budget = RequestAdmissionBudget(max_handoff_es_calls=4)
+    def read():
+        return read_canonical_handoff(
+            store=store, checkpoint=checkpoint, job=job, lease=lease,
+            policy=state.deep_scope_policy, check_document=lambda live, index, doc:
+                index == "news_test" and doc in ("a", "b"),
+            client=Client(), budget=budget)
+    if case == "revoked":
+        with pytest.raises(ClaimedHandoffDenied):
+            read()
+    elif case != "valid":
+        assert read() is None
+    else:
+        result = read()
+        assert result is not None and result.observation.complete is False
+        intent = candidate.intent
+        c = intent.constraints
+        private, report = {}, {}
+        direct = observe_canonical_round(
+            hits, date_from=c.event_date.start, date_to=c.event_date.end,
+            term_groups=[set(g) for g in intent.term_groups],
+            effective_terms=list(intent.effective_terms),
+            query_for_snippet=c.question[:2048], original_question=c.question,
+            complete=True, private_evidence=private, private_report_rows=report)
+        assert direct.evidence_source_pairs
+        assert result.observation == replace(direct, complete=False)
+        assert dict(result.passages) == private
+        assert {r.pair: r for r in result.report_rows} == report
+        ledger = RequestWideEvidenceLedger()
+        with pytest.raises(ValueError, match="unattested_coverage_sufficiency"):
+            ledger.append(result.observation, search_terms=intent.effective_terms,
+                          missing_aspects=(), coverage_sufficient=True, request_wide_attested=True)
+        assert ledger.history == ()
+        assert checkpoint.verify_preparation_lease(store, job, lease)
+    assert budget.rounds_started == 0
+    assert len(calls) == budget.handoff_es_calls_claimed == (0 if case == "corrupt" else 1)

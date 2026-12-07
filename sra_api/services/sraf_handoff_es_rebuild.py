@@ -7,7 +7,13 @@ from a targeted hit set. No model egress, version shortcut or ledger mutation.
 from __future__ import annotations
 
 from collections import defaultdict
+from dataclasses import dataclass, field
 import json
+
+from agent.adaptive_retrieval.evidence_ledger import (
+    RoundObservation, PrivateCanonicalEvidence, CanonicalReportEvidence,
+    _project_built_evidence,
+)
 
 from agent.adaptive_retrieval.es_pit_adapter import _query, _response
 from agent.adaptive_retrieval.es_page_fence import _page_hits
@@ -29,14 +35,25 @@ class HandoffRebuildUnavailable(ValueError):
     """Fixed private reason, never include document or transport details."""
 
 
+@dataclass(frozen=True, repr=False)
+class CanonicalHandoffCandidates:
+    """Fresh canonical pre-round candidates, NOT semantic/coverage witnesses."""
+    observation: RoundObservation = field(repr=False)
+    passages: tuple[tuple[tuple[str, str], PrivateCanonicalEvidence], ...] = field(repr=False)
+    report_rows: tuple[CanonicalReportEvidence, ...] = field(repr=False)
+
+
 class TargetedHandoffRebuild:
-    def __init__(self, *, client, budget):
+    def __init__(self, *, client, budget, _collect_projection=False):
         if (type(budget) is not RequestAdmissionBudget
-                or not callable(getattr(client, "options", None))):
+                or not callable(getattr(client, "options", None))
+                or type(_collect_projection) is not bool):
             raise ValueError("handoff_rebuild_context")
         self._client = client
         self._budget = budget
         self._used = False
+        self._collect_projection = _collect_projection
+        self._projection = None
 
     def __call__(self, job, intent, sources, live, authorized):
         # Only the private claimed handoff gate may supply these guards.
@@ -49,6 +66,8 @@ class TargetedHandoffRebuild:
         groups = defaultdict(list)
         seen = set()
         c = intent.constraints
+        if c.fixed_fields or c.analysis_date.source != "none":
+            raise HandoffRebuildUnavailable("handoff_unsupported_scope")
         for key in sources:
             if (type(key) is not tuple or len(key) != 2
                     or type(key[0]) is not str or key[0] not in c.allowed_indexes
@@ -131,8 +150,23 @@ class TargetedHandoffRebuild:
             if total_bytes > MAX_CONTENT_BYTES:
                 raise HandoffRebuildUnavailable("handoff_evidence_limit")
             result[sources[ordinal]].append((block, raw))
+        projection = None
+        if self._collect_projection:
+            private, report = {}, {}
+            observation = _project_built_evidence(
+                ordered, rows, date_from=c.event_date.start, date_to=c.event_date.end,
+                complete=False, private_evidence=private, private_report_rows=report)
+            projection = CanonicalHandoffCandidates(
+                observation, tuple(private.items()), tuple(report.values()))
         live()
         snap = self._budget.snapshot()
         if snap.remaining_seconds <= snap.generation_reserve_seconds:
             raise HandoffRebuildUnavailable("handoff_es_deadline")
+        self._projection = projection
         return {key: tuple(value) for key, value in result.items()}
+
+    def _take_projection(self):
+        """Single-use internal result; caller must first validate the archive."""
+        value = self._projection
+        self._projection = None
+        return value
