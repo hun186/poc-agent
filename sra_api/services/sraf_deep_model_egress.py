@@ -64,15 +64,45 @@ class DeepModelEgressGrant:
 
 
 @dataclass(frozen=True, repr=False)
+class DeepIndexEgressGrant:
+    """Explicit operator permission for a whole approved dataset.
+
+    Not inferred from read RBAC. Operator must independently certify all
+    current and future documents for this destination and purpose. Do not
+    use for mixed/unclassified data. Names do not attest index generation,
+    alias immutability, dataset classification or provider locality.
+    """
+    owner_id: str
+    owner_binding: str
+    endpoint: str
+    model: str
+    purpose: str
+    indexes: tuple[str, ...]
+
+    def __post_init__(self):
+        if (type(self.owner_id) is not str or not 1 <= len(self.owner_id) <= 64
+                or self.owner_id != self.owner_id.strip()
+                or not _hex(self.owner_binding)
+                or _endpoint(self.endpoint) != self.endpoint or not _model_name(self.model)
+                or self.purpose not in ("preparation", "semantic_batch")
+                or type(self.indexes) is not tuple or not 1 <= len(self.indexes) <= 8
+                or any(not _source((index, "placeholder")) for index in self.indexes)
+                or len(set(self.indexes)) != len(self.indexes)):
+            raise ValueError("deep_index_egress_grant_invalid")
+
+
+@dataclass(frozen=True, repr=False)
 class PrivateModelEgressPolicy:
     scope: DeepScopePolicy
     models: LocalDeepModels
-    current_grants: Callable[[], tuple[DeepModelEgressGrant, ...]]
+    current_grants: Callable[[], tuple[DeepModelEgressGrant | DeepIndexEgressGrant, ...]]
+    allow_index_grants: bool = False
 
     def __post_init__(self):
         if (type(self.scope) is not DeepScopePolicy
                 or type(self.models) is not LocalDeepModels
-                or not callable(self.current_grants)):
+                or not callable(self.current_grants)
+                or type(self.allow_index_grants) is not bool):
             raise ValueError("deep_egress_policy_invalid")
 
     def _authorized(self, job, constraints, purpose, sources=()):
@@ -82,18 +112,29 @@ class PrivateModelEgressPolicy:
                 or not all(self.scope.check_owner_index(job, i) for i in constraints.allowed_indexes)):
             return False
         grants = self.current_grants()
+        allowed_types = ((DeepModelEgressGrant, DeepIndexEgressGrant)
+                         if self.allow_index_grants else (DeepModelEgressGrant,))
         if (type(grants) is not tuple or not 1 <= len(grants) <= 256
-                or any(type(g) is not DeepModelEgressGrant for g in grants)):
+                or any(type(g) not in allowed_types for g in grants)):
             return False
         digest = sha256(job.prompt.encode("utf-8")).hexdigest()
         model = self.models.planner_model if purpose == "preparation" else self.models.semantic_model
         matches = [g for g in grants if (g.owner_id == job.owner_id
                    and g.owner_binding == job.metadata.get(ADAPTIVE_OWNER_BINDING)
-                   and g.question_sha256 == digest and g.endpoint == self.models.endpoint
-                   and g.model == model and g.purpose == purpose)]
-        # No implicit grant union or duplicate/ambiguous authority.
-        return (len(matches) == 1 and set(sources).issubset(matches[0].sources)
-                and self.scope.check_question_branches(job, constraints, ("CANONICAL_MAIN",)))
+                   and g.endpoint == self.models.endpoint
+                   and g.model == model and g.purpose == purpose
+                   and (type(g) is DeepIndexEgressGrant or g.question_sha256 == digest))]
+        # No implicit union, fallback, or ambiguous document/index authority.
+        if len(matches) != 1:
+            return False
+        grant = matches[0]
+        if type(grant) is DeepIndexEgressGrant:
+            permitted = (set(constraints.allowed_indexes).issubset(grant.indexes)
+                         and all(index in grant.indexes for index, _ in sources))
+        else:
+            permitted = set(sources).issubset(grant.sources)
+        return (permitted and self.scope.check_question_branches(
+                    job, constraints, ("CANONICAL_MAIN",)))
 
     def check_preparation(self, job, constraints, prompt, system_prompt):
         try:

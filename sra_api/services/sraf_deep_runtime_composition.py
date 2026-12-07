@@ -68,7 +68,8 @@ class PrivateAdaptiveBindings:
 def build_private_adaptive_bindings(models, scope, *, current_grants: Callable,
                                     report_row_limit: int, prediction_limit: int,
                                     max_batches: int, max_recovery_calls: int,
-                                    semantic_batch_request_limit: int) -> PrivateAdaptiveBindings:
+                                    semantic_batch_request_limit: int,
+                                    allow_index_grants: bool = False) -> PrivateAdaptiveBindings:
     """Bind the independent policy and local transports to one exact snapshot.
 
     The caller supplies the trusted live grant reader and explicit capacities;
@@ -77,7 +78,8 @@ def build_private_adaptive_bindings(models, scope, *, current_grants: Callable,
     from api.services.sraf_deep_model_egress import PrivateModelEgressPolicy
     from api.services.sraf_nround_local_models import LocalSemanticBatchTransport
 
-    policy = PrivateModelEgressPolicy(scope, models, current_grants)
+    policy = PrivateModelEgressPolicy(scope, models, current_grants,
+                                      allow_index_grants=allow_index_grants)
     batch = LocalSemanticBatchTransport(
         models, report_row_limit=report_row_limit, prediction_limit=prediction_limit,
         max_batches=max_batches, max_recovery_calls=max_recovery_calls, adaptive_output=True,

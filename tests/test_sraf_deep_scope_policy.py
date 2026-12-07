@@ -209,3 +209,62 @@ def test_model_egress_snapshot_failure_denies(tmp_path, monkeypatch):
     policy = replace(policy, current_grants=unavailable)
     assert not policy.check_preparation(job, intent.constraints, render_keyword_prompt(job.prompt),
                                         KEYWORD_EXTRACTION_SYSTEM_PROMPT)
+
+
+def test_explicit_index_egress_requires_opt_in_and_independent_scope(tmp_path, monkeypatch):
+    from agent.es.query_terms import KEYWORD_EXTRACTION_SYSTEM_PROMPT, render_keyword_prompt, _build_keyword_extraction_input
+    from agent.adaptive_retrieval.coverage_evaluator import RequestWideCoverageEvaluator
+    from agent.adaptive_retrieval.evidence_ledger import PrivateCanonicalEvidence, _digest
+    from agent.adaptive_retrieval.semantic_batch import plan_semantic_batches, SemanticBatchLimits, SYSTEM_PROMPT
+    from api.services.sraf_deep_model_egress import DeepIndexEgressGrant
+    auth, job, intent, policy, grants = _egress_fixture(tmp_path, monkeypatch)
+    c = intent.constraints
+    document_grants = tuple(grants)
+    common = dict(owner_id=job.owner_id, owner_binding=job.metadata[ADAPTIVE_OWNER_BINDING],
+                  endpoint=policy.models.endpoint, indexes=("news_test",))
+    prep = DeepIndexEgressGrant(**common, model=policy.models.planner_model, purpose="preparation")
+    batch_grant = DeepIndexEgressGrant(**common, model=policy.models.semantic_model, purpose="semantic_batch")
+    grants[:] = [prep, batch_grant]
+    prompt = render_keyword_prompt(_build_keyword_extraction_input(job.prompt.strip()))
+    targets = RequestWideCoverageEvaluator(constraints=c, target_aspects=intent.target_aspects).targets
+    passage = PrivateCanonicalEvidence("synthetic newly found evidence", "2023-08-03", (), ())
+    sources = (("news_test", "new-document-never-prelisted"),)
+    rows = ((("a"*64, _digest(sources[0])), passage),)
+    batch, = plan_semantic_batches(targets, (passage,), SemanticBatchLimits(120, 32768, 4096))
+    assert not policy.check_preparation(job, c, prompt, KEYWORD_EXTRACTION_SYSTEM_PROMPT)
+    assert not policy.check_batch(job, c, batch, rows, sources, SYSTEM_PROMPT)
+    policy = replace(policy, allow_index_grants=True)
+    assert policy.check_preparation(job, c, prompt, KEYWORD_EXTRACTION_SYSTEM_PROMPT)
+    assert policy.check_batch(job, c, batch, rows, sources, SYSTEM_PROMPT)
+    assert not policy.check_preparation(job, c, prompt + " extra", KEYWORD_EXTRACTION_SYSTEM_PROMPT)
+    assert not policy.check_batch(job, c, batch, ((rows[0][0], replace(passage, text="altered")),), sources, SYSTEM_PROMPT)
+    foreign = (("other_index", sources[0][1]),)
+    assert not policy.check_batch(job, c, batch, ((("a"*64, _digest(foreign[0])), passage),), foreign, SYSTEM_PROMPT)
+    for bad in (replace(batch_grant, indexes=("other_index",)),
+                replace(batch_grant, owner_binding="0"*64),
+                replace(batch_grant, model="different-model"),
+                replace(batch_grant, endpoint="http://127.0.0.2:11434/api/chat")):
+        grants[1] = bad
+        assert not policy.check_batch(job, c, batch, rows, sources, SYSTEM_PROMPT)
+    grants[1] = batch_grant
+    grants.append(document_grants[1])
+    assert not policy.check_batch(job, c, batch, rows, sources, SYSTEM_PROMPT)
+    grants.pop()
+    grants.append(batch_grant)
+    assert not policy.check_batch(job, c, batch, rows, sources, SYSTEM_PROMPT)
+    grants.pop()
+    grants.pop()
+    assert policy.scope.check_owner_index(job, "news_test")
+    assert not policy.check_batch(job, c, batch, rows, sources, SYSTEM_PROMPT)
+    grants.append(batch_grant)
+    auth.reject_user("owner", rejected_by="operator")
+    assert not policy.check_preparation(job, c, prompt, KEYWORD_EXTRACTION_SYSTEM_PROMPT)
+    assert not policy.check_batch(job, c, batch, rows, sources, SYSTEM_PROMPT)
+
+
+@pytest.mark.parametrize("indexes", [(), ("news*",), ("news_test", "news_test"), ("..",), ["news_test"]])
+def test_index_egress_rejects_ambiguous_dataset_names(indexes):
+    from api.services.sraf_deep_model_egress import DeepIndexEgressGrant
+    with pytest.raises(ValueError, match="deep_index_egress_grant_invalid"):
+        DeepIndexEgressGrant("owner", "a"*64, "http://127.0.0.1:11434/api/chat",
+                             "local-model", "semantic_batch", indexes)
