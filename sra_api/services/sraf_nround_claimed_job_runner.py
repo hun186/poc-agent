@@ -242,8 +242,8 @@ def execute_claimed_nround_job(
             )
 
         handoff_lookup = None
-        if (_handoff_context is not None and hint_scope_enabled()
-                and coordinator._budget.remaining_handoff_semantic_calls()):
+        round_authorize, round_call = _batch_authorize, _batch_call
+        if _handoff_context is not None:
             from api.services.sraf_claimed_handoff import assess_claimed_handoff
             from api.services.report_job_store import ADAPTIVE_OWNER_BINDING
 
@@ -255,16 +255,36 @@ def execute_claimed_nround_job(
                 except Exception:
                     return False
 
+            def current_documents(sources):
+                try:
+                    return all(ctx.check_document(claimed_job, *source) is True
+                               for source in sources)
+                except Exception:
+                    return False
+
+            def round_authorize(batch, rows, sources, system):
+                # Do not treat loss of document/model authority as permission
+                # to buy a fresh callback instead of using a cached verdict.
+                return (current_model() and current_documents(sources)
+                        and _batch_authorize(batch, rows, sources, system) is True
+                        and current_model() and current_documents(sources))
+
+            def round_call(prompt, *, system_prompt, timeout):
+                if not current_model():
+                    raise ValueError("handoff_model_denied")
+                raw = _batch_call(prompt, system_prompt=system_prompt, timeout=timeout)
+                if not current_model():
+                    raise ValueError("handoff_model_denied")
+                return raw
+
             def handoff_authorize(job, model, batch, rows, sources, system):
                 return (job == claimed_job and model == ctx.model_id
-                        and current_model()
-                        and _batch_authorize(batch, rows, sources, system) is True
-                        and current_model())
+                        and round_authorize(batch, rows, sources, system))
 
             def handoff_call(model, prompt, *, system_prompt, timeout):
-                if model != ctx.model_id or not current_model():
+                if model != ctx.model_id:
                     raise ValueError("handoff_model_denied")
-                return _batch_call(prompt, system_prompt=system_prompt, timeout=timeout)
+                return round_call(prompt, system_prompt=system_prompt, timeout=timeout)
 
             advisory = (assess_claimed_handoff(
                 store=report_store, checkpoint=checkpoint_store, job=claimed_job,
@@ -274,7 +294,8 @@ def execute_claimed_nround_job(
                 call_batch=handoff_call,
                 min_evidence_per_target=evaluator._min_evidence,
                 min_sources_per_target=evaluator._min_sources)
-                if current_model() else None)
+                if (hint_scope_enabled() and current_model()
+                    and coordinator._budget.remaining_handoff_semantic_calls()) else None)
             if advisory is not None:
                 def lookup(targets, row, concrete):
                     positives = advisory._positive_targets(targets, row, concrete, ctx.model_id)
@@ -288,7 +309,7 @@ def execute_claimed_nround_job(
                             job_id=claimed_job.job_id, owner_id=claimed_job.owner_id,
                             owner_binding=claimed_job.metadata[ADAPTIVE_OWNER_BINDING])
                         if (archive is None or archive.digest != advisory._archive_digest
-                                or ctx.check_document(claimed_job, *concrete) is not True
+                                or not current_documents((concrete,))
                                 or not current_model()):
                             return frozenset()
                     except Exception:
@@ -303,8 +324,8 @@ def execute_claimed_nround_job(
             authorized_indexes=authorized_indexes,
             es_client=es_client,
             semantic_assessor=semantic_assessor,
-            _batch_limits=_batch_limits, _batch_authorize=_batch_authorize,
-            _batch_call=_batch_call,
+            _batch_limits=_batch_limits, _batch_authorize=round_authorize,
+            _batch_call=round_call,
             _handoff_reuse_targets=handoff_lookup,
             attest_whole_query_scope=None,
             query_for_snippet=query_for_snippet,
