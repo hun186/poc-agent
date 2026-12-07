@@ -911,3 +911,94 @@ def test_canonical_handoff_bridge_real_builder_and_claim(tmp_path, monkeypatch, 
         assert checkpoint.verify_preparation_lease(store, job, lease)
     assert budget.rounds_started == 0
     assert len(calls) == budget.handoff_es_calls_claimed == (0 if case == "corrupt" else 1)
+
+
+def test_handoff_semantic_budget_is_shared_and_default_off():
+    from agent.adaptive_retrieval.request_budget import RequestAdmissionBudget
+
+    assert RequestAdmissionBudget(max_semantic_batch_calls=8).claim_handoff_semantic_call() == 0
+    budget = RequestAdmissionBudget(max_semantic_batch_calls=3, max_handoff_semantic_calls=2)
+    assert budget.remaining_handoff_semantic_calls() == 2
+    assert budget.claim_handoff_semantic_call() > 0
+    assert budget.claim_handoff_semantic_call() > 0
+    assert budget.claim_handoff_semantic_call() == 0
+    assert budget.semantic_batches_claimed == 2 and budget.rounds_started == 0
+    assert budget.admit("round")
+    assert budget.claim_semantic_batch(1) > 0
+    assert budget.claim_semantic_batch(1) == 0
+
+
+@pytest.mark.parametrize("case", ["positive", "negative", "egress_denied", "revoked",
+                                 "bad_response", "disabled", "capacity", "egress_after"])
+def test_claimed_handoff_semantic_advisory_is_not_round_or_coverage(tmp_path, monkeypatch, case):
+    import json
+    from agent.adaptive_retrieval.request_budget import RequestAdmissionBudget
+    from agent.adaptive_retrieval.semantic_batch import SemanticBatchLimits
+    from api.services import sraf_chat_deep_dispatch as dispatch
+    from api.services.sraf_claimed_handoff import assess_claimed_handoff, ClaimedHandoffDenied
+    from api.services.sraf_handoff_archive import encode_candidate
+
+    auth, state, identity, ordinary, _, _ = _handoff_fixture(
+        tmp_path, monkeypatch, canonical=True)
+    candidate = dispatch._prepare_ordinary_handoff_candidate(state, identity, ordinary)
+    assert candidate is not None
+    store = state.report_job_store
+    queued, _ = _create_archive_job(store, identity, candidate,
+        dispatch._observed_initial_report_ref(ordinary), encode_candidate(candidate))
+    job = store.claim_next()
+    assert job.job_id == queued.job_id
+    checkpoint = NroundCheckpointStore(store.db_path)
+    lease = checkpoint.claim_for_running_report_job(store, job)
+    es_calls, model_calls = [], []
+    class Client:
+        def options(self, **kwargs):
+            return self
+        def search(self, **kwargs):
+            es_calls.append(kwargs)
+            return {"timed_out": False, "_shards": {"total": 1, "successful": 1, "failed": 0},
+                    "hits": {"total": {"relation": "eq", "value": 2}, "hits": _canonical_handoff_hits()}}
+    def authorize(live_job, model, batch, rows, sources, system):
+        assert live_job == job and model == "fixture-model"
+        assert set(sources) <= {("news_test", "a"), ("news_test", "b")}
+        assert batch.count == len(rows) and system
+        assert [row["text"] for row in json.loads(batch.prompt)["evidence"]] == [r[1].text for r in rows]
+        return case != "egress_denied" and not (case == "egress_after" and model_calls)
+    def call(model, prompt, *, system_prompt, timeout):
+        assert model == "fixture-model" and timeout > 0
+        model_calls.append(prompt)
+        if case == "revoked":
+            auth.reject_user("owner", rejected_by="operator")
+        if case == "bad_response":
+            return "{}"
+        payload = json.loads(prompt)
+        return json.dumps({"results": [{"id": e["id"], "matches": [] if case == "negative"
+                           else list(range(len(payload["targets"])))} for e in payload["evidence"]]})
+    budget = RequestAdmissionBudget(max_handoff_es_calls=4, max_semantic_batch_calls=4,
+                                    max_handoff_semantic_calls=0 if case == "disabled" else 1)
+    def run():
+        return assess_claimed_handoff(
+            store=store, checkpoint=checkpoint, job=job, lease=lease,
+            policy=state.deep_scope_policy,
+            check_document=lambda live, index, doc: index == "news_test" and doc in ("a", "b"),
+            client=Client(), budget=budget, model_id="fixture-model",
+            limits=SemanticBatchLimits(report_row_limit=4 if case == "capacity" else 100,
+                                       context_bytes=32768, response_bytes=4096),
+            authorize_batch=authorize, call_batch=call)
+    if case == "revoked":
+        with pytest.raises(ClaimedHandoffDenied):
+            run()
+    else:
+        result = run()
+        if case in ("positive", "negative"):
+            assert result is not None
+            assert result.safe_audit()["coverage_sufficient"] is False
+            assert result.safe_audit()["request_wide_attested"] is False
+            assert len(result.missing_targets) == (0 if case == "positive" else len(result.targets))
+            assert result.batches == 1
+            assert checkpoint.verify_preparation_lease(store, job, lease)
+        else:
+            assert result is None
+    assert budget.rounds_started == 0
+    assert len(es_calls) == (0 if case == "disabled" else 1)
+    assert len(model_calls) == budget.semantic_batches_claimed == (
+        0 if case in ("disabled", "capacity", "egress_denied") else 1)
