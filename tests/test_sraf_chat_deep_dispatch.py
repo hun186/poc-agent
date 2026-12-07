@@ -99,6 +99,9 @@ def test_actual_chat_persists_then_admits_and_replays(http, monkeypatch):
     assert deep["browser_status_url"] == "https://sraf.example.test/report-jobs#job=" + deep["job_id"]
     assert "一般版正文" in m["content"] and "下載為 Word" in m["content"]
     assert "排隊中" in m["content"] and deep["browser_status_url"] in m["content"]
+    assert "回覆時的狀態" in m["content"]
+    assert "初報正文不會自動變更" in m["content"]
+    assert "點擊連結取得最新進度" in m["content"]
     assert "synthetic-word-signature" in m["context"]["word_export"]["url"]
     assert "news_test" not in str(m) and "adaptive_owner_binding" not in str(m)
     assert NroundCheckpointStore(app.state.report_job_store.db_path).get_public(deep["job_id"])["state"] == "QUEUED"

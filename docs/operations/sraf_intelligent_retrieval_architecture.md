@@ -386,3 +386,8 @@ Matched real ES guidance policy candidate: reuse existing challenge seed43 write
 
 
 #728 VERIFIED MERGED `9d887559582328b4a9f89b7f6d4728be55a61060` (HEAD `1ac9cc7e95a33e810001a6fab8d7a1fd8d1b6698`): 5/5 workflows, isolated real ES run 47736083166 job 146356346885 52 PASS, exact-head Codex clean 7469892775, zero threads, main readback verified. Same controlled C fixed/guided independent concepts 6/6 truth each, 3 rounds, 16/17 ES SDK attempts, 4 batches/2 planner/1 report each, 532/554ms; sufficient 6/6 1 round, 6 SDK/2 batches/0 planner/1 report each, 217/220ms; sparse 2/2 known truth below min4, both DIMINISHING_RETURNS, 17/16 SDK, 6 batches/2 planner/0 report each, 418/729ms. Distinct executed strategies in two cases, total SDK equal39, delivered2/3 each, no false positives; no evidence of superiority or actual model cost. Main rulesets empty, mergeable clean.
+
+
+### 7.39 初報優先的雙版本產品路徑（2026-12-07）
+
+採用 [三階段產品路線](sraf_report_job_progress.md#2026-12-07產品主線即時初報背景深度報告及真實進度)。優先保留普通回覆與 Word、在保存之後才派送必要的低優先權深度任務；真正的必要性判定、第一輪成果重用、版本持久化與資源公平調度仍待整合。先改善現有 SRAF 進度頁面之可信階段/停止原因，不在 OpenWebUI 歷史訊息中虛構持續更新或 ETA。無額外模型呼叫、API、資料庫或設定變更；進階 OpenWebUI event/Action 相容性與真實部署另驗收。

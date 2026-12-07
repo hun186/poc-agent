@@ -190,3 +190,5 @@
 - Candidate independent index grant: permit auto-discovered document identities only under explicitly approved whole-index dataset policy, separately from read RBAC, default off, no ambiguous document/index union. Keep document-only mode for mixed or non-certified datasets; startup/provisioning and operational certification separate.
 
 - Operator direct report evidence default belongs under effective account home; keep existing no-follow guard, explicit override, no auto migration or changed formal report storage. Do not enable deep mode just for smoke test.
+
+- Owner 2026-12-07 product decision: after ordinary report rendering and successful save, evaluate necessary deep work from bounded captured facts and dispatch low-priority background only if needed; do not make model/ES calls to block initial answer. Keep independent Word versions, owner-scoped stable link and authoritative checkpoint UI; no fabricated ETA or automatic history overwrite. Stage 2 active Pipe status and Stage 3 version switching require actual OpenWebUI validation. Existing security/deployment gates unchanged.

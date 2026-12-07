@@ -37,3 +37,24 @@ For browser/UI clients, poll existing status endpoint using existing auth and re
 - Hosted Node VM test uses synthetic HTTP responses and checks UI behavior and security boundaries; Hosted Python static-route tests verify asset delivery and headers. These are **not** real browser/production Ollama/ES/SQL E2E evidence. Browser visual screenshot and live provider acceptance are deferred to an authorized deployed environment.
 
 - 2026-10-30 Codex P2 filename correction: authenticated GET /word Content-Disposition filename or RFC 5987 UTF-8 filename* determines the blob download's filename. Reject invalid/non-DOCX/path-like disposition values and use safe `report-<job_id>.docx` fallback; do not pass bearer in the URL. Node tests cover plain quoted, UTF-8, malicious path, malformed encoding, and absent headers. Hosted CI and final-HEAD formal review remain required; no private Linux/browser acceptance implied.
+
+## 2026-12-07｜產品主線：即時初報、背景深度報告及真實進度
+
+使用者確認採三階段交付，優先 Word 雙版本和 SRAF 獨立即時進度，不以 OpenWebUI 已完成歷史訊息的原地渲染作第一階段門檻。沿用 `chat.py` 普通 turn → render → snapshot/session/state save → trace → `append_deep_chat_status` → response 的既有順序；不提前派送、不在即時路徑增加 LLM/ES 呼叫。現行 auto admission 驗證 ordinary scope 且明確 opt-in，但沒有完整的必要性判定、第一輪交接或兩版本持久關聯；不能將其描述為已完成。
+
+### Phase 1（P0）：可靠雙版本和獨立進度
+- 保留原 OpenWebUI Markdown 及初報 Word 連結，深度版是同一回覆內穩定的已授權 status URL；回覆內狀態只是當時快照，點連結才讀現況。初報失敗不派送。深度未准入/失敗/停止不得覆蓋初報或偽造 Word。
+- 在普通檢索與 Evidence 整備累積有界、可信的判定資訊；普通報告成功保存後才作低成本必要性判定和有條件派送。未確認不能宣稱資料充分。共用已核實第一輪成果須單獨設計私有、不可變、受限交接契約；OrdinaryScopeReceipt 不是證據或授權憑證，不直接持久化/序列化它。深度側獨立重驗 owner generation、原問題/索引/日期、來源/證據完整性與當前模型 egress，必要時重新搜尋；不改原普通路徑。
+- 研究任務以受驗證 owner/account generation + 穩定 turn identity 串接原初報 snapshot/Word 與既有 Report Job/Checkpoint/Word；不同 artifact，不重跑或覆蓋初報。現有 legacy snapshot 與 job store 是不同儲存契約，需失敗隔離、冪等與重啟/保存期限處理，不宣稱目前已有配對。
+- 資源優先順序：即時普通報告 > 已排程/承諾報告 > 自動深度背景工作；先讓初報完成，後續協調同一模型資源。不得用 UI 順序冒充 Worker 或 GLM/Ollama 真實優先權；評估有界准入、可取消排隊、公平等待及已開始推論不可搶占的限制，不建立第二套 queue。
+- 既有 /report-jobs 及 owner-scoped /nround-progress 是唯一真實進度來源，先改善階段文案、已完成輪次、檢索停止理由與主 Job terminal/Word 產製優先；固定安全文字，未知不顯示原始 payload。只顯示實際 checkpoint，不推論尚未記錄的批次、GPU 等待、已驗證證據/覆蓋數；Word 完成不等於內容正確。
+- ETA 以實際歷史工作量與服務耗時、同模型/同模式/負載、queue、目前階段估計區間；樣本不足或動態增益/佇列未知時回 unknown，不假百分比/倒數。先採「尚無可靠預估」；歷史樣本、校準、估計誤差與 API contract 尚待實作。
+- 報告總管可進一步成對查看/下載、辨別未派送/排隊/不足/失敗/完成，保留原 owner scope。兩版本與資源比較均以真實證據，不把同題不同 snapshot 當因果實驗。
+
+### Phase 2（P1）：OpenWebUI 原生進度
+先在 Pipe 活躍期間轉譯 SRAF 真實有界事件，不能用輪詢延遲猜測或另呼叫 LLM。現有 Pipe 是非串流完成回應，需建立受保護的狀態通道；初報完成後的背景進度/完成通知需要獨立相容性設計，不能延長初報請求等待整個深度 Job。驗收 OpenWebUI 0.13.4 實際安裝、帳號對應、斷線重連、登出、同一訊息冪等、刷新及跨裝置；禁止在 URL/前端儲存新的長效 credential，保留既有 SRAF 登入及 verified transport。
+
+### Phase 3（P2）：正文版本切換
+研究 Action Function 或受信任嵌入式視圖，驗證完整 Markdown/HTML、引用及兩份 Word 對應、不改歷史 prompt context、跨裝置/刷新、後續提問的版本語意。預設初報不自動替換，使用者明確切換；自動更新可選，不能破壞原始初報或其他使用者的訊息。不阻擋前兩階段。
+
+本輪候選僅落地第一階段的既有 progress 頁面/靜態連結真實狀態呈現，未實作配對、第一輪交接、智慧必要性、資源優先權、ETA estimator 或 OpenWebUI 新事件。既有 private ingress、runtime opt-in、model egress、live acceptance 和正式部署限制均保留。Hosted CI、exact-head Codex Review 與實機 UI/Word 驗收是不同證據；未部署。

@@ -120,9 +120,9 @@ def append_deep_chat_status(response: dict, state, identity, ordinary) -> None:
         suffix = (
             "\n\n---\n\n**深度多輪報告（另行執行）**\n\n"
             "上方 Word 為一般版單輪報告。"
-            + prefix + "深度報告任務，目前狀態：" + _STATUS[job.status] + "。\n\n"
+            + prefix + "深度報告任務；回覆時的狀態：" + _STATUS[job.status] + "。\n\n"
             + "[查看深度版進度／完成後下載 Word](" + url + ")\n\n"
-            "可關閉此頁，稍後以相同 SRAF 帳號登入查看；未完成時不提供深度 Word。"
+            "初報正文不會自動變更。點擊連結取得最新進度；可關閉此頁，稍後以相同 SRAF 帳號登入查看；未完成時不提供深度 Word。"
         )
         message["content"] += suffix
         message["context"]["deep_report"] = {
