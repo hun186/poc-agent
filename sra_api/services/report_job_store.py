@@ -11,6 +11,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .sraf_handoff_archive import HandoffArchive, validate_archive, MAX_ARCHIVE_BYTES, MAX_TOTAL_BYTES
+
 
 class IdempotencyConflict(Exception):
     pass
@@ -72,6 +74,14 @@ _INITIAL_ARCHIVE_TOTAL_BYTES = 512 * 1024 * 1024
 _ARCHIVE_META = (
     ("job_id", "TEXT", 1, None, 1),
     ("snapshot_json", "BLOB", 1, None, 0),
+)
+
+
+_HANDOFF_TABLE = "sraf_chat_evidence_handoff"
+_HANDOFF_META = (
+    ("job_id", "TEXT", 1, None, 1),
+    ("archive_sha256", "TEXT", 1, None, 0),
+    ("archive_json", "BLOB", 1, None, 0),
 )
 
 
@@ -288,7 +298,8 @@ class ReportJobStore:
                request_hash: str, owner_kind: str | None = None, owner_id: str | None = None,
                max_active_jobs: int | None = None,
                register_adaptive: bool = False,
-               initial_report_ref: InitialReportRef | None = None) -> tuple[ReportJob, bool]:
+               initial_report_ref: InitialReportRef | None = None,
+               handoff_archive: HandoffArchive | None = None) -> tuple[ReportJob, bool]:
         if (type(register_adaptive) is not bool
                 or register_adaptive != (ADAPTIVE_JOB_OPTION in options)):
             raise ValueError("invalid_adaptive_job_registration")
@@ -308,6 +319,13 @@ class ReportJobStore:
             or not _valid_initial_ref(initial_report_ref, metadata.get(ADAPTIVE_OWNER_BINDING))
         ):
             raise ValueError("initial_report_ref_unverified")
+        if handoff_archive is not None and (
+            initial_report_ref is None or initial_report_ref._snapshot_json is None
+            or not validate_archive(handoff_archive, owner=owner_id,
+                binding=metadata.get(ADAPTIVE_OWNER_BINDING), key=idempotency_key,
+                prompt=prompt, options=options, ref=initial_report_ref)
+        ):
+            raise ValueError("handoff_archive_unverified")
         if max_active_jobs is not None and (
             isinstance(max_active_jobs, bool) or not isinstance(max_active_jobs, int)
             or not 1 <= max_active_jobs <= 10000
@@ -361,6 +379,8 @@ class ReportJobStore:
                 self._register_initial_report_ref(con, job_id, initial_report_ref)
                 if initial_report_ref._snapshot_json is not None:
                     self._register_initial_snapshot(con, job_id, initial_report_ref)
+            if handoff_archive is not None:
+                self._register_handoff_archive(con, job_id, initial_report_ref, handoff_archive)
             return self.get(job_id, connection=con), True
 
     @staticmethod
@@ -496,6 +516,78 @@ class ReportJobStore:
                 ).fetchone()
                 return _decode_initial_snapshot(ref, row["snapshot_json"]) if row else None
         except (ValueError, TypeError, sqlite3.Error):
+            return None
+        finally:
+            con.close()
+
+    @staticmethod
+    def _check_handoff_schema(con, *, create):
+        found = con.execute("SELECT type FROM sqlite_master WHERE name=?", (_HANDOFF_TABLE,)).fetchone()
+        if found is None:
+            if not create:
+                return False
+            con.execute(f"""CREATE TABLE {_HANDOFF_TABLE} (
+                job_id TEXT NOT NULL PRIMARY KEY,
+                archive_sha256 TEXT NOT NULL,
+                archive_json BLOB NOT NULL
+            )""")
+        elif found["type"] != "table":
+            raise ValueError("handoff_schema_unverified")
+        info = tuple((r["name"], r["type"].upper(), r["notnull"], r["dflt_value"], r["pk"])
+                     for r in con.execute(f"PRAGMA table_info({_HANDOFF_TABLE})"))
+        if info != _HANDOFF_META:
+            raise ValueError("handoff_schema_unverified")
+        return True
+
+    @staticmethod
+    def _register_handoff_archive(con, job_id, ref, archive):
+        # An explicitly requested bundle is all-or-nothing. A missing initial
+        # archive (including cap exhaustion) must roll back the new job.
+        snapshot = con.execute(f"SELECT snapshot_json FROM {_INITIAL_ARCHIVE} WHERE job_id=? "
+                               "AND typeof(snapshot_json)='blob' AND length(snapshot_json) BETWEEN 1 AND ?",
+                               (job_id, _INITIAL_ARCHIVE_MAX_BYTES)).fetchone()
+        if snapshot is None or _decode_initial_snapshot(ref, snapshot["snapshot_json"]) is None:
+            raise ValueError("handoff_initial_snapshot_unavailable")
+        ReportJobStore._check_handoff_schema(con, create=True)
+        used = con.execute(f"SELECT COALESCE(SUM(length(archive_json)),0) FROM {_HANDOFF_TABLE}").fetchone()[0]
+        if used + len(archive.raw) > MAX_TOTAL_BYTES:
+            raise ValueError("handoff_archive_capacity")
+        con.execute(f"INSERT INTO {_HANDOFF_TABLE} VALUES (?,?,?)",
+                    (job_id, archive.digest, archive.raw))
+
+    def _read_handoff_archive(self, *, job_id, owner_id, owner_binding):
+        """Private storage verification only. NOT an authenticated Worker read.
+
+        A future caller must independently validate live ownership, job claim,
+        document versions and source/model grants before consuming bytes.
+        """
+        if not self._initial_lookup_args(job_id, owner_id, owner_binding):
+            return None
+        con = self._connect()
+        try:
+            with con:
+                con.execute("BEGIN")
+                ref = self._initial_ref_in_transaction(con, job_id, owner_id, owner_binding)
+                if (ref is None or not self._check_initial_archive_schema(con, create=False)
+                        or not self._check_handoff_schema(con, create=False)):
+                    return None
+                snapshot = con.execute(f"SELECT snapshot_json FROM {_INITIAL_ARCHIVE} WHERE job_id=? "
+                                       "AND typeof(snapshot_json)='blob' AND length(snapshot_json) BETWEEN 1 AND ?",
+                                       (job_id, _INITIAL_ARCHIVE_MAX_BYTES)).fetchone()
+                if snapshot is None or _decode_initial_snapshot(ref, snapshot["snapshot_json"]) is None:
+                    return None
+                row = con.execute(
+                    f"SELECT archive_sha256,archive_json FROM {_HANDOFF_TABLE} WHERE job_id=? "
+                    "AND typeof(archive_json)='blob' AND length(archive_json) BETWEEN 1 AND ?",
+                    (job_id, MAX_ARCHIVE_BYTES)).fetchone()
+                job = self.get(job_id, connection=con)
+                if row is None or job is None:
+                    return None
+                archive = HandoffArchive(row["archive_json"], row["archive_sha256"])
+                return archive if validate_archive(
+                    archive, owner=owner_id, binding=owner_binding, key=job.idempotency_key,
+                    prompt=job.prompt, options=job.options, ref=ref) else None
+        except (ValueError, TypeError, sqlite3.Error, OverflowError, RecursionError):
             return None
         finally:
             con.close()

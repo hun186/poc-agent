@@ -482,3 +482,109 @@ def test_private_candidate_is_not_rebuilt_for_existing_message(tmp_path, monkeyp
     assert dispatch._prepare_ordinary_handoff_candidate(state, identity, ordinary) is None
     replay, created = dispatch.admit_after_ordinary(state, identity, ordinary)
     assert not created and replay.job_id == job.job_id
+
+
+def _archive_fixture(tmp_path, monkeypatch):
+    from api.services import sraf_chat_deep_dispatch as dispatch
+    from api.services.sraf_handoff_archive import encode_candidate
+
+    auth, state, identity, ordinary, disk, other = _handoff_fixture(tmp_path, monkeypatch)
+    candidate = dispatch._prepare_ordinary_handoff_candidate(state, identity, ordinary)
+    assert candidate is not None
+    ref = dispatch._observed_initial_report_ref(ordinary)
+    archive = encode_candidate(candidate)
+    return state.report_job_store, identity, candidate, ref, archive
+
+
+def _create_archive_job(store, identity, candidate, ref, archive):
+    from api.services.sraf_adaptive_job_runtime import create_adaptive_job
+
+    return create_adaptive_job(store, intent=candidate.intent,
+        owner_id=identity.principal.subject, owner_binding=identity.account_binding,
+        idempotency_key=identity.key, max_active_jobs=2,
+        initial_report_ref=ref, handoff_archive=archive)
+
+
+def test_atomic_handoff_archive_survives_reopen_and_is_private(tmp_path, monkeypatch):
+    from api.services.report_job_store import ReportJobStore
+    import json
+
+    store, identity, candidate, ref, archive = _archive_fixture(tmp_path, monkeypatch)
+    job, created = _create_archive_job(store, identity, candidate, ref, archive)
+    assert created
+    reopened = ReportJobStore(store.db_path)
+    args = dict(job_id=job.job_id, owner_id=identity.principal.subject,
+                owner_binding=identity.account_binding)
+    assert reopened._read_handoff_archive(**args) == archive
+    assert reopened.get_initial_report_snapshot(**args)["answer"] == "ordinary"
+    assert NroundCheckpointStore(store.db_path).get_public(job.job_id)["state"] == "QUEUED"
+    assert len(json.loads(archive.raw)["rows"]) == 2
+    assert "fixture evidence" not in str(job.to_dict())
+    assert reopened._read_handoff_archive(**dict(args, owner_id="other")) is None
+    assert reopened._read_handoff_archive(**dict(args, owner_binding="f"*64)) is None
+    replay, created = _create_archive_job(reopened, identity, candidate, ref, archive)
+    assert not created and replay.job_id == job.job_id
+    assert reopened._read_handoff_archive(**args) == archive
+
+
+@pytest.mark.parametrize("case", ["content_cap", "initial_cap", "schema", "insert_failure"])
+def test_explicit_handoff_bundle_rolls_back_on_failure(tmp_path, monkeypatch, case):
+    import sqlite3
+    from api.services import report_job_store as storage
+
+    store, identity, candidate, ref, archive = _archive_fixture(tmp_path, monkeypatch)
+    if case == "content_cap":
+        monkeypatch.setattr(storage, "MAX_TOTAL_BYTES", 1)
+    elif case == "initial_cap":
+        monkeypatch.setattr(storage, "_INITIAL_ARCHIVE_TOTAL_BYTES", 1)
+    elif case == "schema":
+        with sqlite3.connect(store.db_path) as con:
+            con.execute("CREATE TABLE sraf_chat_evidence_handoff (bad TEXT)")
+    elif case == "insert_failure":
+        original = storage.ReportJobStore._register_handoff_archive
+        def fail(con, job_id, ref, archive):
+            original(con, job_id, ref, archive)
+            raise RuntimeError("fixture rollback")
+        monkeypatch.setattr(storage.ReportJobStore, "_register_handoff_archive", staticmethod(fail))
+    with pytest.raises((ValueError, RuntimeError)):
+        _create_archive_job(store, identity, candidate, ref, archive)
+    with sqlite3.connect(store.db_path) as con:
+        for table in ("report_jobs", "sraf_nround_checkpoints", "sraf_chat_initial_report_refs",
+                      "sraf_chat_initial_report_archive", "sraf_chat_evidence_handoff"):
+            if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
+                assert con.execute("SELECT count(*) FROM " + table).fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("case", ["bytes", "hash", "initial", "job_scope"])
+def test_handoff_archive_read_rejects_corruption(tmp_path, monkeypatch, case):
+    import sqlite3
+    store, identity, candidate, ref, archive = _archive_fixture(tmp_path, monkeypatch)
+    job, _ = _create_archive_job(store, identity, candidate, ref, archive)
+    with sqlite3.connect(store.db_path) as con:
+        if case == "bytes":
+            con.execute("UPDATE sraf_chat_evidence_handoff SET archive_json=?", (b"{}",))
+        elif case == "hash":
+            con.execute("UPDATE sraf_chat_evidence_handoff SET archive_sha256=?", ("0"*64,))
+        elif case == "initial":
+            con.execute("DELETE FROM sraf_chat_initial_report_archive")
+        elif case == "job_scope":
+            con.execute("UPDATE report_jobs SET options_json='{}'")
+    assert store._read_handoff_archive(job_id=job.job_id, owner_id=identity.principal.subject,
+                                       owner_binding=identity.account_binding) is None
+
+
+def test_legacy_job_replay_never_backfills_handoff(tmp_path, monkeypatch):
+    store, identity, candidate, ref, archive = _archive_fixture(tmp_path, monkeypatch)
+    job, created = _create_archive_job(store, identity, candidate, ref, None)
+    assert created
+    replay, created = _create_archive_job(store, identity, candidate, ref, archive)
+    assert not created and replay.job_id == job.job_id
+    assert store._read_handoff_archive(job_id=job.job_id, owner_id=identity.principal.subject,
+                                       owner_binding=identity.account_binding) is None
+
+
+def test_handoff_archive_rejects_wrong_initial_before_insert(tmp_path, monkeypatch):
+    store, identity, candidate, ref, archive = _archive_fixture(tmp_path, monkeypatch)
+    with pytest.raises(ValueError, match="handoff_archive_unverified"):
+        _create_archive_job(store, identity, candidate, replace(ref, snapshot_sha256="0"*64), archive)
+    assert store.list_owned_summaries(owner_kind="user", owner_id=identity.principal.subject) == []

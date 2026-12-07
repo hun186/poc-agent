@@ -165,8 +165,4 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 
 - [ ] P0 three-stage dual report: #730 verified merged; #731 owner-bound reference verified; #732 bounded initial archive/initial-word verified;  #733 selected-job paired UI/availability verified merged; all ordinary-only history and operational retention lifecycle open; private first-round evidence handoff validation and necessary-only admission after initial save; scheduling priority/fairness; real calibrated ETA and paired report manager; P1 active OpenWebUI events/background progress; P2 optional version switching. Full design in docs/operations/sraf_report_job_progress.md. No actual activation or deployment.
 
-- [ ] #734 prior HEAD 7/7 workflows and Codex clean; verify reconciled exact HEAD. Next bind actual builder rows via source-hit ordinal, compare exact incoming report Evidence, then owner/turn/current grants; necessity and actual Worker reuse remain separate. No live activation.
-
-- [ ] Verify private Evidence witness candidate on exact HEAD; actual builder parity and report-input digest binding; then final synthesis selection, source content and current owner/turn/grant revalidation, necessity gate and Worker reuse. #734 verified merged. No production activation.
-
-- [ ] #735/#736 verified merged. Candidate private bounded content and owner/turn/snapshot/scope check; verify exact HEAD; durable atomic handoff, source version and current document/model grant revalidation, necessity, Worker reuse and E2E pending. No activation.
+- Archive-first exact previous backlog `.codex/archive/backlog.md-20261207-atomic-handoff.md` blob `5145d07509b77c5270f4c52fdca7eb9adb6a66c3`. #734–737 verified merged; next verify explicit atomic handoff archive candidate (restart, owner binding, rollback/cap/replay/corruption); live claim, current source versions/document and model grants, necessity gate and actual Worker reuse remain pending. No activation.
