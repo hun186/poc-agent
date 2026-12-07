@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from agent.arc_mode import arc_shadow_enabled
+from agent.es.ordinary_scope_receipt import current_ordinary_scope_capture
 
 import json
 import logging
@@ -743,4 +744,15 @@ def build_hits_and_evidence(
             strict_count=strict_evidence_count,
             relaxed_used=any(e.match_policy == "relaxed" for e in evidence),
         )
+    capture = current_ordinary_scope_capture()
+    if capture is not None:
+        # Observe the actual final builder projection with private ordinals;
+        # the existing public serialization and selection remain unchanged.
+        try:
+            capture.observe_builder(es_hits, [
+                serialize_evidence_snippet(e, include_source_hit_ordinal=True)
+                for e in evidence
+            ] if len(evidence) <= 256 else None)
+        except Exception:
+            capture.observe_builder(None, None)
     return filtered_hits_dict, evidence_dict, syn_snippets
