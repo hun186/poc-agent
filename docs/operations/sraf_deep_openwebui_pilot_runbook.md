@@ -187,3 +187,6 @@ key、使用者 ID、私有路徑/位址貼到 GitHub 或聊天。逾時可能�
 若無法保留最新一致 replay DB，先撤銷舊 key、停收並等待所有舊 assertion 過期；
 不還原舊 DB 讓舊 nonce 再次可用。停用舊 sender 後才啟用新 sender。
 任何未知行為回到部分驗收/停止狀態，不宣稱上線完成。
+
+
+2026-12-07 產品決策：保持初報正文與 Word，深度連結點擊後由既有 SRAF owner-scoped 報告總管查最新進度，詳見 `sraf_report_job_progress.md` 的三階段路線。OpenWebUI 歷史正文替換非第一階段門檻；不改本手冊的安全/部署限制。現有派送仍在普通 turn 保存流程後，不把普通 scope receipt 當成證據交接或智慧必要性判定。

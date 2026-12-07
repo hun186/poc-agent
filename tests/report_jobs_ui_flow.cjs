@@ -338,13 +338,39 @@ function progress(jobId, status, phase, long=false) {
   const deep = (status, phase) => ({...progress('job-deep',status,phase), nround_progress_available:true});
   const receipt = (status) => ({schema:'sraf_nround_owned_progress_v1', report_job_status:status,
     state:'RUNNING',phase:'SEARCHING',round_number:2,completed_rounds:1,es_calls_this_round:3,
-    private:'DO NOT RENDER'});
+    termination:'NONE',private:'DO NOT RENDER'});
   planned.push(response(200, deep('running','agent_execution')), response(200, receipt('running')));
   fire('watchBtn');
   await tick();
   assert.equal(calls.at(-1).url,'/v1/report/jobs/job-deep/nround-progress');
   assert.equal(calls.at(-1).opts.headers.Authorization,'Bearer new-owner');
   assert.match(elements.nroundProgress.textContent,/已完成 1 輪/);
+  assert.match(elements.nroundProgress.textContent,/正在搜尋相關資料/);
+  assert.match(elements.nroundProgress.textContent,/尚無可靠預估/);
+  assert.doesNotMatch(elements.nroundProgress.textContent,/DO NOT RENDER/);
+  assert.equal(elements.downloadBtn.hidden,true);
+  async function nextDeep(job, sidecar) {
+    const [key, scheduled] = [...timers][0];
+    timers.delete(key);
+    planned.push(response(200, job), response(200, sidecar));
+    scheduled.fn();
+    await tick();
+  }
+  await nextDeep(deep('running','agent_execution'), {...receipt('running'),phase:'ASSESSING'});
+  assert.match(elements.nroundProgress.textContent,/正在評估本輪證據/);
+  await nextDeep(deep('running','agent_execution'), {...receipt('running'),phase:'PLANNING'});
+  assert.match(elements.nroundProgress.textContent,/正在規劃下一輪/);
+  const stopped = {...receipt('running'),state:'RETRIEVAL_STOPPED',phase:'TERMINAL',termination:'SUFFICIENT'};
+  await nextDeep(deep('running','agent_execution'), stopped);
+  assert.match(elements.nroundProgress.textContent,/證據達到目前檢索停止條件/);
+  assert.match(elements.nroundProgress.textContent,/不等於 Word 已完成/);
+  assert.equal(elements.downloadBtn.hidden,true);
+  await nextDeep(deep('running','docx_export'), stopped);
+  assert.match(elements.nroundProgress.textContent,/正在產製 Word 文件/);
+  assert.equal(elements.downloadBtn.hidden,true);
+  await nextDeep(deep('running','finalizing'), {...stopped,termination:'DO NOT RENDER'});
+  assert.match(elements.nroundProgress.textContent,/正在寫入與驗證文件/);
+  assert.match(elements.nroundProgress.textContent,/檢索停止原因：未確認/);
   assert.doesNotMatch(elements.nroundProgress.textContent,/DO NOT RENDER/);
   assert.equal(elements.downloadBtn.hidden,true);
   const [deepTimer, deepScheduled] = [...timers][0];

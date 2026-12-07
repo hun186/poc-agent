@@ -230,8 +230,39 @@
       if (!response.ok) throw new Error('progress_unavailable');
       const data = await response.json();
       if (!current()) return;
-      const labels = {CREATED:'等待檢索', SEARCHING:'檢索中', ASSESSING:'評估證據',
-        ASSESSED:'本輪評估完成', PLANNING:'規劃下一輪', TERMINAL:'檢索已停止'};
+      const labels = {
+        CREATED: '等待開始檢索',
+        SEARCHING: '正在搜尋相關資料',
+        ASSESSING: '正在評估本輪證據（可能包含語意覆核）',
+        ASSESSED: '本輪證據評估已完成',
+        PLANNING: '正在規劃下一輪補充檢索策略',
+        TERMINAL: '多輪檢索已停止'
+      };
+      // Fixed descriptions only. Do not display arbitrary server strings or
+      // infer a successful final report from a retrieval stop reason.
+      const stops = {
+        SUFFICIENT: '證據達到目前檢索停止條件',
+        DIMINISHING_RETURNS: '新增證據增益有限',
+        NO_EXPECTED_GAIN: '未觀察到值得繼續的預期增益',
+        NO_NEW_QUERY_PLAN: '沒有新的可用檢索計畫',
+        NO_NEW_STRATEGY: '沒有新的可用檢索策略',
+        ROUND_BUDGET_EXHAUSTED: '檢索輪次額度已用完',
+        RESOURCE_BUDGET_EXHAUSTED: '資源額度已用完',
+        LATE_BUDGET_EXHAUSTED: '剩餘資源額度不足',
+        USER_KEYWORDS_LOCKED: '使用者關鍵詞限制',
+        SAME_PLAN_SEARCH_INCOMPLETE: '本輪檢索完整性未確認',
+        REQUEST_LEVEL_ASSESSMENT_REQUIRED: '整體證據評估尚未確認',
+        EVIDENCE_VALIDATION_FAILED: '證據驗證未通過',
+        PLANNER_FAILED_CLOSED: '策略規劃未通過驗證',
+        DATE_PARSE_SUSPECTED: '日期解析有疑慮',
+        INVALID_CONTEXT: '檢索上下文未通過驗證',
+        INCONSISTENT_ROUND_HISTORY: '輪次紀錄不一致',
+        PLANNER_STOPPED: '策略規劃已停止',
+        UNTRUSTED_NEXT_ROUND_SCOPE: '下一輪範圍未通過驗證',
+        STALE_ROUND_HISTORY: '輪次紀錄已失效',
+        UNTRACKED_QUERY_ADMISSION: '查詢准入紀錄未確認',
+        CANCELLED: '任務已取消'
+      };
       const states = new Set(['QUEUED','RUNNING','RETRIEVAL_STOPPED','INTERRUPTED','FAILED','CANCELLED']);
       const bounded = (value, max) => Number.isInteger(value) && value >= 0 && value <= max;
       if (!data || data.schema !== 'sraf_nround_owned_progress_v1' ||
@@ -241,11 +272,33 @@
           !bounded(data.es_calls_this_round, 1000)) throw new Error('invalid_progress');
       // Main Job lifecycle wins; a stale sidecar can never imply work is
       // still running, or that Word is complete or factually verified.
-      const stage = terminal.has(job.status) ? '任務已結束，以下為最後保存的檢索紀錄' : labels[data.phase];
-      node.textContent = '深度多輪檢索｜' + stage + '｜目前第 ' +
-        data.round_number + ' 輪，已完成 ' + data.completed_rounds +
+      let stage;
+      if (terminal.has(job.status)) {
+        stage = '任務已結束，以下為最後保存的檢索紀錄';
+      } else if (job.status === 'queued') {
+        stage = '等待 Worker 領取；尚未確認開始檢索';
+      } else if (job.progress.phase === 'docx_export' || job.progress.phase === 'finalizing') {
+        stage = phases[job.progress.phase] + '；以下為最後保存的檢索紀錄';
+      } else if (data.state !== 'RUNNING' && data.phase !== 'TERMINAL') {
+        stage = '檢索階段未確認；以任務主狀態為準';
+      } else {
+        stage = labels[data.phase];
+      }
+      const round = data.round_number === 0 ? '尚無已記錄的檢索輪次' :
+        '已記錄第 ' + data.round_number + ' 輪';
+      let summary = '深度多輪檢索｜' + stage + '｜' + round +
+        '，已完成 ' + data.completed_rounds +
         ' 輪；本輪已核准 ES 呼叫 ' + data.es_calls_this_round +
         ' 次（非成功次數）。';
+      if (data.phase === 'TERMINAL') {
+        const reason = Object.prototype.hasOwnProperty.call(stops, data.termination)
+          ? stops[data.termination] : '未確認';
+        summary += ' 檢索停止原因：' + reason + '；不等於 Word 已完成。';
+      }
+      if (!terminal.has(job.status)) {
+        summary += ' 預估剩餘時間：尚無可靠預估。';
+      }
+      node.textContent = summary;
       node.hidden = false;
     } catch (_) {
       if (!current()) return;
