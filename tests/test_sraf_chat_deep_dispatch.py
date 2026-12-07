@@ -1002,3 +1002,94 @@ def test_claimed_handoff_semantic_advisory_is_not_round_or_coverage(tmp_path, mo
     assert len(es_calls) == (0 if case == "disabled" else 1)
     assert len(model_calls) == budget.semantic_batches_claimed == (
         0 if case in ("disabled", "capacity", "egress_denied") else 1)
+
+
+@pytest.mark.parametrize("case", ["reuse", "disabled", "changed", "model_changed", "document_changed"])
+def test_claimed_runner_reuses_only_current_exact_handoff_positives(tmp_path, monkeypatch, case):
+    import json
+    from agent.adaptive_retrieval.coordinator import AdaptiveRequestCoordinator
+    from agent.adaptive_retrieval.coverage_evaluator import RequestWideCoverageEvaluator
+    from agent.adaptive_retrieval.planner import AdaptiveRetrievalPlanner
+    from agent.adaptive_retrieval.request_budget import RequestAdmissionBudget
+    from agent.adaptive_retrieval.semantic_batch import SemanticBatchLimits
+    from api.services import sraf_chat_deep_dispatch as dispatch
+    from api.services.sraf_claimed_handoff import HandoffReuseContext
+    from api.services.sraf_handoff_archive import encode_candidate
+    from api.services.sraf_nround_claimed_job_runner import execute_claimed_nround_job
+    from test_sraf_nround_es_pit_adapter import FakeES, _page
+
+    monkeypatch.setenv("SRAF_ARC_MODE", "shadow")
+    monkeypatch.setenv("SRAF_ARC_STRATEGY", "1")
+    auth, state, identity, ordinary, _, _ = _handoff_fixture(
+        tmp_path, monkeypatch, canonical=True)
+    candidate = dispatch._prepare_ordinary_handoff_candidate(state, identity, ordinary)
+    assert candidate is not None
+    store = state.report_job_store
+    queued, _ = _create_archive_job(store, identity, candidate,
+        dispatch._observed_initial_report_ref(ordinary), encode_candidate(candidate))
+    job = store.claim_next()
+    assert job.job_id == queued.job_id
+    checkpoint = NroundCheckpointStore(store.db_path)
+    intent = candidate.intent
+    scope = intent.constraints
+    budget = RequestAdmissionBudget(max_handoff_es_calls=4,
+        max_semantic_batch_calls=4, max_handoff_semantic_calls=0 if case == "disabled" else 1)
+    def planner(*args, **kwargs):
+        pytest.fail("two distinct sources should complete the real first round")
+    coordinator = AdaptiveRequestCoordinator(
+        constraints=scope, term_groups=intent.term_groups, effective_terms=intent.effective_terms,
+        budget=budget, planner=AdaptiveRetrievalPlanner(planner),
+        _arc_deep_semantic_reuse_enabled=True)
+    evaluator = RequestWideCoverageEvaluator(constraints=scope, target_aspects=intent.target_aspects)
+    fresh = _canonical_handoff_hits()
+    for i, hit in enumerate(fresh):
+        hit["sort"] = [5.0, 100, i]
+    if case == "changed":
+        fresh[0]["_source"]["multidim_event_json"][0]["evidence_snippets"][0]["text"] += " altered"
+    calls, targeted = [], []
+    model_current = [True]
+    doc_current = [True]
+    class Client(FakeES):
+        def search(self, **kwargs):
+            if "index" in kwargs:
+                targeted.append(kwargs)
+                return {"timed_out": False, "_shards": {"total": 1, "successful": 1, "failed": 0},
+                    "hits": {"total": {"relation": "eq", "value": 2}, "hits": _canonical_handoff_hits()}}
+            return super().search(**kwargs)
+        def open_point_in_time(self, **kwargs):
+            if case == "model_changed":
+                model_current[0] = False
+            if case == "document_changed":
+                doc_current[0] = False
+            return super().open_point_in_time(**kwargs)
+    client = Client(_page(fresh))
+    def call(prompt, *, system_prompt, timeout):
+        calls.append(prompt)
+        payload = json.loads(prompt)
+        return json.dumps({"results": [{"id": e["id"], "matches": list(range(len(payload["targets"])))}
+                           for e in payload["evidence"]]})
+    def authorize(batch, rows, sources, system):
+        assert batch.count == len(rows)
+        return True
+    context = HandoffReuseContext(
+        state.deep_scope_policy,
+        lambda live, index, doc: doc_current[0] and index == "news_test" and doc in ("a", "b"),
+        "fixture-model-revision",
+        lambda live, model, transport: model_current[0] and model == "fixture-model-revision" and transport is call)
+    result = execute_claimed_nround_job(
+        report_store=store, checkpoint_store=checkpoint, claimed_job=job,
+        coordinator=coordinator, constraints=scope, evaluator=evaluator,
+        authorized_indexes=scope.allowed_indexes, es_client=client, semantic_assessor=None,
+        check_owner_index=context.policy.check_owner_index,
+        check_question_branches=context.policy.check_question_branches,
+        query_for_snippet=scope.question[:2048],
+        _batch_limits=SemanticBatchLimits(report_row_limit=100, context_bytes=32768, response_bytes=4096),
+        _batch_authorize=authorize, _batch_call=call, _handoff_context=context)
+    assert len(result.private_result.rounds) == budget.rounds_started == 1
+    assert coordinator.safe_progress()["termination"] == "SUFFICIENT"
+    assert len(client.searches) == 1
+    assert len(targeted) == (0 if case == "disabled" else 1)
+    assert len(calls) == budget.semantic_batches_claimed == (1 if case in ("reuse", "disabled") else 2)
+    if case == "changed":
+        assert len(json.loads(calls[1])["evidence"]) == 1
+    assert "fixture-model-revision" not in repr(result)
