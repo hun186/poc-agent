@@ -10,7 +10,8 @@ from fastapi import Request
 
 from agent.agent import answer_with_routing
 from agent.es.ordinary_scope_receipt import (
-    OrdinaryScopeCapture, OrdinaryScopeReceipt, bind_ordinary_scope_capture,
+    OrdinaryScopeCapture, OrdinaryScopeReceipt, OrdinarySourceObservation,
+    bind_ordinary_scope_capture,
 )
 from api.services.memory import get_memory, render_memory_text
 from api.services.sessions import (
@@ -35,6 +36,7 @@ class AgentTurnResult:
     output: dict
     trace: dict
     ordinary_scope: OrdinaryScopeReceipt | None = field(default=None, repr=False)
+    ordinary_sources: OrdinarySourceObservation | None = field(default=None, repr=False)
 
 
 def _resolve_session_id(payload: Any, request: Request | None, session_id: str | None) -> str:
@@ -168,4 +170,7 @@ def execute_agent_turn(
         output=output,
         trace=trace,
         ordinary_scope=ordinary_scope if output.get("mode") == "SRA_REPORT" else None,
+        ordinary_sources=(capture.source_observation() if capture is not None
+                          and ordinary_scope is not None and output.get("mode") == "SRA_REPORT"
+                          else None),
     )
