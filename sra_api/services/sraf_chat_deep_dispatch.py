@@ -7,6 +7,7 @@ receipt cannot create a Job; a previously accepted exact turn can be replayed.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from hashlib import sha256
 import json
 import re
@@ -14,17 +15,21 @@ import re
 from api.security.models import AuthPrincipal
 from api.services.api_state_store import API_STORE
 from api.services.report_job_store import InitialReportRef, _INITIAL_ARCHIVE_MAX_BYTES
-from agent.es.ordinary_scope_receipt import OrdinaryScopeReceipt
+from agent.es.ordinary_scope_receipt import (
+    OrdinaryScopeReceipt, OrdinaryContentObservation, OrdinaryContentRow,
+    OrdinaryEvidenceObservation, OrdinaryPromptObservation, OrdinarySourceObservation,
+    _canonical_row, _MAX_EVIDENCE_BYTES, _MAX_EVIDENCE_ROWS,
+)
 from api.services.turn_execution import AgentTurnResult
 from api.services.sraf_chat_deep_turn import (
     ChatDeepTurn, prepare_chat_deep_turn, replay_chat_deep_turn, resolve_deep_admission,
     DeepRuntimeUnavailable,
 )
 from api.services.sraf_deep_scope_policy import compile_deep_question, DeepScopeDenied
-from api.services.sraf_adaptive_job_runtime import create_adaptive_job
+from api.services.sraf_adaptive_job_runtime import AdaptiveJobIntent, create_adaptive_job
 from api.services.sraf_deep_startup_config import validate_chat_public_base
 from api.services.report_job_service import browser_status_url
-from api.services.sraf_session_namespace import ScopedChatSession
+from api.services.sraf_session_namespace import ScopedChatSession, scoped_session_owned
 
 _STATUS = {
     "queued": "排隊中",
@@ -101,6 +106,107 @@ def _observed_initial_report_ref(ordinary: AgentTurnResult) -> InitialReportRef 
         return InitialReportRef(ordinary.session_id, ordinary.turn_id, snapshot_hash,
                                 raw if len(raw) <= _INITIAL_ARCHIVE_MAX_BYTES else None)
     except (OSError, TypeError, ValueError, AttributeError, OverflowError, RecursionError):
+        return None
+
+
+@dataclass(frozen=True, repr=False)
+class OrdinaryHandoffCandidate:
+    """Private candidate, NOT a durable job payload or egress authorization."""
+    owner_id: str
+    account_binding: str
+    turn_key: str
+    session_id: str
+    request_id: str
+    initial_snapshot_digest: str
+    intent: AdaptiveJobIntent
+    content: OrdinaryContentObservation
+    evidence: OrdinaryEvidenceObservation
+    prompt: OrdinaryPromptObservation
+
+
+def _prepare_ordinary_handoff_candidate(state, identity, ordinary):
+    """Independent live owner/scope + exact snapshot check; no dispatch or writes.
+
+    Kept out of admission until durable ownership, replay, current source/model
+    permission and worker-side revalidation are implemented. Index grant alone
+    does not establish permission to send document content to a model.
+    """
+    try:
+        if (type(identity) is not ChatDeepTurn or type(ordinary) is not AgentTurnResult
+                or ordinary.session_id != identity.session_key
+                or ordinary.turn_id != ordinary.request_id
+                or ordinary.output.get("mode") != "SRA_REPORT"
+                or not scoped_session_owned(identity.session_key, identity.principal)
+                or getattr(state, "deep_chat_auto_base_url", None) is None):
+            return None
+        validate_chat_public_base(state.deep_chat_auto_base_url)
+        policy, store = resolve_deep_admission(state)
+        if policy is not identity.policy or store is not identity.store:
+            return None
+        grant, binding = policy._verified_principal(identity.principal)
+        if binding != identity.account_binding:
+            return None
+        intent = compile_deep_question(ordinary.user_message, grant.indexes)
+        if not _scope_matches(ordinary.ordinary_scope, intent.constraints):
+            return None
+        content, evidence, prompt, sources = (
+            ordinary.ordinary_content, ordinary.ordinary_evidence,
+            ordinary.ordinary_prompt, ordinary.ordinary_sources)
+        if (type(content) is not OrdinaryContentObservation
+                or type(evidence) is not OrdinaryEvidenceObservation
+                or type(prompt) is not OrdinaryPromptObservation
+                or type(sources) is not OrdinarySourceObservation
+                or content.session_id != ordinary.session_id
+                or content.request_id != ordinary.request_id
+                or content.turn_key != identity.key
+                or content.question_digest != sha256(ordinary.user_message.encode("utf-8")).hexdigest()
+                or type(content.rows) is not tuple
+                or not 0 < len(content.rows) <= _MAX_EVIDENCE_ROWS
+                or not prompt.final
+                or len(sources.sources) > 128):
+            return None
+        observed = set(sources.sources)
+        total = 0
+        seen = set()
+        for item in content.rows:
+            if type(item) is not OrdinaryContentRow or type(item.canonical_row) is not bytes:
+                return None
+            raw, w = item.canonical_row, item.witness
+            total += len(raw)
+            if (total > _MAX_EVIDENCE_BYTES or w.row_digest in seen
+                    or (w.index, w.document_id) not in observed
+                    or w.index not in intent.constraints.allowed_indexes
+                    or sha256(raw).hexdigest() != w.row_digest
+                    or _canonical_row(json.loads(raw)) != raw):
+                return None
+            seen.add(w.row_digest)
+        builder = tuple(item.witness for item in content.rows)
+        final_sources = tuple(w.source for w in prompt.final)
+        final_refs = tuple(w.ref_no for w in prompt.final)
+        if (len(set(final_refs)) != len(final_refs)
+                or any(type(ref) is not int or ref <= 0 for ref in final_refs)
+                or len(set(final_sources)) != len(final_sources)
+                or set(final_sources).intersection(prompt.review_removed)
+                or set(final_sources).union(prompt.review_removed) != set(prompt.compressed)
+                or builder != evidence.builder
+                or not set(evidence.tool_selected).issubset(builder)
+                or not set(evidence.report_incoming).issubset(evidence.tool_selected)
+                or not set(prompt.picked).issubset(evidence.report_incoming)
+                or not set(prompt.compressed).issubset(prompt.picked)
+                or not set(w.source for w in prompt.final).issubset(prompt.compressed)
+                or not set(prompt.review_removed).issubset(prompt.compressed)):
+            return None
+        if replay_chat_deep_turn(state, identity, prompt=ordinary.user_message) is not None:
+            return None
+        initial = _observed_initial_report_ref(ordinary)
+        if (initial is None or initial._snapshot_json is None
+                or policy._verified_principal(identity.principal) != (grant, binding)
+                or not scoped_session_owned(identity.session_key, identity.principal)):
+            return None
+        return OrdinaryHandoffCandidate(
+            identity.principal.subject, binding, identity.key, ordinary.session_id,
+            ordinary.request_id, initial.snapshot_sha256, intent, content, evidence, prompt)
+    except Exception:
         return None
 
 

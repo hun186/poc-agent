@@ -85,3 +85,7 @@ For browser/UI clients, poll existing status endpoint using existing auth and re
 
 ### Phase 1 子工項：普通報告最終 Prompt 見證（候選）
 在 #735 已核對的 ReportAgent incoming Evidence 上，於 count selection、實際 compress_evidence ref_no 回寫前、field packing 後及 report call 返回後捕捉私有見證。以 exact digest 映射來源，區分 picked/compressed/final/review_removed；note full/truncated/empty 分開，驗證既有 prefix truncation 與 field projection，拒絕未知/重複 ref、非法改寫及非 applied review 的移除。最多 256 rows / 131072 bytes per stage，完整 prompt 512 KiB cap；只交付 immutable refs/digests/status，清除暫時 compact snapshot，不輸出/log/DB，不改普通報告/模型呼叫/深度准入。不是模型已理解或引用該證據的證明，不是來源內容快照或授權。實際 compression parity 與 synthetic tests 待 exact-head CI/review；後續 exact owner/turn/current grant/內容交接、必要性與 Worker reuse，尚未部署。
+
+
+### Phase 1 子工項：第一輪內容成果包（候選、未接准入）
+#736 已合併。既有 fresh scoped chat capture 在 canonical builder 成果保留 immutable Evidence row bytes（256 rows、131072 bytes 共用上限；非 raw ES document），與 concrete index/id/block/digest 綁定。只在 exact session/request/original question/server-owned message key、有效來源、三層 Evidence 及 final prompt 見證成立時交付 private turn。新增未接 admission 的 _prepare_ordinary_handoff_candidate：核對現行 owner generation、授權 index、獨立自然語意 scope、原初報已保存且有界的 exact snapshot、完整內容 digest、各階段 lineage 及非既有 replay；讀取後再次核對 owner。無新持久化、ES/LLM、公開 API、派送或部署。不是 source version snapshot、source/model egress grant、Worker reuse 或必要性結果；來源更新、文件級權限、durable atomic/retention、revalidation 及跨任務使用仍需獨立實作/審查。實際 auth/SQLite 組成與合成內容/儲存讀回回歸待 exact-head CI/Review。

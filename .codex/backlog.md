@@ -169,4 +169,4 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 
 - [ ] Verify private Evidence witness candidate on exact HEAD; actual builder parity and report-input digest binding; then final synthesis selection, source content and current owner/turn/grant revalidation, necessity gate and Worker reuse. #734 verified merged. No production activation.
 
-- [ ] #735 merged after P1 fix and 14/14 CI. Verify final prompt witness exact HEAD; then source-content/owner/turn/grant binding, necessity gate, Worker reuse and E2E. No live activation.
+- [ ] #735/#736 verified merged. Candidate private bounded content and owner/turn/snapshot/scope check; verify exact HEAD; durable atomic handoff, source version and current document/model grant revalidation, necessity, Worker reuse and E2E pending. No activation.
