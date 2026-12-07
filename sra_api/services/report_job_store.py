@@ -3,7 +3,9 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
+from hashlib import sha256
 import json
+import re
 import sqlite3
 import time
 from pathlib import Path
@@ -22,6 +24,41 @@ REPORT_JOB_SCHEMA_VERSION = 2
 ADAPTIVE_JOB_OPTION = "sraf_adaptive_intent_v1"
 ADAPTIVE_OWNER_BINDING = "adaptive_owner_binding"
 CHAT_DEEP_KEY_PREFIX = "sraf-auto-chat-v1:"
+
+
+@dataclass(frozen=True, repr=False)
+class InitialReportRef:
+    """Private, immutable identity of one observed saved ordinary snapshot.
+
+    Not an access token, proof of retention, or deep evidence authorization.
+    """
+    session_id: str
+    turn_id: str
+    snapshot_sha256: str
+
+
+def _valid_initial_ref(ref, binding) -> bool:
+    if (type(ref) is not InitialReportRef or type(binding) is not str
+            or re.fullmatch(r"[0-9a-f]{64}", binding) is None):
+        return False
+    tag = sha256(("sraf-chat-owner-v1:" + binding).encode()).hexdigest()[:32]
+    return (
+        type(ref.session_id) is str
+        and re.fullmatch("srafowui1-" + tag + r"-[0-9a-f]{64}", ref.session_id) is not None
+        and type(ref.turn_id) is str
+        and re.fullmatch(r"[0-9a-f]{32}", ref.turn_id) is not None
+        and type(ref.snapshot_sha256) is str
+        and re.fullmatch(r"[0-9a-f]{64}", ref.snapshot_sha256) is not None
+    )
+
+
+_PAIR_TABLE = "sraf_chat_initial_report_refs"
+_PAIR_META = (
+    ("job_id", "TEXT", 1, None, 1),
+    ("session_id", "TEXT", 1, None, 0),
+    ("turn_id", "TEXT", 1, None, 0),
+    ("snapshot_sha256", "TEXT", 1, None, 0),
+)
 
 
 @dataclass(frozen=True)
@@ -218,7 +255,8 @@ class ReportJobStore:
                model: str, options: dict, metadata: dict, idempotency_key: str | None,
                request_hash: str, owner_kind: str | None = None, owner_id: str | None = None,
                max_active_jobs: int | None = None,
-               register_adaptive: bool = False) -> tuple[ReportJob, bool]:
+               register_adaptive: bool = False,
+               initial_report_ref: InitialReportRef | None = None) -> tuple[ReportJob, bool]:
         if (type(register_adaptive) is not bool
                 or register_adaptive != (ADAPTIVE_JOB_OPTION in options)):
             raise ValueError("invalid_adaptive_job_registration")
@@ -230,6 +268,14 @@ class ReportJobStore:
             AdaptiveJobIntent.from_options(options, prompt)
             if (owner_kind != "user" or not owner_id or not idempotency_key):
                 raise ValueError("adaptive_job_owner_unverified")
+        if initial_report_ref is not None and (
+            not register_adaptive or owner_kind != "user"
+            or type(idempotency_key) is not str
+            or re.fullmatch(re.escape(CHAT_DEEP_KEY_PREFIX) + r"[0-9a-f]{64}", idempotency_key) is None
+            or set(metadata) != {ADAPTIVE_OWNER_BINDING}
+            or not _valid_initial_ref(initial_report_ref, metadata.get(ADAPTIVE_OWNER_BINDING))
+        ):
+            raise ValueError("initial_report_ref_unverified")
         if max_active_jobs is not None and (
             isinstance(max_active_jobs, bool) or not isinstance(max_active_jobs, int)
             or not 1 <= max_active_jobs <= 10000
@@ -279,7 +325,81 @@ class ReportJobStore:
             if register_adaptive:
                 from agent.adaptive_retrieval.job_checkpoint import NroundCheckpointStore
                 NroundCheckpointStore.register_in_transaction(con, job_id)
+            if initial_report_ref is not None:
+                self._register_initial_report_ref(con, job_id, initial_report_ref)
             return self.get(job_id, connection=con), True
+
+    @staticmethod
+    def _check_initial_ref_schema(con: sqlite3.Connection, *, create: bool) -> bool:
+        found = con.execute(
+            "SELECT type FROM sqlite_master WHERE name=?", (_PAIR_TABLE,)
+        ).fetchone()
+        if found is None:
+            if not create:
+                return False
+            con.execute(f"""CREATE TABLE {_PAIR_TABLE} (
+                job_id TEXT NOT NULL PRIMARY KEY,
+                session_id TEXT NOT NULL,
+                turn_id TEXT NOT NULL,
+                snapshot_sha256 TEXT NOT NULL
+            )""")
+        elif found["type"] != "table":
+            raise ValueError("initial_report_ref_schema_unverified")
+        info = tuple(
+            (r["name"], r["type"].upper(), r["notnull"], r["dflt_value"], r["pk"])
+            for r in con.execute(f"PRAGMA table_info({_PAIR_TABLE})")
+        )
+        if info != _PAIR_META:
+            raise ValueError("initial_report_ref_schema_unverified")
+        return True
+
+    @staticmethod
+    def _register_initial_report_ref(con, job_id, ref):
+        # Same transaction as the new Report Job and checkpoint. No UPDATE,
+        # REPLACE, replay backfill, or use of the latest session turn.
+        ReportJobStore._check_initial_ref_schema(con, create=True)
+        con.execute(f"INSERT INTO {_PAIR_TABLE} VALUES (?,?,?,?)",
+                    (job_id, ref.session_id, ref.turn_id, ref.snapshot_sha256))
+
+    def get_initial_report_ref(self, *, job_id: str, owner_id: str,
+                               owner_binding: str) -> InitialReportRef | None:
+        """Private lookup; callers must independently authenticate the owner.
+
+        An existing reference records the initial observed snapshot identity,
+        not its continued availability. No public download authority.
+        """
+        if (type(job_id) is not str or re.fullmatch(r"rpt_[0-9a-f]{32}", job_id) is None
+                or type(owner_id) is not str or not owner_id
+                or type(owner_binding) is not str
+                or re.fullmatch(r"[0-9a-f]{64}", owner_binding) is None):
+            return None
+        con = self._connect()
+        try:
+            with con:
+                con.execute("BEGIN")
+                if not self._check_initial_ref_schema(con, create=False):
+                    return None
+                row = con.execute(
+                    f"SELECT p.session_id,p.turn_id,p.snapshot_sha256,j.metadata_json,"
+                    f"j.options_json,j.idempotency_key FROM {_PAIR_TABLE} p "
+                    "JOIN report_jobs j ON j.job_id=p.job_id "
+                    "WHERE j.job_id=? AND j.owner_kind='user' AND j.owner_id=?",
+                    (job_id, owner_id),
+                ).fetchone()
+                if row is None:
+                    return None
+                if (json.loads(row["metadata_json"]) != {ADAPTIVE_OWNER_BINDING: owner_binding}
+                        or ADAPTIVE_JOB_OPTION not in json.loads(row["options_json"])
+                        or type(row["idempotency_key"]) is not str
+                        or re.fullmatch(re.escape(CHAT_DEEP_KEY_PREFIX) + r"[0-9a-f]{64}",
+                                        row["idempotency_key"]) is None):
+                    return None
+                ref = InitialReportRef(row["session_id"], row["turn_id"], row["snapshot_sha256"])
+                return ref if _valid_initial_ref(ref, owner_binding) else None
+        except (ValueError, TypeError, sqlite3.Error):
+            return None
+        finally:
+            con.close()
 
     def fail_adaptive_claim(self, claimed: ReportJob) -> bool:
         """Only fail the exact live claim, never overwrite a terminal result."""

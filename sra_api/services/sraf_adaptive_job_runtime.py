@@ -19,7 +19,7 @@ from agent.adaptive_retrieval.job_checkpoint import NroundCheckpointStore
 from agent.adaptive_retrieval.planner import AdaptiveRetrievalPlanner
 from agent.adaptive_retrieval.request_budget import RequestAdmissionBudget
 from agent.adaptive_retrieval.semantic_batch import SemanticBatchLimits
-from api.services.report_job_store import ADAPTIVE_JOB_OPTION, ADAPTIVE_OWNER_BINDING, ReportJob, ReportJobStore
+from api.services.report_job_store import ADAPTIVE_JOB_OPTION, ADAPTIVE_OWNER_BINDING, InitialReportRef, ReportJob, ReportJobStore
 from api.services.report_job_service import DEFAULT_REPORT_MODEL, create_job
 from api.services.sraf_nround_claimed_job_runner import execute_claimed_nround_job
 
@@ -88,7 +88,8 @@ class AdaptiveJobIntent:
 def create_adaptive_job(store: ReportJobStore, *, intent: AdaptiveJobIntent,
                         owner_id: str, idempotency_key: str,
                         max_active_jobs: int, filename: str | None = None,
-                        owner_binding: str | None = None):
+                        owner_binding: str | None = None,
+                        initial_report_ref: InitialReportRef | None = None):
     """Trusted internal admission only, not a principal authenticator.
 
     Caller MUST verify the actual user and scope BEFORE calling this helper.
@@ -106,7 +107,8 @@ def create_adaptive_job(store: ReportJobStore, *, intent: AdaptiveJobIntent,
                       metadata=({ADAPTIVE_OWNER_BINDING: owner_binding} if owner_binding is not None else {}),
                       idempotency_key=idempotency_key, owner_kind="user",
                       owner_id=owner_id, max_active_jobs=max_active_jobs,
-                      register_adaptive=True)
+                      register_adaptive=True,
+                      **({"initial_report_ref": initial_report_ref} if initial_report_ref is not None else {}))
 
 
 @dataclass(frozen=True, repr=False)

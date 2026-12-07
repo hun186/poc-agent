@@ -199,3 +199,89 @@ def test_scope_receipt_from_different_session_cannot_admit(http, monkeypatch):
     result = message(post(client))
     assert "word_export" in result["context"] and "deep_report" not in result["context"]
     assert not jobs(app)
+
+
+
+def test_verified_initial_snapshot_pair_is_atomic_owner_bound_and_immutable(http, monkeypatch):
+    from api.services import sraf_chat_deep_dispatch as dispatch
+    from api.services.report_job_store import ReportJobStore
+    from hashlib import sha256
+    import json
+
+    client, app, identity, events, _ = http
+    original = chat.execute_agent_turn
+    disk = {}
+    current = {"turn": "a" * 32}
+    def execute(**kw):
+        turn = original(**kw)
+        tid = current["turn"]
+        out = dict(turn.output, session_id=turn.session_id, turn_id=tid, request_id=tid)
+        disk["structured_history"] = {turn.session_id: {tid: out.copy()}}
+        return replace(turn, turn_id=tid, request_id=tid, output=out)
+    monkeypatch.setattr(chat, "execute_agent_turn", execute)
+    monkeypatch.setattr(dispatch.API_STORE, "read_raw", lambda: disk)
+    m = message(post(client))
+    job_id = m["context"]["deep_report"]["job_id"]
+    binding = active_account_binding("owner")
+    store = ReportJobStore(app.state.report_job_store.db_path)
+    store.initialize()
+    def read(owner="owner", bound=binding):
+        return store.get_initial_report_ref(job_id=job_id, owner_id=owner, owner_binding=bound)
+    ref = read()
+    assert ref is not None and ref.turn_id == "a" * 32
+    saved = disk["structured_history"][ref.session_id][ref.turn_id]
+    assert ref.snapshot_sha256 == sha256(json.dumps(saved, ensure_ascii=False, sort_keys=True,
+                                                    separators=(",", ":")).encode()).hexdigest()
+    assert ref.session_id == m["context"]["word_export"]["session_id"]
+    assert ref.turn_id == m["context"]["word_export"]["turn_id"]
+    assert read(owner="other") is None
+    assert read(bound="0" * 64) is None
+    assert ref.snapshot_sha256 not in str(m)
+    current["turn"] = "b" * 32
+    identity["receipt"] = None
+    assert message(post(client))["context"]["deep_report"]["job_id"] == job_id
+    assert read() == ref  # never rebind to retry's newer initial snapshot
+    disk.clear()
+    assert read() == ref  # identity survives, NOT proof of continued availability
+
+
+@pytest.mark.parametrize("case", ["missing", "different", "wrong_turn"])
+def test_unverified_initial_snapshot_preserves_legacy_admission_without_pair(http, monkeypatch, case):
+    from api.services import sraf_chat_deep_dispatch as dispatch
+    client, app, identity, events, _ = http
+    original = chat.execute_agent_turn
+    disk = {}
+    def execute(**kw):
+        turn = original(**kw)
+        tid = "a" * 32
+        out = dict(turn.output, session_id=turn.session_id, turn_id=tid, request_id=tid)
+        if case != "missing":
+            saved = dict(out, answer="different") if case == "different" else dict(out, turn_id="b" * 32)
+            disk["structured_history"] = {turn.session_id: {tid: saved}}
+        return replace(turn, turn_id=tid, request_id=tid, output=out)
+    monkeypatch.setattr(chat, "execute_agent_turn", execute)
+    monkeypatch.setattr(dispatch.API_STORE, "read_raw", lambda: disk)
+    m = message(post(client))
+    job_id = m["context"]["deep_report"]["job_id"]
+    assert app.state.report_job_store.get_initial_report_ref(
+        job_id=job_id, owner_id="owner", owner_binding=active_account_binding("owner")) is None
+
+
+def test_initial_ref_insert_failure_rolls_back_job_and_checkpoint(http, monkeypatch):
+    from api.services import sraf_chat_deep_dispatch as dispatch
+    from api.services.report_job_store import InitialReportRef, ReportJobStore
+    import sqlite3
+    client, app, identity, events, _ = http
+    monkeypatch.setattr(dispatch, "_observed_initial_report_ref",
+        lambda turn: InitialReportRef(turn.session_id, "a" * 32, "b" * 64))
+    def fail(con, job_id, ref):
+        ReportJobStore._check_initial_ref_schema(con, create=True)
+        raise sqlite3.OperationalError("synthetic pair insert failure")
+    monkeypatch.setattr(ReportJobStore, "_register_initial_report_ref", staticmethod(fail))
+    m = message(post(client))
+    assert "deep_report" not in m["context"] and "一般版正文" in m["content"]
+    assert not jobs(app)
+    with sqlite3.connect(app.state.report_job_store.db_path) as con:
+        for table in ("sraf_chat_initial_report_refs", "sraf_nround_checkpoints"):
+            if con.execute("SELECT 1 FROM sqlite_master WHERE name=?", (table,)).fetchone():
+                assert con.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
