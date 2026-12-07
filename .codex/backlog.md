@@ -168,3 +168,5 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 - #719 local lexical transport verified. [ ] Independent private egress policy candidate: verify exact-head tests, then bind actual policy to private composition and isolated Worker, design trusted grant provisioning/revocation with separate authority. No new startup flag, live provider or automatic activation.
 
 - #720 independent egress policy verified. [ ] Candidate exact policy binding and actual Worker negative integration; verify CI/review, then positive isolated E2E and scalable trusted grants (do not widen document allowlist implicitly), startup opt-in separately authorized. No live provider/production activation.
+
+- #721 exact egress binding verified. [ ] Candidate private composed actual lifespan/Worker positive and negative E2E; verify exact-head CI and review, then scalable policy and separate startup activation, real ES/LLM acceptance. No production access.

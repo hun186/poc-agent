@@ -441,3 +441,198 @@ def test_composed_private_worker_denies_or_revokes_before_es(tmp_path, monkeypat
         assert not list(root.glob("*.docx"))
     finally:
         composition.close()
+
+
+@pytest.mark.parametrize("mode", ["complete", "second_source_denied", "batch_revoked"])
+def test_private_composed_lifespan_natural_question_to_word(tmp_path, monkeypatch, mode):
+    """Real app lifespan and Worker thread; synthetic ES and model wire only."""
+    from hashlib import sha256
+    from time import monotonic, sleep
+    from docx import Document
+    from api.routers import report_jobs
+    from api.services import sraf_deep_runtime_composition as composition_mod
+    from api.services.sraf_deep_model_egress import DeepModelEgressGrant
+    from api.services.sraf_deep_scope_policy import active_account_binding
+    from agent.adaptive_retrieval.job_checkpoint import NroundCheckpointStore
+    from agent.adaptive_retrieval.semantic_batch import SYSTEM_PROMPT
+    from agent.es import query_terms
+    from agent import report_agent
+    from test_sraf_nround_local_models import Response, batch_response
+    from test_sraf_nround_es_pit_adapter import FakeES, _page
+    from test_sraf_shared_evidence_budget import _hit
+    import api.services.report_job_worker as worker_mod
+    import requests
+
+    app, headers = prepare(tmp_path, monkeypatch)
+    app.include_router(report_jobs.router)
+    monkeypatch.setenv("SRAF_DEEP_CONTEXT_DISCOVERY", "0")
+    # Isolate compatible lexical/batch behavior from optional ARC shadow flags.
+    monkeypatch.setenv("SRAF_ARC_MODE", "off")
+    for flag in ("GROUP_FREQUENCY", "RANK", "TIGHTEN", "RELAX", "DEEP_FREQUENCY", "REVIEW_DEEP"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "off")
+    question = "請分析2023年8月期間，聯合國的外交回應。"
+
+    def page(name, term):
+        hit = _hit(2, name, inner=False)
+        for i, snippet in enumerate(hit["_source"]["multidim_event_json"][0]["evidence_snippets"]):
+            snippet["text"] = f"聯合國外交回應與{term}，合成事實{name}第{i}筆。"
+        hit["sort"] = [5.0, 100, name]
+        return _page([hit])
+
+    fake = FakeES(page("fixture-a", "外交聲明"), page("fixture-b", "合作聲明"))
+    # Construct the actual dedicated ES SDK, intercept only its options/IO.
+    # Do not change open_point_in_time signature (startup validates that).
+    sdk_calls = []
+    monkeypatch.setattr(Elasticsearch, "options",
+                        lambda self, **kw: sdk_calls.append(kw) or fake.options(**kw))
+    forbidden = []
+    def forbid(*args, **kwargs):
+        forbidden.append(1)
+        raise AssertionError("external or ordinary fallback forbidden")
+    monkeypatch.setattr(Transport, "perform_request", forbid)
+    monkeypatch.setattr(worker_mod, "execute_agent_turn", forbid)
+    monkeypatch.setattr(query_terms, "call_llm", forbid)
+    monkeypatch.setattr(report_agent, "call_llm", forbid)
+
+    grants = []
+    grant_reads = []
+    compositions = []
+    original_compose = composition_mod.compose_deep_runtime
+    def current_grants():
+        grant_reads.append(len(grants))
+        return tuple(grants)
+
+    def compose(config, env, *, project_root):
+        def factory(models, scope):
+            common = dict(owner_id="owner", owner_binding=active_account_binding("owner"),
+                          question_sha256=sha256(question.encode()).hexdigest(), endpoint=models.endpoint)
+            grants.extend((
+                DeepModelEgressGrant(**common, model=models.planner_model, purpose="preparation"),
+                DeepModelEgressGrant(**common, model=models.semantic_model, purpose="semantic_batch",
+                    sources=(("news_test", "fixture-a"),) if mode == "second_source_denied" else
+                            (("news_test", "fixture-a"), ("news_test", "fixture-b"))),
+            ))
+            return composition_mod.build_private_adaptive_bindings(
+                models, scope, current_grants=current_grants, report_row_limit=120,
+                prediction_limit=4096, max_batches=16, max_recovery_calls=0,
+                semantic_batch_request_limit=32,
+            )
+        result = original_compose(config, env, project_root=project_root,
+                                  _private_adaptive_factory=factory)
+        compositions.append(result)
+        return result
+
+    # Test-only injection of private factory into the actual startup function.
+    monkeypatch.setattr(composition_mod, "compose_deep_runtime", compose)
+    calls = []
+    report_inputs = []
+    compressed_references = []
+    original_compress = report_agent.compress_evidence
+
+    def capture_compressed(*args, **kwargs):
+        rows = original_compress(*args, **kwargs)
+        # The wire projection may intentionally omit document IDs. Record
+        # the actual compression map before projection, not a guessed ID.
+        compressed_references.append({row["ref_no"]: row["id"] for row in rows})
+        return rows
+
+    monkeypatch.setattr(report_agent, "compress_evidence", capture_compressed)
+
+    class Session:
+        trust_env = True
+        def __enter__(self):
+            return self
+        def __exit__(self, *_):
+            return False
+        def post(self, url, **kw):
+            assert self.trust_env is False and kw["allow_redirects"] is False
+            data = kw["json"]
+            assert url == "http://127.0.0.1:11434/api/chat"
+            system, prompt = [m["content"] for m in data["messages"]]
+            if system == query_terms.KEYWORD_EXTRACTION_SYSTEM_PROMPT:
+                assert data["model"] == "synthetic-plan" and not fake.calls
+                calls.append("keywords")
+                return Response('["聯合國","外交回應"]')
+            if system == query_terms.SYNONYM_EXPANSION_SYSTEM_PROMPT:
+                assert data["model"] == "synthetic-plan" and not fake.calls
+                calls.append("synonyms")
+                return Response('{"聯合國":[],"外交回應":["外交聲明"]}')
+            if system == SYSTEM_PROMPT:
+                assert data["model"] == "synthetic-semantic"
+                payload = json.loads(prompt)
+                assert all("聯合國" in row["text"] for row in payload["evidence"])
+                calls.append("batch")
+                if mode == "batch_revoked":
+                    grants.pop()
+                result = {"results": [{"id": row["id"],
+                           "matches": list(range(len(payload["targets"])))}
+                          for row in payload["evidence"]]}
+                return batch_response(json.dumps(result), model="synthetic-semantic")
+            if data["model"] == "synthetic-plan":
+                assert calls[-1] == "batch"
+                calls.append("planner")
+                return Response(json.dumps({
+                    "action": "search", "reason_code": "COVERAGE_GAP",
+                    "optional_terms": ["合作聲明"], "target_aspects": ["外交回應"],
+                    "replacement_core_terms": ["聯合國", "外交回應"],
+                    "replacement_term_groups": [["聯合國"], ["外交回應", "合作聲明"]],
+                }, ensure_ascii=False))
+            assert data["model"] == "synthetic-report"
+            calls.append("report")
+            report_inputs.append(json.loads(prompt))
+            return Response("合成驗收報告：依來源1及來源2整理外交回應。")
+
+    monkeypatch.setattr(requests, "Session", Session)
+    with TestClient(app) as client:
+        worker = app.state.report_job_worker
+        store = app.state.report_job_store
+        assert worker.thread.is_alive() and worker.store is store
+        assert worker.adaptive_runtime is compositions[0].runtime
+        assert app.state.deep_scope_policy is compositions[0].policy
+        admission = client.post("/v1/report/jobs/deep", headers=headers, json={"prompt": question})
+        assert admission.status_code == 202, admission.text
+        job_id = admission.json()["job_id"]
+        deadline = monotonic() + 12
+        while monotonic() < deadline:
+            status = client.get(f"/v1/report/jobs/{job_id}", headers=headers)
+            assert status.status_code == 200
+            if status.json()["status"] in ("completed", "failed", "cancelled"):
+                break
+            sleep(0.05)
+        persisted = store.get(job_id)
+        checkpoint = NroundCheckpointStore(store.db_path).get_public(job_id)
+        assert not forbidden
+        assert grant_reads
+        assert calls[:2] == ["keywords", "synonyms"]
+        assert sdk_calls
+        downloaded = client.get(f"/v1/report/jobs/{job_id}/word", headers=headers)
+        if mode == "complete":
+            assert persisted.status == "completed", (status.json(), calls, checkpoint)
+            assert calls == ["keywords", "synonyms", "batch", "planner", "batch", "report"]
+            assert len(fake.searches) == 2
+            assert len(report_inputs) == 1 and len(compressed_references) == 1
+            wire_rows = report_inputs[0]["ev"]
+            assert len(wire_rows) == 4
+            refs = {row["ref_no"] for row in wire_rows}
+            assert refs == {1, 2, 3, 4}
+            assert set(compressed_references[0]) == refs
+            from collections import Counter
+            assert Counter(compressed_references[0].values()) == {"fixture-a": 2, "fixture-b": 2}
+            # The two-source assertion is independent of the four reference IDs.
+            path = tmp_path / "reports" / persisted.docx_basename
+            assert downloaded.status_code == 200 and downloaded.content == path.read_bytes()
+            assert "多輪分析範圍" in "\n".join(p.text for p in Document(path).paragraphs)
+        else:
+            assert persisted.status == "failed", (status.json(), calls, checkpoint)
+            assert downloaded.status_code == 409 and not list((tmp_path / "reports").glob("*.docx"))
+            assert not report_inputs and not compressed_references and "report" not in calls
+            assert calls.count("batch") == 1
+            assert len(fake.searches) == (2 if mode == "second_source_denied" else 1)
+        print("SRAF_COMPOSED_E2E=" + json.dumps({
+            "mode": mode, "status": persisted.status, "search_calls": len(fake.searches),
+            "model_wire_calls": calls, "download_status": downloaded.status_code,
+            "synthetic": True,
+        }, sort_keys=True))
+    assert not worker.thread.is_alive()
+    assert compositions[0]._closed
+    assert app.state.deep_scope_policy is None
