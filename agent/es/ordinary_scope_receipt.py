@@ -166,6 +166,7 @@ class OrdinaryScopeCapture:
         self._evidence_observation = None
         self._prompt_picked = None
         self._prompt_compressed = {}
+        self._prompt_compact_bytes = 0
         self._prompt_packed = None
         self._prompt_invalid = False
         self._prompt_observation = None
@@ -385,9 +386,12 @@ class OrdinaryScopeCapture:
                     raise ValueError
                 # Immutable bounded snapshot; later packing must be an exact
                 # projection except for the existing prefix truncations.
-                compact_digest, _ = _row_digest(compact)
+                _, size = _row_digest(compact)
+                self._prompt_compact_bytes += size
+                if self._prompt_compact_bytes > _MAX_EVIDENCE_BYTES:
+                    raise ValueError
                 snapshot = json.loads(json.dumps(compact, ensure_ascii=False, allow_nan=False))
-                self._prompt_compressed[ref] = (self._prompt_picked[digest], snapshot, compact_digest)
+                self._prompt_compressed[ref] = (self._prompt_picked[digest], snapshot)
             except Exception:
                 self._prompt_invalid = True
 
@@ -405,7 +409,7 @@ class OrdinaryScopeCapture:
                     ref = row.get("ref_no")
                     if type(ref) is not int or ref not in self._prompt_compressed or ref in packed:
                         raise ValueError
-                    source, original, _ = self._prompt_compressed[ref]
+                    source, original = self._prompt_compressed[ref]
                     note = row.get("note")
                     original_note = original["note"]
                     if type(note) is not str:
@@ -423,7 +427,7 @@ class OrdinaryScopeCapture:
                             continue
                         if key not in original:
                             raise ValueError
-                        if value != original[key]:
+                        if json.dumps(value, sort_keys=True, allow_nan=False) != json.dumps(original[key], sort_keys=True, allow_nan=False):
                             if (key != "title" or type(value) is not str
                                     or type(original[key]) is not str
                                     or not value.endswith("…")
