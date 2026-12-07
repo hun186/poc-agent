@@ -189,4 +189,4 @@
 
 - Candidate independent index grant: permit auto-discovered document identities only under explicitly approved whole-index dataset policy, separately from read RBAC, default off, no ambiguous document/index union. Keep document-only mode for mixed or non-certified datasets; startup/provisioning and operational certification separate.
 
-- Candidate live operator file: use existing typed policies, no new DB/UI/API, fresh bounded fail-closed read at each grant check; OS directory/ACL security and atomic writes are deployment obligations. No activation or authority inferred from filesystem location alone.
+- Candidate startup opt-in uses existing lifespan/composition/Worker and validated operator file, no default on, no scalar fallback on adaptive setup failure. Existing baseline planner/report scope unchanged; separate operational certification/real execution required.

@@ -131,3 +131,35 @@ def test_context_discovery_is_explicit_parse_only(monkeypatch, flag, expected):
     env["SRAF_DEEP_CONTEXT_DISCOVERY"] = "yes"
     with pytest.raises(DeepStartupConfigError):
         load_deep_startup_config(env)
+
+
+
+def test_adaptive_configuration_is_explicit_and_parse_only(tmp_path):
+    env = valid()
+    env["SRAF_DEEP_ADAPTIVE_GRANT_FILE"] = str(tmp_path / "absent.json")
+    env["SRAF_DEEP_ADAPTIVE_INDEX_GRANTS"] = "invalid"
+    assert load_deep_startup_config(env).adaptive is None
+    env["SRAF_DEEP_ADAPTIVE_ENABLED"] = "1"
+    with pytest.raises(DeepStartupConfigError):
+        load_deep_startup_config(env)
+    env["SRAF_DEEP_ADAPTIVE_INDEX_GRANTS"] = "1"
+    cfg = load_deep_startup_config(env)
+    assert cfg.adaptive.grant_file == tmp_path / "absent.json"
+    assert cfg.adaptive.allow_index_grants is True
+    assert not cfg.adaptive.grant_file.exists()
+    env.pop("SRAF_DEEP_ADAPTIVE_INDEX_GRANTS")
+    assert load_deep_startup_config(env).adaptive.allow_index_grants is False
+
+
+@pytest.mark.parametrize(("key", "bad"), [
+    ("SRAF_DEEP_ADAPTIVE_ENABLED", "yes"),
+    ("SRAF_DEEP_ADAPTIVE_GRANT_FILE", ""),
+    ("SRAF_DEEP_ADAPTIVE_GRANT_FILE", "relative.json"),
+    ("SRAF_DEEP_ADAPTIVE_INDEX_GRANTS", "true"),
+])
+def test_adaptive_configuration_invalid_is_redacted(tmp_path, key, bad):
+    env = dict(valid(), SRAF_DEEP_ADAPTIVE_ENABLED="1",
+               SRAF_DEEP_ADAPTIVE_GRANT_FILE=str(tmp_path / "private.json"))
+    env[key] = bad
+    with pytest.raises(DeepStartupConfigError, match="^deep_startup_config_invalid$"):
+        load_deep_startup_config(env)

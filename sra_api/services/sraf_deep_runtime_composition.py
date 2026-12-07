@@ -7,7 +7,11 @@ import logging
 from pathlib import Path
 from threading import Lock
 
-from api.services.sraf_deep_startup_config import DeepStartupConfig
+from api.services.sraf_deep_startup_config import DeepStartupConfig, DeepAdaptiveStartup
+
+
+class DeepAdaptiveCompositionError(ValueError):
+    """Fixed operator adaptive setup error; no sensitive configuration."""
 
 
 @dataclass(frozen=True, repr=False)
@@ -120,14 +124,40 @@ def compose_deep_runtime(config: DeepStartupConfig, env: Mapping[str, str],
     from api.services.sraf_deep_scope_policy import DeepScopePolicy
     from api.services.sraf_adaptive_job_runtime import AdaptiveJobRuntime
 
+    from api.services.sraf_deep_model_egress import OperatorEgressGrantFile, DeepIndexEgressGrant
+    from api.services.sraf_nround_local_models import DeepModelError
+    from agent.adaptive_retrieval.semantic_batch import SemanticBatchError
+
     policy = DeepScopePolicy(config.policy.grants, config.policy.max_active_jobs)
-    # Only explicit operator opt-in permits metadata IO. No inference or
-    # batch-pilot activation, and no change to public/ordinary dispatch.
+    reader = None
+    if config.adaptive is not None:
+        if type(config.adaptive) is not DeepAdaptiveStartup or _private_adaptive_factory is not None:
+            raise DeepAdaptiveCompositionError("deep_adaptive_config_invalid")
+        try:
+            reader = OperatorEgressGrantFile(config.adaptive.grant_file)
+            initial = reader()
+            if not config.adaptive.allow_index_grants and any(type(g) is DeepIndexEgressGrant for g in initial):
+                raise ValueError
+        except ValueError:
+            raise DeepAdaptiveCompositionError("deep_adaptive_grant_manifest_invalid") from None
+    # Only explicit operator opt-in permits metadata IO. Validate the
+    # manifest before that optional IO; do not cache the initial snapshot.
     models = config.models.discover_contexts() if config.context_discovery else config.models
-    # Only a trusted in-process caller can supply the optional composition.
-    # Normal API lifespan deliberately does not pass this argument.
     options = {}
-    if _private_adaptive_factory is not None:
+    if reader is not None:
+        try:
+            # Same conservative limits used in the composed E2E. Actual
+            # batch output budgets remain adaptive to each payload/context.
+            bindings = build_private_adaptive_bindings(
+                models, policy, current_grants=reader, report_row_limit=120,
+                prediction_limit=4096, max_batches=16, max_recovery_calls=0,
+                semantic_batch_request_limit=32,
+                allow_index_grants=config.adaptive.allow_index_grants,
+            )
+            options = bindings.runtime_options(models, policy)
+        except (DeepModelError, SemanticBatchError, ValueError):
+            raise DeepAdaptiveCompositionError("deep_adaptive_capacity_invalid") from None
+    elif _private_adaptive_factory is not None:
         if not callable(_private_adaptive_factory):
             raise ValueError("deep_private_adaptive_bindings_invalid")
         bindings = _private_adaptive_factory(models, policy)

@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 import json
+from pathlib import Path
 import re
 from urllib.parse import urlsplit
 
@@ -20,11 +21,25 @@ class DeepStartupConfigError(ValueError):
 
 
 @dataclass(frozen=True, repr=False)
+class DeepAdaptiveStartup:
+    grant_file: Path
+    allow_index_grants: bool = False
+
+    def __post_init__(self):
+        if (not isinstance(self.grant_file, Path) or not self.grant_file.is_absolute()
+                or ".." in self.grant_file.parts
+                or str(self.grant_file).startswith(("//", "\\\\"))
+                or type(self.allow_index_grants) is not bool):
+            raise DeepStartupConfigError("deep_adaptive_config_invalid")
+
+
+@dataclass(frozen=True, repr=False)
 class DeepStartupConfig:
     policy: DeepGrantConfig
     models: LocalDeepModels
     chat_auto_base_url: str | None = None
     context_discovery: bool = False
+    adaptive: DeepAdaptiveStartup | None = None
 
 
 def validate_chat_public_base(value: str) -> str:
@@ -107,6 +122,18 @@ def load_deep_startup_config(env: Mapping[str, str]) -> DeepStartupConfig | None
         discovery = env.get("SRAF_DEEP_CONTEXT_DISCOVERY", "0")
         if discovery not in ("0", "1"):
             raise ValueError
-        return DeepStartupConfig(policy, models, chat_base, discovery == "1")
+        adaptive_flag = env.get("SRAF_DEEP_ADAPTIVE_ENABLED", "0")
+        if adaptive_flag not in ("0", "1"):
+            raise ValueError
+        adaptive = None
+        if adaptive_flag == "1":
+            index_flag = env.get("SRAF_DEEP_ADAPTIVE_INDEX_GRANTS", "0")
+            if index_flag not in ("0", "1"):
+                raise ValueError
+            adaptive = DeepAdaptiveStartup(
+                Path(_required(env, "SRAF_DEEP_ADAPTIVE_GRANT_FILE", 4096)),
+                index_flag == "1",
+            )
+        return DeepStartupConfig(policy, models, chat_base, discovery == "1", adaptive)
     except Exception:
         raise DeepStartupConfigError("deep_startup_config_invalid") from None

@@ -119,7 +119,7 @@ async def lifespan(app: FastAPI):
     handoff = None
     try:
         if deep_config is not None:
-            from api.services.sraf_deep_runtime_composition import compose_deep_runtime
+            from api.services.sraf_deep_runtime_composition import compose_deep_runtime, DeepAdaptiveCompositionError
             from api.services.sraf_deep_es_connection import DeepESConfigError
             try:
                 with startup_phase("deep_report_runtime"):
@@ -130,6 +130,11 @@ async def lifespan(app: FastAPI):
                     raise
                 app.state.deep_startup_status = "DEGRADED_ES_CONFIG"
                 logging.getLogger("uvicorn.error").warning("SRAF deep runtime disabled: ES setup invalid; ordinary-only startup")
+            except DeepAdaptiveCompositionError:
+                if failure_policy != "ordinary_only":
+                    raise
+                app.state.deep_startup_status = "DEGRADED_ADAPTIVE_CONFIG"
+                logging.getLogger("uvicorn.error").warning("SRAF deep runtime disabled: adaptive setup invalid; ordinary-only startup")
         with startup_phase("report_job_store"):
             store = ReportJobStore(os.getenv("REPORT_JOBS_DB_PATH", ".api_jobs/jobs.sqlite3"), int(os.getenv("REPORT_JOBS_SQLITE_BUSY_TIMEOUT_MS", "5000")))
             reports_root = Path(os.getenv("REPORT_JOBS_REPORTS_ROOT", ".api_jobs/reports"))

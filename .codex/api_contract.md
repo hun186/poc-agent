@@ -127,3 +127,6 @@
 
 ## 2026-11-25 #413 — private assertion candidate (not API)
 - Internal sign/verify contract for future trusted backend adapter; HMAC-SHA256, dedicated keys, exact logical issuer/audience, short expiry, random nonce, signed chat/message and body bytes digest bound to POST /v1/chat/completions. Not a bearer credential or registered route. No automatic role/account, no nonce consumption or mapping yet; prohibit use until all gates in docs/operations/sraf_backend_identity_handoff.md are implemented/reviewed.
+
+
+- Candidate internal adaptive startup opt-in: no HTTP request schema change; explicit invalid adaptive configuration in ordinary_only returns existing deep HTTP503 and holds deep queue, status DEGRADED_ADAPTIVE_CONFIG for typed composition failure. CONFIGURED means local composition, not live readiness. File grants govern preparation/batch, not all planner/report IO.

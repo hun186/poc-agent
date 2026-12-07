@@ -406,3 +406,12 @@ A6 選擇性語意資源配置：私有 coordinator `_arc_deep_a6_conditional_se
 依案例序號奇數 A→B、偶數 B→A，順序執行 #669，降低固定臂順序偏差，不宣稱隨機雙盲。deadline 是同一 monotonic clock 的絕對新執行 admission 上限，在授權前後再查，不會取消已在途 SDK/provider，也不能取代原本 request deadline、硬 IO timeout 或 scope/egress/lease fence。每次仍由獨立 authorize 回呼明確核准兩次，無額外執行權限。
 
 正常 sufficient 或 recoverable bounded stop 可以繼續，raised/unknown/other terminal、deny/revoke、journal error 或 admission deadline 即停止，不自動重試或續跑；未進入與失敗均保留清冊分母。回傳 aggregate-only inspection；損壞紀錄使 inspection=null 而非假成功。操作員應先以既有 tools/sraf_deep_local_preflight.py --check 做唯讀配置快檢，再另行核准真實 pilot；先選少量具有明確缺口/低證據/多來源的代表案例，保留實際共同資料集證據及獨立人工品質標註。此候選未執行實機、未接 Worker/HTTP/Word，未宣稱 provider token 或正式部署授權。
+
+
+## 正式深度智慧 Runtime 明確啟用（候選，尚未正式啟用）
+
+- `SRAF_DEEP_ADAPTIVE_ENABLED=0`（預設）：維持現有深度 Runtime，不讀取下列設定。只有既有深度功能啟用且此值為 `1` 才組裝相容的智慧前置準備、協同詞策略及批次語意覆核路徑。
+- `SRAF_DEEP_ADAPTIVE_GRANT_FILE`：啟用時必填管理者選定的絕對本機 JSON 清單路徑，version=1、grants 陣列；kind=document 或 index，欄位遵循既有型別。不得提交實際授權、機密或私有位置；目錄及祖先 ACL 須由管理者防護，同目錄原子置換，空陣列撤銷所有相關授權。
+- `SRAF_DEEP_ADAPTIVE_INDEX_GRANTS=0`（預設）；`1` 才容許經獨立核准的全索引授權。索引名稱不證明資料分類、代際、alias 或實際模型部署。
+- 初次組裝檢查清單，之後逐次重新讀取；錯誤不回退 scalar deep，既有 fail_startup 或明確 ordinary_only 保留。既有 planner/report 基線授權未變，清單只控制新增的 preparation/semantic_batch；不能當作全模型傳輸撤銷開關。
+- 候選使用已驗收的上限：120 report rows、4096 output ceiling、16 batches、0 recovery、32 request calls；逐批仍自適應依內容與模型上下文計算。正式啟用、資料認證、真實模型/ES 與品質成本驗收另行核准。
