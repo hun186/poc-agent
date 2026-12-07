@@ -12,7 +12,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from hashlib import sha256
 import json
+import os
+from pathlib import Path
 import re
+import stat
 
 from agent.adaptive_retrieval.contracts import QueryConstraints, _bounded_text
 from agent.adaptive_retrieval.evidence_ledger import PrivateCanonicalEvidence, _digest
@@ -89,6 +92,91 @@ class DeepIndexEgressGrant:
                 or any(not _source((index, "placeholder")) for index in self.indexes)
                 or len(set(self.indexes)) != len(self.indexes)):
             raise ValueError("deep_index_egress_grant_invalid")
+
+
+_MAX_GRANT_FILE_BYTES = 1048576
+
+
+@dataclass(frozen=True, repr=False)
+class OperatorEgressGrantFile:
+    """Read a fresh complete operator-owned local manifest on every check.
+
+    The deployment must protect the file AND directory/ancestors using OS
+    permissions/ACLs; the application has no write API. Use same-directory
+    atomic replacement, never modify the current file in place. This reader
+    does not establish dataset classification or model locality. No stale
+    cache or default grant, no network, no public/request-selected path.
+    """
+    path: Path
+
+    def __post_init__(self):
+        if (not isinstance(self.path, Path) or not self.path.is_absolute()
+                or ".." in self.path.parts
+                or str(self.path).startswith(("//", "\\\\"))):
+            raise ValueError("deep_egress_manifest_path_invalid")
+
+    def __call__(self) -> tuple[DeepModelEgressGrant | DeepIndexEgressGrant, ...]:
+        try:
+            before = self.path.lstat()
+            if not self._regular(before):
+                raise ValueError
+            flags = (os.O_RDONLY | getattr(os, "O_BINARY", 0)
+                     | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+            fd = os.open(self.path, flags)
+            try:
+                opened = os.fstat(fd)
+                if not self._regular(opened) or not os.path.samestat(before, opened):
+                    raise ValueError
+                with os.fdopen(fd, "rb", closefd=False) as stream:
+                    raw = stream.read(_MAX_GRANT_FILE_BYTES + 1)
+                after = os.fstat(fd)
+                current = self.path.lstat()
+                if (len(raw) > _MAX_GRANT_FILE_BYTES or not self._regular(after)
+                        or not self._regular(current) or not os.path.samestat(after, current)
+                        or opened.st_size != len(raw) or after.st_size != len(raw)
+                        or opened.st_mtime_ns != after.st_mtime_ns
+                        or opened.st_ctime_ns != after.st_ctime_ns
+                        or current.st_mtime_ns != after.st_mtime_ns
+                        or current.st_ctime_ns != after.st_ctime_ns):
+                    raise ValueError
+            finally:
+                os.close(fd)
+            payload = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_pairs)
+            if (type(payload) is not dict or set(payload) != {"version", "grants"}
+                    or type(payload["version"]) is not int or payload["version"] != 1
+                    or type(payload["grants"]) is not list or len(payload["grants"]) > 256):
+                raise ValueError
+            grants = []
+            common_keys = {"kind", "owner_id", "owner_binding", "endpoint", "model", "purpose"}
+            for row in payload["grants"]:
+                if type(row) is not dict:
+                    raise ValueError
+                common = {k: row[k] for k in common_keys - {"kind"}}
+                if row["kind"] == "document" and set(row) == common_keys | {"question_sha256", "sources"}:
+                    if (type(row["sources"]) is not list or len(row["sources"]) > 4096
+                            or any(type(s) is not list or len(s) != 2 for s in row["sources"])):
+                        raise ValueError
+                    grant = DeepModelEgressGrant(**common, question_sha256=row["question_sha256"],
+                                                sources=tuple(tuple(s) for s in row["sources"]))
+                elif row["kind"] == "index" and set(row) == common_keys | {"indexes"}:
+                    if type(row["indexes"]) is not list:
+                        raise ValueError
+                    grant = DeepIndexEgressGrant(**common, indexes=tuple(row["indexes"]))
+                else:
+                    raise ValueError
+                grants.append(grant)
+            if len(set(grants)) != len(grants):
+                raise ValueError
+            return tuple(grants)
+        except Exception:
+            raise ValueError("deep_egress_manifest_unverified") from None
+
+    @staticmethod
+    def _regular(info):
+        return (stat.S_ISREG(info.st_mode) and 0 <= info.st_size <= _MAX_GRANT_FILE_BYTES
+                and not (getattr(info, "st_file_attributes", 0)
+                         & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
+                and (os.name != "posix" or not info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)))
 
 
 @dataclass(frozen=True, repr=False)

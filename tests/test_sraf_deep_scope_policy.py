@@ -268,3 +268,92 @@ def test_index_egress_rejects_ambiguous_dataset_names(indexes):
     with pytest.raises(ValueError, match="deep_index_egress_grant_invalid"):
         DeepIndexEgressGrant("owner", "a"*64, "http://127.0.0.1:11434/api/chat",
                              "local-model", "semantic_batch", indexes)
+
+
+def _write_egress_manifest(path, grants):
+    import json
+    from dataclasses import asdict
+    from api.services.sraf_deep_model_egress import DeepIndexEgressGrant
+    rows = [{"kind": "index" if type(g) is DeepIndexEgressGrant else "document", **asdict(g)}
+            for g in grants]
+    temporary = path.with_suffix(".new")
+    temporary.write_text(json.dumps({"version": 1, "grants": rows}), encoding="utf-8")
+    temporary.replace(path)
+
+
+def test_operator_grant_manifest_live_reload_and_fail_closed(tmp_path, monkeypatch):
+    from agent.es.query_terms import KEYWORD_EXTRACTION_SYSTEM_PROMPT, render_keyword_prompt, _build_keyword_extraction_input
+    from api.services.sraf_deep_model_egress import OperatorEgressGrantFile, DeepIndexEgressGrant
+    _, job, intent, policy, grants = _egress_fixture(tmp_path, monkeypatch)
+    path = tmp_path / "operator-grants.json"
+    reader = OperatorEgressGrantFile(path)
+    policy = replace(policy, current_grants=reader, allow_index_grants=True)
+    c = intent.constraints
+    prompt = render_keyword_prompt(_build_keyword_extraction_input(job.prompt.strip()))
+    def allowed():
+        return policy.check_preparation(job, c, prompt, KEYWORD_EXTRACTION_SYSTEM_PROMPT)
+    assert not allowed()
+    _write_egress_manifest(path, grants)
+    assert reader() == tuple(grants)
+    assert allowed()
+    prep = grants[0]
+    index = DeepIndexEgressGrant(prep.owner_id, prep.owner_binding, prep.endpoint,
+                                prep.model, prep.purpose, ("news_test",))
+    _write_egress_manifest(path, [index])
+    assert reader() == (index,) and allowed()
+    _write_egress_manifest(path, [])
+    assert reader() == () and not allowed()
+    _write_egress_manifest(path, [index])
+    assert allowed()
+    path.write_text('{"version": 1, "grants": [', encoding="utf-8")
+    assert not allowed()
+    _write_egress_manifest(path, [index, index])
+    assert not allowed()
+    _write_egress_manifest(path, [index])
+    assert allowed()
+    path.unlink()
+    assert not allowed()
+    path.mkdir()
+    assert not allowed()
+
+
+@pytest.mark.parametrize("raw", [
+    b'{"version":1,"version":1,"grants":[]}', b'{"version":true,"grants":[]}',
+    b'{"version":2,"grants":[]}', b'{"version":1,"grants":[],"extra":0}',
+    b'{"version":1,"grants":[{"kind":"unknown"}]}', b'\xff',
+    b" " * 1048577,
+])
+def test_operator_grant_manifest_rejects_invalid_or_oversized(tmp_path, raw):
+    from api.services.sraf_deep_model_egress import OperatorEgressGrantFile
+    path = tmp_path / "grants.json"
+    path.write_bytes(raw)
+    with pytest.raises(ValueError, match="^deep_egress_manifest_unverified$"):
+        OperatorEgressGrantFile(path)()
+
+
+def test_operator_grant_manifest_rejects_relative_and_symlink(tmp_path):
+    from pathlib import Path
+    from api.services.sraf_deep_model_egress import OperatorEgressGrantFile
+    with pytest.raises(ValueError, match="^deep_egress_manifest_path_invalid$"):
+        OperatorEgressGrantFile(Path("relative.json"))
+    target = tmp_path / "target.json"
+    _write_egress_manifest(target, [])
+    link = tmp_path / "link.json"
+    try:
+        link.symlink_to(target)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlink creation unavailable")
+    with pytest.raises(ValueError, match="^deep_egress_manifest_unverified$"):
+        OperatorEgressGrantFile(link)()
+
+
+def test_operator_grant_manifest_rejects_group_writable_on_posix(tmp_path):
+    import os
+    from api.services.sraf_deep_model_egress import OperatorEgressGrantFile
+    if os.name != "posix":
+        pytest.skip("Windows ACL enforcement is deployment-owned")
+    path = tmp_path / "grants.json"
+    _write_egress_manifest(path, [])
+    path.chmod(0o660)
+    with pytest.raises(ValueError, match="^deep_egress_manifest_unverified$"):
+        OperatorEgressGrantFile(path)()
