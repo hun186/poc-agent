@@ -165,8 +165,6 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 
 - [ ] P0 three-stage dual report: #730 verified merged; #731 owner-bound reference verified; #732 bounded initial archive/initial-word verified;  #733 selected-job paired UI/availability verified merged; all ordinary-only history and operational retention lifecycle open; private first-round evidence handoff validation and necessary-only admission after initial save; scheduling priority/fairness; real calibrated ETA and paired report manager; P1 active OpenWebUI events/background progress; P2 optional version switching. Full design in docs/operations/sraf_report_job_progress.md. No actual activation or deployment.
 
-- Previous detailed handoff records preserved verbatim in .codex/archive/backlog.md-20261208-canonical-handoff.md (blob c244a2c0a17ac259c8fa7dfaa9a077db3229fc94). #734–741 merged, no production activation.
+- Previous detailed handoff records preserved verbatim at .codex/archive/backlog.md-20261208-handoff-reuse.md (blob ec0e41cae14d255d7dd880fb93af4c3b74cfd22e). #734–743 merged; no production activation.
 
-- [ ] #741 verified merged, exact row parity on two real isolated ES cohorts, no general speedup. Verify shared canonical Ledger projection / claimed handoff bridge; then live runner/evaluator adoption without fake rounds, document/model egress and version receipt, necessity, dispatch, E2E. No activation.
-
-- [ ] #742 verified merged; verify bounded handoff semantic advisory, then exact verdict reuse and current source/model grants within real runner/evaluator, version fast path, necessity/dispatch/retention and E2E. No activation.
+- [ ] #743 verified merged. Verify opt-in claimed runner cross-stage positive reuse; actual matched end-to-end cost/quality, explicit production document/model revision and egress composition, version fast path, necessity/dispatch/retention remain pending. No activation.
