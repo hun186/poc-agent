@@ -30,6 +30,7 @@ class RequestAdmissionBudget:
         max_planner_calls: int = 6, max_preparation_calls: int = 0,
         max_semantic_batch_calls: int = 0,
         max_handoff_es_calls: int = 0,
+        max_handoff_semantic_calls: int = 0,
         clock: Callable[[], float] = monotonic,
     ) -> None:
         if (type(total_seconds) is not int or not 1 <= total_seconds <= 86400
@@ -42,6 +43,7 @@ class RequestAdmissionBudget:
                 or max_preparation_calls > max_planner_calls
                 or type(max_semantic_batch_calls) is not int or not 0 <= max_semantic_batch_calls <= 128
                 or type(max_handoff_es_calls) is not int or not 0 <= max_handoff_es_calls <= 4
+                or type(max_handoff_semantic_calls) is not int or not 0 <= max_handoff_semantic_calls <= 2
                 or not callable(clock)):
             raise ValueError("invalid_request_admission_budget")
         self._clock = clock
@@ -61,6 +63,8 @@ class RequestAdmissionBudget:
         self._semantic_batches_used = 0
         self._max_handoff_es = max_handoff_es_calls
         self._handoff_es_used = 0
+        self._max_handoff_semantic = max_handoff_semantic_calls
+        self._handoff_semantic_used = 0
         # Request-local, once-only claim for one completed Evidence history.
         # A strategy claim is nonrefundable, even if the planner fails.
         self._strategy_claimed_after = -1
@@ -147,6 +151,34 @@ class RequestAdmissionBudget:
     def preparation_calls_claimed(self) -> int:
         with self._lock:
             return self._preparation_used
+
+    def _handoff_semantic_slots_locked(self):
+        try:
+            now = self._read_time()
+            remaining = int(self._retrieval_end - now)
+        except Exception:
+            return 0, 0
+        if (now < self._start or remaining < 1 or self._used["round"] != 0
+                or self._report_generation_claimed):
+            return 0, 0
+        slots = min(self._max_handoff_semantic - self._handoff_semantic_used,
+                    self._max_semantic_batches - self._semantic_batches_used - 1)
+        return max(0, slots), min(remaining, 60)
+
+    def remaining_handoff_semantic_calls(self) -> int:
+        """Advisory allowance; preserves one regular batch and generation time."""
+        with self._lock:
+            return self._handoff_semantic_slots_locked()[0]
+
+    def claim_handoff_semantic_call(self) -> int:
+        """Default-off pre-round assessment; spends existing batch allowance."""
+        with self._lock:
+            slots, timeout = self._handoff_semantic_slots_locked()
+            if not slots:
+                return 0
+            self._handoff_semantic_used += 1
+            self._semantic_batches_used += 1
+            return timeout
 
     def claim_semantic_batch(self, round_number: int) -> int:
         """One request-wide nonrefundable batch attempt, not a witness count.
