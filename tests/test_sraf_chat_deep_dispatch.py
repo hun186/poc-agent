@@ -424,7 +424,7 @@ def _handoff_fixture(tmp_path, monkeypatch, *, canonical=False):
     c.observe_report_evidence(rows)
     c.observe_prompt_selection(rows[:1])
     compact = compress_evidence(rows[:1], _observe_row=c.observe_compressed_row)
-    packed = [{"ref_no": x["ref_no"], "note": x["note"]} for x in compact]
+    packed = compact if canonical else [{"ref_no": x["ref_no"], "note": x["note"]} for x in compact]
     c.observe_packed_prompt_rows(packed)
     c.observe_final_prompt(json.dumps({"ev": packed}), review_applied=False)
     scope = c.seal()
