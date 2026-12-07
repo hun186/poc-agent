@@ -151,3 +151,6 @@ grep 'STARTUP_TIMING' SRA-API_kill_audit.log | tail -n 12
 ```
 
 這些欄位只代表程序建立及 Listener 身分核對，不代表 Worker SQL 初始化、排程業務可用或 L3 E2E 通過。`elapsed_ms` 相對 Launcher 開始執行；`wait_ms` 相對 API readiness 迴圈開始。原有 90 秒上限、Listener PID／`/proc` 啟動 tick 身分驗證及不接管無關程序的行為均不變。增量解壓但尚未重新啟動不會產生歷史時序。
+
+
+- 直接 Report Job CLI `python -B tools/sraf_airgap_report_jobs_acceptance.py --live-report` 的預設證據目錄候選改為有效 Unix 帳號主目錄 `.sraf-acceptance-results`；仍沿用同一 `_secure_output_dir`，不信任 `$HOME`、不降低權限或移轉舊證據。分層 L3 的顯式 `--output-dir` 要求及完整 E2E 授權不變。實機待驗收。

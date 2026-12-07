@@ -36,7 +36,7 @@
 
 ## 驗收檔案、診斷與判讀
 
-預設在本地新建 owner-only sraf-acceptance-results/（0700），每次輸出獨立 JSON 證據（0600）；有成功的實際 DOCX 時也在該目錄存檔（0600）。JSON 僅固定檢查類別、PASS/FAIL/SKIP 與原因碼、觀察到的 phase、耗時和下載 DOCX 摘要，不存帳密、Token、API 原始回應、內部 Job ID、文件內容、原始錯誤或 PID。請勿公開傳送 DOCX；可用 --output-dir 指定受控的現場目錄。
+預設使用目前 Linux 有效 UID 的帳號資料庫主目錄下 `.sraf-acceptance-results/`（0700），不信任環境變數 `$HOME`，不再寫到專案根目錄。工具只自動建立最後一層資料夾；主目錄不存在或不可信、既有目錄不安全時停止，不會自動 chmod 或轉存共享目錄。每次輸出獨立 JSON 證據（0600）；有成功的實際 DOCX 時也在該目錄存檔（0600）。JSON 僅固定檢查類別、PASS/FAIL/SKIP 與原因碼、觀察到的 phase、耗時和下載 DOCX 摘要，不存帳密、Token、API 原始回應、內部 Job ID、文件內容、原始錯誤或 PID。請勿公開傳送 DOCX；可用 --output-dir 指定受控的現場目錄。
 
 - Exit 0／PASS_PARTIAL：本次必要子項成功，絕不是整套 SRAF／OFF-5 通過。
 - Exit 1／FAIL：有實際失敗證據。
@@ -97,3 +97,8 @@ python tools/sraf_airgap_report_jobs_acceptance.py \
 `--resume-job` 接受且僅接受 `rpt_` + 32 個小寫十六進位字元；與 `--live-report`、`--no-network` 互斥。採用與原始 Live 相同的 API Listener 嚴格身分檢查、現有帳號密碼互動登入（或受控 `--token-env`）、本人權限 GET 及 20 分鐘有界查詢流程。**只會 GET 舊 Job 及 completed 時下載既有 Word，絕不 POST 新 Report Job**；即使原 Job 已完成，也不會重跑 LLM。沒有權限的 Job 回傳 404，不允許藉 resume 讀取他人內容；報告 JSON/終端摘要不記錄完整 Job ID、Token、Prompt 或 HTTP 原始回應。登入本身仍會發送標準的 `POST /v1/auth/login`；「絕不 POST」只指建立 Report Job。
 
 前次驗收工具在 Job 建立後出現的 `listener_identity_changed` 尚未排除真實 API 重啟或驗證掃描競爭；此續查模式**沒有放寬 Listener 安全檢查，也不代表修復該錯誤**。失敗時不再盲目建立另一筆任務；待身分可確實核對再續查。
+
+
+## 2026-12-07｜共享掛載實機改善（候選）
+
+實機 L1 10 項（5 PASS、5 PASS_PARTIAL）無異常，深度模式關閉；直接 `--live-report` 在共享掛載輸出目錄檢查回 `output_dir_unverified`，未建立 Job 或呼叫 LLM。改為上述有效帳號私人預設路徑後，原命令無需額外參數。若安全條件仍不滿足，保留固定 INCOMPLETE 原因與 `--output-dir` 指引。已存在的舊證據不搬移、不刪除。正常 SRAF 報告儲存位置不變。分層 L3 完整 E2E 的明確輸出與授權要求不變。候選仍待 exact-head CI/Review 與實機驗收。

@@ -172,9 +172,19 @@ def test_listener_guard_fail_closed(monkeypatch):
         a._guard(proof, 9002)
 
 
+def _account_home(monkeypatch, home):
+    import pwd
+    from types import SimpleNamespace
+    monkeypatch.setattr(pwd, "getpwuid", lambda uid: SimpleNamespace(pw_dir=str(home)))
+
+
 def test_default_cli_no_llm_and_redacted_output(monkeypatch, tmp_path, capsys):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(a, "ROOT", tmp_path)
+    home = tmp_path / "operator-home"
+    home.mkdir(mode=0o700)
+    _account_home(monkeypatch, home)
+    monkeypatch.setenv("HOME", str(tmp_path / "untrusted-home"))
     monkeypatch.setattr(a, "_effective_runtime_config", lambda root: {})
     monkeypatch.setattr(a, "_api_bind_endpoint", lambda cfg: (
         {"configuration": "RESOLVED", "port": 9002}, "127.0.0.1"))
@@ -186,8 +196,13 @@ def test_default_cli_no_llm_and_redacted_output(monkeypatch, tmp_path, capsys):
     assert a.main([]) == 0
     output = capsys.readouterr().out
     assert "SRAF_REPORT_JOBS_ACCEPTANCE=PASS_PARTIAL" in output
-    files = list((tmp_path / "sraf-acceptance-results").glob("*.json"))
+    folder = home / ".sraf-acceptance-results"
+    files = list(folder.glob("*.json"))
     assert len(files) == 1
+    assert folder.stat().st_mode & 0o777 == 0o700
+    assert files[0].stat().st_mode & 0o777 == 0o600
+    assert not (tmp_path / "sraf-acceptance-results").exists()
+    assert not (tmp_path / "untrusted-home").exists()
     report = json.loads(files[0].read_text())
     assert report["live_report_requested"] is False
     assert report["full_airgap_acceptance"] == "NOT_TESTED"
@@ -202,6 +217,7 @@ def test_diagnose_status_includes_requested_tcp_probes(
         monkeypatch, tmp_path, diagnostic, expected_code, expected_result):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(a, "ROOT", tmp_path)
+    _account_home(monkeypatch, tmp_path)
     monkeypatch.setattr(a, "_effective_runtime_config", lambda root: {})
     monkeypatch.setattr(a, "_api_bind_endpoint", lambda cfg: (
         {"configuration": "RESOLVED", "port": 9002}, "127.0.0.1"))
@@ -213,7 +229,7 @@ def test_diagnose_status_includes_requested_tcp_probes(
         return None
     monkeypatch.setattr(a, "_quick", fake_quick)
     assert a.main(["--suite", "diagnose"]) == expected_code
-    saved = list((tmp_path / "sraf-acceptance-results").glob("*.json"))
+    saved = list((tmp_path / ".sraf-acceptance-results").glob("*.json"))
     assert len(saved) == 1
     evidence = json.loads(saved[0].read_text())
     assert evidence["result"] == expected_result
@@ -520,3 +536,84 @@ def test_resume_cancelled_job_is_terminal_and_never_downloads(monkeypatch, tmp_p
     assert calls == [("GET", "/v1/report/jobs/" + job_id)]
     assert rows[-1]["check"] == "report_progress"
     assert rows[-1]["status"] == "FAIL"
+
+
+@pytest.mark.parametrize("case", ["missing_account", "relative_home", "root_home", "missing_home",
+                                 "symlink_home", "writable_home", "unsafe_existing_output"])
+def test_default_home_rejection_precedes_configuration_and_live_io(monkeypatch, tmp_path, capsys, case):
+    import pwd
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(a, "ROOT", tmp_path)
+    home = tmp_path / "home"
+    if case == "missing_account":
+        def missing(_):
+            raise KeyError("private account")
+        monkeypatch.setattr(pwd, "getpwuid", missing)
+    elif case == "relative_home":
+        _account_home(monkeypatch, "relative")
+    elif case == "root_home":
+        _account_home(monkeypatch, "/")
+    else:
+        _account_home(monkeypatch, home)
+        if case == "symlink_home":
+            outside = tmp_path / "outside"
+            outside.mkdir()
+            home.symlink_to(outside, target_is_directory=True)
+        elif case != "missing_home":
+            home.mkdir(mode=0o700)
+            if case == "writable_home":
+                home.chmod(0o777)
+            elif case == "unsafe_existing_output":
+                (home / ".sraf-acceptance-results").mkdir(mode=0o755)
+    def forbid(*args, **kwargs):
+        pytest.fail("configuration or network attempted before output authorization")
+    monkeypatch.setattr(a, "_effective_runtime_config", forbid)
+    monkeypatch.setattr(a, "_quick", forbid)
+    monkeypatch.setattr(a, "_live", forbid)
+    try:
+        assert a.main(["--live-report"]) == 2
+        output = capsys.readouterr().out
+        assert "reason=output_dir_unverified" in output
+        assert "--output-dir" in output
+        assert str(tmp_path) not in output
+        assert not list(tmp_path.rglob("*.json"))
+        assert not list(tmp_path.rglob("*.docx"))
+        assert not (tmp_path / "sraf-acceptance-results").exists()
+        if case == "unsafe_existing_output":
+            assert (home / ".sraf-acceptance-results").stat().st_mode & 0o777 == 0o755
+        if case == "symlink_home":
+            assert list(outside.iterdir()) == []
+    finally:
+        if case == "writable_home":
+            home.chmod(0o700)
+
+
+def test_explicit_output_override_does_not_lookup_account_home(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(a, "ROOT", tmp_path)
+    def forbid():
+        pytest.fail("explicit path must not resolve account home")
+    monkeypatch.setattr(a, "_default_output_dir", forbid)
+    monkeypatch.setattr(a, "_effective_runtime_config", lambda root: {})
+    monkeypatch.setattr(a, "_api_bind_endpoint", lambda cfg: (
+        {"configuration": "RESOLVED", "port": 9002}, "127.0.0.1"))
+    def quick(port, cfg, rows, suite, no_network):
+        assert no_network is True
+        rows.extend(a._row(key, "PASS", "synthetic") for key in
+                    ("api_health", "ui_page", "ui_javascript", "ui_stylesheet"))
+        return None
+    monkeypatch.setattr(a, "_quick", quick)
+    folder = tmp_path / "explicit-private"
+    assert a.main(["--output-dir", str(folder), "--no-network"]) == 0
+    assert len(list(folder.glob("*.json"))) == 1
+    assert not (tmp_path / ".sraf-acceptance-results").exists()
+
+
+def test_help_never_resolves_account_home(monkeypatch, capsys):
+    def forbid():
+        pytest.fail("help must not resolve account home")
+    monkeypatch.setattr(a, "_default_output_dir", forbid)
+    with pytest.raises(SystemExit) as err:
+        a.main(["--help"])
+    assert err.value.code == 0
+    assert ".sraf-acceptance-results" in capsys.readouterr().out
