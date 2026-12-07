@@ -58,3 +58,8 @@ For browser/UI clients, poll existing status endpoint using existing auth and re
 研究 Action Function 或受信任嵌入式視圖，驗證完整 Markdown/HTML、引用及兩份 Word 對應、不改歷史 prompt context、跨裝置/刷新、後續提問的版本語意。預設初報不自動替換，使用者明確切換；自動更新可選，不能破壞原始初報或其他使用者的訊息。不阻擋前兩階段。
 
 本輪候選僅落地第一階段的既有 progress 頁面/靜態連結真實狀態呈現，未實作配對、第一輪交接、智慧必要性、資源優先權、ETA estimator 或 OpenWebUI 新事件。既有 private ingress、runtime opt-in、model egress、live acceptance 和正式部署限制均保留。Hosted CI、exact-head Codex Review 與實機 UI/Word 驗收是不同證據；未部署。
+
+### Phase 1 子工項：初報／深度任務的持久識別關聯（候選）
+初報 legacy Word 是依指定 session/turn 的 JSON 快照按需匯出，而非現有 Report Job 的固定 DOCX artifact。save_all_throttled 可跳過寫入、停用、淘汰歷史；不能把呼叫保存函式當成永久保存證明。本候選在新自動深度准入前只讀回現存 exact session/turn/request 的 SRA_REPORT 磁碟快照，驗證與本次 AgentTurnResult 正規 JSON 雜湊相同，再選擇性於既有 SQLite 同一交易插入私有 sraf_chat_initial_report_refs（job_id、session_id、turn_id、snapshot_sha256），與 Report Job 及 checkpoint 共同成功或 rollback。不變更既有 metadata/request_hash/權限、公開 payload、DB user_version、原始 Word URL。首次關聯永不 UPDATE/回填；同 turn retry 沿用原 job/原關聯，不綁新初報；舊 job 或讀回未核實時維持既有自動准入、沒有關聯，不偽裝成配對。此為漸進式相容子工項，未來必要性/配對正式入口需明確處理缺失。
+
+內部 lookup 必須由可信 caller 獨立核實目前 owner，且 SQL join 限 exact owner 和 account generation metadata、reserved chat key、adaptive option，檢查 owner-derived session prefix；不向瀏覽器輸出 session/hash，不給新授權，不以 digest 充當安全簽章。尚未做初報不可淘汰 artifact、下載時內容重新核對、報告總管雙版本入口、跨 JSON/SQLite atomic save 或第一輪證據/模型 egress 交接。此引用可持久保存，但不能保證初報之後仍可取得。實機及正式 review/CI 待驗證。

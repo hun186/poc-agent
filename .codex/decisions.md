@@ -192,3 +192,5 @@
 - Operator direct report evidence default belongs under effective account home; keep existing no-follow guard, explicit override, no auto migration or changed formal report storage. Do not enable deep mode just for smoke test.
 
 - Owner 2026-12-07 product decision: after ordinary report rendering and successful save, evaluate necessary deep work from bounded captured facts and dispatch low-priority background only if needed; do not make model/ES calls to block initial answer. Keep independent Word versions, owner-scoped stable link and authoritative checkpoint UI; no fabricated ETA or automatic history overwrite. Stage 2 active Pipe status and Stage 3 version switching require actual OpenWebUI validation. Existing security/deployment gates unchanged.
+
+- Initial report association: only a matched persisted exact snapshot, no last-turn fallback. Same SQLite transaction as deep job/checkpoint; retain first relation, never rebind on retry. Optional absence preserves current admission and is not paired; retention, read-time revalidation and real first-round reuse separate. No public authority or duplicate storage of sensitive report text.

@@ -7,7 +7,13 @@ receipt cannot create a Job; a previously accepted exact turn can be replayed.
 """
 from __future__ import annotations
 
+from hashlib import sha256
+import json
+import re
+
 from api.security.models import AuthPrincipal
+from api.services.api_state_store import API_STORE
+from api.services.report_job_store import InitialReportRef
 from agent.es.ordinary_scope_receipt import OrdinaryScopeReceipt
 from api.services.turn_execution import AgentTurnResult
 from api.services.sraf_chat_deep_turn import (
@@ -62,6 +68,40 @@ def _scope_matches(receipt: OrdinaryScopeReceipt | None, constraints) -> bool:
     )
 
 
+def _observed_initial_report_ref(ordinary: AgentTurnResult) -> InitialReportRef | None:
+    """Read back the exact existing disk snapshot, not merely a save call.
+
+    Throttling, eviction, disabled persistence and mismatched serialization
+    must not be represented as a durable pair. Do not store the report text,
+    scope receipt, or grant, and do not rebuild the initial Word here.
+    """
+    try:
+        if (ordinary.turn_id != ordinary.request_id
+                or type(ordinary.turn_id) is not str
+                or re.fullmatch(r"[0-9a-f]{32}", ordinary.turn_id) is None):
+            return None
+        saved = API_STORE.read_raw().get("structured_history", {}).get(
+            ordinary.session_id, {}).get(ordinary.turn_id)
+        if (type(saved) is not dict or saved.get("mode") != "SRA_REPORT"
+                or saved.get("session_id") != ordinary.session_id
+                or saved.get("turn_id") != ordinary.turn_id
+                or saved.get("request_id") != ordinary.request_id):
+            return None
+        def digest(value):
+            # JSON roundtrip reflects the existing JSON state format (e.g.
+            # integer keys become strings); reject non-finite values.
+            normalized = json.loads(json.dumps(value, ensure_ascii=False, allow_nan=False))
+            raw = json.dumps(normalized, ensure_ascii=False, allow_nan=False,
+                             sort_keys=True, separators=(",", ":")).encode("utf-8")
+            return sha256(raw).hexdigest()
+        snapshot_hash = digest(saved)
+        if snapshot_hash != digest(ordinary.output):
+            return None
+        return InitialReportRef(ordinary.session_id, ordinary.turn_id, snapshot_hash)
+    except (OSError, TypeError, ValueError, AttributeError, OverflowError, RecursionError):
+        return None
+
+
 def admit_after_ordinary(state, identity: ChatDeepTurn, ordinary: AgentTurnResult):
     """Trusted post-response builder; return only a verified persisted Job."""
     if (type(identity) is not ChatDeepTurn or type(ordinary) is not AgentTurnResult
@@ -86,10 +126,15 @@ def admit_after_ordinary(state, identity: ChatDeepTurn, ordinary: AgentTurnResul
         raise DeepScopeDenied("deep_chat_scope_unverified")
     if policy._verified_principal(identity.principal) != (grant, binding):
         raise DeepScopeDenied("deep_owner_denied")
+    # Optional association of a verified saved snapshot. Legacy admission
+    # remains unchanged if an exact snapshot cannot be observed; never
+    # fabricate a pair or backfill on replay.
+    initial_ref = _observed_initial_report_ref(ordinary)
     job, created = create_adaptive_job(
         store, intent=intent, owner_id=identity.principal.subject,
         owner_binding=binding, idempotency_key=identity.key,
         max_active_jobs=policy.max_active_jobs,
+        **({"initial_report_ref": initial_ref} if initial_ref is not None else {}),
     )
     # Includes same-transaction checkpoint and current owner/scope validation.
     verified = replay_chat_deep_turn(state, identity, prompt=prompt)

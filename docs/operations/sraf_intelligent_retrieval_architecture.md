@@ -391,3 +391,11 @@ Matched real ES guidance policy candidate: reuse existing challenge seed43 write
 ### 7.39 初報優先的雙版本產品路徑（2026-12-07）
 
 採用 [三階段產品路線](sraf_report_job_progress.md#2026-12-07產品主線即時初報背景深度報告及真實進度)。優先保留普通回覆與 Word、在保存之後才派送必要的低優先權深度任務；真正的必要性判定、第一輪成果重用、版本持久化與資源公平調度仍待整合。先改善現有 SRAF 進度頁面之可信階段/停止原因，不在 OpenWebUI 歷史訊息中虛構持續更新或 ETA。無額外模型呼叫、API、資料庫或設定變更；進階 OpenWebUI event/Action 相容性與真實部署另驗收。
+
+
+### 7.40 初報與深度任務關聯候選
+
+### Phase 1 子工項：初報／深度任務的持久識別關聯（候選）
+初報 legacy Word 是依指定 session/turn 的 JSON 快照按需匯出，而非現有 Report Job 的固定 DOCX artifact。save_all_throttled 可跳過寫入、停用、淘汰歷史；不能把呼叫保存函式當成永久保存證明。本候選在新自動深度准入前只讀回現存 exact session/turn/request 的 SRA_REPORT 磁碟快照，驗證與本次 AgentTurnResult 正規 JSON 雜湊相同，再選擇性於既有 SQLite 同一交易插入私有 sraf_chat_initial_report_refs（job_id、session_id、turn_id、snapshot_sha256），與 Report Job 及 checkpoint 共同成功或 rollback。不變更既有 metadata/request_hash/權限、公開 payload、DB user_version、原始 Word URL。首次關聯永不 UPDATE/回填；同 turn retry 沿用原 job/原關聯，不綁新初報；舊 job 或讀回未核實時維持既有自動准入、沒有關聯，不偽裝成配對。此為漸進式相容子工項，未來必要性/配對正式入口需明確處理缺失。
+
+內部 lookup 必須由可信 caller 獨立核實目前 owner，且 SQL join 限 exact owner 和 account generation metadata、reserved chat key、adaptive option，檢查 owner-derived session prefix；不向瀏覽器輸出 session/hash，不給新授權，不以 digest 充當安全簽章。尚未做初報不可淘汰 artifact、下載時內容重新核對、報告總管雙版本入口、跨 JSON/SQLite atomic save 或第一輪證據/模型 egress 交接。此引用可持久保存，但不能保證初報之後仍可取得。實機及正式 review/CI 待驗證。
