@@ -7,6 +7,8 @@ or a complete ReportAgent turn. No claim of request-wide coverage or reuse.
 from __future__ import annotations
 
 from time import monotonic
+from dataclasses import replace
+from agent.adaptive_retrieval.evidence_ledger import observe_canonical_round
 
 from agent.adaptive_retrieval.contracts import QueryConstraints, DateWindow
 from agent.adaptive_retrieval.es_pit_adapter import _query
@@ -73,11 +75,24 @@ def compare_rebuild(client, index, case, known, top_k):
     def authorize(idx, doc):
         return (idx, doc) in permitted
     start = monotonic()
-    rebuilt = TargetedHandoffRebuild(client=client, budget=budget)(
-        job, intent, sources, live, authorize)
+    adapter = TargetedHandoffRebuild(client=client, budget=budget, _collect_projection=True)
+    rebuilt = adapter(job, intent, sources, live, authorize)
     rebuild_ms = round((monotonic() - start) * 1000, 2)
     _require(rebuilt == expected and budget.handoff_es_calls_claimed == 1,
              "handoff_benchmark_parity")
+    projection = adapter._take_projection()
+    private, report = {}, {}
+    baseline = observe_canonical_round(
+        hits, date_from=case.date, date_to=case.date,
+        term_groups=[set(g) for g in intent.term_groups],
+        effective_terms=list(intent.effective_terms), query_for_snippet=scope.question[:2048],
+        original_question=scope.question, complete=True,
+        private_evidence=private, private_report_rows=report)
+    _require(projection is not None and baseline.evidence_source_pairs
+             and projection.observation == replace(baseline, complete=False)
+             and dict(projection.passages) == private
+             and {row.pair: row for row in projection.report_rows} == report
+             and adapter._take_projection() is None, "handoff_benchmark_canonical_projection")
     # Negative case: an ID that cannot exist in this synthetic corpus. This
     # fixture explicitly permits the lookup, but exact source-set validation
     # must reject it. No data mutations, no real user policy.
@@ -96,6 +111,9 @@ def compare_rebuild(client, index, case, known, top_k):
     return {
         "case": case.ordinal, "initial_sources": len(sources),
         "canonical_rows": len(rows), "exact_row_parity": True,
+        "canonical_projection_parity": True,
+        "canonical_verified_pairs": len(baseline.evidence_source_pairs),
+        "pre_round_complete": projection.observation.complete,
         "baseline_search_and_build_ms": baseline_ms,
         "targeted_search_and_build_ms": rebuild_ms,
         "targeted_es_attempts": budget.handoff_es_calls_claimed,
