@@ -194,3 +194,6 @@
 - Owner 2026-12-07 product decision: after ordinary report rendering and successful save, evaluate necessary deep work from bounded captured facts and dispatch low-priority background only if needed; do not make model/ES calls to block initial answer. Keep independent Word versions, owner-scoped stable link and authoritative checkpoint UI; no fabricated ETA or automatic history overwrite. Stage 2 active Pipe status and Stage 3 version switching require actual OpenWebUI validation. Existing security/deployment gates unchanged.
 
 - Initial report association: only a matched persisted exact snapshot, no last-turn fallback. Same SQLite transaction as deep job/checkpoint; retain first relation, never rebind on retry. Optional absence preserves current admission and is not paired; retention, read-time revalidation and real first-round reuse separate. No public authority or duplicate storage of sensitive report text.
+
+
+- Initial retention candidate: canonical bytes from already observed exact snapshot, immutable bounded private archive in existing SQLite transaction; no automatic eviction, no latest-turn fallback or LLM reexecution. Read-time hash and current generation checks, dual existing scopes. Keep old reference-only rows honest. Capacity/retention lifecycle and UI availability separately designed; no deployment.

@@ -6,14 +6,16 @@ from pathlib import Path
 from datetime import datetime, timezone
 import zipfile
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from api.services.report_job_service import DEFAULT_REPORT_MODEL, create_job, browser_status_url as _browser_status_url
 from api.services.report_job_store import ADAPTIVE_JOB_OPTION, CHAT_DEEP_KEY_PREFIX, IdempotencyConflict, ReportJobAdmissionFull
 from api.security.models import AuthPrincipal
 from api.security.principal import require_scopes
-from api.security.scopes import REPORT_JOB_ADMIN, REPORT_JOB_CREATE, REPORT_JOB_DOWNLOAD, REPORT_JOB_READ
+from api.security.scopes import REPORT_JOB_ADMIN, REPORT_JOB_CREATE, REPORT_JOB_DOWNLOAD, REPORT_JOB_READ, REPORT_LEGACY_DOWNLOAD
 from api.services.editor_audit import append_audit_event
+from api.services.export_word_service import ExportWordService
+from shared.http.download_filename import build_content_disposition
 from api.services.sraf_session_namespace import is_reserved_session
 from api.services.sraf_deep_scope_policy import binding_for_principal, bound_deep_owner_matches
 from agent.adaptive_retrieval.job_checkpoint import NroundCheckpointStore
@@ -205,3 +207,42 @@ def download(job_id: str, request: Request, principal: AuthPrincipal = Depends(r
     headers = ({"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
                if ADAPTIVE_JOB_OPTION in job.options else None)
     return FileResponse(path, media_type=DOCX, filename=job.filename or "report.docx", headers=headers)
+
+
+
+@router.get("/{job_id}/initial-word",
+            responses={200: {"content": {DOCX: {"schema": {"type": "string", "format": "binary"}}}},
+                       404: {"description": "Archived initial report unavailable"}})
+def download_initial_word(
+    job_id: str, request: Request,
+    principal: AuthPrincipal = Depends(require_scopes(REPORT_JOB_DOWNLOAD, REPORT_LEGACY_DOWNLOAD)),
+):
+    """Retrieve the original archived ordinary report, even before deep completion."""
+    store = _store(request)
+    job = store.get(job_id)
+    if job is None or not bound_deep_owner_matches(job, principal):
+        if job is not None:
+            _audit_owner_mismatch(job, principal, "initial_download")
+        raise HTTPException(404, "Archived initial report unavailable")
+    binding = binding_for_principal(principal)
+    if binding is None:
+        raise HTTPException(404, "Archived initial report unavailable")
+    out = store.get_initial_report_snapshot(job_id=job_id, owner_id=principal.subject,
+                                            owner_binding=binding)
+    if out is None:
+        raise HTTPException(404, "Archived initial report unavailable")
+    try:
+        data, filename = ExportWordService().build_docx_bytes(out, filename="initial-report.docx")
+    except Exception:
+        raise HTTPException(500, "Initial report export failed") from None
+    # Recheck current account generation after export. No signed capability,
+    # admin bypass, fallback to latest session, or deep job execution.
+    current = store.get(job_id)
+    if (current is None or not bound_deep_owner_matches(current, principal)
+            or binding_for_principal(principal) != binding):
+        raise HTTPException(404, "Archived initial report unavailable")
+    return Response(data, media_type=DOCX, headers={
+        "Content-Disposition": build_content_disposition(filename),
+        "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+        "X-Content-Type-Options": "nosniff",
+    })

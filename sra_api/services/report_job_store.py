@@ -1,7 +1,7 @@
 """SQLite persistence for single-machine report jobs."""
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
@@ -35,6 +35,8 @@ class InitialReportRef:
     session_id: str
     turn_id: str
     snapshot_sha256: str
+    # Present only on trusted new admission, never returned by reference lookup.
+    _snapshot_json: bytes | None = field(default=None, repr=False, compare=False)
 
 
 def _valid_initial_ref(ref, binding) -> bool:
@@ -59,6 +61,36 @@ _PAIR_META = (
     ("turn_id", "TEXT", 1, None, 0),
     ("snapshot_sha256", "TEXT", 1, None, 0),
 )
+
+
+# Bounded, private archive. Do not evict older reports silently; reaching the
+# logical cap leaves the reference-only association intact. SQLite overhead
+# and WAL are not covered by this logical byte limit.
+_INITIAL_ARCHIVE = "sraf_chat_initial_report_archive"
+_INITIAL_ARCHIVE_MAX_BYTES = 8 * 1024 * 1024
+_INITIAL_ARCHIVE_TOTAL_BYTES = 512 * 1024 * 1024
+_ARCHIVE_META = (
+    ("job_id", "TEXT", 1, None, 1),
+    ("snapshot_json", "BLOB", 1, None, 0),
+)
+
+
+def _decode_initial_snapshot(ref: InitialReportRef, raw: bytes) -> dict | None:
+    if (type(raw) is not bytes or not 0 < len(raw) <= _INITIAL_ARCHIVE_MAX_BYTES
+            or sha256(raw).hexdigest() != ref.snapshot_sha256):
+        return None
+    try:
+        out = json.loads(raw.decode("utf-8"))
+        if (type(out) is not dict or out.get("mode") != "SRA_REPORT"
+                or out.get("session_id") != ref.session_id
+                or out.get("turn_id") != ref.turn_id
+                or out.get("request_id") != ref.turn_id):
+            return None
+        canonical = json.dumps(out, ensure_ascii=False, allow_nan=False,
+                               sort_keys=True, separators=(",", ":")).encode("utf-8")
+        return out if canonical == raw else None
+    except (TypeError, ValueError, RecursionError, OverflowError):
+        return None
 
 
 @dataclass(frozen=True)
@@ -327,6 +359,8 @@ class ReportJobStore:
                 NroundCheckpointStore.register_in_transaction(con, job_id)
             if initial_report_ref is not None:
                 self._register_initial_report_ref(con, job_id, initial_report_ref)
+                if initial_report_ref._snapshot_json is not None:
+                    self._register_initial_snapshot(con, job_id, initial_report_ref)
             return self.get(job_id, connection=con), True
 
     @staticmethod
@@ -361,41 +395,106 @@ class ReportJobStore:
         con.execute(f"INSERT INTO {_PAIR_TABLE} VALUES (?,?,?,?)",
                     (job_id, ref.session_id, ref.turn_id, ref.snapshot_sha256))
 
+    @staticmethod
+    def _check_initial_archive_schema(con, *, create: bool) -> bool:
+        found = con.execute("SELECT type FROM sqlite_master WHERE name=?",
+                            (_INITIAL_ARCHIVE,)).fetchone()
+        if found is None:
+            if not create:
+                return False
+            con.execute(f"""CREATE TABLE {_INITIAL_ARCHIVE} (
+                job_id TEXT NOT NULL PRIMARY KEY,
+                snapshot_json BLOB NOT NULL
+            )""")
+        elif found["type"] != "table":
+            raise ValueError("initial_archive_schema_unverified")
+        info = tuple(
+            (r["name"], r["type"].upper(), r["notnull"], r["dflt_value"], r["pk"])
+            for r in con.execute(f"PRAGMA table_info({_INITIAL_ARCHIVE})")
+        )
+        if info != _ARCHIVE_META:
+            raise ValueError("initial_archive_schema_unverified")
+        return True
+
+    @staticmethod
+    def _register_initial_snapshot(con, job_id, ref):
+        raw = ref._snapshot_json
+        if _decode_initial_snapshot(ref, raw) is None:
+            raise ValueError("initial_archive_snapshot_unverified")
+        ReportJobStore._check_initial_archive_schema(con, create=True)
+        used = con.execute(f"SELECT COALESCE(SUM(length(snapshot_json)),0) "
+                           f"FROM {_INITIAL_ARCHIVE}").fetchone()[0]
+        if used + len(raw) > _INITIAL_ARCHIVE_TOTAL_BYTES:
+            return  # preserve reference, do not evict or claim archived
+        con.execute(f"INSERT INTO {_INITIAL_ARCHIVE} VALUES (?,?)", (job_id, raw))
+
+    @staticmethod
+    def _initial_lookup_args(job_id, owner_id, owner_binding):
+        return (type(job_id) is str and re.fullmatch(r"rpt_[0-9a-f]{32}", job_id) is not None
+                and type(owner_id) is str and bool(owner_id)
+                and type(owner_binding) is str
+                and re.fullmatch(r"[0-9a-f]{64}", owner_binding) is not None)
+
+    @staticmethod
+    def _initial_ref_in_transaction(con, job_id, owner_id, owner_binding):
+        if not ReportJobStore._check_initial_ref_schema(con, create=False):
+            return None
+        row = con.execute(
+            f"SELECT p.session_id,p.turn_id,p.snapshot_sha256,j.metadata_json,"
+            f"j.options_json,j.idempotency_key FROM {_PAIR_TABLE} p "
+            "JOIN report_jobs j ON j.job_id=p.job_id "
+            "WHERE j.job_id=? AND j.owner_kind='user' AND j.owner_id=?",
+            (job_id, owner_id),
+        ).fetchone()
+        if row is None:
+            return None
+        options = json.loads(row["options_json"])
+        if (json.loads(row["metadata_json"]) != {ADAPTIVE_OWNER_BINDING: owner_binding}
+                or type(options) is not dict or ADAPTIVE_JOB_OPTION not in options
+                or type(row["idempotency_key"]) is not str
+                or re.fullmatch(re.escape(CHAT_DEEP_KEY_PREFIX) + r"[0-9a-f]{64}",
+                                row["idempotency_key"]) is None):
+            return None
+        ref = InitialReportRef(row["session_id"], row["turn_id"], row["snapshot_sha256"])
+        return ref if _valid_initial_ref(ref, owner_binding) else None
+
     def get_initial_report_ref(self, *, job_id: str, owner_id: str,
                                owner_binding: str) -> InitialReportRef | None:
-        """Private lookup; callers must independently authenticate the owner.
-
-        An existing reference records the initial observed snapshot identity,
-        not its continued availability. No public download authority.
-        """
-        if (type(job_id) is not str or re.fullmatch(r"rpt_[0-9a-f]{32}", job_id) is None
-                or type(owner_id) is not str or not owner_id
-                or type(owner_binding) is not str
-                or re.fullmatch(r"[0-9a-f]{64}", owner_binding) is None):
+        """Private lookup; callers must independently authenticate the owner."""
+        if not self._initial_lookup_args(job_id, owner_id, owner_binding):
             return None
         con = self._connect()
         try:
             with con:
                 con.execute("BEGIN")
-                if not self._check_initial_ref_schema(con, create=False):
+                return self._initial_ref_in_transaction(con, job_id, owner_id, owner_binding)
+        except (ValueError, TypeError, sqlite3.Error):
+            return None
+        finally:
+            con.close()
+
+    def get_initial_report_snapshot(self, *, job_id: str, owner_id: str,
+                                    owner_binding: str) -> dict | None:
+        """Only an exact owner's original archived snapshot, never a newer turn.
+
+        Verify association and archive under one SQLite read transaction.
+        The caller must authenticate and revalidate the current principal.
+        """
+        if not self._initial_lookup_args(job_id, owner_id, owner_binding):
+            return None
+        con = self._connect()
+        try:
+            with con:
+                con.execute("BEGIN")
+                ref = self._initial_ref_in_transaction(con, job_id, owner_id, owner_binding)
+                if ref is None or not self._check_initial_archive_schema(con, create=False):
                     return None
                 row = con.execute(
-                    f"SELECT p.session_id,p.turn_id,p.snapshot_sha256,j.metadata_json,"
-                    f"j.options_json,j.idempotency_key FROM {_PAIR_TABLE} p "
-                    "JOIN report_jobs j ON j.job_id=p.job_id "
-                    "WHERE j.job_id=? AND j.owner_kind='user' AND j.owner_id=?",
-                    (job_id, owner_id),
+                    f"SELECT snapshot_json FROM {_INITIAL_ARCHIVE} WHERE job_id=? "
+                    "AND typeof(snapshot_json)='blob' AND length(snapshot_json) BETWEEN 1 AND ?",
+                    (job_id, _INITIAL_ARCHIVE_MAX_BYTES),
                 ).fetchone()
-                if row is None:
-                    return None
-                if (json.loads(row["metadata_json"]) != {ADAPTIVE_OWNER_BINDING: owner_binding}
-                        or ADAPTIVE_JOB_OPTION not in json.loads(row["options_json"])
-                        or type(row["idempotency_key"]) is not str
-                        or re.fullmatch(re.escape(CHAT_DEEP_KEY_PREFIX) + r"[0-9a-f]{64}",
-                                        row["idempotency_key"]) is None):
-                    return None
-                ref = InitialReportRef(row["session_id"], row["turn_id"], row["snapshot_sha256"])
-                return ref if _valid_initial_ref(ref, owner_binding) else None
+                return _decode_initial_snapshot(ref, row["snapshot_json"]) if row else None
         except (ValueError, TypeError, sqlite3.Error):
             return None
         finally:

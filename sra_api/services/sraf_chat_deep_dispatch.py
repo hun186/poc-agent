@@ -13,7 +13,7 @@ import re
 
 from api.security.models import AuthPrincipal
 from api.services.api_state_store import API_STORE
-from api.services.report_job_store import InitialReportRef
+from api.services.report_job_store import InitialReportRef, _INITIAL_ARCHIVE_MAX_BYTES
 from agent.es.ordinary_scope_receipt import OrdinaryScopeReceipt
 from api.services.turn_execution import AgentTurnResult
 from api.services.sraf_chat_deep_turn import (
@@ -72,8 +72,9 @@ def _observed_initial_report_ref(ordinary: AgentTurnResult) -> InitialReportRef 
     """Read back the exact existing disk snapshot, not merely a save call.
 
     Throttling, eviction, disabled persistence and mismatched serialization
-    must not be represented as a durable pair. Do not store the report text,
-    scope receipt, or grant, and do not rebuild the initial Word here.
+    must not be represented as a durable pair. Retain bounded canonical
+    bytes of the existing snapshot only; do not store the scope receipt or
+    grant, or rebuild the initial Word here.
     """
     try:
         if (ordinary.turn_id != ordinary.request_id
@@ -87,17 +88,18 @@ def _observed_initial_report_ref(ordinary: AgentTurnResult) -> InitialReportRef 
                 or saved.get("turn_id") != ordinary.turn_id
                 or saved.get("request_id") != ordinary.request_id):
             return None
-        def digest(value):
+        def canonical(value):
             # JSON roundtrip reflects the existing JSON state format (e.g.
             # integer keys become strings); reject non-finite values.
             normalized = json.loads(json.dumps(value, ensure_ascii=False, allow_nan=False))
-            raw = json.dumps(normalized, ensure_ascii=False, allow_nan=False,
-                             sort_keys=True, separators=(",", ":")).encode("utf-8")
-            return sha256(raw).hexdigest()
-        snapshot_hash = digest(saved)
-        if snapshot_hash != digest(ordinary.output):
+            return json.dumps(normalized, ensure_ascii=False, allow_nan=False,
+                              sort_keys=True, separators=(",", ":")).encode("utf-8")
+        raw = canonical(saved)
+        snapshot_hash = sha256(raw).hexdigest()
+        if snapshot_hash != sha256(canonical(ordinary.output)).hexdigest():
             return None
-        return InitialReportRef(ordinary.session_id, ordinary.turn_id, snapshot_hash)
+        return InitialReportRef(ordinary.session_id, ordinary.turn_id, snapshot_hash,
+                                raw if len(raw) <= _INITIAL_ARCHIVE_MAX_BYTES else None)
     except (OSError, TypeError, ValueError, AttributeError, OverflowError, RecursionError):
         return None
 

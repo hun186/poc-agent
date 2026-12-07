@@ -130,3 +130,6 @@
 
 
 - Candidate internal adaptive startup opt-in: no HTTP request schema change; explicit invalid adaptive configuration in ordinary_only returns existing deep HTTP503 and holds deep queue, status DEGRADED_ADAPTIVE_CONFIG for typed composition failure. CONFIGURED means local composition, not live readiness. File grants govern preparation/batch, not all planner/report IO.
+
+
+- Candidate GET /v1/report/jobs/{job_id}/initial-word: exact bound deep owner, REPORT_JOB_DOWNLOAD and REPORT_LEGACY_DOWNLOAD, 200 DOCX from exact bounded archived initial snapshot independently of deep status; missing/unverified/non-owner 404, insufficient scopes 403, export failure 500, no-store/no-referrer. No public archive creation, no legacy signed URL changes, no status schema change. CI/review pending.

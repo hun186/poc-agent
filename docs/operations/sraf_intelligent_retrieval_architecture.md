@@ -399,3 +399,12 @@ Matched real ES guidance policy candidate: reuse existing challenge seed43 write
 初報 legacy Word 是依指定 session/turn 的 JSON 快照按需匯出，而非現有 Report Job 的固定 DOCX artifact。save_all_throttled 可跳過寫入、停用、淘汰歷史；不能把呼叫保存函式當成永久保存證明。本候選在新自動深度准入前只讀回現存 exact session/turn/request 的 SRA_REPORT 磁碟快照，驗證與本次 AgentTurnResult 正規 JSON 雜湊相同，再選擇性於既有 SQLite 同一交易插入私有 sraf_chat_initial_report_refs（job_id、session_id、turn_id、snapshot_sha256），與 Report Job 及 checkpoint 共同成功或 rollback。不變更既有 metadata/request_hash/權限、公開 payload、DB user_version、原始 Word URL。首次關聯永不 UPDATE/回填；同 turn retry 沿用原 job/原關聯，不綁新初報；舊 job 或讀回未核實時維持既有自動准入、沒有關聯，不偽裝成配對。此為漸進式相容子工項，未來必要性/配對正式入口需明確處理缺失。
 
 內部 lookup 必須由可信 caller 獨立核實目前 owner，且 SQL join 限 exact owner 和 account generation metadata、reserved chat key、adaptive option，檢查 owner-derived session prefix；不向瀏覽器輸出 session/hash，不給新授權，不以 digest 充當安全簽章。尚未做初報不可淘汰 artifact、下載時內容重新核對、報告總管雙版本入口、跨 JSON/SQLite atomic save 或第一輪證據/模型 egress 交接。此引用可持久保存，但不能保證初報之後仍可取得。實機及正式 review/CI 待驗證。
+
+
+### 7.41 初報有界留存與獨立 Word 下載候選
+
+### Phase 1 子工項：初報有界留存及獨立 Word 下載（候選）
+
+在 #731 的 exact snapshot identity 核對成功時，直接保留該次已讀回的 canonical JSON bytes；不再次執行 Agent/ES/LLM、不中途生成 Word。既有 Report Job SQLite 新增私有 `sraf_chat_initial_report_archive` sidecar，在新 auto deep Job、checkpoint、ref 同一交易 insert-only。每筆最大 8 MiB、累計 512 MiB logical BLOB cap（不含 SQLite/WAL 開銷）；超限保留 ref 但不聲稱已留存，不自動刪除舊報告。此為保守候選上限，不是永久容量承諾。舊 reference-only job 不回填，重試不替換原始內容。未觀察到已保存快照時既有 auto admission 行為不變。操作端須將該 DB 及備份納入既有報告內容敏感資料保護；保留期限、容量觀測、刪除/移轉、實際磁碟容量及更完整全部初報管理待定。
+
+新增 owner-only GET /v1/report/jobs/{job_id}/initial-word；需既有 REPORT_JOB_DOWNLOAD 和 REPORT_LEGACY_DOWNLOAD，核對當前 account generation/owner，沒有 admin 跨帳號或 signed URL fallback。查同一 SQLite read snapshot 的關聯和 archive，驗證 digest、identity、canonical JSON、大小，無效/缺失 404；在既有 ExportWordService 產製後再驗當前 owner generation。初報下載不依賴深度狀態，不讀最新 session、不重跑 Agent、不改原 OpenWebUI 初報 URL。保存的是精確原報告結構化內容，未保證跨匯出器版本 Word byte identity；原有 Word 引用與格式仍沿用共用匯出器。status/UI 尚未接新下載入口，後續以可用性查詢與報告總管操作整合，避免每次 polling 讀取大量 BLOB。合成 HTTP/實際 SQLite/真 DOCX 測試待 Hosted CI 與 Codex Review；不啟用或部署。
