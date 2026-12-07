@@ -1,0 +1,149 @@
+"""Private pre-round handoff read gate, not an active retrieval or model grant.
+
+The callbacks are trusted server composition only. A future runtime must bind
+them to current document authorization and a fresh canonical source rebuild;
+no archived content is passed to either callback. No default permissive policy.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from hashlib import sha256
+import json
+from typing import Callable
+
+from agent.adaptive_retrieval.job_checkpoint import NroundCheckpointStore
+from agent.es.ordinary_scope_receipt import _canonical_row
+from api.services.report_job_store import ADAPTIVE_OWNER_BINDING, ReportJob, ReportJobStore
+from api.services.report_job_service import normalized_hash
+from api.services.sraf_adaptive_job_runtime import AdaptiveJobIntent
+from api.services.sraf_deep_scope_policy import DeepScopePolicy
+from api.services.sraf_handoff_archive import HandoffArchive, MAX_ROWS, MAX_CONTENT_BYTES
+
+
+class ClaimedHandoffDenied(ValueError):
+    """Current job, lease or account/scope is no longer verified."""
+
+
+@dataclass(frozen=True, repr=False)
+class RevalidatedHandoff:
+    archive: HandoffArchive
+    sources_checked: int
+    rows_checked: int
+
+
+def read_revalidated_handoff(
+    *, store: ReportJobStore, checkpoint: NroundCheckpointStore,
+    job: ReportJob, lease: str, policy: DeepScopePolicy,
+    check_document: Callable[[ReportJob, str, str], bool],
+    rebuild_source: Callable[[ReportJob, AdaptiveJobIntent, str, str],
+                             tuple[tuple[int | None, bytes], ...]],
+) -> RevalidatedHandoff | None:
+    """Return a verified content candidate only before round one.
+
+    None means unavailable or no exact fresh match, NOT sufficient Evidence.
+    Lost claim/account/scope raises; a caller must not silently continue with
+    the same revoked claim. Exact canonical row equality is not proof of ES
+    version identity; rebuild and document policy must be independently bound.
+    No source/model egress grant, LLM call, or reuse into the ledger here.
+    """
+    if (type(store) is not ReportJobStore or type(checkpoint) is not NroundCheckpointStore
+            or type(job) is not ReportJob or type(policy) is not DeepScopePolicy
+            or not callable(check_document) or not callable(rebuild_source)):
+        raise ClaimedHandoffDenied("handoff_claim_denied")
+    try:
+        intent = AdaptiveJobIntent.from_options(job.options, job.prompt)
+        binding = job.metadata[ADAPTIVE_OWNER_BINDING]
+        if job.request_hash != normalized_hash({
+            "prompt": job.prompt, "filename": job.filename, "session_id": None,
+            "model": job.model, "options": job.options, "metadata": job.metadata,
+        }):
+            raise ValueError
+    except Exception:
+        raise ClaimedHandoffDenied("handoff_claim_denied") from None
+
+    def live():
+        try:
+            if (not checkpoint.verify_preparation_lease(store, job, lease)
+                    or store.get(job.job_id) != job
+                    or not policy.check_question_branches(job, intent.constraints, ("CANONICAL_MAIN",))
+                    or not all(policy.check_owner_index(job, i) is True
+                               for i in intent.constraints.allowed_indexes)):
+                raise ValueError
+        except Exception:
+            raise ClaimedHandoffDenied("handoff_claim_denied") from None
+
+    def authorized(index, document):
+        live()
+        try:
+            permitted = check_document(job, index, document) is True
+        except Exception:
+            permitted = False
+        live()
+        return permitted
+
+    live()
+    archive = store._read_handoff_archive(job_id=job.job_id, owner_id=job.owner_id,
+                                          owner_binding=binding)
+    live()
+    if archive is None:
+        return None
+    try:
+        data = json.loads(archive.raw)
+        expected = {}
+        for row in data["rows"]:
+            key = (row["index"], row["id"])
+            expected.setdefault(key, set()).add((row["block"], row["digest"]))
+        if not 0 < len(expected) <= 128:
+            return None
+    except Exception:
+        return None
+
+    total_rows = total_bytes = 0
+    for (index, document), wanted in expected.items():
+        if not authorized(index, document):
+            return None
+        try:
+            rebuilt = rebuild_source(job, intent, index, document)
+        except Exception:
+            live()
+            return None
+        live()
+        if not authorized(index, document):
+            return None
+        try:
+            if type(rebuilt) is not tuple or not 0 < len(rebuilt) <= MAX_ROWS:
+                return None
+            actual = set()
+            for pair in rebuilt:
+                if type(pair) is not tuple or len(pair) != 2:
+                    return None
+                block, raw = pair
+                if ((block is not None and (type(block) is not int or block < 0))
+                        or type(raw) is not bytes or not 0 < len(raw) <= MAX_CONTENT_BYTES):
+                    return None
+                total_rows += 1
+                total_bytes += len(raw)
+                if total_rows > MAX_ROWS or total_bytes > MAX_CONTENT_BYTES:
+                    return None
+                if _canonical_row(json.loads(raw)) != raw:
+                    return None
+                entry = (block, sha256(raw).hexdigest())
+                if entry in actual:
+                    return None
+                actual.add(entry)
+            if actual != wanted:
+                return None
+        except Exception:
+            return None
+
+    # Recheck each document after the whole bounded rebuild, then check
+    # persisted bytes again. No lock spans external callbacks.
+    for index, document in expected:
+        if not authorized(index, document):
+            return None
+    reread = store._read_handoff_archive(job_id=job.job_id, owner_id=job.owner_id,
+                                         owner_binding=binding)
+    live()
+    if reread != archive:
+        return None
+    return RevalidatedHandoff(archive, len(expected), total_rows)
