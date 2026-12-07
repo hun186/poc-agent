@@ -707,9 +707,9 @@ def test_handoff_pre_round_es_budget_preserves_normal_search_slots():
     assert budget.claim_handoff_es_call() > 0
     assert budget.claim_handoff_es_call() == 0
     assert budget.handoff_es_calls_claimed == 2
-    assert budget.snapshot().remaining_es_calls == 4
     assert budget.rounds_started == 0
     assert budget.admit("round")
+    assert budget.snapshot().remaining_es_calls == 4
     assert budget.claim_handoff_es_call() == 0
     assert budget.admit("es")
     assert RequestAdmissionBudget().claim_handoff_es_call() == 0
