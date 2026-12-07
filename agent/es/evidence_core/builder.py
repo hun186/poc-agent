@@ -207,7 +207,6 @@ def build_hits_and_evidence(
                   and arc_shadow_enabled("SRAF_ARC_STRATEGY"))
     if _offline_a6_pilot is True or deep_pilot:
         from agent.external_capabilities import requirement_acceptance_active
-        from ..ordinary_scope_receipt import current_ordinary_scope_capture
         pilot = (
             not requirement_acceptance_active()
             and current_ordinary_scope_capture() is None
