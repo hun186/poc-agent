@@ -7,7 +7,6 @@ or a complete ReportAgent turn. No claim of request-wide coverage or reuse.
 from __future__ import annotations
 
 from time import monotonic
-from types import SimpleNamespace
 
 from agent.adaptive_retrieval.contracts import QueryConstraints, DateWindow
 from agent.adaptive_retrieval.es_pit_adapter import _query
@@ -88,8 +87,9 @@ def compare_rebuild(client, index, case, known, top_k):
     try:
         TargetedHandoffRebuild(client=client, budget=denied_budget)(
             job, intent, (missing,), live, lambda idx, doc: (idx, doc) == missing)
-    except HandoffRebuildUnavailable:
-        _require(denied_budget.handoff_es_calls_claimed == 1,
+    except HandoffRebuildUnavailable as exc:
+        _require(str(exc) == "handoff_source_set_mismatch"
+                 and denied_budget.handoff_es_calls_claimed == 1,
                  "handoff_benchmark_missing_not_rejected")
     else:
         raise ValueError("handoff_benchmark_missing_not_rejected")
