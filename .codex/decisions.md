@@ -189,4 +189,4 @@
 
 - Candidate independent index grant: permit auto-discovered document identities only under explicitly approved whole-index dataset policy, separately from read RBAC, default off, no ambiguous document/index union. Keep document-only mode for mixed or non-certified datasets; startup/provisioning and operational certification separate.
 
-- Candidate startup opt-in uses existing lifespan/composition/Worker and validated operator file, no default on, no scalar fallback on adaptive setup failure. Existing baseline planner/report scope unchanged; separate operational certification/real execution required.
+- Preserve existing incompatibility between cooperative lexical and pressure/candidate expansion; evaluate on same actual startup baseline and integrate only after per-round strategy contract design and verification. No implicit permission or feature enablement.

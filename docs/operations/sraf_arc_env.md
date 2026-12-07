@@ -415,3 +415,6 @@ A6 選擇性語意資源配置：私有 coordinator `_arc_deep_a6_conditional_se
 - `SRAF_DEEP_ADAPTIVE_INDEX_GRANTS=0`（預設）；`1` 才容許經獨立核准的全索引授權。索引名稱不證明資料分類、代際、alias 或實際模型部署。
 - 初次組裝檢查清單，之後逐次重新讀取；錯誤不回退 scalar deep，既有 fail_startup 或明確 ordinary_only 保留。既有 planner/report 基線授權未變，清單只控制新增的 preparation/semantic_batch；不能當作全模型傳輸撤銷開關。
 - 候選使用已驗收的上限：120 report rows、4096 output ceiling、16 batches、0 recovery、32 request calls；逐批仍自適應依內容與模型上下文計算。正式啟用、資料認證、真實模型/ES 與品質成本驗收另行核准。
+
+
+- #725 配置式啟動已驗收（合成 ES／模型 HTTP）。相容 C 的 ARC sidecar 仍受原有 shadow 開關及條件約束，不是全開；協同詞群重組與舊壓力／候選擴張仍互斥。相同重複證據 fixture 的 ARC off/shadow 正式啟動比較已提交候選，待 CI，不能當成真實模型效益或 A4/A5/A6 全部生效證據。
