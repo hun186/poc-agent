@@ -685,9 +685,14 @@ def test_private_composed_lifespan_natural_question_to_word(tmp_path, monkeypatc
                 assert "fixture-b" not in json.dumps(proposal)
                 advisory = proposal.get("arc_advisory_read_only")
                 assert (advisory is not None) is shadow_mode
+                guidance = proposal["cooperative_lexical_strategy"].get("coverage_guidance_read_only")
                 if shadow_mode:
                     assert "pressure_query_guidance" not in advisory
                     assert "candidate_expansion_guidance" not in advisory
+                    assert guidance["goal"] == "broaden_source_discovery"
+                    assert guidance["source_only_missing_aspect_positions"] == [0]
+                else:
+                    assert guidance is None
                 # Same canonical duplicate appears in the second ES page.
                 # Reuse can omit already-positive evidence; it must not
                 # eliminate new source B from the model or final report.

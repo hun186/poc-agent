@@ -263,6 +263,45 @@ def _validate_proposal(raw: object, *, prior_terms: set[str],
     )
 
 
+def _cooperative_coverage_guidance(hint, constraints, latest, advisory):
+    """Reuse the attested gap diagnosis as lexical advice, NOT a DSL mode.
+
+    The old pressure/candidate modes remain mutually exclusive with
+    cooperative replacement. Never claim that suggested focus/expand was
+    applied, or use legacy applied-strategy cost comparisons for it.
+    """
+    if (type(hint) is not DeepPlannerHint or type(advisory) is not dict
+            or not hint_scope_enabled()):
+        return None
+    current = hint.payload_for(constraints, latest)
+    if (current is None or any(advisory.get(key) != current.get(key)
+            for key in ("scope", "round", "advice", "candidate_sources",
+                        "canonical_evidence_this_round",
+                        "cumulative_semantically_supported_evidence",
+                        "cumulative_semantically_supported_sources",
+                        "missing_aspect_deficits"))):
+        return None
+    if candidate_expansion_advised(hint, constraints, latest):
+        return {
+            "goal": "discover_alternative_vocabulary",
+            "instruction": "候選來源為零：保留原問題與必要實體，優先探索同義、跨語言或替代寫法；"
+                           "可重組 AI 詞群，不可放寬日期、權限或證據驗證。",
+        }
+    mode = pressure_query_mode(hint, constraints, latest)
+    if mode not in ("focus", "expand"):
+        return None
+    positions = source_only_pressure_positions(hint, constraints, latest)
+    return {
+        "goal": "broaden_source_discovery" if mode == "expand" else "focus_missing_support",
+        "source_only_missing_aspect_positions": list(positions),
+        "instruction": (
+            "優先以不同但相關的用詞探索新來源；已有足夠支持證據的面向，重點為獨立來源缺口。"
+            if mode == "expand" else
+            "優先以缺漏面向的具體概念重組詞群；若所選面向只有獨立來源缺口，優先探索替代寫法。"
+        ) + "僅提出一套完整協同詞群；不可更動硬限制或證據驗證門檻。",
+    }
+
+
 def _build_prompt(
     constraints: QueryConstraints,
     history: tuple[RoundEvidenceSummary, ...],
@@ -736,6 +775,16 @@ class AdaptiveRetrievalPlanner:
                 serialized = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
                 if len(serialized) > 10000:
                     return _stop("PLANNER_FAILED_CLOSED")
+                # Attach optional goal only if its actual attested advisory
+                # survived the existing prompt budget. Do not change the
+                # response schema or silently drop any baseline content.
+                guidance = _cooperative_coverage_guidance(
+                    hint, constraints, latest, payload.get("arc_advisory_read_only"))
+                if guidance is not None:
+                    payload["cooperative_lexical_strategy"]["coverage_guidance_read_only"] = guidance
+                    augmented = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+                    if len(augmented) <= 10000:
+                        serialized = augmented
                 prompt = prefix + "\n" + serialized
             output = measured_planner_callback(self, prompt,
                 system_prompt=(_COOPERATIVE_SYSTEM if cooperative else
