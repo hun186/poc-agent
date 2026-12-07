@@ -605,3 +605,20 @@ def test_controlled_guidance_policy_preserves_concept_partition(goal, expected):
     assert guided["replacement_term_groups"] == [
         ["霧川區"], ["洪水"] + (["淹水"] if expected == "淹水" else []),
         ["封路"] + (["道路管制"] if expected == "道路管制" else [])]
+
+
+def test_handoff_rebuild_flag_rejects_unbounded_page():
+    from tools.sraf_retrieval_benchmark import main
+    with pytest.raises(SystemExit) as exc:
+        main(["--run-isolated", "--handoff-rebuild", "--top-k", "33"])
+    assert exc.value.code == 2
+
+
+def test_handoff_benchmark_rejects_nonisolated_index_before_io():
+    from tools.sraf_benchmark_handoff import compare_rebuild
+    class Forbidden:
+        def search(self, **kwargs):
+            pytest.fail("nonisolated search must not execute")
+    _, cases, _ = generate_corpus(100, 42)
+    with pytest.raises(ValueError, match="handoff_benchmark_scope"):
+        compare_rebuild(Forbidden(), "news_test", cases[0], set(), 10)
