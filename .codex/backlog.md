@@ -168,3 +168,5 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 - Detailed prior handoff records preserved verbatim in .codex/archive/backlog.md-20261208-targeted-handoff.md (blob 1c9da089bcd9ff73b9f7752f985ba303c57d23e8). #734–739 merged; no production activation.
 
 - [ ] #739 verified merged. Verify bounded exact-ID ES rebuild candidate (shared budget, no retries, exact hit set, fresh canonical Builder and guard checks); isolated ES E2E, version receipt, current document/model egress, Worker/ledger/necessity/dispatch wiring remain open. No activation.
+
+- [ ] #740 merged; verify isolated real ES targeted rebuild parity on two cohorts; then actual ordinary capture/claim/ledger integration, source version and current document/model grants, necessity and dispatch. No production activation.
