@@ -18,6 +18,8 @@ from threading import Lock
 
 _INDEX = re.compile(r"[a-z0-9][a-z0-9_.-]{0,127}\Z")
 _MAX_TRANSPORTS = 32
+_MAX_OBSERVED_SOURCES = 128
+_MAX_OBSERVED_ROWS = 512
 
 
 @dataclass(frozen=True, repr=False)
@@ -26,6 +28,19 @@ class OrdinaryScopeReceipt:
     date_from: str | None
     date_to: str | None
     core_terms: tuple[str, ...]
+
+
+@dataclass(frozen=True, repr=False)
+class OrdinarySourceObservation:
+    """Observed concrete ES hit identities only, not evidence or an access grant.
+
+    A complete observation of returned pages is not proof of exhaustive search.
+    Consumers must independently bind the turn, verify current authorization and
+    revalidate evidence before reuse. Never serialize this in ordinary output.
+    """
+    sources: tuple[tuple[str, str], ...]
+    observed_rows: int
+    observed_transports: int
 
 
 def _indexes(value):
@@ -64,6 +79,10 @@ class OrdinaryScopeCapture:
         self._invalid = self._sealed = False
         self._scope = None
         self._digest = None
+        self._source_invalid = False
+        self._source_rows = 0
+        self._sources = {}
+        self._source_observation = None
 
     def invalidate(self):
         with self._lock:
@@ -121,6 +140,39 @@ class OrdinaryScopeCapture:
                     raise ValueError
             except Exception:
                 self._invalid = True
+                return
+            # Source observation is deliberately independent of scope validity:
+            # missing provenance must not change existing ordinary admission.
+            if self._source_invalid:
+                return
+            try:
+                hits = response["hits"]["hits"]
+                shards = response.get("_shards")
+                if (response.get("timed_out") is not False
+                        or type(shards) is not dict
+                        or type(shards.get("failed")) is not int
+                        or shards["failed"] != 0
+                        or response.get("terminated_early", False) is not False
+                        or self._source_rows + len(hits) > _MAX_OBSERVED_ROWS):
+                    raise ValueError
+                for hit in hits:
+                    if type(hit) is not dict:
+                        raise ValueError
+                    concrete, doc_id = hit.get("_index"), hit.get("_id")
+                    if (type(concrete) is not str or concrete not in self._scope.indexes
+                            or type(doc_id) is not str or not 1 <= len(doc_id) <= 512
+                            or len(doc_id.encode("utf-8")) > 512
+                            or any(ord(ch) < 32 or ord(ch) == 127 for ch in doc_id)):
+                        raise ValueError
+                    key = (concrete, doc_id)
+                    if key not in self._sources:
+                        if len(self._sources) >= _MAX_OBSERVED_SOURCES:
+                            raise ValueError
+                        self._sources[key] = None
+                self._source_rows += len(hits)
+            except Exception:
+                self._source_invalid = True
+                self._sources.clear()
 
     def seal(self):
         with self._lock:
@@ -130,7 +182,18 @@ class OrdinaryScopeCapture:
             if (self._invalid or self._started != 1 or self._finished != 1
                     or not 1 <= self._transports <= _MAX_TRANSPORTS):
                 return None
+            if not self._source_invalid:
+                self._source_observation = OrdinarySourceObservation(
+                    tuple(self._sources), self._source_rows, self._transports)
+            self._sources.clear()
             return self._scope
+
+    def source_observation(self):
+        """Read only after a valid scope seal; never reconstruct from citations."""
+        with self._lock:
+            if not self._sealed or self._invalid or self._source_invalid:
+                return None
+            return self._source_observation
 
 
 _CAPTURE: ContextVar[OrdinaryScopeCapture | None] = ContextVar("ordinary_scope_capture", default=None)
