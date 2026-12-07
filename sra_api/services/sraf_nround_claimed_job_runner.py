@@ -124,6 +124,7 @@ def execute_claimed_nround_job(
     _batch_limits: SemanticBatchLimits | None = None,
     _batch_authorize: Callable[..., bool] | None = None,
     _batch_call: Callable[..., str] | None = None,
+    _handoff_context=None,
 ) -> ClaimedNroundRetrieval:
     """Run an explicitly claimed and pre-registered N-round sidecar job.
 
@@ -160,6 +161,24 @@ def execute_claimed_nround_job(
                 or checkpoint_store.db_path.resolve() !=
                    report_store.db_path.resolve()):
             raise ClaimedNroundJobExecutionError("invalid_claimed_job_context")
+
+        if _handoff_context is not None:
+            # Lazy import avoids the admission/runtime/runner dependency cycle.
+            from api.services.sraf_claimed_handoff import HandoffReuseContext
+            from api.services.sraf_deep_scope_policy import DeepScopePolicy
+            if (type(_handoff_context) is not HandoffReuseContext
+                    or type(_handoff_context.policy) is not DeepScopePolicy
+                    or check_owner_index != _handoff_context.policy.check_owner_index
+                    or check_question_branches != _handoff_context.policy.check_question_branches
+                    or not callable(_handoff_context.check_document)
+                    or not callable(_handoff_context.check_model)
+                    or type(_handoff_context.model_id) is not str
+                    or not 0 < len(_handoff_context.model_id) <= 128
+                    or _handoff_context.model_id != _handoff_context.model_id.strip()
+                    or _prepare_initial is not None
+                    or _batch_limits is None
+                    or coordinator._arc_deep_semantic_reuse_enabled is not True):
+                raise ClaimedNroundJobExecutionError("handoff_runtime_unverified")
 
         scope = PersistedClaimedNroundJobScope(
             store=report_store,
@@ -222,6 +241,61 @@ def execute_claimed_nround_job(
                 report_store, claimed_job, lease, progress,
             )
 
+        handoff_lookup = None
+        if (_handoff_context is not None and hint_scope_enabled()
+                and coordinator._budget.remaining_handoff_semantic_calls()):
+            from api.services.sraf_claimed_handoff import assess_claimed_handoff
+            from api.services.report_job_store import ADAPTIVE_OWNER_BINDING
+
+            ctx = _handoff_context
+
+            def current_model():
+                try:
+                    return ctx.check_model(claimed_job, ctx.model_id, _batch_call) is True
+                except Exception:
+                    return False
+
+            def handoff_authorize(job, model, batch, rows, sources, system):
+                return (job == claimed_job and model == ctx.model_id
+                        and current_model()
+                        and _batch_authorize(batch, rows, sources, system) is True
+                        and current_model())
+
+            def handoff_call(model, prompt, *, system_prompt, timeout):
+                if model != ctx.model_id or not current_model():
+                    raise ValueError("handoff_model_denied")
+                return _batch_call(prompt, system_prompt=system_prompt, timeout=timeout)
+
+            advisory = (assess_claimed_handoff(
+                store=report_store, checkpoint=checkpoint_store, job=claimed_job,
+                lease=lease, policy=ctx.policy, check_document=ctx.check_document,
+                client=es_client, budget=coordinator._budget, limits=_batch_limits,
+                model_id=ctx.model_id, authorize_batch=handoff_authorize,
+                call_batch=handoff_call,
+                min_evidence_per_target=evaluator._min_evidence,
+                min_sources_per_target=evaluator._min_sources)
+                if current_model() else None)
+            if advisory is not None:
+                def lookup(targets, row, concrete):
+                    positives = advisory._positive_targets(targets, row, concrete, ctx.model_id)
+                    if not positives or not current_model() or not hint_scope_enabled():
+                        return frozenset()
+                    # The trusted loop independently checks the active claim
+                    # before and after this callback, and reauthorizes every
+                    # cached exact batch envelope before accepting verdicts.
+                    try:
+                        archive = report_store._read_handoff_archive(
+                            job_id=claimed_job.job_id, owner_id=claimed_job.owner_id,
+                            owner_binding=claimed_job.metadata[ADAPTIVE_OWNER_BINDING])
+                        if (archive is None or archive.digest != advisory._archive_digest
+                                or ctx.check_document(claimed_job, *concrete) is not True
+                                or not current_model()):
+                            return frozenset()
+                    except Exception:
+                        return frozenset()
+                    return positives
+                handoff_lookup = lookup
+
         result = run_trusted_nround(
             coordinator=coordinator,
             constraints=constraints,
@@ -231,6 +305,7 @@ def execute_claimed_nround_job(
             semantic_assessor=semantic_assessor,
             _batch_limits=_batch_limits, _batch_authorize=_batch_authorize,
             _batch_call=_batch_call,
+            _handoff_reuse_targets=handoff_lookup,
             attest_whole_query_scope=None,
             query_for_snippet=query_for_snippet,
             job_scope_binding=binding,
