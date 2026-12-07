@@ -735,3 +735,48 @@ def test_batch_pressure_comparison_uses_shared_calls_and_payload_not_logical_che
     if result:
         assert result["preferred_strategy"] == "a6_expand"
         assert [row["shared_round_cost"]["batch_callback_attempts"] for row in result["rounds"]] == [2, 1]
+
+
+@pytest.mark.parametrize("case,expected", [
+    ("empty", "discover_alternative_vocabulary"),
+    ("empty_disabled", None),
+    ("source_only", "broaden_source_discovery"),
+    ("focus", "focus_missing_support"),
+    ("no_scope", None),
+    ("wrong_receipt", None),
+    ("dropped_advisory", None),
+])
+def test_cooperative_coverage_guidance_uses_exact_attested_gap(monkeypatch, case, expected):
+    from dataclasses import replace
+    from agent.adaptive_retrieval.planner import _cooperative_coverage_guidance
+    from agent.adaptive_retrieval.arc_deep_planner_hint import DeepPlannerHint
+    from agent.adaptive_retrieval.arc_deep_local_advisory import LocalPressureAdvisory
+    for flag in ("MODE", "STRATEGY", "TIGHTEN", "RELAX", "BILINGUAL"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "shadow")
+    scope = make_scope()
+    if case.startswith("empty"):
+        latest = replace(round1(), verified_evidence=0, newly_verified_evidence=0, known_sources=0)
+        hint = DeepPlannerHint(scope, latest, "inspect_empty_candidate_scope", 0, 0, 0, 0)
+        if case == "empty_disabled":
+            monkeypatch.setenv("SRAF_ARC_BILINGUAL", "off")
+    else:
+        latest = replace(round1(), verified_evidence=50, known_sources=12)
+        hint = DeepPlannerHint(scope, latest, "inspect_high_volume_coverage_gap", 24, 48, 2, 1,
+                              missing_target_deficits=((1, 1),) if case == "focus" else ((0, 1),),
+                              pressure_advisory=LocalPressureAdvisory(
+                                  high=(48,), retained=(("all_text_axes", 24, 12),)))
+    advisory = hint.payload_for(scope, latest)
+    assert advisory is not None
+    if case == "no_scope":
+        monkeypatch.setenv("SRAF_ARC_STRATEGY", "off")
+    elif case == "wrong_receipt":
+        advisory = dict(advisory, candidate_sources=99)
+    elif case == "dropped_advisory":
+        advisory = None
+    result = _cooperative_coverage_guidance(hint, scope, latest, advisory)
+    assert (result["goal"] if result else None) == expected
+    if case == "source_only":
+        assert result["source_only_missing_aspect_positions"] == [0]
+    assert _cooperative_coverage_guidance(hint, replace(scope), latest, advisory) is None
+    if result:
+        assert set(result) <= {"goal", "instruction", "source_only_missing_aspect_positions"}

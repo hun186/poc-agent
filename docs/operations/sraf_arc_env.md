@@ -418,3 +418,6 @@ A6 選擇性語意資源配置：私有 coordinator `_arc_deep_a6_conditional_se
 
 
 - #725 配置式啟動已驗收（合成 ES／模型 HTTP）。相容 C 的 ARC sidecar 仍受原有 shadow 開關及條件約束，不是全開；協同詞群重組與舊壓力／候選擴張仍互斥。相同重複證據 fixture 的 ARC off/shadow 正式啟動比較已提交候選，待 CI，不能當成真實模型效益或 A4/A5/A6 全部生效證據。
+
+
+- #726 已驗收相同重複資料的 ARC off/shadow 正式啟動比較。候選 §7.37 將既有候選空集合及 Focus/Expand 判斷轉為協同詞群唯讀規劃目標，沿用原 `STRATEGY`、`BILINGUAL`、`TIGHTEN`、`RELAX` 範圍，不增加新旗標；不代表舊 DSL 模式已執行，也不解除互斥閘門。尚待 CI/Review。
