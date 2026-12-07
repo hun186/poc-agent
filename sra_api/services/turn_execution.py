@@ -11,7 +11,7 @@ from fastapi import Request
 from agent.agent import answer_with_routing
 from agent.es.ordinary_scope_receipt import (
     OrdinaryScopeCapture, OrdinaryScopeReceipt, OrdinarySourceObservation,
-    OrdinaryEvidenceWitness,
+    OrdinaryEvidenceObservation,
     bind_ordinary_scope_capture,
 )
 from api.services.memory import get_memory, render_memory_text
@@ -38,7 +38,7 @@ class AgentTurnResult:
     trace: dict
     ordinary_scope: OrdinaryScopeReceipt | None = field(default=None, repr=False)
     ordinary_sources: OrdinarySourceObservation | None = field(default=None, repr=False)
-    ordinary_evidence: tuple[OrdinaryEvidenceWitness, ...] | None = field(default=None, repr=False)
+    ordinary_evidence: OrdinaryEvidenceObservation | None = field(default=None, repr=False)
 
 
 def _resolve_session_id(payload: Any, request: Request | None, session_id: str | None) -> str:
