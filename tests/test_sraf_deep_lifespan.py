@@ -449,8 +449,8 @@ def test_composed_private_worker_denies_or_revokes_before_es(tmp_path, monkeypat
         composition.close()
 
 
-@pytest.mark.parametrize("mode", ["complete", "index_grant_complete", "index_file_complete", "index_file_revoked", "second_source_denied", "batch_revoked", "startup_file_complete", "startup_file_revoked"])
-def test_private_composed_lifespan_natural_question_to_word(tmp_path, monkeypatch, mode):
+@pytest.mark.parametrize("mode", ["complete", "index_grant_complete", "index_file_complete", "index_file_revoked", "second_source_denied", "batch_revoked", "startup_file_complete", "startup_file_revoked", "startup_duplicate_arc_off", "startup_duplicate_arc_shadow"])
+def test_private_composed_lifespan_natural_question_to_word(tmp_path, monkeypatch, mode, caplog):
     """Real app lifespan and Worker thread; synthetic ES and model wire only."""
     from hashlib import sha256
     from time import monotonic, sleep
@@ -473,10 +473,18 @@ def test_private_composed_lifespan_natural_question_to_word(tmp_path, monkeypatc
     app, headers = prepare(tmp_path, monkeypatch)
     app.include_router(report_jobs.router)
     monkeypatch.setenv("SRAF_DEEP_CONTEXT_DISCOVERY", "0")
-    # Isolate compatible lexical/batch behavior from optional ARC shadow flags.
-    monkeypatch.setenv("SRAF_ARC_MODE", "off")
-    for flag in ("GROUP_FREQUENCY", "RANK", "TIGHTEN", "RELAX", "DEEP_FREQUENCY", "REVIEW_DEEP"):
+    duplicate_mode = mode in ("startup_duplicate_arc_off", "startup_duplicate_arc_shadow")
+    shadow_mode = mode == "startup_duplicate_arc_shadow"
+    # Compare the same duplicate-containing fixture through actual startup,
+    # with and without compatible ARC sidecars. No pressure/candidate
+    # expansion or additional model/ES providers are authorized.
+    monkeypatch.setenv("SRAF_ARC_MODE", "shadow" if shadow_mode else "off")
+    for flag in ("GROUP_FREQUENCY", "RANK", "TIGHTEN", "RELAX", "STRATEGY", "DEEP_RESOURCE_METRICS"):
+        monkeypatch.setenv("SRAF_ARC_" + flag, "shadow" if shadow_mode else "off")
+    for flag in ("DEEP_FREQUENCY", "REVIEW_DEEP", "RANK_DEEP", "ES_FREQUENCY", "REVIEW", "REVIEW_SCOPE", "LLM_PRIORITY"):
         monkeypatch.setenv("SRAF_ARC_" + flag, "off")
+    monkeypatch.setenv("SRAF_EVIDENCE_RESCUE", "0")
+    monkeypatch.setenv("SRAF_TOPIC_MATCH_ADAPTIVE", "off")
     question = "請分析2023年8月期間，聯合國的外交回應。"
 
     def page(name, term):
@@ -486,7 +494,12 @@ def test_private_composed_lifespan_natural_question_to_word(tmp_path, monkeypatc
         hit["sort"] = [5.0, 100, name]
         return _page([hit])
 
-    fake = FakeES(page("fixture-a", "外交聲明"), page("fixture-b", "合作聲明"))
+    first = page("fixture-a", "外交聲明")
+    second = page("fixture-b", "合作聲明")
+    if duplicate_mode:
+        from copy import deepcopy
+        second["hits"]["hits"].insert(0, deepcopy(first["hits"]["hits"][0]))
+    fake = FakeES(first, second)
     # Construct the actual dedicated ES SDK, intercept only its options/IO.
     # Do not change open_point_in_time signature (startup validates that).
     sdk_calls = []
@@ -505,7 +518,7 @@ def test_private_composed_lifespan_natural_question_to_word(tmp_path, monkeypatc
     grant_reads = []
     compositions = []
     original_compose = composition_mod.compose_deep_runtime
-    startup_mode = mode in ("startup_file_complete", "startup_file_revoked")
+    startup_mode = mode in ("startup_file_complete", "startup_file_revoked") or duplicate_mode
     file_mode = mode in ("index_file_complete", "index_file_revoked") or startup_mode
     index_mode = mode == "index_grant_complete" or file_mode
     manifest_path = tmp_path / "operator-grants.json"
@@ -562,6 +575,8 @@ def test_private_composed_lifespan_natural_question_to_word(tmp_path, monkeypatc
         # Retain test-only injection for the earlier private composition cases.
         monkeypatch.setattr(composition_mod, "compose_deep_runtime", compose)
     calls = []
+    batch_payloads = []
+    planner_payloads = []
     report_inputs = []
     compressed_references = []
     original_compress = report_agent.compress_evidence
@@ -599,6 +614,7 @@ def test_private_composed_lifespan_natural_question_to_word(tmp_path, monkeypatc
                 payload = json.loads(prompt)
                 assert all("聯合國" in row["text"] for row in payload["evidence"])
                 calls.append("batch")
+                batch_payloads.append(payload)
                 if mode == "batch_revoked":
                     grants.pop()
                 if mode in ("index_file_revoked", "startup_file_revoked"):
@@ -610,6 +626,7 @@ def test_private_composed_lifespan_natural_question_to_word(tmp_path, monkeypatc
             if data["model"] == "synthetic-plan":
                 assert calls[-1] == "batch"
                 calls.append("planner")
+                planner_payloads.append(json.loads(prompt.split("\n", 1)[1]))
                 return Response(json.dumps({
                     "action": "search", "reason_code": "COVERAGE_GAP",
                     "optional_terms": ["合作聲明"], "target_aspects": ["外交回應"],
@@ -633,6 +650,9 @@ def test_private_composed_lifespan_natural_question_to_word(tmp_path, monkeypatc
             assert egress.current_grants.path == manifest_path
             assert egress.scope is app.state.deep_scope_policy
             assert egress is runtime._check_semantic_batch_egress.__self__
+            assert runtime._cooperative_lexical_enabled
+            assert not runtime._arc_deep_candidate_expansion_enabled
+            assert not runtime._arc_deep_pressure_query_enabled
         else:
             assert worker.adaptive_runtime is compositions[0].runtime
             assert app.state.deep_scope_policy is compositions[0].policy
@@ -653,10 +673,35 @@ def test_private_composed_lifespan_natural_question_to_word(tmp_path, monkeypatc
         assert calls[:2] == ["keywords", "synonyms"]
         assert sdk_calls
         downloaded = client.get(f"/v1/report/jobs/{job_id}/word", headers=headers)
-        if mode in ("complete", "index_grant_complete", "index_file_complete", "startup_file_complete"):
+        if mode in ("complete", "index_grant_complete", "index_file_complete", "startup_file_complete") or duplicate_mode:
             assert persisted.status == "completed", (status.json(), calls, checkpoint)
             assert calls == ["keywords", "synonyms", "batch", "planner", "batch", "report"]
             assert len(fake.searches) == 2
+            if duplicate_mode:
+                assert len(planner_payloads) == 1
+                proposal = planner_payloads[0]
+                assert "cooperative_lexical_strategy" in proposal
+                assert "fixture-a" not in json.dumps(proposal)
+                assert "fixture-b" not in json.dumps(proposal)
+                advisory = proposal.get("arc_advisory_read_only")
+                assert (advisory is not None) is shadow_mode
+                if shadow_mode:
+                    assert "pressure_query_guidance" not in advisory
+                    assert "candidate_expansion_guidance" not in advisory
+                # Same canonical duplicate appears in the second ES page.
+                # Reuse can omit already-positive evidence; it must not
+                # eliminate new source B from the model or final report.
+                sizes = [len(p["evidence"]) for p in batch_payloads]
+                assert sizes == ([2, 2] if shadow_mode else [2, 4])
+                assert all("fixture-b" in row["text"] for row in batch_payloads[-1]["evidence"]
+                           if shadow_mode)
+                receipts = [json.loads(r.getMessage().split("SRAF_ARC_DEEP_BATCH_REUSE=", 1)[1])
+                            for r in caplog.records if r.getMessage().startswith("SRAF_ARC_DEEP_BATCH_REUSE=")]
+                assert len(receipts) == 2
+                assert receipts[-1]["canonical_rows"] == 4
+                assert receipts[-1]["reused_rows"] == (2 if shadow_mode else 0)
+                assert receipts[-1]["fresh_rows"] == (2 if shadow_mode else 4)
+                assert receipts[-1]["positive_verdicts_reused"] == (2 if shadow_mode else 0)
             assert len(report_inputs) == 1 and len(compressed_references) == 1
             wire_rows = report_inputs[0]["ev"]
             assert len(wire_rows) == 4
@@ -678,7 +723,8 @@ def test_private_composed_lifespan_natural_question_to_word(tmp_path, monkeypatc
         print("SRAF_COMPOSED_E2E=" + json.dumps({
             "mode": mode, "status": persisted.status, "search_calls": len(fake.searches),
             "model_wire_calls": calls, "download_status": downloaded.status_code,
-            "synthetic": True,
+            "semantic_wire_rows": sum(len(p["evidence"]) for p in batch_payloads),
+            "arc_shadow": shadow_mode, "synthetic": True,
         }, sort_keys=True))
     assert not worker.thread.is_alive()
     if not startup_mode:
