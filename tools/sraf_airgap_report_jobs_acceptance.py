@@ -455,6 +455,23 @@ def _live(port: int, proof, args, rows: list, result_fd: int):
     return 0
 
 
+def _default_output_dir() -> Path:
+    """Use the effective account's home, never CWD, ROOT or inherited HOME."""
+    if os.name != "posix":
+        raise ObservationError("account_home_unverified")
+    import pwd
+
+    try:
+        home = Path(pwd.getpwuid(os.geteuid()).pw_dir)
+    except (KeyError, OSError, TypeError, ValueError):
+        raise ObservationError("account_home_unverified") from None
+    if not home.is_absolute() or ".." in home.parts or home == Path("/") or str(home).startswith("//"):
+        raise ObservationError("account_home_unverified")
+    # Do not resolve symlinks: the existing dirfd guard must inspect every
+    # original path component. It creates only this final private directory.
+    return home / ".sraf-acceptance-results"
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--suite", choices=("quick", "diagnose"), default="quick")
@@ -468,8 +485,8 @@ def main(argv=None):
     parser.add_argument("--token-env", default=None,
                         help="Name of environment variable holding existing scoped token")
     parser.add_argument("--max-seconds", type=int, default=1200)
-    parser.add_argument("--output-dir", type=Path,
-                        default=ROOT / "sraf-acceptance-results")
+    parser.add_argument("--output-dir", type=Path, default=None,
+                        help="Trusted private evidence directory (default: effective Unix account home/.sraf-acceptance-results)")
     args = parser.parse_args(argv)
     if (args.live_report or args.resume_job is not None) and args.no_network:
         parser.error("authenticated Report Job observation is incompatible with --no-network")
@@ -492,6 +509,8 @@ def main(argv=None):
     code = 2
     result_fd = None
     try:
+        if args.output_dir is None:
+            args.output_dir = _default_output_dir()
         result_fd = _secure_output_dir(args.output_dir)
         cfg = _effective_runtime_config(ROOT)
         endpoint, host = _api_bind_endpoint(cfg)
@@ -518,6 +537,7 @@ def main(argv=None):
     if result_fd is None:
         # Never follow a rejected --output-dir on the error/evidence path.
         print("SRAF_REPORT_JOBS_ACCEPTANCE=INCOMPLETE reason=output_dir_unverified")
+        print("Use a trusted private account-home directory or explicitly specify --output-dir; do not relax permissions.")
         return 2
     report["result"] = "PASS_PARTIAL" if code == 0 else "FAIL" if code == 1 else "INCOMPLETE"
     report["exit_code"] = code

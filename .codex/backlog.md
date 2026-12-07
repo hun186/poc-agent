@@ -161,4 +161,4 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 
 - #716 signed-bearer ASGI/Worker/Word and safe sparse non-delivery verified (see §7.26). [ ] Runtime composition: current scalar baseline explicitly verified in candidate lifespan regression; next design trusted model/source egress and opt-in compatible C profile; pressure/candidate expansion remains mutually exclusive with cooperative lexical. No implicit activation, provider calls or deployment. [ ] Real-model calibration and independent quality/cost acceptance remain separate.
 
-- #727 guidance verified. [ ] Matched guidance policy real ES candidate CI/review; evaluate actual per-round gains/cost. [ ] Independent planner/report egress, authorized real-model and operational readiness, remaining historical strategy compatibility; avoid unnecessary new modules.
+- #728 verified matched real ES cohort. [ ] Private report default exact-head CI/Review and live ordinary smoke retry; [ ] adaptive preflight manifest and opt-in L3 acceptance design; [ ] independent planner/report egress and authorized actual model/operational readiness.
