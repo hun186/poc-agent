@@ -83,6 +83,7 @@ on:
       - 'sra_api/services/report_job_service.py'
       - 'sra_api/services/report_job_store.py'
       - 'sra_api/services/sraf_handoff_archive.py'
+      - 'sra_api/services/sraf_claimed_handoff.py'
       - 'requirement_scheduler/legacy_report_job_gateway.py'
       - 'tests/test_report_jobs_ui_static.py'
       - 'tests/report_jobs_ui_flow.cjs'
