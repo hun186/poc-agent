@@ -89,6 +89,7 @@ class OrdinaryContentObservation:
     session_id: str
     request_id: str
     question_digest: str
+    turn_key: str
     rows: tuple[OrdinaryContentRow, ...]
 
 
@@ -175,10 +176,10 @@ class OrdinaryScopeCapture:
         self._builder_content = None
         self._content_observation = None
         try:
-            if (type(content_context) is tuple and len(content_context) == 3
+            if (type(content_context) is tuple and len(content_context) == 4
                     and all(type(v) is str and 0 < len(v) <= 8192 for v in content_context)):
-                session, request, question = content_context
-                self._content_context = (session, request, sha256(question.encode("utf-8")).hexdigest())
+                session, request, question, turn_key = content_context
+                self._content_context = (session, request, sha256(question.encode("utf-8")).hexdigest(), turn_key)
         except (ValueError, UnicodeError):
             pass
         self._started = self._finished = self._transports = 0
