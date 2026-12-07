@@ -698,3 +698,113 @@ def test_claimed_handoff_never_continues_revoked_claim(tmp_path, monkeypatch, ca
             lease=lease, policy=state.deep_scope_policy,
             check_document=lambda *args: True, rebuild_source=rebuild)
     assert len(calls) == (0 if case in ("wrong_lease", "revoked_before") else 1)
+
+
+def test_handoff_pre_round_es_budget_preserves_normal_search_slots():
+    from agent.adaptive_retrieval.request_budget import RequestAdmissionBudget
+    budget = RequestAdmissionBudget(max_es_calls=6, max_handoff_es_calls=4)
+    assert budget.claim_handoff_es_call() > 0
+    assert budget.claim_handoff_es_call() > 0
+    assert budget.claim_handoff_es_call() == 0
+    assert budget.handoff_es_calls_claimed == 2
+    assert budget.rounds_started == 0
+    assert budget.admit("round")
+    assert budget.snapshot().remaining_es_calls == 4
+    assert budget.claim_handoff_es_call() == 0
+    assert budget.admit("es")
+    assert RequestAdmissionBudget().claim_handoff_es_call() == 0
+
+
+def test_claimed_handoff_batch_callback_receives_only_source_ids_and_guards(tmp_path, monkeypatch):
+    from api.services.sraf_claimed_handoff import read_revalidated_handoff
+    _, state, job, checkpoint, lease, archive, fresh = _claimed_handoff_fixture(tmp_path, monkeypatch)
+    calls = []
+    def rebuild(live_job, intent, sources, live, authorized):
+        live()
+        assert live_job == job and intent.constraints.question == job.prompt
+        assert sources == tuple(fresh)
+        assert all(authorized(*key) for key in sources)
+        calls.append(sources)
+        return fresh.copy()
+    result = read_revalidated_handoff(
+        store=state.report_job_store, checkpoint=checkpoint, job=job,
+        lease=lease, policy=state.deep_scope_policy,
+        check_document=lambda live, index, document: (index, document) in fresh,
+        rebuild_batch=rebuild)
+    assert result is not None and result.archive == archive
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("case", ["ok", "missing", "partial", "duplicate",
+                                 "wrong_index", "transport_error", "denied",
+                                 "budget", "revoked_during"])
+def test_targeted_es_rebuild_actual_query_builder_and_evidence_builder(tmp_path, monkeypatch, case):
+    from copy import deepcopy
+    from agent.adaptive_retrieval.request_budget import RequestAdmissionBudget
+    from agent.es.evidence_core.builder import build_hits_and_evidence
+    from agent.es.ordinary_scope_receipt import _canonical_row
+    from api.services.sraf_adaptive_job_runtime import AdaptiveJobIntent
+    from api.services.sraf_handoff_es_rebuild import TargetedHandoffRebuild
+    from test_sraf_topic_shadow import _hit
+
+    _, state, job, checkpoint, lease, archive, fresh = _claimed_handoff_fixture(tmp_path, monkeypatch)
+    intent = AdaptiveJobIntent.from_options(job.options, job.prompt)
+    c = intent.constraints
+    hit = deepcopy(_hit())
+    hit["_id"] = "a"
+    other = deepcopy(hit)
+    other["_id"] = "b"
+    hits = [hit, other]
+    calls = []
+    revoked = [False]
+    class Client:
+        def options(self, **kw):
+            assert kw["max_retries"] == 0 and kw["retry_on_timeout"] is False
+            assert 0 < kw["request_timeout"] <= 20
+            return self
+        def search(self, **kw):
+            calls.append(kw)
+            assert kw["index"] == "news_test"
+            assert kw["allow_partial_search_results"] is False
+            assert kw["ignore_unavailable"] is False
+            assert kw["allow_no_indices"] is False
+            assert kw["body"]["track_total_hits"] is True
+            assert {"ids": {"values": ["a", "b"]}} in kw["body"]["query"]["function_score"]["query"]["bool"]["filter"]
+            if case == "transport_error":
+                raise RuntimeError("fixture transport failed")
+            if case == "revoked_during":
+                revoked[0] = True
+            returned = deepcopy(hits)
+            if case == "missing":
+                returned.pop()
+            elif case == "duplicate":
+                returned[1] = returned[0]
+            elif case == "wrong_index":
+                returned[0]["_index"] = "other"
+            return {"timed_out": False, "_shards": {"total": 1, "successful": 1,
+                     "failed": int(case == "partial")}, "hits": {
+                     "total": {"relation": "eq", "value": len(returned)}, "hits": returned}}
+    def live():
+        if revoked[0]:
+            raise ValueError("revoked")
+    budget = RequestAdmissionBudget(max_handoff_es_calls=0 if case == "budget" else 4)
+    rebuild = TargetedHandoffRebuild(client=Client(), budget=budget)
+    sources = (("news_test", "a"), ("news_test", "b"))
+    if case == "ok":
+        actual = rebuild(job, intent, sources, live, lambda *args: True)
+        _, rows, _ = build_hits_and_evidence(hits, date_from=c.event_date.start,
+            date_to=c.event_date.end, allowed_years=None,
+            effective_terms=list(intent.effective_terms), term_groups=[set(g) for g in intent.term_groups],
+            query_for_snippet=c.question[:2048], original_question=c.question,
+            include_source_hit_ordinal=True)
+        expected = {key: [] for key in sources}
+        for row in rows:
+            expected[sources[row["__sraf_source_hit_ordinal"]]].append(
+                (row.get("__sraf_block_index"), _canonical_row(row)))
+        assert rows  # non-vacuous actual canonical Evidence parity
+        assert actual == {key: tuple(value) for key, value in expected.items()}
+    else:
+        with pytest.raises((ValueError, RuntimeError)):
+            rebuild(job, intent, sources, live, lambda *args: case != "denied")
+    count = 0 if case in ("denied", "budget") else 1
+    assert len(calls) == budget.handoff_es_calls_claimed == count

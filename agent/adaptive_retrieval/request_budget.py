@@ -29,6 +29,7 @@ class RequestAdmissionBudget:
         max_rounds: int = 8, max_es_calls: int = 24,
         max_planner_calls: int = 6, max_preparation_calls: int = 0,
         max_semantic_batch_calls: int = 0,
+        max_handoff_es_calls: int = 0,
         clock: Callable[[], float] = monotonic,
     ) -> None:
         if (type(total_seconds) is not int or not 1 <= total_seconds <= 86400
@@ -40,6 +41,7 @@ class RequestAdmissionBudget:
                 or type(max_preparation_calls) is not int or not 0 <= max_preparation_calls <= 2
                 or max_preparation_calls > max_planner_calls
                 or type(max_semantic_batch_calls) is not int or not 0 <= max_semantic_batch_calls <= 128
+                or type(max_handoff_es_calls) is not int or not 0 <= max_handoff_es_calls <= 4
                 or not callable(clock)):
             raise ValueError("invalid_request_admission_budget")
         self._clock = clock
@@ -57,6 +59,8 @@ class RequestAdmissionBudget:
         self._preparation_used = 0
         self._max_semantic_batches = max_semantic_batch_calls
         self._semantic_batches_used = 0
+        self._max_handoff_es = max_handoff_es_calls
+        self._handoff_es_used = 0
         # Request-local, once-only claim for one completed Evidence history.
         # A strategy claim is nonrefundable, even if the planner fails.
         self._strategy_claimed_after = -1
@@ -86,6 +90,32 @@ class RequestAdmissionBudget:
                 return False
             self._used[kind] += 1
             return True
+
+    def claim_handoff_es_call(self) -> int:
+        """Charge a bounded pre-round targeted rebuild to the existing ES budget.
+
+        Default OFF. Preserve at least four normal ES slots (PIT open/pages/
+        cleanup headroom), and never manufacture a retrieval round.
+        """
+        with self._lock:
+            try:
+                now = self._read_time()
+                remaining = int(self._retrieval_end - now)
+            except Exception:
+                return 0
+            if (now < self._start or remaining < 1
+                    or self._used["round"] != 0 or self._report_generation_claimed
+                    or self._handoff_es_used >= self._max_handoff_es
+                    or self._max["es"] - self._used["es"] <= 4):
+                return 0
+            self._handoff_es_used += 1
+            self._used["es"] += 1
+            return min(remaining, 20)
+
+    @property
+    def handoff_es_calls_claimed(self) -> int:
+        with self._lock:
+            return self._handoff_es_used
 
     def claim_preparation_call(self) -> int:
         """Reserve one original-query preparation call before the first round.
