@@ -95,13 +95,15 @@ def validate_archive(archive, *, owner, binding, key, prompt, options, ref):
             if (type(item) is not dict or set(item) != {"index", "id", "block", "digest", "row"}
                     or item["index"] not in indexes or type(item["id"]) is not str
                     or not 0 < len(item["id"].encode("utf-8")) <= 512
+                    or any(ord(ch) < 32 or ord(ch) == 127 for ch in item["id"])
                     or (item["block"] is not None and
                         (type(item["block"]) is not int or item["block"] < 0))
                     or item["digest"] in seen):
                 return False
             raw = _canonical_row(item["row"])
             total += len(raw)
-            if total > MAX_CONTENT_BYTES or sha256(raw).hexdigest() != item["digest"]:
+            if (total > MAX_CONTENT_BYTES or _json(item["row"]) != raw
+                    or sha256(raw).hexdigest() != item["digest"]):
                 return False
             seen.add(item["digest"])
         previous = seen
