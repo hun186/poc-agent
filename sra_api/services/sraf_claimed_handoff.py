@@ -36,7 +36,8 @@ def read_revalidated_handoff(
     job: ReportJob, lease: str, policy: DeepScopePolicy,
     check_document: Callable[[ReportJob, str, str], bool],
     rebuild_source: Callable[[ReportJob, AdaptiveJobIntent, str, str],
-                             tuple[tuple[int | None, bytes], ...]],
+                             tuple[tuple[int | None, bytes], ...]] | None = None,
+    rebuild_batch: Callable[..., dict] | None = None,
 ) -> RevalidatedHandoff | None:
     """Return a verified content candidate only before round one.
 
@@ -48,7 +49,10 @@ def read_revalidated_handoff(
     """
     if (type(store) is not ReportJobStore or type(checkpoint) is not NroundCheckpointStore
             or type(job) is not ReportJob or type(policy) is not DeepScopePolicy
-            or not callable(check_document) or not callable(rebuild_source)):
+            or not callable(check_document)
+            or (rebuild_source is None) == (rebuild_batch is None)
+            or (rebuild_source is not None and not callable(rebuild_source))
+            or (rebuild_batch is not None and not callable(rebuild_batch))):
         raise ClaimedHandoffDenied("handoff_claim_denied")
     try:
         intent = AdaptiveJobIntent.from_options(job.options, job.prompt)
@@ -98,12 +102,30 @@ def read_revalidated_handoff(
     except Exception:
         return None
 
+    batch_rows = None
+    if rebuild_batch is not None:
+        # Check every document before and after the batch; the trusted adapter
+        # must additionally use the passed guards immediately around each IO.
+        for index, document in expected:
+            if not authorized(index, document):
+                return None
+        try:
+            batch_rows = rebuild_batch(job, intent, tuple(expected), live, authorized)
+        except ClaimedHandoffDenied:
+            raise
+        except Exception:
+            live()
+            return None
+        live()
+        if type(batch_rows) is not dict or set(batch_rows) != set(expected):
+            return None
     total_rows = total_bytes = 0
     for (index, document), wanted in expected.items():
         if not authorized(index, document):
             return None
         try:
-            rebuilt = rebuild_source(job, intent, index, document)
+            rebuilt = (batch_rows[(index, document)] if batch_rows is not None
+                       else rebuild_source(job, intent, index, document))
         except Exception:
             live()
             return None
