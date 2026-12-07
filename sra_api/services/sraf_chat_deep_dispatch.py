@@ -158,6 +158,7 @@ def _prepare_ordinary_handoff_candidate(state, identity, ordinary):
                 or type(sources) is not OrdinarySourceObservation
                 or content.session_id != ordinary.session_id
                 or content.request_id != ordinary.request_id
+                or content.turn_key != identity.key
                 or content.question_digest != sha256(ordinary.user_message.encode("utf-8")).hexdigest()
                 or type(content.rows) is not tuple
                 or not 0 < len(content.rows) <= _MAX_EVIDENCE_ROWS
