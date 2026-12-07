@@ -168,3 +168,5 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 - Previous detailed handoff records preserved verbatim in .codex/archive/backlog.md-20261208-canonical-handoff.md (blob c244a2c0a17ac259c8fa7dfaa9a077db3229fc94). #734–741 merged, no production activation.
 
 - [ ] #741 verified merged, exact row parity on two real isolated ES cohorts, no general speedup. Verify shared canonical Ledger projection / claimed handoff bridge; then live runner/evaluator adoption without fake rounds, document/model egress and version receipt, necessity, dispatch, E2E. No activation.
+
+- [ ] #742 verified merged; verify bounded handoff semantic advisory, then exact verdict reuse and current source/model grants within real runner/evaluator, version fast path, necessity/dispatch/retention and E2E. No activation.

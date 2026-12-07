@@ -12,7 +12,7 @@ import json
 
 from agent.adaptive_retrieval.evidence_ledger import (
     RoundObservation, PrivateCanonicalEvidence, CanonicalReportEvidence,
-    _project_built_evidence,
+    _project_built_evidence, _es_source_keys,
 )
 
 from agent.adaptive_retrieval.es_pit_adapter import _query, _response
@@ -41,6 +41,7 @@ class CanonicalHandoffCandidates:
     observation: RoundObservation = field(repr=False)
     passages: tuple[tuple[tuple[str, str], PrivateCanonicalEvidence], ...] = field(repr=False)
     report_rows: tuple[CanonicalReportEvidence, ...] = field(repr=False)
+    source_map: tuple[tuple[str, tuple[str, str]], ...] = field(repr=False)
 
 
 class TargetedHandoffRebuild:
@@ -157,7 +158,8 @@ class TargetedHandoffRebuild:
                 ordered, rows, date_from=c.event_date.start, date_to=c.event_date.end,
                 complete=False, private_evidence=private, private_report_rows=report)
             projection = CanonicalHandoffCandidates(
-                observation, tuple(private.items()), tuple(report.values()))
+                observation, tuple(private.items()), tuple(report.values()),
+                tuple(zip(_es_source_keys(ordered), sources)))
         live()
         snap = self._budget.snapshot()
         if snap.remaining_seconds <= snap.generation_reserve_seconds:

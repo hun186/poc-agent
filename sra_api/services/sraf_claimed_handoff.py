@@ -31,6 +31,30 @@ class RevalidatedHandoff:
     rows_checked: int
 
 
+def _handoff_guards(store, checkpoint, job, lease, policy, intent, check_document):
+    def live():
+        try:
+            if (not checkpoint.verify_preparation_lease(store, job, lease)
+                    or store.get(job.job_id) != job
+                    or not policy.check_question_branches(job, intent.constraints, ("CANONICAL_MAIN",))
+                    or not all(policy.check_owner_index(job, i) is True
+                               for i in intent.constraints.allowed_indexes)):
+                raise ValueError
+        except Exception:
+            raise ClaimedHandoffDenied("handoff_claim_denied") from None
+
+    def authorized(index, document):
+        live()
+        try:
+            permitted = check_document(job, index, document) is True
+        except Exception:
+            permitted = False
+        live()
+        return permitted
+
+    return live, authorized
+
+
 def read_revalidated_handoff(
     *, store: ReportJobStore, checkpoint: NroundCheckpointStore,
     job: ReportJob, lease: str, policy: DeepScopePolicy,
@@ -65,25 +89,7 @@ def read_revalidated_handoff(
     except Exception:
         raise ClaimedHandoffDenied("handoff_claim_denied") from None
 
-    def live():
-        try:
-            if (not checkpoint.verify_preparation_lease(store, job, lease)
-                    or store.get(job.job_id) != job
-                    or not policy.check_question_branches(job, intent.constraints, ("CANONICAL_MAIN",))
-                    or not all(policy.check_owner_index(job, i) is True
-                               for i in intent.constraints.allowed_indexes)):
-                raise ValueError
-        except Exception:
-            raise ClaimedHandoffDenied("handoff_claim_denied") from None
-
-    def authorized(index, document):
-        live()
-        try:
-            permitted = check_document(job, index, document) is True
-        except Exception:
-            permitted = False
-        live()
-        return permitted
+    live, authorized = _handoff_guards(store, checkpoint, job, lease, policy, intent, check_document)
 
     live()
     archive = store._read_handoff_archive(job_id=job.job_id, owner_id=job.owner_id,
@@ -201,3 +207,126 @@ def read_canonical_handoff(
             or {row.pair for row in projection.report_rows} != observed.evidence_source_pairs):
         return None
     return projection
+
+
+@dataclass(frozen=True, repr=False)
+class HandoffFacetAdvisory:
+    """Private preliminary semantic support, not request-wide sufficiency."""
+    targets: tuple
+    witnesses: tuple
+    missing_targets: tuple[int, ...]
+    batches: int
+
+    def safe_audit(self):
+        return {"targets": len(self.targets), "positive_witnesses": len(self.witnesses),
+                "missing_targets": len(self.missing_targets), "model_batches": self.batches,
+                "request_wide_attested": False, "coverage_sufficient": False}
+
+
+def assess_claimed_handoff(
+    *, store, checkpoint, job, lease, policy, check_document, client, budget,
+    limits, model_id, authorize_batch, call_batch,
+    min_evidence_per_target=2, min_sources_per_target=2,
+):
+    """Optional bounded pre-round assessment of freshly revalidated candidates.
+
+    The trusted runtime must supply the actual model/destination permission
+    and exact batch egress gate. No implicit model selection, retry, caching,
+    coverage/ledger mutation, or authorization inferred from candidate counts.
+    The caller may NOT interpret zero missing targets as report readiness.
+    """
+    from agent.adaptive_retrieval.coverage_evaluator import (
+        EvidenceFacetWitness, RequestWideCoverageEvaluator)
+    from agent.adaptive_retrieval.request_budget import RequestAdmissionBudget
+    from agent.adaptive_retrieval.semantic_batch import (
+        SemanticBatchLimits, SYSTEM_PROMPT, plan_semantic_batches, validate_semantic_batch)
+
+    if (type(budget) is not RequestAdmissionBudget or type(limits) is not SemanticBatchLimits
+            or type(model_id) is not str or not 0 < len(model_id) <= 128
+            or model_id != model_id.strip() or not callable(authorize_batch)
+            or not callable(call_batch) or not callable(check_document)
+            or type(store) is not ReportJobStore or type(checkpoint) is not NroundCheckpointStore
+            or type(job) is not ReportJob or type(policy) is not DeepScopePolicy):
+        raise ClaimedHandoffDenied("handoff_semantic_context_denied")
+    intent = AdaptiveJobIntent.from_options(job.options, job.prompt)
+    evaluator = RequestWideCoverageEvaluator(
+        constraints=intent.constraints, target_aspects=intent.target_aspects,
+        min_evidence_per_target=min_evidence_per_target, min_sources_per_target=min_sources_per_target)
+    live, authorized = _handoff_guards(store, checkpoint, job, lease, policy, intent, check_document)
+    live()
+    if not budget.remaining_handoff_semantic_calls():
+        return None
+    def current_archive():
+        return store._read_handoff_archive(
+            job_id=job.job_id, owner_id=job.owner_id,
+            owner_binding=job.metadata[ADAPTIVE_OWNER_BINDING])
+    archive = current_archive()
+    if archive is None:
+        return None
+    candidate = read_canonical_handoff(store=store, checkpoint=checkpoint, job=job,
+        lease=lease, policy=policy, check_document=check_document, client=client, budget=budget)
+    if candidate is None:
+        return None
+    sources = dict(candidate.source_map)
+    rows = tuple(sorted(candidate.passages, key=lambda item: item[0]))
+    targets = evaluator.targets
+    if (set(sources) != candidate.observation.candidate_sources or not rows
+            or len(rows) > MAX_ROWS or len(rows) * len(targets) > 512):
+        return None
+    # All planned payloads must fit before any model callback. A failed or
+    # incomplete batch invalidates the entire advisory, not just its misses.
+    try:
+        batches = plan_semantic_batches(targets, tuple(row[1] for row in rows), limits)
+    except Exception:
+        return None
+    if not batches or len(batches) > budget.remaining_handoff_semantic_calls():
+        return None
+
+    def check(batch, selected, concrete):
+        live()
+        snap = budget.snapshot()
+        if (snap.remaining_seconds <= snap.generation_reserve_seconds
+                or current_archive() != archive
+                or not all(authorized(*source) for source in concrete)):
+            return False
+        try:
+            permitted = authorize_batch(job, model_id, batch, selected, concrete, SYSTEM_PROMPT) is True
+        except Exception:
+            permitted = False
+        live()
+        snap = budget.snapshot()
+        return (permitted and snap.remaining_seconds > snap.generation_reserve_seconds
+                and current_archive() == archive
+                and all(authorized(*source) for source in concrete))
+
+    accepted = set()
+    checked = []
+    for batch in batches:
+        first = batch.first_id - 1
+        selected = rows[first:first + batch.count]
+        concrete = tuple(sorted({sources[pair[1]] for pair, _ in selected}))
+        if not check(batch, selected, concrete):
+            return None
+        timeout = budget.claim_handoff_semantic_call()
+        if not timeout:
+            return None
+        try:
+            raw = call_batch(model_id, batch.prompt, system_prompt=SYSTEM_PROMPT, timeout=timeout)
+            verdicts = validate_semantic_batch(raw, batch)
+        except Exception:
+            live()
+            return None
+        if not check(batch, selected, concrete):
+            return None
+        for (pair, _), indices in zip(selected, verdicts):
+            accepted.update((i, *pair) for i in indices)
+        checked.append((batch, selected, concrete))
+    for batch, selected, concrete in checked:
+        if not check(batch, selected, concrete):
+            return None
+    missing = tuple(i for i in range(len(targets))
+                    if len({e for t, e, s in accepted if t == i}) < min_evidence_per_target
+                    or len({s for t, e, s in accepted if t == i}) < min_sources_per_target)
+    live()
+    return HandoffFacetAdvisory(targets, tuple(EvidenceFacetWitness(*item)
+                                            for item in sorted(accepted)), missing, len(batches))
