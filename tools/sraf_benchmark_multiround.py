@@ -51,7 +51,7 @@ def _digest(value):
                                      separators=(",", ":")).encode("ascii")).hexdigest()
 
 
-def proposal_callback(case, *, cooperative=False):
+def proposal_callback(case, *, cooperative=False, follow_guidance=False):
     """Only query vocabulary and observed history; no relevant IDs or truth."""
     terms = tuple(case.expansion)
     # Capture only query-side inputs. The callback never retains the truth
@@ -68,14 +68,23 @@ def proposal_callback(case, *, cooperative=False):
         if not remaining or not missing:
             return json.dumps({"action": "stop", "reason_code": "NO_EXPECTED_GAIN",
                                "optional_terms": [], "target_aspects": []})
+        # Experimental deterministic policy, not a model quality claim.
+        # Given a breadth goal, try an alternative from the opposite end
+        # of the predeclared vocabulary. Preserve every concept group.
+        guidance = payload.get("cooperative_lexical_strategy", {}).get(
+            "coverage_guidance_read_only", {})
+        chosen = (remaining[-1] if cooperative and follow_guidance
+                  and guidance.get("goal") in ("broaden_source_discovery",
+                                               "discover_alternative_vocabulary")
+                  else remaining[0])
         proposal = {"action": "search", "reason_code": "COVERAGE_GAP",
-                    "optional_terms": remaining[:1], "target_aspects": missing}
+                    "optional_terms": [chosen], "target_aspects": missing}
         if cooperative:
             # Use only the question vocabulary, supplied alternatives and
             # observed history, never truth labels or candidate document IDs.
             # Keep the entity as a separate group. Topic expressions are
             # alternatives, not independent required concepts in these cases.
-            selected = [t for t in terms if t.casefold() in seen or t == remaining[0]]
+            selected = [t for t in terms if t.casefold() in seen or t == chosen]
             optional = [*core, *selected]
             groups = ([[t for t in group if t in optional] for group in concept_groups]
                       if concept_groups else [optional])

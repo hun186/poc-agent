@@ -298,12 +298,14 @@ def run(documents, seed, top_k, *, multi_round=False, suite="original", worker_p
         if natural_matched_worker:
             from tools.sraf_benchmark_worker_pair import run_controlled_natural_matched
             natural_matched = run_controlled_natural_matched(client, index, docs, cases, digest)
-        natural_http = None
+        natural_http = guidance_pair = None
         if natural_http_worker:
-            from tools.sraf_benchmark_worker_pair import run_controlled_prepared_worker
+            from tools.sraf_benchmark_worker_pair import (
+                run_controlled_prepared_worker, run_controlled_guidance_pair)
             natural_http = [run_controlled_prepared_worker(
                 client, index, docs, cases, digest, natural_admission=True, http_admission=True,
                 scenario=scenario) for scenario in ("independent_concepts", "sparse_truth")]
+            guidance_pair = run_controlled_guidance_pair(client, index, docs, cases, digest)
         _require(client.count(index=index).body["count"] == documents, "final_count_mismatch")
     return {"schema": "sraf_retrieval_benchmark_query_diagnostics_v1",
             "corpus_version": CHALLENGE_VERSION if suite == "challenge" else VERSION,
@@ -320,7 +322,8 @@ def run(documents, seed, top_k, *, multi_round=False, suite="original", worker_p
             **({"controlled_natural_stress_worker": natural_stress} if natural_stress_worker else {}),
             **({"controlled_natural_multifacet_worker": natural_multifacet} if natural_multifacet_worker else {}),
             **({"controlled_natural_matched_worker": natural_matched} if natural_matched_worker else {}),
-            **({"controlled_natural_http_worker": natural_http} if natural_http_worker else {}),
+            **({"controlled_natural_http_worker": natural_http,
+                "controlled_guidance_pair": guidance_pair} if natural_http_worker else {}),
             **({"controlled_ordinary_worker": ordinary,
                 "matched_worker_receipt": matched_worker_receipt(ordinary, worker)} if ordinary_worker else {})}
 

@@ -189,4 +189,4 @@
 
 - Candidate independent index grant: permit auto-discovered document identities only under explicitly approved whole-index dataset policy, separately from read RBAC, default off, no ambiguous document/index union. Keep document-only mode for mixed or non-certified datasets; startup/provisioning and operational certification separate.
 
-- Candidate: reuse attested pressure/candidate diagnosis as bounded cooperative lexical advice, never overlay legacy DSL or label advice as applied strategy. Keep immutable scope and old mutual exclusion. No cost comparison based merely on advice.
+- Evaluate guided vs fixed on same C, actual isolated ES and exact executed strategy binding; no claim of general model superiority, no legacy applied mode from advice. Bundle related integration acceptance rather than separate micro-PRs.

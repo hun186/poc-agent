@@ -576,3 +576,32 @@ def test_natural_http_requires_actual_natural_admission_and_advanced_worker():
     for flags in ({"natural_admission": False}, {"natural_admission": True, "advanced": False}):
         with pytest.raises(ValueError, match="invalid_worker_natural_admission"):
             run_controlled_prepared_worker(None, None, (), (), "", http_admission=True, **flags)
+
+
+@pytest.mark.parametrize("goal,expected", [
+    ("broaden_source_discovery", "道路管制"),
+    ("discover_alternative_vocabulary", "道路管制"),
+    ("focus_missing_support", "淹水"),
+    (None, "淹水"),
+])
+def test_controlled_guidance_policy_preserves_concept_partition(goal, expected):
+    import json
+    from types import SimpleNamespace
+    from tools.sraf_benchmark_multiround import proposal_callback
+    case = SimpleNamespace(entity="霧川區", core_terms=("洪水", "封路"),
+                           expansion=("淹水", "道路管制"),
+                           concept_groups=(("洪水", "淹水"), ("封路", "道路管制")))
+    payload = {"prior_rounds": [{"search_terms": list(case.core_terms),
+                                "missing_aspects": ["主要事件"]}],
+               "cooperative_lexical_strategy": {"coverage_guidance_read_only": {"goal": goal}}}
+    prompt = "data\n" + json.dumps(payload, ensure_ascii=False)
+    fixed = json.loads(proposal_callback(case, cooperative=True)(prompt, system_prompt="test"))
+    guided = json.loads(proposal_callback(case, cooperative=True, follow_guidance=True)(
+        prompt, system_prompt="test"))
+    assert fixed["optional_terms"] == ["洪水", "封路", "淹水"]
+    assert guided["optional_terms"] == ["洪水", "封路", expected]
+    assert guided["replacement_core_terms"] == ["霧川區"]
+    assert guided["target_aspects"] == ["主要事件"]
+    assert guided["replacement_term_groups"] == [
+        ["霧川區"], ["洪水"] + (["淹水"] if expected == "淹水" else []),
+        ["封路"] + (["道路管制"] if expected == "道路管制" else [])]

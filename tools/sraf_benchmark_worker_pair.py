@@ -233,7 +233,7 @@ def _http_readback(app, persisted, reports, headers):
 
 
 def _run_arm(client, index, docs, case, advanced, root, *, min_support=2, prepare=False,
-             admission=None, multi_aspect=False, http_headers=None):
+             admission=None, multi_aspect=False, http_headers=None, guidance_policy=None):
     _require(http_headers is None or (admission is not None and prepare), "invalid_worker_natural_admission")
     _require(admission is None or prepare or not advanced, "invalid_worker_natural_admission")
     _require(not multi_aspect or (admission is not None and prepare), "invalid_worker_natural_admission")
@@ -269,7 +269,12 @@ def _run_arm(client, index, docs, case, advanced, root, *, min_support=2, prepar
         facet_truth, oracle = _multifacet_truth(case, docs)
     else:
         oracle = truth_assessor(case, docs, facet)
-    propose = proposal_callback(case, cooperative=advanced)
+    _require(guidance_policy is None or (guidance_policy in ("fixed", "guided")
+             and advanced and prepare and http_headers is not None),
+             "invalid_worker_benchmark_coverage")
+    propose = proposal_callback(case, cooperative=advanced,
+                                follow_guidance=guidance_policy == "guided")
+    proposal_trace = []
     counts = {"pit_open": 0, "search": 0, "pit_close": 0}
     calls = {"planner": 0, "scalar": 0, "batch": 0, "report": 0}
     violations, exports, refs = [], [], []
@@ -282,7 +287,17 @@ def _run_arm(client, index, docs, case, advanced, root, *, min_support=2, prepar
 
     def planner(prompt, *, system_prompt, timeout):
         calls["planner"] += 1
-        return propose(prompt, system_prompt=system_prompt)
+        answer = propose(prompt, system_prompt=system_prompt)
+        if guidance_policy is not None:
+            payload = json.loads(prompt.split("\n", 1)[1])
+            guidance = payload.get("cooperative_lexical_strategy", {}).get(
+                "coverage_guidance_read_only", {})
+            goal = guidance.get("goal")
+            _require(goal in (None, "broaden_source_discovery",
+                              "discover_alternative_vocabulary", "focus_missing_support"),
+                     "invalid_worker_benchmark_coverage")
+            proposal_trace.append((goal, json.loads(answer)))
+        return answer
 
     def scalar(target, evidence, *, timeout):
         if advanced:
@@ -517,6 +532,32 @@ def _run_arm(client, index, docs, case, advanced, root, *, min_support=2, prepar
                "completed_cooperative_rounds": sum(row.record.number > 1 for row in executed),
                "report_input_sources": None, "false_positive_sources": None,
                "report_source_recall": None, "retrieval_receipt": None}
+    if guidance_policy is not None:
+        # Distinguish proposed goals from actual executed lexical strategies.
+        # No legacy applied-mode label is inferred from a prompt advisory.
+        _require(len(proposal_trace) == calls["planner"]
+                 and len(executed) - 1 <= len(proposal_trace),
+                 "invalid_worker_benchmark_coverage")
+        decisions = []
+        for i, (goal, proposal) in enumerate(proposal_trace):
+            completed = i + 1 < len(executed)
+            if completed:
+                row = executed[i + 1]
+                _require(proposal["action"] == "search"
+                         and row.core == tuple(proposal["replacement_core_terms"])
+                         and row.optional == tuple(proposal["optional_terms"])
+                         and tuple(tuple(sorted(g)) for g in row.groups) ==
+                             tuple(tuple(sorted(g)) for g in proposal["replacement_term_groups"]),
+                         "invalid_worker_benchmark_coverage")
+            decisions.append({"goal": goal, "action": proposal["action"],
+                              "completed": completed,
+                              "lexical_digest": hashlib.sha256(json.dumps(
+                                  {key: proposal[key] for key in (
+                                      "replacement_core_terms", "optional_terms", "replacement_term_groups")
+                                   if key in proposal}, ensure_ascii=False, sort_keys=True,
+                                  separators=(",", ":")).encode("utf-8")).hexdigest()
+                                  if proposal["action"] == "search" else None})
+        outcome["guidance_observation"] = {"policy": guidance_policy, "decisions": decisions}
     if prepare:
         outcome["preparation"] = preparation_observation
     if admission is not None:
@@ -815,3 +856,72 @@ def run_controlled_natural_matched(client, index, docs, cases, corpus_digest):
             "excluded_from_C": ["pressure_query_and_candidate_expansion",
                                 "provider_context_discovery", "real_model_quality"],
             "http_jwt_executed": False, "llm_executed": False}
+
+
+def run_controlled_guidance_pair(client, index, docs, cases, corpus_digest):
+    """Same C runtime/threshold/corpus; only controlled proposal policy varies.
+
+    Both arms receive actual guidance, one ignores it. This is a synthetic
+    strategy-wiring experiment, not a causal real-model or token-cost result.
+    """
+    from tools.sraf_benchmark_ordinary_worker import _loopback_only
+    _require(tuple(case.scenario for case in cases) ==
+             ("independent_concepts", "already_sufficient", "sparse_truth"),
+             "invalid_worker_benchmark_coverage")
+    old = {key: os.environ.get(key) for key in _POLICY}
+    os.environ.update(_POLICY)
+    violations = []
+    rows = []
+    try:
+        with _loopback_only(violations):
+            info = client.info().body
+            _require(info["cluster_name"] == CLUSTER and info["version"]["number"] == SERVER_VERSION
+                     and index.startswith("sraf-benchmark-"), "invalid_controlled_benchmark_scope")
+            _require(client.indices.get_settings(index=index).body[index]["settings"]["index"]["blocks"]["write"]
+                     == "true", "benchmark_index_not_readonly")
+            with TemporaryDirectory(prefix="sraf-guidance-pair-") as tmp:
+                for original in cases:
+                    case = _natural_question_case(original)
+                    row = {"case": case.ordinal, "scenario": case.scenario,
+                           "truth_documents": len(case.relevant)}
+                    order = ("fixed", "guided") if case.ordinal % 2 else ("guided", "fixed")
+                    for arm in order:
+                        root = Path(tmp) / f"{case.ordinal}-{arm}"
+                        root.mkdir()
+                        with _isolated_signed_identity(root, index) as (admission, headers):
+                            result = _run_arm(client, index, docs, case, True, root / "job",
+                                              min_support=4, prepare=True, admission=admission,
+                                              http_headers=headers, guidance_policy=arm)
+                        _require(result["coverage"]["false_positive_sources"] == 0,
+                                 "invalid_worker_benchmark_truth")
+                        if case.scenario == "already_sufficient":
+                            _require(result["report_delivered"] and result["completed_rounds"] == 1
+                                     and not result["guidance_observation"]["decisions"],
+                                     "invalid_worker_benchmark_sufficient_stop")
+                        else:
+                            _verify_natural_stress(case.scenario, result)
+                        row[arm] = result
+                    _require(row["fixed"]["question_digest"] == row["guided"]["question_digest"],
+                             "invalid_worker_benchmark_coverage")
+                    fixed = row["fixed"]["guidance_observation"]["decisions"]
+                    guided = row["guided"]["guidance_observation"]["decisions"]
+                    row["distinct_completed_lexical_strategy"] = any(
+                        a["completed"] and b["completed"] and a["lexical_digest"] != b["lexical_digest"]
+                        for a, b in zip(fixed, guided))
+                    rows.append(row)
+        _require(not violations, "invalid_worker_benchmark_scope")
+        # Require the actual experiment to exercise a different executed
+        # strategy, not merely receive an advisory or duplicate the baseline.
+        _require(any(row["distinct_completed_lexical_strategy"] for row in rows),
+                 "invalid_worker_benchmark_coverage")
+        return {"scope": "matched_actual_es_worker_controlled_guidance_policy",
+                "corpus_digest": corpus_digest, "llm_executed": False,
+                "min_sources_per_target": 4, "min_evidence_per_target": 4,
+                "same_write_blocked_synthetic_index": True,
+                "cases": rows}
+    finally:
+        for key, value in old.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
