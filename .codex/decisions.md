@@ -186,3 +186,5 @@
 - Stage timing: measure within existing claimed runner, preparation claims are not provider calls; report callback boundaries and generation wall time separately. Word shows only pre-export facts; log actual build/commit and runner-to-commit elapsed after successful publication, no second export or changed commit behavior. Missing/invalid optional stages never erase a valid retrieval receipt.
 
 - Completed batch dispatch/fallback counters supplement the existing receipt; no log scraping, no new authority, no change to inference or recovery policy. Missing optional details do not invalidate core receipt.
+
+- Candidate independent index grant: permit auto-discovered document identities only under explicitly approved whole-index dataset policy, separately from read RBAC, default off, no ambiguous document/index union. Keep document-only mode for mixed or non-certified datasets; startup/provisioning and operational certification separate.

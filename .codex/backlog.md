@@ -161,12 +161,4 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 
 - #716 signed-bearer ASGI/Worker/Word and safe sparse non-delivery verified (see §7.26). [ ] Runtime composition: current scalar baseline explicitly verified in candidate lifespan regression; next design trusted model/source egress and opt-in compatible C profile; pressure/candidate expansion remains mutually exclusive with cooperative lexical. No implicit activation, provider calls or deployment. [ ] Real-model calibration and independent quality/cost acceptance remain separate.
 
-- #717 scalar production lifespan baseline verified. [ ] Private compatible C assembly candidate: verify exact-head CI and review; next establish actual independent server-owned exact preparation/model/source/destination authorization and preparation transport, then isolated end-to-end startup/Worker and separately authorized live tests. No new env or startup activation. Pressure/candidate compatibility remains open.
-
-- #718 private C composition verified. [ ] Candidate explicit local lexical preparation transport; verify wire shape and capacity, then independent production egress grants and isolated actual lifespan/Worker integration. No live model, new env flag or production activation.
-
-- #719 local lexical transport verified. [ ] Independent private egress policy candidate: verify exact-head tests, then bind actual policy to private composition and isolated Worker, design trusted grant provisioning/revocation with separate authority. No new startup flag, live provider or automatic activation.
-
-- #720 independent egress policy verified. [ ] Candidate exact policy binding and actual Worker negative integration; verify CI/review, then positive isolated E2E and scalable trusted grants (do not widen document allowlist implicitly), startup opt-in separately authorized. No live provider/production activation.
-
-- #721 exact egress binding verified. [ ] Candidate private composed actual lifespan/Worker positive and negative E2E; verify exact-head CI and review, then scalable policy and separate startup activation, real ES/LLM acceptance. No production access.
+- #722 composed synthetic E2E verified. [ ] Index grant candidate exact-head CI/review, then operator-owned live grant provisioning and explicit startup wiring; no live provider, real deployment or implicit widening. [ ] Real ES/provider quality/cost acceptance and remaining pressure/candidate compatibility separately.

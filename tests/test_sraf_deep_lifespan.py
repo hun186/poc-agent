@@ -443,7 +443,7 @@ def test_composed_private_worker_denies_or_revokes_before_es(tmp_path, monkeypat
         composition.close()
 
 
-@pytest.mark.parametrize("mode", ["complete", "second_source_denied", "batch_revoked"])
+@pytest.mark.parametrize("mode", ["complete", "index_grant_complete", "second_source_denied", "batch_revoked"])
 def test_private_composed_lifespan_natural_question_to_word(tmp_path, monkeypatch, mode):
     """Real app lifespan and Worker thread; synthetic ES and model wire only."""
     from hashlib import sha256
@@ -451,7 +451,7 @@ def test_private_composed_lifespan_natural_question_to_word(tmp_path, monkeypatc
     from docx import Document
     from api.routers import report_jobs
     from api.services import sraf_deep_runtime_composition as composition_mod
-    from api.services.sraf_deep_model_egress import DeepModelEgressGrant
+    from api.services.sraf_deep_model_egress import DeepModelEgressGrant, DeepIndexEgressGrant
     from api.services.sraf_deep_scope_policy import active_account_binding
     from agent.adaptive_retrieval.job_checkpoint import NroundCheckpointStore
     from agent.adaptive_retrieval.semantic_batch import SYSTEM_PROMPT
@@ -506,16 +506,25 @@ def test_private_composed_lifespan_natural_question_to_word(tmp_path, monkeypatc
         def factory(models, scope):
             common = dict(owner_id="owner", owner_binding=active_account_binding("owner"),
                           question_sha256=sha256(question.encode()).hexdigest(), endpoint=models.endpoint)
-            grants.extend((
-                DeepModelEgressGrant(**common, model=models.planner_model, purpose="preparation"),
-                DeepModelEgressGrant(**common, model=models.semantic_model, purpose="semantic_batch",
-                    sources=(("news_test", "fixture-a"),) if mode == "second_source_denied" else
-                            (("news_test", "fixture-a"), ("news_test", "fixture-b"))),
-            ))
+            if mode == "index_grant_complete":
+                index_common = {k: v for k, v in common.items() if k != "question_sha256"}
+                grants.extend((
+                    DeepIndexEgressGrant(**index_common, model=models.planner_model,
+                        purpose="preparation", indexes=("news_test",)),
+                    DeepIndexEgressGrant(**index_common, model=models.semantic_model,
+                        purpose="semantic_batch", indexes=("news_test",)),
+                ))
+            else:
+                grants.extend((
+                    DeepModelEgressGrant(**common, model=models.planner_model, purpose="preparation"),
+                    DeepModelEgressGrant(**common, model=models.semantic_model, purpose="semantic_batch",
+                        sources=(("news_test", "fixture-a"),) if mode == "second_source_denied" else
+                                (("news_test", "fixture-a"), ("news_test", "fixture-b"))),
+                ))
             return composition_mod.build_private_adaptive_bindings(
                 models, scope, current_grants=current_grants, report_row_limit=120,
                 prediction_limit=4096, max_batches=16, max_recovery_calls=0,
-                semantic_batch_request_limit=32,
+                semantic_batch_request_limit=32, allow_index_grants=mode == "index_grant_complete",
             )
         result = original_compose(config, env, project_root=project_root,
                                   _private_adaptive_factory=factory)
@@ -606,7 +615,7 @@ def test_private_composed_lifespan_natural_question_to_word(tmp_path, monkeypatc
         assert calls[:2] == ["keywords", "synonyms"]
         assert sdk_calls
         downloaded = client.get(f"/v1/report/jobs/{job_id}/word", headers=headers)
-        if mode == "complete":
+        if mode in ("complete", "index_grant_complete"):
             assert persisted.status == "completed", (status.json(), calls, checkpoint)
             assert calls == ["keywords", "synonyms", "batch", "planner", "batch", "report"]
             assert len(fake.searches) == 2
