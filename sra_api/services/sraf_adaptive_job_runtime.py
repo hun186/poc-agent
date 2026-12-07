@@ -21,6 +21,7 @@ from agent.adaptive_retrieval.request_budget import RequestAdmissionBudget
 from agent.adaptive_retrieval.semantic_batch import SemanticBatchLimits
 from api.services.report_job_store import ADAPTIVE_JOB_OPTION, ADAPTIVE_OWNER_BINDING, InitialReportRef, ReportJob, ReportJobStore
 from api.services.report_job_service import DEFAULT_REPORT_MODEL, create_job
+from api.services.sraf_handoff_archive import HandoffArchive
 from api.services.sraf_nround_claimed_job_runner import execute_claimed_nround_job
 
 
@@ -89,7 +90,8 @@ def create_adaptive_job(store: ReportJobStore, *, intent: AdaptiveJobIntent,
                         owner_id: str, idempotency_key: str,
                         max_active_jobs: int, filename: str | None = None,
                         owner_binding: str | None = None,
-                        initial_report_ref: InitialReportRef | None = None):
+                        initial_report_ref: InitialReportRef | None = None,
+                        handoff_archive: HandoffArchive | None = None):
     """Trusted internal admission only, not a principal authenticator.
 
     Caller MUST verify the actual user and scope BEFORE calling this helper.
@@ -108,7 +110,8 @@ def create_adaptive_job(store: ReportJobStore, *, intent: AdaptiveJobIntent,
                       idempotency_key=idempotency_key, owner_kind="user",
                       owner_id=owner_id, max_active_jobs=max_active_jobs,
                       register_adaptive=True,
-                      **({"initial_report_ref": initial_report_ref} if initial_report_ref is not None else {}))
+                      **({"initial_report_ref": initial_report_ref} if initial_report_ref is not None else {}),
+                      **({"handoff_archive": handoff_archive} if handoff_archive is not None else {}))
 
 
 @dataclass(frozen=True, repr=False)
