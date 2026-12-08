@@ -133,6 +133,9 @@ jobs:
             tests/test_sraf_query_preparation.py \
             tests/test_sraf_structured_evidence_time.py \
             tests/test_sraf_shared_evidence_budget.py
+      - name: Matched initial-gap strategy counterexamples (scripted transport)
+        run: |
+          python -m pytest -q -s tests/test_sraf_nround_trusted_execution_loop.py -k initial_gap_strategy_matched_retrieval_counterexamples
       - name: Run operator combined SQLite plus N-round batch (xUnit setup collision regression)
         run: |
           PYTHONDONTWRITEBYTECODE=1 python -m pytest -q -p no:cacheprovider \
