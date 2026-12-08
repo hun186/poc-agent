@@ -165,6 +165,8 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 
 - [ ] P0 three-stage dual report: #730 verified merged; #731 owner-bound reference verified; #732 bounded initial archive/initial-word verified;  #733 selected-job paired UI/availability verified merged; all ordinary-only history and operational retention lifecycle open; private first-round evidence handoff validation and necessary-only admission after initial save; scheduling priority/fairness; real calibrated ETA and paired report manager; P1 active OpenWebUI events/background progress; P2 optional version switching. Full design in docs/operations/sraf_report_job_progress.md. No actual activation or deployment.
 
-- Previous detailed handoff records preserved verbatim at .codex/archive/backlog.md-20261208-handoff-reuse.md (blob ec0e41cae14d255d7dd880fb93af4c3b74cfd22e). #734–743 merged; no production activation.
+- Prior detailed handoff archive chain retained verbatim at .codex/archive/backlog.md-20261208-0823-handoff-cost.md (blob 51f07d98b613d70795a24f34eaef2f93a2baf8b6); #734–743 merged; no activation.
 
 - [ ] #743 verified merged. Verify opt-in claimed runner cross-stage positive reuse; actual matched end-to-end cost/quality, explicit production document/model revision and egress composition, version fast path, necessity/dispatch/retention remain pending. No activation.
+
+- [ ] #744 P1 fixed and exact corrected Review clean; remaining Hosted CI required. Dependent paired cost test on unchanged/changed evidence compares identical final scope/output across enabled/disabled with total costs. No actual LLM, no activation; require parent merge and dependent exact-head gates before adoption.
