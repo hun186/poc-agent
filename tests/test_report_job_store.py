@@ -83,3 +83,12 @@ def test_owner_status_filter_is_parameterized_and_applies_before_pagination(tmp_
             store.list_owned_summaries(
                 owner_kind="service", owner_id="owner-a", status=invalid
             )
+
+
+@pytest.mark.parametrize("value", [True, False, 0, 29, 3601, "300", 300.0])
+def test_private_queue_priority_rejects_invalid_policy(tmp_path, value):
+    store = make(tmp_path)
+    create(store)
+    with pytest.raises(ValueError, match="invalid_adaptive_claim_policy"):
+        store.claim_next(_auto_deep_max_wait_seconds=value)
+    assert store.get("rpt_one").status == "queued"

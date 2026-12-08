@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
 import re
@@ -693,10 +693,20 @@ class ReportJobStore:
                 (now, now, now, job_id, owner_kind, owner_id),
             ).rowcount == 1
 
-    def claim_next(self, *, allow_adaptive: bool = True) -> ReportJob | None:
-        if type(allow_adaptive) is not bool:
+    def claim_next(self, *, allow_adaptive: bool = True,
+                   _auto_deep_max_wait_seconds: int | None = None) -> ReportJob | None:
+        """Claim atomically; optional private priority for fresh automatic deep work.
+
+        Default is existing FIFO. Aged automatic work rejoins ordinary FIFO;
+        this is not a completion deadline or a provider scheduling guarantee.
+        """
+        if (type(allow_adaptive) is not bool
+                or (_auto_deep_max_wait_seconds is not None and (
+                    type(_auto_deep_max_wait_seconds) is not int
+                    or not 30 <= _auto_deep_max_wait_seconds <= 3600))):
             raise ValueError("invalid_adaptive_claim_policy")
-        now = datetime.now(timezone.utc).isoformat()
+        current = datetime.now(timezone.utc)
+        now = current.isoformat()
         with self._connect() as con:
             con.execute("BEGIN IMMEDIATE")
             sql = "SELECT job_id FROM report_jobs WHERE status='queued'"
@@ -706,7 +716,28 @@ class ReportJobStore:
                 sql += (" AND CASE WHEN NOT json_valid(options_json) THEN 0 "
                         "WHEN json_type(options_json) <> 'object' THEN 0 "
                         "ELSE json_type(options_json, '$.sraf_adaptive_intent_v1') IS NULL END")
-            row = con.execute(sql + " ORDER BY created_at LIMIT 1").fetchone()
+            params = ()
+            order = " ORDER BY created_at LIMIT 1"
+            if allow_adaptive and _auto_deep_max_wait_seconds is not None:
+                cutoff = (current - timedelta(seconds=_auto_deep_max_wait_seconds)).isoformat()
+                # The reserved key namespace is internal admission provenance,
+                # not an authorization grant. Do not infer priority from any
+                # caller-supplied metadata, prompt, model or quality count.
+                # Exact prefix and lowercase hex suffix avoid LIKE wildcards.
+                order = (
+                    " ORDER BY CASE WHEN owner_kind='user' "
+                    "AND substr(idempotency_key,1,?)=? "
+                    "AND length(idempotency_key)=? "
+                    "AND substr(idempotency_key,?) NOT GLOB '*[^0-9a-f]*' "
+                    "AND CASE WHEN NOT json_valid(options_json) THEN 0 "
+                    "WHEN json_type(options_json)<>'object' THEN 0 "
+                    "ELSE json_type(options_json,'$.sraf_adaptive_intent_v1')='object' END "
+                    "AND julianday(created_at)>julianday(?) THEN 1 ELSE 0 END,"
+                    " created_at, job_id LIMIT 1")
+                params = (len(CHAT_DEEP_KEY_PREFIX), CHAT_DEEP_KEY_PREFIX,
+                          len(CHAT_DEEP_KEY_PREFIX) + 64, len(CHAT_DEEP_KEY_PREFIX) + 1,
+                          cutoff)
+            row = con.execute(sql + order, params).fetchone()
             if not row:
                 return None
             changed = con.execute("UPDATE report_jobs SET status='running',phase='agent_execution',phase_updated_at=?,started_at=?,updated_at=? WHERE job_id=? AND status='queued'", (now,now,now,row[0])).rowcount
