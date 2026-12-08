@@ -1006,7 +1006,15 @@ def test_claimed_handoff_semantic_advisory_is_not_round_or_coverage(tmp_path, mo
 
 @pytest.mark.parametrize("case", ["reuse", "disabled", "changed", "model_changed", "document_changed"])
 def test_claimed_runner_reuses_only_current_exact_handoff_positives(tmp_path, monkeypatch, case):
+    _run_handoff_cost_case(tmp_path, monkeypatch, case)
+
+
+def _run_handoff_cost_case(tmp_path, monkeypatch, case, *, enabled=None):
     import json
+    from time import perf_counter_ns
+
+    if enabled is None:
+        enabled = case != "disabled"
     from agent.adaptive_retrieval.coordinator import AdaptiveRequestCoordinator
     from agent.adaptive_retrieval.coverage_evaluator import RequestWideCoverageEvaluator
     from agent.adaptive_retrieval.planner import AdaptiveRetrievalPlanner
@@ -1033,7 +1041,7 @@ def test_claimed_runner_reuses_only_current_exact_handoff_positives(tmp_path, mo
     intent = candidate.intent
     scope = intent.constraints
     budget = RequestAdmissionBudget(max_handoff_es_calls=4,
-        max_semantic_batch_calls=4, max_handoff_semantic_calls=0 if case == "disabled" else 1)
+        max_semantic_batch_calls=4, max_handoff_semantic_calls=1 if enabled else 0)
     def planner(*args, **kwargs):
         pytest.fail("two distinct sources should complete the real first round")
     coordinator = AdaptiveRequestCoordinator(
@@ -1047,6 +1055,7 @@ def test_claimed_runner_reuses_only_current_exact_handoff_positives(tmp_path, mo
     if case == "changed":
         fresh[0]["_source"]["multidim_event_json"][0]["evidence_snippets"][0]["text"] += " altered"
     calls, targeted = [], []
+    input_bytes, output_bytes = [], []
     model_current = [True]
     doc_current = [True]
     class Client(FakeES):
@@ -1065,9 +1074,12 @@ def test_claimed_runner_reuses_only_current_exact_handoff_positives(tmp_path, mo
     client = Client(_page(fresh))
     def call(prompt, *, system_prompt, timeout):
         calls.append(prompt)
+        input_bytes.append(len(prompt.encode("utf-8")) + len(system_prompt.encode("utf-8")))
         payload = json.loads(prompt)
-        return json.dumps({"results": [{"id": e["id"], "matches": list(range(len(payload["targets"])))}
+        raw = json.dumps({"results": [{"id": e["id"], "matches": list(range(len(payload["targets"])))}
                            for e in payload["evidence"]]})
+        output_bytes.append(len(raw.encode("utf-8")))
+        return raw
     def authorize(batch, rows, sources, system):
         assert batch.count == len(rows)
         return True
@@ -1093,15 +1105,57 @@ def test_claimed_runner_reuses_only_current_exact_handoff_positives(tmp_path, mo
         assert len(calls) == budget.semantic_batches_claimed == 1
         assert len(targeted) == 1
         return
+    started = perf_counter_ns()
     result = run()
+    elapsed_ms = (perf_counter_ns() - started) / 1000000
     assert len(result.private_result.rounds) == budget.rounds_started == 1
     assert coordinator.safe_progress()["termination"] == "SUFFICIENT"
     assert len(client.searches) == 1
-    assert len(targeted) == (0 if case == "disabled" else 1)
-    assert len(calls) == budget.semantic_batches_claimed == (1 if case in ("reuse", "disabled") else 2)
-    if case == "changed":
+    assert len(targeted) == int(enabled)
+    assert len(calls) == budget.semantic_batches_claimed == (2 if enabled and case == "changed" else 1)
+    if enabled and case == "changed":
         assert len(json.loads(calls[1])["evidence"]) == 1
     assert "fixture-model-revision" not in repr(result)
+    payloads = [json.loads(p) for p in calls]
+    return ({
+        "es_attempts": 24 - budget.snapshot().remaining_es_calls,
+        "targeted_es_attempts": len(targeted), "pit_closes": sum(k == "close" for k, _ in client.calls),
+        "model_attempts": len(calls), "logical_checks": sum(len(p["evidence"]) * len(p["targets"]) for p in payloads),
+        "input_bytes": sum(input_bytes), "output_bytes": sum(output_bytes),
+        "rounds": budget.rounds_started, "elapsed_ms": round(elapsed_ms, 3),
+        "report_rows": len(result.private_result._report_rows),
+    }, coordinator.history, frozenset(result.private_result._report_rows))
+
+
+@pytest.mark.parametrize("case", ["reuse", "changed"])
+def test_handoff_matched_total_cost(tmp_path, monkeypatch, case):
+    """A/B: same final source data, same deterministic verdicts, full cost."""
+    import json
+    results = []
+    for enabled in (False, True):
+        path = tmp_path / ("enabled" if enabled else "baseline")
+        path.mkdir()
+        with monkeypatch.context() as patch:
+            results.append(_run_handoff_cost_case(path, patch, case, enabled=enabled))
+    (baseline, baseline_history, baseline_rows), (candidate, candidate_history, candidate_rows) = results
+    assert baseline_rows and baseline_rows == candidate_rows
+    assert baseline_history == candidate_history
+    assert baseline["rounds"] == candidate["rounds"] == 1
+    assert candidate["targeted_es_attempts"] == 1
+    assert candidate["es_attempts"] == baseline["es_attempts"] + 1
+    assert candidate["pit_closes"] == baseline["pit_closes"]
+    if case == "reuse":
+        assert candidate["model_attempts"] == baseline["model_attempts"]
+        assert candidate["logical_checks"] == baseline["logical_checks"]
+    else:
+        assert candidate["model_attempts"] == baseline["model_attempts"] + 1
+        assert candidate["logical_checks"] > baseline["logical_checks"]
+    print("SRAF_HANDOFF_MATCHED_COST=" + json.dumps({
+        "scenario": case, "baseline": baseline, "handoff": candidate,
+        "exact_report_projection_parity": True, "exact_history_parity": True,
+        "transport": "synthetic_es_and_model", "production_data": False,
+        "actual_llm": False, "scope": "claimed_retrieval_only",
+    }, sort_keys=True))
 
 
 def test_handoff_dependency_failure_is_not_sanitized_as_job_failure(monkeypatch):
