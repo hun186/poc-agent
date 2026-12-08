@@ -1102,3 +1102,21 @@ def test_claimed_runner_reuses_only_current_exact_handoff_positives(tmp_path, mo
     if case == "changed":
         assert len(json.loads(calls[1])["evidence"]) == 1
     assert "fixture-model-revision" not in repr(result)
+
+
+def test_handoff_dependency_failure_is_not_sanitized_as_job_failure(monkeypatch):
+    import builtins
+    from api.services.sraf_nround_claimed_job_runner import execute_claimed_nround_job
+
+    original = builtins.__import__
+    def importing(name, *args, **kwargs):
+        if name == "api.services.sraf_claimed_handoff":
+            raise ImportError("synthetic missing handoff dependency")
+        return original(name, *args, **kwargs)
+    monkeypatch.setattr(builtins, "__import__", importing)
+    with pytest.raises(ImportError, match="synthetic missing handoff dependency"):
+        execute_claimed_nround_job(
+            report_store=None, checkpoint_store=None, claimed_job=None,
+            coordinator=None, constraints=None, evaluator=None, authorized_indexes=(),
+            es_client=None, semantic_assessor=None, check_owner_index=None,
+            check_question_branches=None, query_for_snippet="", _handoff_context=object())
