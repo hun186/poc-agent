@@ -153,7 +153,7 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 - #704 accepted. Candidate actual Worker B/C comparison on two fixed synthetic suites; next verify its measured results, add true ordinary A with isolated safe bindings, then live provider acceptance only if authorized. Do not substitute a one-round deep task for A or call compatible C the full composition. Resolve remaining cooperative/pressure compatibility only where justified by measured gap.
 
 - #705 verified measured default cohort. Candidate four-source Worker stress cohort, retain both profiles, require actual multiround and safe insufficient non-delivery. Next read measured stress output and bind ordinary A without deep-route substitution. Do not treat actual batch callback reduction as provider cost reduction.
-- #706–713 verified acceptance: original A and B/C matched controlled Worker comparison, both coverage profiles and aggregate receipt, natural-language preparation/admission and adaptive/sparse natural probes. See architecture §§7.17–7.23 and exact archived backlog `.codex/archive/backlog.md-20261206-natural-multifacet.md`. Preserve prior cohorts, original ordinary policy, explicit warning vs synthesis, independent source truth and unknown vs zero. [ ] Complete distinct multi-aspect natural C probe, then matched natural A/B/C and isolated HTTP/JWT; characterize remaining cooperative/pressure/candidate-expansion composition gap; distinguish insufficient-evidence user-facing warning; separately authorized real-model calibration and production acceptance. No policy widening or forced threshold equivalence. Existing grammar limitations remain.
+- #706–713 closed receipts archived in `.codex/archive/backlog.md-20261208-eta-calibration.md`. Open: natural multi-aspect/ABC and HTTP/JWT, cooperative/pressure compatibility, insufficient-evidence warning, authorized real-model/production acceptance; no policy widening or forced threshold equivalence.
 
 - #714 verified distinct natural two-aspect execution and Word. [ ] Candidate natural single-aspect matched A/B/C on three fixed challenge cases; verify exact-head logs, diagnose integration failures, assess readiness-policy and preparation differences, then separately consider multifacet matched cohort, authenticated HTTP/JWT and authorized live provider/production acceptance. Keep all previous cohorts and safety constraints.
 
@@ -169,6 +169,8 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 
 - [ ] #743 merged. Production document/model revision/egress, version fast path, necessity/dispatch/retention remain open.
 
-- #744–754 receipts archived at .codex/archive/backlog.md-20261208-auto-deep-queue.md; gates retained.
+- #744–754 receipts archived in .codex/archive/backlog.md-20261208-eta-calibration.md; operational/quality gates retained.
 
 - [ ] #754 merged. Verify queue priority aging; foreground/model coordination, ETA, actual paired gain-cost calibration, grants, version fast path, dispatch, retention, E2E open; no activation.
+
+- [ ] #755 merged opt-in priority/aging (FIFO default). Verify offline ETA calibration; authorized complete timing samples including failures/censoring and workload/load provenance, independent holdout, owner-safe API/UI only after calibration. Foreground/model priority and all earlier open gates retained.
