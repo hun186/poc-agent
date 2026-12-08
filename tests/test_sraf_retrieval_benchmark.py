@@ -672,3 +672,61 @@ def test_initial_gap_pair_cli_is_explicit(monkeypatch, capsys):
     assert benchmark.main(["--run-isolated", "--initial-gap-pair"]) == 0
     assert [o["initial_gap_pair"] for o in observed] == [False, True]
     capsys.readouterr()
+
+
+@pytest.mark.parametrize("independent", [False, True])
+def test_cooperative_gap_prior_preserves_concept_groups_and_cumulative_vocabulary(independent):
+    import json
+    from tools.sraf_benchmark_initial_gap import gap_proposal
+
+    entity, core, expansion = "霧川區", ("洪水", "封路"), ("淹水", "道路管制")
+    facet = " ".join(core)
+    groups = tuple(zip(core, expansion)) if independent else ()
+    def execute(enabled):
+        receipt = []
+        callback = gap_proposal(entity, core, expansion, enabled=enabled, receipt=receipt,
+                                cooperative=True, concept_groups=groups)
+        history = [{"search_terms": list(core), "missing_aspects": [entity, facet]}]
+        def call():
+            payload = {"prior_rounds": history, "arc_advisory_read_only": {
+                "missing_aspect_deficits": [
+                    {"missing_aspect_position": i, "additional_evidence_needed": 2,
+                     "additional_distinct_sources_needed": 2} for i in range(2)]}}
+            return json.loads(callback("history\n" + json.dumps(payload), system_prompt="test"))
+        first = call()
+        history.append({"search_terms": first["replacement_core_terms"] + first["optional_terms"],
+                        "missing_aspects": [entity, facet]})
+        second = call()
+        history.append({"search_terms": second["replacement_core_terms"] + second["optional_terms"],
+                        "missing_aspects": [entity, facet]})
+        assert call()["action"] == "stop"
+        assert first["replacement_core_terms"] == second["replacement_core_terms"] == [entity]
+        assert first["optional_terms"] == [*core, expansion[int(enabled)]]
+        assert second["optional_terms"] == [*core, *expansion]
+        assert first["target_aspects"] == [facet if enabled else entity]
+        if independent:
+            expected = [[entity], [core[0]], [core[1]]]
+            expected[1 + int(enabled)].append(expansion[int(enabled)])
+            assert first["replacement_term_groups"] == expected
+            assert second["replacement_term_groups"] == [[entity], *map(list, groups)]
+        else:
+            assert first["replacement_term_groups"] == [[entity], first["optional_terms"]]
+            assert second["replacement_term_groups"] == [[entity], second["optional_terms"]]
+        assert receipt[0]["ordering_changed"] is enabled
+        assert not receipt[1]["ordering_changed"]
+        return second["replacement_term_groups"]
+    assert execute(False) == execute(True)
+
+
+def test_cooperative_gap_pair_cli_is_explicit(monkeypatch, capsys):
+    from tools import sraf_retrieval_benchmark as benchmark
+    observed = []
+    def run(*args, **kwargs):
+        observed.append(kwargs)
+        return {}
+    monkeypatch.setattr(benchmark, "run", run)
+    assert benchmark.main(["--run-isolated"]) == 0
+    assert benchmark.main(["--run-isolated", "--cooperative-gap-pair"]) == 0
+    assert [(o["initial_gap_pair"], o["cooperative_gap_pair"]) for o in observed] == [
+        (False, False), (False, True)]
+    capsys.readouterr()
