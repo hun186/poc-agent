@@ -25,6 +25,7 @@ on:
       - 'sra_api/routers/nround_admission.py'
       - 'sra_api/services/sraf_chat_deep_turn.py'
       - 'sra_api/services/sraf_chat_deep_dispatch.py'
+      - 'sra_api/services/sraf_initial_necessity.py'
       - 'sra_api/routers/chat.py'
       - 'sra_api/routers/export.py'
       - 'sra_api/services/sraf_session_namespace.py'
