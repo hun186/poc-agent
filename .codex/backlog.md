@@ -169,6 +169,6 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 
 - [ ] #743 merged. Production document/model revision/egress, version fast path, necessity/dispatch/retention remain open.
 
-- #744–749 receipts archived at .codex/archive/backlog.md-20261208-necessity-calibration.md; all operational/quality gates retained.
+- #744–750 receipts archived at .codex/archive/backlog.md-20261208-initial-gap-planner.md; all operational/quality gates retained.
 
-- [ ] #749 merged. Verify calibration contract; actual matched/blinded gain-cost holdout, gap-directed retrieval, model/document egress, version fast path, dispatch, retention, priority/ETA, E2E open; no activation.
+- [ ] #750 merged. Verify initial-gap planner shadow; real paired/blinded gain-cost holdout, active strategy comparison, model/document egress, version fast path, dispatch, retention, priority/ETA, E2E open; no activation.
