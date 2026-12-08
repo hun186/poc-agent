@@ -134,3 +134,34 @@ def test_unprepared_e2e_job_fails_closed_without_running_agent(tmp_path, monkeyp
     ReportJobWorker(store, tmp_path / "reports").execute(job)
     assert store.get(job.job_id).status == "failed"
     assert store.get(job.job_id).error_type == "CapabilityError"
+
+
+def test_worker_passes_only_explicit_private_auto_deep_priority(tmp_path, monkeypatch):
+    store = setup_job(tmp_path)
+    calls = []
+    real_claim = store.claim_next
+    def claim(**kwargs):
+        calls.append(kwargs)
+        return real_claim(**kwargs)
+    monkeypatch.setattr(store, "claim_next", claim)
+    worker = ReportJobWorker(store, tmp_path / "reports", adaptive_runtime=object(),
+                             _auto_deep_max_wait_seconds=300)
+    seen = []
+    def execute(job):
+        seen.append(job.job_id)
+        worker.stop_event.set()
+    monkeypatch.setattr(worker, "execute", execute)
+    worker.run()
+    assert calls == [{"_auto_deep_max_wait_seconds": 300}]
+    assert seen == ["rpt_x"]
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"_auto_deep_max_wait_seconds": 300},
+    {"adaptive_runtime": object(), "_auto_deep_max_wait_seconds": True},
+    {"adaptive_runtime": object(), "_auto_deep_max_wait_seconds": 29},
+    {"hold_adaptive_queue": True, "_auto_deep_max_wait_seconds": 300},
+])
+def test_worker_rejects_uncomposed_or_invalid_priority(tmp_path, kwargs):
+    with pytest.raises(ValueError):
+        ReportJobWorker(setup_job(tmp_path), tmp_path / "reports", **kwargs)
