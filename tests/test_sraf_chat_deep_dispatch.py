@@ -1439,3 +1439,35 @@ def test_necessity_shadow_matched_gain_counterexamples(tmp_path, monkeypatch):
         "actual_llm": False,
         "calibrated": False,
     }, sort_keys=True))
+
+
+@pytest.mark.parametrize("case", ["valid", "stale", "revoked", "missing", "clean", "disabled", "wrong_scope"])
+def test_initial_gap_priority_factory_binds_verified_initial_and_live_owner(tmp_path, monkeypatch, case):
+    import copy
+    from dataclasses import replace
+    from api.services import sraf_chat_deep_dispatch as dispatch
+    from api.services.sraf_initial_necessity import (
+        NecessityShadowPolicy, prepare_initial_gap_priority)
+    from api.services.sraf_deep_scope_policy import compile_deep_question
+
+    auth, state, identity, ordinary, disk, _ = _handoff_fixture(
+        tmp_path, monkeypatch, joint=case != "missing", joint_all=case == "clean")
+    ordinary.output["evidence_usage"] = _necessity_usage(2 if case == "clean" else 1)
+    disk["structured_history"][ordinary.session_id][ordinary.turn_id] = copy.deepcopy(ordinary.output)
+    constraints = compile_deep_question(PROMPT, ("news_test",)).constraints
+    if case == "wrong_scope":
+        constraints = replace(constraints, allowed_indexes=("other",))
+    priority = prepare_initial_gap_priority(state, identity, ordinary, constraints=constraints,
+        policy=None if case == "disabled" else NecessityShadowPolicy())
+    if case in ("valid", "stale", "revoked"):
+        assert priority is not None and priority.constraints is constraints
+        assert priority.gaps
+        assert priority.is_current()
+        if case == "stale":
+            disk["structured_history"][ordinary.session_id][ordinary.turn_id]["answer"] = "changed"
+        if case == "revoked":
+            auth.reject_user("owner", rejected_by="operator")
+        assert priority.is_current() is (case == "valid")
+    else:
+        assert priority is None
+    assert state.report_job_store.list_owned_summaries(owner_kind="user", owner_id="owner") == []
