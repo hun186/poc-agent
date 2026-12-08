@@ -15,6 +15,10 @@ import json
 import re
 from threading import Lock
 
+from agent.utils.report_evidence_review import (
+    JOINT_SYSTEM_PROMPT, JointReviewObservation, JointReviewPilot, _compact, _hash_text,
+)
+
 
 _INDEX = re.compile(r"[a-z0-9][a-z0-9_.-]{0,127}\Z")
 _MAX_TRANSPORTS = 32
@@ -76,6 +80,25 @@ class OrdinaryPromptObservation:
     final: tuple[OrdinaryPromptRowWitness, ...]
     review_removed: tuple[OrdinaryEvidenceWitness, ...]
     prompt_digest: str
+
+
+@dataclass(frozen=True, repr=False)
+class OrdinaryJointReviewObservation:
+    """Exact initial-prompt subset advisory; never a deep semantic grant."""
+    session_id: str
+    request_id: str
+    question_digest: str
+    turn_key: str
+    prompt_digest: str
+    review: JointReviewObservation
+    final_matches: tuple[tuple[OrdinaryPromptRowWitness, tuple[int, ...]], ...]
+
+    def safe_audit(self):
+        return {"rows": len(self.final_matches),
+                "full_notes": sum(w.note_status == "full" for w, _ in self.final_matches),
+                "targets": len(self.review.targets),
+                "positive_matches": sum(len(ids) for _, ids in self.final_matches),
+                "coverage_sufficient": False, "request_wide_attested": False}
 
 
 @dataclass(frozen=True, repr=False)
@@ -170,11 +193,15 @@ def _query_hash(body):
 
 class OrdinaryScopeCapture:
     """Bounded, one-use collector shared only across this turn's tool threads."""
-    def __init__(self, *, content_context=None):
+    def __init__(self, *, content_context=None, _joint_pilot=None):
         self._lock = Lock()
         self._content_context = None
         self._builder_content = None
         self._content_observation = None
+        self._joint_pilot = _joint_pilot if type(_joint_pilot) is JointReviewPilot else None
+        self._joint_pending = None
+        self._joint_observation = None
+        self._joint_requested = False
         try:
             if (type(content_context) is tuple and len(content_context) == 4
                     and all(type(v) is str and 0 < len(v) <= 8192 for v in content_context)):
@@ -483,10 +510,79 @@ class OrdinaryScopeCapture:
             except Exception:
                 self._prompt_invalid = True
 
+    def joint_review_pilot(self, question):
+        """One explicit trusted pilot, only after real packed-row lineage."""
+        with self._lock:
+            if (self._joint_requested or self._joint_pilot is None
+                    or self._sealed or self._invalid or self._source_invalid
+                    or self._prompt_invalid or self._content_context is None
+                    or self._prompt_packed is None or not self._prompt_packed
+                    or type(question) is not str
+                    or len(question) > 2000
+                    or _hash_text(question) != self._content_context[2]):
+                return None
+            self._joint_requested = True
+            return self._joint_pilot
+
+    def observe_joint_review(self, observations, rows, *, status, model):
+        """Validate exact allowed review projection against packed witnesses."""
+        with self._lock:
+            self._joint_pending = None
+            try:
+                if (self._sealed or self._invalid or self._source_invalid
+                        or self._prompt_invalid or not self._joint_requested
+                        or self._joint_pilot is None or self._content_context is None
+                        or self._prompt_packed is None or status != "shadow"
+                        or type(observations) is not list or len(observations) != 1
+                        or type(rows) is not list or len(rows) != len(self._prompt_packed)):
+                    return
+                receipt = observations[0]
+                if (type(receipt) is not JointReviewObservation
+                        or receipt.question_digest != self._content_context[2]
+                        or receipt.model != model or model != self._joint_pilot.model
+                        or receipt.targets != self._joint_pilot.targets
+                        or receipt.system_digest != _hash_text(JOINT_SYSTEM_PROMPT)
+                        or type(receipt.batches) is not tuple or not 1 <= len(receipt.batches) <= 4
+                        or any(type(d) is not str or not re.fullmatch("[0-9a-f]{64}", d)
+                               for d in receipt.batches)
+                        or type(receipt.rows) is not tuple or len(receipt.rows) != len(rows)):
+                    return
+                entries = {}
+                total = 0
+                for row, entry in zip(rows, receipt.rows):
+                    ref, digest, matches = entry
+                    if (type(ref) is not int or ref in entries
+                            or row.get("ref_no") != ref or ref not in self._prompt_packed
+                            or type(matches) is not tuple
+                            or any(type(i) is not int or not 0 <= i < len(receipt.targets)
+                                   for i in matches)
+                            or tuple(sorted(set(matches))) != matches):
+                        return
+                    packed_digest, size = _row_digest(row)
+                    total += size
+                    witness = self._prompt_packed[ref]
+                    projected = {k: row[k] for k in
+                                 ("ref_no", "note", "title", "d", "tp", "times", "weak") if k in row}
+                    if (total > _MAX_EVIDENCE_BYTES or packed_digest != witness.prompt_row_digest
+                            or digest != _hash_text(_compact(projected))):
+                        return
+                    entries[ref] = (witness, matches)
+                self._joint_pending = (receipt, entries)
+            except (ValueError, TypeError, AttributeError, KeyError, OverflowError, RecursionError, UnicodeError):
+                self._joint_pending = None
+
+    def joint_review_observation(self):
+        with self._lock:
+            if (not self._sealed or self._invalid or self._source_invalid
+                    or self._prompt_invalid or self._content_observation is None):
+                return None
+            return self._joint_observation
+
     def observe_final_prompt(self, prompt, *, review_applied):
         """Record exact report-call input after the call returns; not output quality."""
         with self._lock:
             self._prompt_observation = None
+            self._joint_observation = None
             try:
                 if (self._sealed or self._prompt_invalid or self._prompt_packed is None
                         or type(review_applied) is not bool or type(prompt) is not str
@@ -516,6 +612,15 @@ class OrdinaryScopeCapture:
                     tuple(self._prompt_picked.values()),
                     tuple(v[0] for v in self._prompt_compressed.values()),
                     tuple(final), removed, sha256(encoded).hexdigest())
+                if self._joint_pending is not None and self._content_context is not None:
+                    receipt, entries = self._joint_pending
+                    # Shadow must preserve all reviewed rows; no silent partial
+                    # adoption or inference that the answer cited each passage.
+                    if (not review_applied and not removed and set(entries) == seen
+                            and all(entries[w.ref_no][0] == w for w in final)):
+                        self._joint_observation = OrdinaryJointReviewObservation(
+                            *self._content_context, self._prompt_observation.prompt_digest,
+                            receipt, tuple(entries[w.ref_no] for w in final))
             except Exception:
                 self._prompt_observation = None
 
@@ -549,6 +654,8 @@ class OrdinaryScopeCapture:
                     and tuple(x.witness for x in self._builder_content) == self._evidence_observation.builder):
                 self._content_observation = OrdinaryContentObservation(*self._content_context, self._builder_content)
             self._builder_content = None
+            self._joint_pilot = None
+            self._joint_pending = None
             self._content_context = None
             self._transport_hits.clear()
             self._builder_witnesses = None

@@ -12,7 +12,7 @@ from agent.agent import answer_with_routing
 from agent.es.ordinary_scope_receipt import (
     OrdinaryScopeCapture, OrdinaryScopeReceipt, OrdinarySourceObservation,
     OrdinaryEvidenceObservation, OrdinaryPromptObservation, OrdinaryContentObservation,
-    bind_ordinary_scope_capture,
+    OrdinaryJointReviewObservation, bind_ordinary_scope_capture,
 )
 from api.services.memory import get_memory, render_memory_text
 from api.services.sessions import (
@@ -41,6 +41,7 @@ class AgentTurnResult:
     ordinary_evidence: OrdinaryEvidenceObservation | None = field(default=None, repr=False)
     ordinary_prompt: OrdinaryPromptObservation | None = field(default=None, repr=False)
     ordinary_content: OrdinaryContentObservation | None = field(default=None, repr=False)
+    ordinary_joint_review: OrdinaryJointReviewObservation | None = field(default=None, repr=False)
 
 
 def _resolve_session_id(payload: Any, request: Request | None, session_id: str | None) -> str:
@@ -107,6 +108,7 @@ def execute_agent_turn(
     capture_ordinary_scope: bool = False,
     ordinary_handoff_key: str | None = None,
     scoped_chat_session: ScopedChatSession | None = None,
+    _joint_review_pilot=None,
 ) -> AgentTurnResult:
     """Execute an Agent turn and return its in-memory structured result.
 
@@ -139,7 +141,8 @@ def execute_agent_turn(
     started = time.time()
     # Scope capture is opt-in for a future auto-dispatch caller. Contextual
     # turns are not independently provable by the original latest question.
-    capture = OrdinaryScopeCapture(content_context=(session_id, request_id, user_msg, ordinary_handoff_key)) if (
+    capture = OrdinaryScopeCapture(content_context=(session_id, request_id, user_msg, ordinary_handoff_key),
+                                   _joint_pilot=_joint_review_pilot) if (
         capture_ordinary_scope is True and not history_items
         and not (memory_text or "").strip() and not previous_output
     ) else None
@@ -187,4 +190,7 @@ def execute_agent_turn(
         ordinary_content=(capture.content_observation() if capture is not None
                           and ordinary_scope is not None and output.get("mode") == "SRA_REPORT"
                           else None),
+        ordinary_joint_review=(capture.joint_review_observation() if capture is not None
+                               and ordinary_scope is not None and output.get("mode") == "SRA_REPORT"
+                               else None),
     )
