@@ -160,6 +160,6 @@
 
 - #743 VERIFIED MERGED a162adf6c26cb7f284cf17e854a713823c81a526 (HEAD e309b836df07d7eeddc69e81f2fedff27cc0df2b), 11/11 Hosted, exact Codex clean 7490760002/no threads, UI matrix 146848275096/146848275748. Native expected SHA merge. Candidate explicit claimed runner context connects pre-round semantic positives to existing BatchSemanticAssessor via exact source/passage/targets/model/archived identity; live model/document grants for cached and fresh IO. No duplicate inference on identical positive pairs, no fabricated round or coverage shortcut; actual runner synthetic transport tests pending CI/Review. No automatic runtime composition/production egress, combined preparation, version-only fast path, necessity, deployment.
 
-- #744–750 receipts archived at .codex/archive/memory.md-20261208-initial-gap-planner.md; all operational/quality gates retained.
+- #744–751 receipts archived at .codex/archive/memory.md-20261208-paired-gap-strategy.md; operational/quality gates retained.
 
-- #750 MERGED bfb6b0e4fa376d0f44cae85bb5d9de38e1e94d1c, 6/6 Hosted CLEAN 7509508808. Candidate one-shot initial-gap priority comparison after real first-round evaluator/ordinary planner; initial ties only, no prompt/plan/coverage change, no egress. CI/Review pending.
+- #751 MERGED b8e41f21ea5ee8d01f8966889199d0f77d0b949c, 11/11 Hosted CLEAN 7510212714. Candidate paired strategy test shares ranking; real loop scripted ES/model, favorable/adverse/neutral, exact projection parity required; no activation. CI/Review pending.
