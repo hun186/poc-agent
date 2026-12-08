@@ -571,3 +571,96 @@ def test_deep_pressure_projection_fails_closed_on_invalid_or_limited_counterfact
     summary = summarize_pressure_advisory({"high": raw})
     payload = summary.payload(candidate_sources=24, canonical_count=48) if summary is not None else {}
     assert ("local_tightening_counterfactual" in payload) == (case == "valid")
+
+
+@pytest.mark.parametrize("case", ["tie", "live_dominates", "revoked", "disabled",
+                                  "wrong_targets", "outside", "cancelled", "legacy"])
+def test_initial_gap_shadow_compares_real_plan_without_changing_it(monkeypatch, case):
+    from agent.adaptive_retrieval import AdaptiveRetrievalPlanner
+    from agent.adaptive_retrieval.coordinator import AdaptiveRequestCoordinator
+    from agent.adaptive_retrieval.initial_gap_priority import InitialGapPriority
+    from agent.adaptive_retrieval.request_budget import RequestAdmissionBudget
+    from test_sraf_adaptive_planner_contract import response
+
+    monkeypatch.setenv("SRAF_ARC_MODE", "shadow")
+    monkeypatch.setenv("SRAF_ARC_STRATEGY", "off" if case == "disabled" else "shadow")
+    constraints = scope()
+    targets = (("entity", "甲軸"), ("aspect", "後續影響"))
+    if case == "wrong_targets":
+        targets = (("entity", "甲軸"), ("aspect", "其他面向"))
+    checks, calls, coordinators = [], [], []
+    def current():
+        checks.append(1)
+        if case == "cancelled":
+            coordinators[-1].cancel()
+        return case != "revoked"
+
+    priority = InitialGapPriority(constraints, targets, ((1, 2, 2),), current)
+    plans = []
+    for enabled in (False, True):
+        def llm(prompt, *, system_prompt):
+            calls.append((prompt, system_prompt))
+            return response(terms=["不同地區回應"],
+                            aspects=["其他面向" if case == "outside" else "甲軸"])
+        c = AdaptiveRequestCoordinator(
+            constraints=constraints, term_groups=(("甲軸",), ("乙軸",), ("丙軸",)),
+            effective_terms=("甲軸", "乙軸", "丙軸"),
+            budget=RequestAdmissionBudget(clock=lambda: 0.0),
+            planner=AdaptiveRetrievalPlanner(llm, _arc_deep_hint_enabled=True),
+            _initial_gap_priority=priority if enabled else None)
+        coordinators.append(c)
+        evaluator = RequestWideCoverageEvaluator(
+            constraints=constraints, target_aspects=("後續影響",))
+        hits = [_hit(2, "PRIVATE_DOC_A", inner=False)]
+        assert c.start() and c.admit_es_call()
+        if case == "legacy":
+            from test_sraf_nround_coordinator import finish
+            finish(c, hits)
+        else:
+            indexes = (1,) if case == "live_dominates" else (0, 1)
+            _assess(c, evaluator, hits, witnesses=_witnesses(c, hits, target_indexes=indexes))
+        plan = c.plan_next_round()
+        plans.append(plan)
+        comparison = c._take_initial_gap_comparison()
+        assert c._take_initial_gap_comparison() is None
+        if enabled and case in ("tie", "live_dominates"):
+            assert comparison is not None
+            audit = comparison.safe_audit()
+            assert audit["current_missing_targets"] == 2
+            assert audit["overlapping_initial_gaps"] == 1
+            assert audit["hypothetical_ordering_changed"] == (case == "tie")
+            assert audit["actual_baseline_top_overlap"] == 1
+            assert audit["actual_proposed_top_overlap"] == int(case == "live_dominates")
+            assert audit["extra_planner_calls"] == 0
+            assert audit["coverage_changed"] is False
+            assert "PRIVATE" not in json.dumps(audit)
+            assert "甲軸" not in json.dumps(audit, ensure_ascii=False)
+        else:
+            assert comparison is None
+        assert c._initial_gap_priority is None
+        assert "initial_gap" not in json.dumps(c.safe_progress())
+    assert len(calls) == 2
+    assert calls[0] == calls[1]
+    if case == "cancelled":
+        assert plans[0].approved and not plans[1].approved
+        assert coordinators[1].safe_progress()["termination"] == "CANCELLED"
+    else:
+        assert plans[0] == plans[1]
+        assert plans[0].approved
+
+
+def test_initial_gap_shadow_requires_exact_constraints_and_explicit_hint():
+    from agent.adaptive_retrieval import AdaptiveRetrievalPlanner
+    from agent.adaptive_retrieval.coordinator import AdaptiveRequestCoordinator
+    from agent.adaptive_retrieval.initial_gap_priority import InitialGapPriority
+    from agent.adaptive_retrieval.request_budget import RequestAdmissionBudget
+    constraints = scope()
+    priority = InitialGapPriority(constraints, (("entity", "甲軸"),), ((0, 1, 1),), lambda: True)
+    for actual, enabled in ((scope(), True), (constraints, False)):
+        with pytest.raises(ValueError, match="initial_gap_priority_unverified"):
+            AdaptiveRequestCoordinator(
+                constraints=actual, term_groups=(("甲軸",), ("乙軸",), ("丙軸",)),
+                effective_terms=("甲軸", "乙軸", "丙軸"),
+                budget=RequestAdmissionBudget(),
+                planner=AdaptiveRetrievalPlanner(lambda *_: "", _arc_deep_hint_enabled=enabled),
+                _initial_gap_priority=priority)
