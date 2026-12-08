@@ -6,8 +6,8 @@ import pytest
 from agent.es.ordinary_scope_receipt import OrdinaryScopeCapture
 
 
-def capture():
-    c = OrdinaryScopeCapture()
+def capture(**kwargs):
+    c = OrdinaryScopeCapture(**kwargs)
     c.begin_tool("ESSearchNews.forward", acceptance=False)
     c.declare_search(index="news_test", date_from=None, date_to=None,
                      core_terms=["test"], body={"query": {"match_all": {}}},
@@ -189,8 +189,8 @@ def test_latest_builder_selection_not_stale_previous_page():
     assert finish_evidence(c, [row("old")], [row("old")]) is None
 
 
-def prompt_capture():
-    c = capture()
+def prompt_capture(**kwargs):
+    c = capture(**kwargs)
     hits = [{"_index": "news_test", "_id": str(i)} for i in range(4)]
     observed_hits(c, hits)
     rows = [{"uuid": "u" + str(i), "text": "original text " + str(i),
@@ -280,3 +280,111 @@ def test_full_and_empty_prompt_notes_remain_distinct():
     c.observe_final_prompt(json.dumps({"ev": packed}), review_applied=False)
     assert c.seal() is not None
     assert [x.note_status for x in c.prompt_observation().final] == ["full", "empty"]
+
+
+@pytest.mark.parametrize("case", ["valid", "truncated", "wrong_question", "wrong_model",
+                                  "wrong_digest", "changed_final", "removed_final",
+                                  "failed_review", "no_context"])
+def test_joint_review_advisory_requires_exact_final_prompt_and_turn(case):
+    import json
+    from dataclasses import replace
+    from agent.utils.citations import compress_evidence
+    from agent.utils.report_evidence_review import JointReviewPilot, review_report_evidence
+
+    question = "PRIVATE-QUESTION"
+    pilot = JointReviewPilot((("aspect", "PRIVATE-ASPECT"),), "fixture-model",
+                             4096, lambda *_: True, lambda *_: True)
+    c, rows = prompt_capture(
+        content_context=None if case == "no_context" else ("session", "request", question, "turn"),
+        _joint_pilot=pilot)
+    c.observe_prompt_selection(rows)
+    compact = compress_evidence(rows, _observe_row=c.observe_compressed_row)
+    packed = [{"ref_no": x["ref_no"], "note": x["note"]} for x in compact]
+    if case == "truncated":
+        packed[0]["note"] = packed[0]["note"][:5] + "…"
+    c.observe_packed_prompt_rows(packed)
+    selected = c.joint_review_pilot("other" if case == "wrong_question" else question)
+    if case in ("wrong_question", "no_context"):
+        assert selected is None
+    else:
+        assert selected is pilot
+        assert c.joint_review_pilot(question) is None
+    observed = []
+    def llm(prompt, **kw):
+        req = json.loads(prompt)
+        return json.dumps({"decisions": [
+            {"ref_no": item["ref_no"], "relevant": True, "confidence": "high", "matches": [0]}
+            for item in req["ev"]]})
+    if selected is not None:
+        kept, meta = review_report_evidence(question, packed, mode="shadow",
+            call_llm_fn=llm, model="fixture-model", _joint_pilot=selected,
+            _joint_observations=observed)
+        assert kept == packed and len(observed) == 1
+        if case == "wrong_digest":
+            receipt = observed[0]
+            ref, _, ids = receipt.rows[0]
+            observed[0] = replace(receipt, rows=((ref, "0"*64, ids), *receipt.rows[1:]))
+        c.observe_joint_review(observed, packed,
+            status="fallback" if case == "failed_review" else meta["status"],
+            model="other" if case == "wrong_model" else "fixture-model")
+    final = [dict(row) for row in packed]
+    if case == "changed_final":
+        final[0]["note"] = "unrelated"
+    elif case == "removed_final":
+        final.pop()
+    c.observe_final_prompt(json.dumps({"ev": final}), review_applied=case == "removed_final")
+    assert c.joint_review_observation() is None
+    assert c.seal() is not None
+    receipt = c.joint_review_observation()
+    if case in ("valid", "truncated"):
+        assert receipt is not None
+        assert receipt.prompt_digest == c.prompt_observation().prompt_digest
+        assert tuple(w for w, _ in receipt.final_matches) == c.prompt_observation().final
+        assert receipt.safe_audit()["full_notes"] == len(packed) - int(case == "truncated")
+        assert receipt.safe_audit()["coverage_sufficient"] is False
+        assert "PRIVATE" not in repr(receipt)
+    else:
+        assert receipt is None
+
+
+def test_actual_report_agent_joint_review_handoff_is_private_and_no_extra_calls(monkeypatch):
+    import json
+    from agent.es.ordinary_scope_receipt import bind_ordinary_scope_capture
+    from agent.utils.report_evidence_review import JointReviewPilot
+    from test_sraf_report_evidence_trace import _snippet, _stub_report
+
+    question = "PRIVATE-QUESTION"
+    model = "fixture-model"
+    monkeypatch.setenv("SRAF_REPORT_EVIDENCE_REVIEW", "shadow")
+    monkeypatch.setenv("REPORT_EVIDENCE_REVIEW_MODEL_ID", model)
+    monkeypatch.setenv("REPORT_MAX_EVIDENCE_SNIPS", "10")
+    pilot = JointReviewPilot((("aspect", "PRIVATE-ASPECT"),), model,
+                             4096, lambda *_: True, lambda *_: True)
+    c = capture(content_context=("session", "request", question, "turn"), _joint_pilot=pilot)
+    hits = [{"_index": "news_test", "_id": str(i)} for i in range(2)]
+    observed_hits(c, hits)
+    rows = [_snippet(i) | {"__sraf_source_hit_ordinal": i} for i in range(2)]
+    c.observe_builder(hits, rows)
+    c.observe_tool_evidence(rows)
+    c.end_tool(success=True)
+    report, _ = _stub_report(monkeypatch, rows)
+    calls = []
+    def llm(prompt, **kw):
+        calls.append(kw["stage"])
+        req = json.loads(prompt)
+        if kw["stage"] == "evidence_review":
+            assert req["targets"] == [{"id": 0, "kind": "aspect", "label": "PRIVATE-ASPECT"}]
+            return json.dumps({"decisions": [
+                {"ref_no": x["ref_no"], "relevant": True, "confidence": "high", "matches": [0]}
+                for x in req["ev"]]})
+        assert "targets" not in req
+        return "Synthetic report"
+    monkeypatch.setattr(report, "call_llm", llm)
+    with bind_ordinary_scope_capture(c):
+        result = report.ask_with_report(question)
+    assert calls == ["evidence_review", "report"]
+    assert c.seal() is not None
+    receipt = c.joint_review_observation()
+    assert receipt is not None and receipt.safe_audit()["rows"] == 2
+    assert "PRIVATE-ASPECT" not in json.dumps(result, ensure_ascii=False)
+    assert receipt.review.question_digest == c.content_observation().question_digest
