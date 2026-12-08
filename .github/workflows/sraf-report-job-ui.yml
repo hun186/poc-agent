@@ -152,6 +152,10 @@ jobs:
         run: |
           python -m pytest -q -s tests/test_sraf_chat_deep_dispatch.py -k handoff_matched_total_cost
 
+      - name: Initial necessity marginal-gain counterexamples (scripted facts)
+        run: |
+          python -m pytest -q -s tests/test_sraf_chat_deep_dispatch.py -k necessity_shadow_matched_gain_counterexamples
+
       - name: Bounded integrated private socket regression (verbose diagnostics)
         run: |
           timeout --signal=TERM --kill-after=10s 180s python -m pytest -vv -o faulthandler_timeout=20 tests/test_sraf_handoff_integrated_socket.py
