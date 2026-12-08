@@ -148,7 +148,7 @@ def _complete(response):
 def run(documents, seed, top_k, *, multi_round=False, suite="original", worker_pair=False,
         worker_min_support=2, ordinary_worker=False, prepared_worker=False, natural_admission_worker=False,
         natural_stress_worker=False, natural_multifacet_worker=False, natural_matched_worker=False,
-        natural_http_worker=False, handoff_rebuild=False):
+        natural_http_worker=False, handoff_rebuild=False, initial_gap_pair=False):
     # Only explicit worker_pair imports the controlled report path; never
     # use application ES configuration for this benchmark.
     from elasticsearch import Elasticsearch, helpers
@@ -313,6 +313,10 @@ def run(documents, seed, top_k, *, multi_round=False, suite="original", worker_p
             # actual returned Evidence or relevance labels.
             selected = cases[1] if suite == "challenge" else cases[0]
             handoff = compare_rebuild(client, index, selected, known, top_k)
+        gap_pair = None
+        if initial_gap_pair:
+            from tools.sraf_benchmark_initial_gap import run_initial_gap_pairs
+            gap_pair = run_initial_gap_pairs(client, index, docs, cases)
         _require(client.count(index=index).body["count"] == documents, "final_count_mismatch")
     return {"schema": "sraf_retrieval_benchmark_query_diagnostics_v1",
             "corpus_version": CHALLENGE_VERSION if suite == "challenge" else VERSION,
@@ -325,6 +329,7 @@ def run(documents, seed, top_k, *, multi_round=False, suite="original", worker_p
                 "controlled_cooperative_multiround": cooperative_paired} if multi_round else {}),
             **({"controlled_worker_pair": worker} if worker_pair else {}),
             **({"targeted_handoff_rebuild": handoff} if handoff_rebuild else {}),
+            **({"controlled_initial_gap_pair": gap_pair} if initial_gap_pair else {}),
             **({"controlled_prepared_worker": prepared} if prepared_worker else {}),
             **({"controlled_natural_admission_worker": natural_admission} if natural_admission_worker else {}),
             **({"controlled_natural_stress_worker": natural_stress} if natural_stress_worker else {}),
@@ -346,6 +351,7 @@ _DIAGNOSTIC_MODULES = frozenset((
     "tools/sraf_benchmark_worker_pair.py",
     "tools/sraf_benchmark_ordinary_worker.py",
     "tools/sraf_benchmark_handoff.py",
+    "tools/sraf_benchmark_initial_gap.py",
     "agent/adaptive_retrieval/arc_deep_pair_batch.py",
     "agent/adaptive_retrieval/arc_deep_pair_journal.py",
     "agent/adaptive_retrieval/arc_deep_paired_eval.py",
@@ -399,6 +405,8 @@ def main(argv=None):
                         help="isolated signed-bearer ASGI admission and actual Worker download")
     parser.add_argument("--handoff-rebuild", action="store_true",
                         help="isolated real ES canonical targeted source rebuild parity")
+    parser.add_argument("--initial-gap-pair", action="store_true",
+                        help="real ES controlled initial-gap priority pairs")
     args = parser.parse_args(argv)
     if args.handoff_rebuild and not 1 <= args.top_k <= 32:
         parser.error("--handoff-rebuild requires --top-k between 1 and 32")
@@ -433,7 +441,8 @@ def main(argv=None):
                      natural_stress_worker=args.natural_stress_worker,
                      natural_multifacet_worker=args.natural_multifacet_worker,
                      natural_matched_worker=args.natural_matched_worker,
-                     natural_http_worker=args.natural_http_worker, handoff_rebuild=args.handoff_rebuild)
+                     natural_http_worker=args.natural_http_worker, handoff_rebuild=args.handoff_rebuild,
+                     initial_gap_pair=args.initial_gap_pair)
         print(json.dumps(report, sort_keys=True))
         if args.multi_round and not all(report[key]["all_attempts_comparable"] for key in (
                 "controlled_multiround", "controlled_cooperative_multiround")):
@@ -470,7 +479,9 @@ def main(argv=None):
                               "invalid_worker_preparation_boundary", "invalid_worker_natural_admission",
                               "handoff_benchmark_scope", "handoff_benchmark_source_set",
                               "handoff_benchmark_no_evidence", "handoff_benchmark_parity",
-                              "handoff_benchmark_missing_not_rejected", "handoff_benchmark_canonical_projection"
+                              "handoff_benchmark_missing_not_rejected", "handoff_benchmark_canonical_projection",
+                              "gap_pair_deficit_binding", "gap_pair_execution", "gap_pair_projection",
+                              "gap_pair_first_round_mismatch"
                           } else "see_isolated_test_contract",
                           "source_locations": _safe_failure_locations(exc)}), file=sys.stderr)
         return 2

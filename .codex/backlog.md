@@ -169,6 +169,6 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 
 - [ ] #743 merged. Production document/model revision/egress, version fast path, necessity/dispatch/retention remain open.
 
-- #744–751 receipts archived at .codex/archive/backlog.md-20261208-paired-gap-strategy.md; operational/quality gates retained.
+- #744–752 receipts archived at .codex/archive/backlog.md-20261208-real-es-gap-pair.md; operational/quality gates retained.
 
-- [ ] #751 merged. Verify paired gap strategy test; real isolated ES, blinded gain-cost holdout, model/document egress, version fast path, dispatch, retention, priority/ETA, E2E open; no activation.
+- [ ] #752 merged. Verify real ES initial-gap pair; independent paired gain-cost holdout, actual model/document grants, version fast path, dispatch, retention, priority/ETA, E2E open; no activation.

@@ -622,3 +622,53 @@ def test_handoff_benchmark_rejects_nonisolated_index_before_io():
     _, cases, _ = generate_corpus(100, 42)
     with pytest.raises(ValueError, match="handoff_benchmark_scope"):
         compare_rebuild(Forbidden(), "news_test", cases[0], set(), 10)
+
+
+@pytest.mark.parametrize("case", ["tie", "live_dominates", "later", "single_target", "exhausted"])
+def test_initial_gap_real_es_callback_uses_only_query_vocabulary_and_current_deficits(case):
+    import json
+    from tools.sraf_benchmark_initial_gap import gap_proposal
+
+    entity, core, expansion = "霧川區", ("洪水", "封路"), ("淹水", "道路管制")
+    aspect = " ".join(core)
+    missing = [entity, aspect] if case != "single_target" else [entity]
+    deficits = [(2, 2), (2, 2)] if case != "live_dominates" else [(3, 3), (1, 1)]
+    history = [{"search_terms": list(core), "missing_aspects": missing}]
+    if case == "later":
+        history.insert(0, {"search_terms": list(core), "missing_aspects": missing})
+    if case == "exhausted":
+        history[0]["search_terms"].extend(expansion)
+    payload = {"prior_rounds": history, "arc_advisory_read_only": {
+        "missing_aspect_deficits": [{"missing_aspect_position": i,
+                                     "additional_evidence_needed": deficits[i][0],
+                                     "additional_distinct_sources_needed": deficits[i][1]}
+                                    for i in range(len(missing))]}}
+    receipts = [[], []]
+    output = [json.loads(gap_proposal(entity, core, expansion, enabled=enabled,
+                                     receipt=receipt)("data\n" + json.dumps(payload),
+                                                      system_prompt="test"))
+              for enabled, receipt in zip((False, True), receipts)]
+    if case == "tie":
+        assert output[0]["optional_terms"] == [expansion[0]]
+        assert output[1]["optional_terms"] == [expansion[1]]
+        assert receipts[1][0]["ordering_changed"] is True
+    elif case == "exhausted":
+        assert output[0] == output[1] == {"action": "stop", "reason_code": "NO_EXPECTED_GAIN",
+                                         "optional_terms": [], "target_aspects": []}
+    else:
+        assert output[0] == output[1]
+        assert output[0]["optional_terms"] == [expansion[0]]
+        assert receipts[1][0]["ordering_changed"] is False
+
+
+def test_initial_gap_pair_cli_is_explicit(monkeypatch, capsys):
+    from tools import sraf_retrieval_benchmark as benchmark
+    observed = []
+    def run(*args, **kwargs):
+        observed.append(kwargs)
+        return {}
+    monkeypatch.setattr(benchmark, "run", run)
+    assert benchmark.main(["--run-isolated"]) == 0
+    assert benchmark.main(["--run-isolated", "--initial-gap-pair"]) == 0
+    assert [o["initial_gap_pair"] for o in observed] == [False, True]
+    capsys.readouterr()
