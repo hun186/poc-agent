@@ -27,7 +27,7 @@ from time import perf_counter, perf_counter_ns
 from pathlib import Path
 from typing import Any, Callable
 
-from api.services.report_job_store import ReportJob, ReportJobStore
+from api.services.report_job_store import ADAPTIVE_OWNER_BINDING, ReportJob, ReportJobStore
 from api.services.sraf_nround_claimed_job_scope import (
     PersistedClaimedNroundJobScope,
 )
@@ -133,6 +133,12 @@ def execute_claimed_nround_job(
     Never pass a model-supplied ReportJob or dummy always-True policies to
     a production Worker. No live activation is performed by this function.
     """
+    if _handoff_context is not None:
+        # Keep lazy imports outside the execution guard: dependency failures
+        # are programming errors, not sanitized job execution failures.
+        from api.services.sraf_claimed_handoff import HandoffReuseContext, assess_claimed_handoff
+        from api.services.sraf_deep_scope_policy import DeepScopePolicy
+
     lease: str | None = None
     job_started = perf_counter_ns()
     preparation_elapsed_ms = 0
@@ -163,9 +169,6 @@ def execute_claimed_nround_job(
             raise ClaimedNroundJobExecutionError("invalid_claimed_job_context")
 
         if _handoff_context is not None:
-            # Lazy import avoids the admission/runtime/runner dependency cycle.
-            from api.services.sraf_claimed_handoff import HandoffReuseContext
-            from api.services.sraf_deep_scope_policy import DeepScopePolicy
             if (type(_handoff_context) is not HandoffReuseContext
                     or type(_handoff_context.policy) is not DeepScopePolicy
                     or check_owner_index != _handoff_context.policy.check_owner_index
@@ -244,9 +247,6 @@ def execute_claimed_nround_job(
         handoff_lookup = None
         round_authorize, round_call = _batch_authorize, _batch_call
         if _handoff_context is not None:
-            from api.services.sraf_claimed_handoff import assess_claimed_handoff
-            from api.services.report_job_store import ADAPTIVE_OWNER_BINDING
-
             ctx = _handoff_context
 
             def current_model():
