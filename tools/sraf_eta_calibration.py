@@ -1,0 +1,131 @@
+"""Offline, count-only empirical Word-completion ETA calibration.
+
+No runtime/UI wiring, log scraping, DB, model, ES or network access.
+An authorized operator must independently attest receipt provenance, cohort
+completeness and exact model/workload/load identity. Synthetic data never
+qualifies for a live estimate. This is a conservative candidate policy, not
+a statistical guarantee or a deadline.
+"""
+from dataclasses import dataclass
+import re
+
+_MAX_AGE_MS = 30 * 86400 * 1000
+_MAX_DURATION_MS = 86400 * 1000
+_MIN_DEVELOPMENT = 20
+_MIN_HOLDOUT = 10
+_PHASES = frozenset(("agent_execution", "docx_export", "finalizing"))
+
+
+def _digest(value):
+    return type(value) is str and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+
+@dataclass(frozen=True, repr=False)
+class EtaProfile:
+    # Independently pinned model revision, template, strategy, configuration,
+    # worker topology, workload bucket and measured load bucket. Do not hash
+    # just a display name or infer a bucket from an untrusted prompt.
+    configuration_digest: str
+    workload_digest: str
+    load_digest: str
+    phase: str
+    origin: str
+
+
+@dataclass(frozen=True, repr=False)
+class EtaSample:
+    profile: EtaProfile
+    run_digest: str
+    group_digest: str
+    split: str
+    # Actual phase entry -> committed Word OR other terminal outcome, measured
+    # with a monotonic clock. Censored duration is observed follow-up only.
+    duration_ms: int
+    observed_end_epoch_ms: int
+    outcome: str
+
+
+def _valid_profile(profile):
+    return (type(profile) is EtaProfile
+            and all(_digest(v) for v in (profile.configuration_digest,
+                                         profile.workload_digest, profile.load_digest))
+            and type(profile.phase) is str and profile.phase in _PHASES
+            and type(profile.origin) is str and profile.origin in ("authorized_live", "synthetic"))
+
+
+def _valid_sample(sample):
+    return (type(sample) is EtaSample and _valid_profile(sample.profile)
+            and _digest(sample.run_digest) and _digest(sample.group_digest)
+            and type(sample.split) is str and sample.split in ("development", "holdout")
+            and type(sample.duration_ms) is int and 0 < sample.duration_ms <= _MAX_DURATION_MS
+            and type(sample.observed_end_epoch_ms) is int
+            and sample.observed_end_epoch_ms >= sample.duration_ms
+            and type(sample.outcome) is str
+            and sample.outcome in ("word_committed", "failed", "cancelled", "interrupted", "censored"))
+
+
+def _unknown(reason, development=0, holdout=0):
+    return {"schema": "sraf_eta_calibration_v1", "status": "unknown",
+            "reason": reason, "development_at_risk": development,
+            "holdout_at_risk": holdout, "estimate_scope": "word_completion",
+            "lower_ms": None, "upper_ms": None, "holdout_covered": None,
+            "completion_guaranteed": False, "runtime_enabled": False}
+
+
+def estimate_remaining(*, profile, samples, elapsed_ms, as_of_epoch_ms,
+                       cohort_attested=False):
+    """Conditional empirical P10–P90 residual interval, validated on holdout.
+
+    Queued jobs and unknown profile/loads are not estimable here. Samples
+    already terminal by elapsed_ms are not in the risk set. Comparable
+    failures or censoring still at risk force abstention, not a success-only
+    estimate. All matching groups/runs must be distinct, development ends
+    before any holdout phase starts, and receipts must predate the query.
+    Holdout is evaluation only, never used to fit interval bounds.
+    """
+    if not _valid_profile(profile) or profile.origin != "authorized_live":
+        return _unknown("unverified_live_profile")
+    if cohort_attested is not True:
+        return _unknown("unverified_cohort")
+    if (type(samples) is not tuple or not 1 <= len(samples) <= 512
+            or type(elapsed_ms) is not int or not 0 <= elapsed_ms < _MAX_DURATION_MS
+            or type(as_of_epoch_ms) is not int or as_of_epoch_ms < _MAX_AGE_MS
+            or any(not _valid_sample(s) for s in samples)):
+        return _unknown("invalid_receipts")
+    # Exact profile match; never pool synthetic, unrelated model/load or phase.
+    matched = tuple(s for s in samples if s.profile == profile)
+    if (len({s.run_digest for s in matched}) != len(matched)
+            or len({s.group_digest for s in matched}) != len(matched)):
+        return _unknown("duplicate_or_leaked_group")
+    if any(s.observed_end_epoch_ms > as_of_epoch_ms for s in matched):
+        return _unknown("future_receipt")
+    recent = tuple(s for s in matched
+                   if as_of_epoch_ms - s.observed_end_epoch_ms <= _MAX_AGE_MS)
+    dev = tuple(s for s in recent if s.split == "development")
+    hold = tuple(s for s in recent if s.split == "holdout")
+    if dev and hold and max(s.observed_end_epoch_ms for s in dev) >= min(
+            s.observed_end_epoch_ms - s.duration_ms for s in hold):
+        return _unknown("nonchronological_holdout")
+    # A censored observation cannot establish whether it would still be at
+    # risk at the requested elapsed time. Do not silently exclude it.
+    if any(s.outcome == "censored" for s in recent):
+        return _unknown("censored_cohort")
+    fit = tuple(s for s in dev if s.duration_ms > elapsed_ms)
+    validate = tuple(s for s in hold if s.duration_ms > elapsed_ms)
+    n, m = len(fit), len(validate)
+    if n < _MIN_DEVELOPMENT or m < _MIN_HOLDOUT:
+        return _unknown("insufficient_at_risk_samples", n, m)
+    if any(s.outcome != "word_committed" for s in (*fit, *validate)):
+        return _unknown("noncompletion_at_risk", n, m)
+    residual = sorted(s.duration_ms - elapsed_ms for s in fit)
+    # Integer nearest-rank quantiles; no interpolation or fabricated precision.
+    lower = residual[(n + 9) // 10 - 1]
+    upper = residual[(9 * n + 9) // 10 - 1]
+    covered = sum(lower <= s.duration_ms - elapsed_ms <= upper for s in validate)
+    if 5 * covered < 4 * m:
+        return _unknown("holdout_undercoverage", n, m)
+    return {"schema": "sraf_eta_calibration_v1", "status": "candidate_interval",
+            "reason": "empirical_holdout_pass", "development_at_risk": n,
+            "holdout_at_risk": m, "estimate_scope": "word_completion",
+            "lower_ms": lower, "upper_ms": upper, "holdout_covered": covered,
+            "completion_guaranteed": False, "runtime_enabled": False}
