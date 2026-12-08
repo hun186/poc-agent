@@ -24,6 +24,7 @@ from .evidence_ledger import (
     _es_source_keys,
 )
 from .next_round_gate import NextRoundAdmission, propose_budgeted_next_round
+from .initial_gap_priority import InitialGapPriority
 from .planner import BoundNextRoundPlan, _validate_cooperative_lexical, _ExecutedLexical
 from .planner import AdaptiveRetrievalPlanner
 from .request_budget import RequestAdmissionBudget
@@ -96,6 +97,7 @@ class AdaptiveRequestCoordinator:
         _arc_deep_evidence_relax_enabled: bool = False,
         _arc_deep_a6_conditional_semantics_enabled: bool = False,
         _prepared_initial: PreparedQueryTerms | None = None,
+        _initial_gap_priority: InitialGapPriority | None = None,
     ) -> None:
         if (type(constraints) is not QueryConstraints
                 or type(budget) is not RequestAdmissionBudget
@@ -134,6 +136,14 @@ class AdaptiveRequestCoordinator:
                     or effective_terms != _prepared_initial.effective_terms):
                 raise ValueError("initial_preparation_unverified")
             core = _prepared_initial.core_terms
+        if _initial_gap_priority is not None and (
+                type(_initial_gap_priority) is not InitialGapPriority
+                or _initial_gap_priority.constraints is not constraints
+                or planner._arc_deep_hint_enabled is not True):
+            raise ValueError("initial_gap_priority_unverified")
+        self._initial_gap_priority = _initial_gap_priority
+        self._initial_gap_targets = ()
+        self._initial_gap_comparison = None
         self._constraints = constraints
         self._lexical_strategy = _RoundLexicalStrategy(
             round_number=1, constraints=constraints,
@@ -209,6 +219,9 @@ class AdaptiveRequestCoordinator:
             return strategy
 
     def _terminate_locked(self, reason: str) -> None:
+        self._initial_gap_priority = None
+        self._initial_gap_targets = ()
+        self._initial_gap_comparison = None
         self._arc_hint = None
         self._arc_previous_feedback_hint = None
         self._arc_strategy_history = ()
@@ -485,6 +498,10 @@ class AdaptiveRequestCoordinator:
                         constraints=self._constraints, record=record,
                         observation=observation, assessment=assessed,
                         local_diagnostics=local_diagnostics)
+                if self._initial_gap_priority is not None:
+                    self._initial_gap_targets = (
+                        tuple((t.kind, t.label) for t in coverage_evaluator.targets)
+                        if coverage_evaluator is not None and record.number == 1 else ())
                 if record.result_incomplete:
                     self._terminate_locked("SAME_PLAN_SEARCH_INCOMPLETE")
                 elif not record.request_wide:
@@ -535,6 +552,8 @@ class AdaptiveRequestCoordinator:
                 return NextRoundAdmission(approved=False, reason="UNTRUSTED_NEXT_ROUND_SCOPE",
                                           round_number=min(32, self._round + 1))
             executed = self._executed_lexical
+            initial_priority, self._initial_gap_priority = self._initial_gap_priority, None
+            initial_targets, self._initial_gap_targets = self._initial_gap_targets, ()
             hint, self._arc_hint = self._arc_hint, None
             previous, self._arc_previous_feedback_hint = self._arc_previous_feedback_hint, None
             prior, self._arc_strategy_history = self._arc_strategy_history, ()
@@ -590,6 +609,18 @@ class AdaptiveRequestCoordinator:
                 approved=False, reason="PLANNER_FAILED_CLOSED",
                 round_number=min(32, len(history) + 1),
             )
+        comparison = None
+        if (initial_priority is not None and admission.approved
+                and admission.plan is not None and admission.plan.constraints is self._constraints
+                and self._planner._arc_deep_hint_enabled is True):
+            # Diagnostic only; failures must not change the admitted plan.
+            # No untrusted callback under the coordinator lock.
+            try:
+                comparison = initial_priority.compare(
+                    self._constraints, history[-1], hint, initial_targets,
+                    admission.plan.target_aspects)
+            except Exception:
+                comparison = None
         with self._lock:
             if self._phase != "PLANNING":
                 # A cancellation during an injected, slow planner callback
@@ -647,8 +678,15 @@ class AdaptiveRequestCoordinator:
                     **updates,
                 )
                 self._approved_plan = admission.plan
+                self._initial_gap_comparison = comparison
                 self._phase = "SEARCHING"
             return admission
+
+    def _take_initial_gap_comparison(self):
+        """Private one-shot count-only diagnostic, never a public progress field."""
+        with self._lock:
+            result, self._initial_gap_comparison = self._initial_gap_comparison, None
+            return result
 
     def cancel(self) -> bool:
         """Stop future admissions; does NOT cancel in-flight model or ES IO."""
