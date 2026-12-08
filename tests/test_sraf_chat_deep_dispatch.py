@@ -383,7 +383,7 @@ def _canonical_handoff_hits():
     return hits
 
 
-def _handoff_fixture(tmp_path, monkeypatch, *, canonical=False):
+def _handoff_fixture(tmp_path, monkeypatch, *, canonical=False, joint=False, truncated=False):
     import json
     from agent.es.ordinary_scope_receipt import OrdinaryScopeCapture
     from agent.utils.citations import compress_evidence
@@ -394,7 +394,18 @@ def _handoff_fixture(tmp_path, monkeypatch, *, canonical=False):
     state.deep_chat_auto_base_url = "https://sraf.example.test"
     identity = scoped_turn(state, owner, turn_tokens=("handoff-fixture",))
     tid = "a" * 32
-    c = OrdinaryScopeCapture(content_context=(identity.session_key, tid, PROMPT, identity.key))
+    pilot = None
+    if joint:
+        from agent.adaptive_retrieval.coverage_evaluator import RequestWideCoverageEvaluator
+        from agent.utils.report_evidence_review import JointReviewPilot
+        from api.services.sraf_deep_scope_policy import compile_deep_question
+        intent = compile_deep_question(PROMPT, ("news_test",))
+        targets = RequestWideCoverageEvaluator(
+            constraints=intent.constraints, target_aspects=intent.target_aspects).targets
+        pilot = JointReviewPilot(tuple((t.kind, t.label) for t in targets),
+                                 "fixture-model", 4096, lambda *_: True, lambda *_: True)
+    c = OrdinaryScopeCapture(content_context=(identity.session_key, tid, PROMPT, identity.key),
+                             _joint_pilot=pilot)
     c.begin_tool("ESSearchNews.forward", acceptance=False)
     body = {"query": {"match_all": {}}}
     c.declare_search(index="news_test", date_from=RECEIPT.date_from, date_to=RECEIPT.date_to,
@@ -425,7 +436,20 @@ def _handoff_fixture(tmp_path, monkeypatch, *, canonical=False):
     c.observe_prompt_selection(rows[:1])
     compact = compress_evidence(rows[:1], _observe_row=c.observe_compressed_row)
     packed = compact if canonical else [{"ref_no": x["ref_no"], "note": x["note"]} for x in compact]
+    if truncated:
+        packed[0]["note"] = packed[0]["note"][:5] + "…"
     c.observe_packed_prompt_rows(packed)
+    if joint:
+        from agent.utils.report_evidence_review import review_report_evidence
+        observed = []
+        def llm(prompt, **kw):
+            req = json.loads(prompt)
+            return json.dumps({"decisions": [
+                {"ref_no": x["ref_no"], "relevant": True, "confidence": "high",
+                 "matches": list(range(len(req["targets"])))} for x in req["ev"]]})
+        _, meta = review_report_evidence(PROMPT, packed, mode="shadow", model="fixture-model",
+            call_llm_fn=llm, _joint_pilot=c.joint_review_pilot(PROMPT), _joint_observations=observed)
+        c.observe_joint_review(observed, packed, status=meta["status"], model="fixture-model")
     c.observe_final_prompt(json.dumps({"ev": packed}), review_applied=False)
     scope = c.seal()
     assert scope == RECEIPT
@@ -435,7 +459,8 @@ def _handoff_fixture(tmp_path, monkeypatch, *, canonical=False):
     monkeypatch.setattr(dispatch.API_STORE, "read_raw", lambda: disk)
     ordinary = AgentTurnResult(identity.session_key, tid, tid, PROMPT, out, {},
                                scope, c.source_observation(), c.evidence_observation(),
-                               c.prompt_observation(), c.content_observation())
+                               c.prompt_observation(), c.content_observation(),
+                               c.joint_review_observation())
     # Contents remain bound to the builder snapshot despite later ref_no or
     # caller mutations, and retain candidates not used in the report prompt.
     rows[1]["text"] = "mutated after observation"
@@ -1174,3 +1199,31 @@ def test_handoff_dependency_failure_is_not_sanitized_as_job_failure(monkeypatch)
             coordinator=None, constraints=None, evaluator=None, authorized_indexes=(),
             es_client=None, semantic_assessor=None, check_owner_index=None,
             check_question_branches=None, query_for_snippet="", _handoff_context=object())
+
+
+@pytest.mark.parametrize("case", ["valid", "truncated", "missing", "wrong_target", "wrong_prompt", "revoked"])
+def test_private_joint_handoff_advisory_bound_to_current_initial_and_compiled_targets(tmp_path, monkeypatch, case):
+    from dataclasses import replace
+    from api.services import sraf_chat_deep_dispatch as dispatch
+
+    auth, state, identity, ordinary, _, _ = _handoff_fixture(
+        tmp_path, monkeypatch, joint=case != "missing", truncated=case == "truncated")
+    if case != "missing":
+        receipt = ordinary.ordinary_joint_review
+        assert receipt is not None
+        if case == "wrong_target":
+            ordinary = replace(ordinary, ordinary_joint_review=replace(receipt,
+                review=replace(receipt.review, targets=(("aspect", "wrong target"),))))
+        elif case == "wrong_prompt":
+            ordinary = replace(ordinary, ordinary_joint_review=replace(receipt, prompt_digest="0"*64))
+        elif case == "revoked":
+            auth.reject_user("owner", rejected_by="operator")
+    advisory = dispatch._prepare_joint_handoff_advisory(state, identity, ordinary)
+    if case in ("valid", "truncated"):
+        assert advisory is not None and advisory.support
+        assert all(x == ((1, 1) if case == "valid" else (0, 0)) for x in advisory.support)
+        assert advisory.safe_audit()["coverage_sufficient"] is False
+        assert advisory.safe_audit()["request_wide_attested"] is False
+    else:
+        assert advisory is None
+    assert state.report_job_store.list_owned_summaries(owner_kind="user", owner_id="owner") == []
