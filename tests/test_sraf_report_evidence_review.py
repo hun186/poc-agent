@@ -230,3 +230,118 @@ def test_real_agent_review_filters_llm_input_and_citations(monkeypatch):
 def test_default_120_limit_is_not_500():
     # A quantity cap is not a token-context guarantee.
     assert MAX_BATCH_CHARS == 24000
+
+
+def _joint_pilot(*, fits=lambda *_: True, authorize=lambda *_: True, response_bytes=4096):
+    from agent.utils.report_evidence_review import JointReviewPilot
+    return JointReviewPilot((("entity", "PRIVATE-ENTITY"), ("aspect", "PRIVATE-ASPECT")),
+                            "fake", response_bytes, fits, authorize)
+
+
+def _joint_response(prompt, *, reject=()):
+    payload = json.loads(prompt)
+    return json.dumps({"decisions": [
+        {"ref_no": row["ref_no"], "relevant": row["ref_no"] not in reject,
+         "confidence": "high",
+         "matches": [0, 1] if row["ref_no"] not in reject else []}
+        for row in payload["ev"]]})
+
+
+def test_joint_shadow_same_batches_calls_and_original_evidence():
+    from agent.utils.report_evidence_review import JOINT_SYSTEM_PROMPT, SYSTEM_PROMPT
+    rows = _rows(10)
+    before = copy.deepcopy(rows)
+    observed, baseline_calls, joint_calls = [], [], []
+    def baseline(prompt, **kw):
+        baseline_calls.append((json.loads(prompt)["ev"], kw["system_prompt"]))
+        return _response(prompt, reject={2})
+    def joint(prompt, **kw):
+        payload = json.loads(prompt)
+        assert payload["q0"] == "PRIVATE-QUESTION"
+        assert len(payload["targets"]) == 2
+        joint_calls.append((payload["ev"], kw["system_prompt"]))
+        return _joint_response(prompt, reject={2})
+    a, ma = review_report_evidence("PRIVATE-QUESTION", rows, mode="shadow",
+        model="fake", call_llm_fn=baseline, batch_items=3)
+    b, mb = review_report_evidence("PRIVATE-QUESTION", rows, mode="shadow",
+        model="fake", call_llm_fn=joint, batch_items=3,
+        _joint_pilot=_joint_pilot(), _joint_observations=observed)
+    assert a == b == rows == before
+    assert ma["calls"] == mb["calls"] == 4
+    assert [x[0] for x in baseline_calls] == [x[0] for x in joint_calls]
+    assert all(x[1] == SYSTEM_PROMPT for x in baseline_calls)
+    assert all(x[1] == JOINT_SYSTEM_PROMPT for x in joint_calls)
+    assert ma["proposed_removed"] == mb["proposed_removed"] == 1
+    assert len(observed) == 1
+    receipt = observed[0]
+    assert receipt.safe_audit() == {"rows": 10, "targets": 2, "positive_matches": 18,
+        "batches": 4, "coverage_sufficient": False, "request_wide_attested": False}
+    assert dict((ref, ids) for ref, _, ids in receipt.rows)[2] == ()
+    assert all(len(digest) == 64 for _, digest, _ in receipt.rows)
+    assert "PRIVATE" not in repr(receipt)
+    assert "PRIVATE" not in json.dumps(mb)
+
+
+def test_joint_preflight_abstains_without_extra_calls():
+    from agent.utils.report_evidence_review import SYSTEM_PROMPT
+    for pilot in (_joint_pilot(fits=lambda *_: False),
+                  _joint_pilot(authorize=lambda *_: False),
+                  _joint_pilot(response_bytes=256)):
+        seen, observed = [], []
+        def llm(prompt, **kw):
+            assert kw["system_prompt"] == SYSTEM_PROMPT
+            assert "targets" not in json.loads(prompt)
+            seen.append(prompt)
+            return _response(prompt)
+        kept, meta = review_report_evidence("問題", _rows(10), mode="shadow", model="fake",
+            call_llm_fn=llm, batch_items=5, _joint_pilot=pilot, _joint_observations=observed)
+        assert len(kept) == 10 and meta["calls"] == len(seen) == 2
+        assert not observed
+
+
+def test_joint_mode_off_or_on_preserves_original_review_contract():
+    from agent.utils.report_evidence_review import SYSTEM_PROMPT
+    for mode in ("off", "on"):
+        seen, observed = [], []
+        def llm(prompt, **kw):
+            assert kw["system_prompt"] == SYSTEM_PROMPT
+            seen.append(prompt)
+            return _response(prompt, reject={1})
+        kept, meta = review_report_evidence("問題", _rows(10), mode=mode, model="fake",
+            call_llm_fn=llm, _joint_pilot=_joint_pilot(), _joint_observations=observed)
+        assert not observed
+        assert len(seen) == (0 if mode == "off" else 1)
+        assert len(kept) == (10 if mode == "off" else 9)
+
+
+def test_joint_partial_invalid_response_or_revocation_discards_whole_advisory():
+    for scenario in ("missing", "bad_target", "duplicate", "revoked", "exception"):
+        calls, observed = [], []
+        active = [True]
+        def llm(prompt, **kw):
+            calls.append(prompt)
+            raw = _joint_response(prompt)
+            if len(calls) == 2:
+                if scenario == "revoked":
+                    active[0] = False
+                elif scenario == "exception":
+                    raise TimeoutError("PRIVATE")
+                elif scenario == "duplicate":
+                    return raw.replace('"matches":', '"matches": [], "matches":')
+                else:
+                    result = json.loads(raw)
+                    if scenario == "missing":
+                        result["decisions"].pop()
+                    else:
+                        result["decisions"][0]["matches"] = [99]
+                    return json.dumps(result)
+            return raw
+        rows = _rows(10)
+        kept, meta = review_report_evidence("問題", rows, mode="shadow", model="fake",
+            call_llm_fn=llm, batch_items=3,
+            _joint_pilot=_joint_pilot(authorize=lambda *_: active[0]),
+            _joint_observations=observed)
+        assert kept == rows and not observed
+        assert meta["status"] == "fallback"
+        assert meta["calls"] == len(calls) == 2  # no additional retry
+        assert "PRIVATE" not in json.dumps(meta)
