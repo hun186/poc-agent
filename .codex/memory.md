@@ -160,6 +160,6 @@
 
 - #743 VERIFIED MERGED a162adf6c26cb7f284cf17e854a713823c81a526 (HEAD e309b836df07d7eeddc69e81f2fedff27cc0df2b), 11/11 Hosted, exact Codex clean 7490760002/no threads, UI matrix 146848275096/146848275748. Native expected SHA merge. Candidate explicit claimed runner context connects pre-round semantic positives to existing BatchSemanticAssessor via exact source/passage/targets/model/archived identity; live model/document grants for cached and fresh IO. No duplicate inference on identical positive pairs, no fabricated round or coverage shortcut; actual runner synthetic transport tests pending CI/Review. No automatic runtime composition/production egress, combined preparation, version-only fast path, necessity, deployment.
 
-- #744–747 detailed receipts archived at .codex/archive/memory.md-20261208-necessity-shadow.md; all operational/quality gates retained.
+- #744–748 detailed receipts archived at .codex/archive/memory.md-20261208-necessity-gain.md; all operational/quality gates retained.
 
-- #747 MERGED 189671a73b14c29594e74f9242d7a34585d63229, 9/9 Hosted CLEAN 7507254672. Candidate private necessity shadow reads verified initial, full-note counts, warning signals, ranks deficits; abstain/deep recommended/low priority candidate only, no dispatch change or gain claim. CI/Review pending.
+- #748 MERGED 60a5fdd0b1cbe0ef00d8cb1fbc744129e77e56ba, 6/6 Hosted CLEAN 7507454273. Candidate 11 scripted gain counterexamples test actual necessity shadow; expected 2 low-priority material misses, no dispatch change, no real quality/cost estimate. CI/Review pending.
