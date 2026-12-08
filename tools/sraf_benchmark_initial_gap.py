@@ -22,7 +22,8 @@ from agent.adaptive_retrieval.request_budget import RequestAdmissionBudget
 from agent.adaptive_retrieval.trusted_execution_loop import run_trusted_nround
 
 
-def gap_proposal(entity, core, expansion, *, enabled, receipt):
+def gap_proposal(entity, core, expansion, *, enabled, receipt,
+                 cooperative=False, concept_groups=()):
     """No document labels/IDs or ES responses in closure; one term per plan.
 
     Fixed synthetic initial prior favors the topic aspect, not an estimate
@@ -56,13 +57,24 @@ def gap_proposal(entity, core, expansion, *, enabled, receipt):
         if chosen is None:
             return json.dumps({"action": "stop", "reason_code": "NO_EXPECTED_GAIN",
                                "optional_terms": [], "target_aspects": []})
-        return json.dumps({"action": "search", "reason_code": "COVERAGE_GAP",
-                           "optional_terms": [vocabulary[chosen]], "target_aspects": [chosen]},
-                          ensure_ascii=False)
+        proposal = {"action": "search", "reason_code": "COVERAGE_GAP",
+                    "optional_terms": [vocabulary[chosen]], "target_aspects": [chosen]}
+        if cooperative:
+            # Same lexical replacement as the existing controlled cooperative
+            # benchmark. Initial priority may change order, not vocabulary,
+            # concept boundaries, original question, date or required entity.
+            selected = [t for t in expansion if t.casefold() in seen or t == vocabulary[chosen]]
+            optional = [*core, *selected]
+            groups = ([[t for t in group if t in optional] for group in concept_groups]
+                      if concept_groups else [optional])
+            proposal.update(optional_terms=optional,
+                            replacement_core_terms=[entity],
+                            replacement_term_groups=[[entity], *groups])
+        return json.dumps(proposal, ensure_ascii=False)
     return propose
 
 
-def run_initial_gap_pairs(client, index, docs, cases):
+def run_initial_gap_pairs(client, index, docs, cases, *, cooperative=False):
     info = client.info().body
     _require(info["cluster_name"] == CLUSTER and info["version"]["number"] == SERVER_VERSION
              and index.startswith("sraf-benchmark-"), "invalid_controlled_benchmark_scope")
@@ -94,9 +106,11 @@ def run_initial_gap_pairs(client, index, docs, cases):
                 transport = _CountedES(client, index, known, case.wrong_date, counts, violations)
                 planner = AdaptiveRetrievalPlanner(
                     gap_proposal(case.entity, case.core_terms, case.expansion,
-                                 enabled=enabled, receipt=receipt),
+                                 enabled=enabled, receipt=receipt, cooperative=cooperative,
+                                 concept_groups=case.concept_groups),
                     max_rounds=_CONFIG["rounds"], _arc_deep_hint_enabled=True,
-                    _arc_deep_candidate_expansion_enabled=True)
+                    _arc_deep_candidate_expansion_enabled=not cooperative,
+                    _cooperative_lexical_enabled=cooperative)
                 c = AdaptiveRequestCoordinator(
                     constraints=scope, budget=budget, planner=planner,
                     term_groups=((case.entity,), *((term,) for term in case.core_terms)),
@@ -146,6 +160,13 @@ def run_initial_gap_pairs(client, index, docs, cases):
                 projection = {row.pair: row for row in result._report_rows}
                 _require(all(row.doc_id in case.relevant for row in projection.values()),
                          "gap_pair_projection")
+                completed_cooperative = 0
+                if cooperative:
+                    executed = c._executed_lexical
+                    _require(len(executed) == len(c.history)
+                             and all(x.record is row for x, row in zip(executed, c.history)),
+                             "cooperative_history_not_attested")
+                    completed_cooperative = sum(x.record.number > 1 for x in executed)
                 arms[enabled] = (
                     {"rounds": len(result.rounds), "termination": c.safe_progress()["termination"],
                      "es_admissions": counts["pit_open"] + counts["search"], **counts,
@@ -153,7 +174,8 @@ def run_initial_gap_pairs(client, index, docs, cases):
                      "elapsed_ms": elapsed, "semantic_sources": len(support),
                      "semantic_recall": len(support) / len(truth),
                      "canonical_report_rows": len(projection),
-                     "first_replan": receipt[0] if receipt else None},
+                     "first_replan": receipt[0] if receipt else None,
+                     **({"completed_cooperative_rounds": completed_cooperative} if cooperative else {})},
                     c.history[0], projection, support)
             a, a_first, a_projection, a_support = arms[False]
             b, b_first, b_projection, b_support = arms[True]
@@ -167,6 +189,7 @@ def run_initial_gap_pairs(client, index, docs, cases):
                           "exact_report_projection_parity":
                               a_projection == b_projection if comparable else None})
         return {"scope": "real_es_synthetic_corpus_deterministic_gap_planner",
+                "lexical_strategy": "cooperative" if cooperative else "optional_only",
                 "initial_prior": "synthetic_fixed_topic_gap_not_actual_initial",
                 "same_read_only_index": True, "actual_llm": False,
                 "production_activation": False, "cases": pairs,
