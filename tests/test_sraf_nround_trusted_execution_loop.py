@@ -3278,3 +3278,124 @@ def test_cooperative_novelty_rechecks_exact_ledger_and_repeated_strategy(monkeyp
     with pytest.raises(ValueError, match="unchanged_next_round_query"):
         bind_next_round_plan(constraints=scope, history=history, decision=decision,
                              _cooperative_enabled=True, _executed_lexical=executed)
+
+
+@pytest.mark.parametrize("scenario", ["helps", "hurts", "neutral"])
+def test_initial_gap_strategy_matched_retrieval_counterexamples(monkeypatch, scenario):
+    """Execute real bounded PIT/Builder/evaluator/planner on scripted transport.
+
+    The query-sensitive fixture fixes the mapping before either arm runs.
+    It is deliberately adversarial, not a real ES ranking or model benchmark.
+    The initial advisory is synthetic, not a persisted ordinary report grant.
+    Only this deterministic test callback uses the shared ranking policy;
+    the production coordinator/planner prompt and selection remain unchanged.
+    """
+    from agent.adaptive_retrieval.initial_gap_priority import _rank_missing_positions
+    from test_sraf_nround_coordinator import scope as make_scope
+
+    monkeypatch.setenv("SRAF_ARC_MODE", "shadow")
+    monkeypatch.setenv("SRAF_ARC_STRATEGY", "shadow")
+    constraints = make_scope()
+    targets = ("甲軸", "後續影響")
+    vocabulary = {targets[0]: "外交聲明", targets[1]: "合作措施"}
+    # Fixed query-to-document mapping; neither planner callback sees this
+    # mapping nor the semantic oracle or expected output.
+    initial_doc = "A"
+    good_doc = "B"
+    routes = {
+        "helps": {vocabulary[targets[0]]: initial_doc, vocabulary[targets[1]]: good_doc},
+        "hurts": {vocabulary[targets[0]]: good_doc, vocabulary[targets[1]]: initial_doc},
+        "neutral": {term: good_doc for term in vocabulary.values()},
+    }[scenario]
+
+    class QuerySensitiveES(FakeES):
+        def search(self, **kwargs):
+            self.calls.append(("search", kwargs))
+            self.searches.append(kwargs)
+            # Inspect the actual compiled query, not the planner output.
+            serialized = json.dumps(kwargs["body"]["query"], ensure_ascii=False)
+            matched = [term for term in routes if term in serialized]
+            assert len(matched) <= 1
+            if not matched:
+                assert len(self.searches) == 1
+                return _verified_page(initial_doc)
+            return _verified_page(routes[matched[0]])
+
+    def run(enabled):
+        plans, semantic_calls = [], []
+        # Both arms use precisely the same current deficits, vocabulary and
+        # limits. Only the first replan can use the initial gap tie-breaker.
+        def propose(prompt, *, system_prompt):
+            payload = json.loads(prompt.split("\n", 1)[1])
+            history = payload["prior_rounds"]
+            last = history[-1]
+            missing = tuple(last["missing_aspects"])
+            assert missing == targets
+            data = payload["arc_advisory_read_only"]["missing_aspect_deficits"]
+            assert [d["missing_aspect_position"] for d in data] == list(range(len(missing)))
+            current = tuple((d["additional_evidence_needed"],
+                             d["additional_distinct_sources_needed"]) for d in data)
+            assert current == ((0, 1), (0, 1))
+            initial = {targets[1]: (2, 2)} if enabled and len(history) == 1 else {}
+            baseline, candidate = _rank_missing_positions(missing, current, initial)
+            order = candidate if enabled else baseline
+            seen = {t for row in history for t in row["search_terms"]}
+            selected = next(missing[i] for i in order if vocabulary[missing[i]] not in seen)
+            plans.append(selected)
+            return json.dumps({
+                "action": "search", "reason_code": "COVERAGE_GAP",
+                "optional_terms": [vocabulary[selected]], "target_aspects": [selected],
+            }, ensure_ascii=False)
+
+        def assess(target, passage):
+            semantic_calls.append(1)
+            # Independent synthetic truth: both documents' dated fixture
+            # passages support both targets. No decision-derived label.
+            return (target.label in targets and passage.date_iso == D0
+                    and passage.text in ("甲軸乙軸丙軸資訊第0筆", "甲軸乙軸丙軸資訊第1筆"))
+
+        budget = RequestAdmissionBudget(clock=lambda: 0.0, max_es_calls=24,
+                                         max_rounds=4, max_planner_calls=3)
+        c = AdaptiveRequestCoordinator(
+            constraints=constraints,
+            term_groups=(("甲軸",), ("乙軸",), ("丙軸",)),
+            effective_terms=("甲軸", "乙軸", "丙軸"), budget=budget,
+            planner=AdaptiveRetrievalPlanner(propose, max_rounds=4,
+                                             _arc_deep_hint_enabled=True))
+        evaluator = RequestWideCoverageEvaluator(
+            constraints=constraints, target_aspects=(targets[1],),
+            min_evidence_per_target=2, min_sources_per_target=2)
+        es = QuerySensitiveES()
+        result = _run(c, constraints, evaluator, es, assessor=assess, max_rounds=4)
+        assert c.safe_progress()["termination"] == "SUFFICIENT"
+        assert c.history[-1].coverage_sufficient and c.history[-1].request_wide
+        assert not c.history[-1].missing_aspects
+        assert c.history[-1].known_sources == 2
+        assert len(result._report_rows) == 4
+        assert len(result.rounds) == budget.rounds_started == len(es.searches)
+        assert len(plans) == len(result.rounds) - 1
+        metrics = {
+            "rounds": len(result.rounds), "planner_callbacks": len(plans),
+            "es_admissions": 24 - budget.snapshot().remaining_es_calls,
+            "pit_closes": sum(k == "close" for k, _ in es.calls),
+            "semantic_callbacks": len(semantic_calls),
+            "canonical_rows": len(result._report_rows),
+        }
+        return metrics, plans, result._report_rows
+
+    baseline, a_plans, a_rows = run(False)
+    candidate, b_plans, b_rows = run(True)
+    assert a_plans[0] == targets[0] and b_plans[0] == targets[1]
+    assert a_rows == b_rows  # exact canonical report projection, not only counts
+    expected = {"helps": (3, 2), "hurts": (2, 3), "neutral": (2, 2)}[scenario]
+    assert (baseline["rounds"], candidate["rounds"]) == expected
+    for metrics in (baseline, candidate):
+        assert metrics["es_admissions"] == metrics["rounds"] * 2
+        assert metrics["pit_closes"] == metrics["rounds"]
+        assert metrics["planner_callbacks"] == metrics["rounds"] - 1
+    print("SRAF_INITIAL_GAP_STRATEGY_PAIR=" + json.dumps({
+        "scenario": scenario, "baseline": baseline, "candidate": candidate,
+        "exact_report_projection_parity": True, "both_coverage_sufficient": True,
+        "scope": "synthetic_query_sensitive_transport_controlled_planner",
+        "actual_es": False, "actual_llm": False, "production_activation": False,
+    }, sort_keys=True))
