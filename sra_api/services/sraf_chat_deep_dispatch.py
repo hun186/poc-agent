@@ -18,9 +18,12 @@ from api.services.report_job_store import InitialReportRef, _INITIAL_ARCHIVE_MAX
 from agent.es.ordinary_scope_receipt import (
     OrdinaryScopeReceipt, OrdinaryContentObservation, OrdinaryContentRow,
     OrdinaryEvidenceObservation, OrdinaryPromptObservation, OrdinarySourceObservation,
+    OrdinaryJointReviewObservation,
     _canonical_row, _MAX_EVIDENCE_BYTES, _MAX_EVIDENCE_ROWS,
 )
 from api.services.turn_execution import AgentTurnResult
+from agent.adaptive_retrieval.coverage_evaluator import RequestWideCoverageEvaluator
+from agent.utils.report_evidence_review import JointReviewObservation
 from api.services.sraf_chat_deep_turn import (
     ChatDeepTurn, prepare_chat_deep_turn, replay_chat_deep_turn, resolve_deep_admission,
     DeepRuntimeUnavailable,
@@ -207,6 +210,71 @@ def _prepare_ordinary_handoff_candidate(state, identity, ordinary):
             identity.principal.subject, binding, identity.key, ordinary.session_id,
             ordinary.request_id, initial.snapshot_sha256, intent, content, evidence, prompt)
     except Exception:
+        return None
+
+
+@dataclass(frozen=True, repr=False)
+class OrdinaryJointHandoffAdvisory:
+    """Count-only planning input; never evidence sufficiency or egress authority."""
+    _candidate: OrdinaryHandoffCandidate
+    _observation: OrdinaryJointReviewObservation
+    # ordered per-target counts, excluding truncated and empty notes
+    support: tuple[tuple[int, int], ...]
+
+    def safe_audit(self):
+        return {"targets": len(self.support),
+                "targets_with_no_full_note_support": sum(e == 0 for e, _ in self.support),
+                "full_note_support_pairs": sum(e for e, _ in self.support),
+                "coverage_sufficient": False, "request_wide_attested": False}
+
+
+def _prepare_joint_handoff_advisory(state, identity, ordinary):
+    """Independently bind exact owner, saved initial, compiled targets and prompt.
+
+    No new IO beyond the existing read-only admission/snapshot verification.
+    Counts are a lower-bound advisory over observed proposals, not truth,
+    negative evidence, proof of report coverage, or a reason to suppress jobs.
+    """
+    candidate = _prepare_ordinary_handoff_candidate(state, identity, ordinary)
+    if candidate is None:
+        return None
+    try:
+        observed = ordinary.ordinary_joint_review
+        if (type(observed) is not OrdinaryJointReviewObservation
+                or (observed.session_id, observed.request_id, observed.question_digest,
+                    observed.turn_key, observed.prompt_digest) !=
+                   (candidate.session_id, candidate.request_id, candidate.content.question_digest,
+                    candidate.turn_key, candidate.prompt.prompt_digest)
+                or type(observed.review) is not JointReviewObservation
+                or observed.review.question_digest != candidate.content.question_digest
+                or type(observed.final_matches) is not tuple
+                or tuple(w for w, _ in observed.final_matches) != candidate.prompt.final
+                or candidate.prompt.review_removed
+                or len(observed.review.rows) != len(observed.final_matches)):
+            return None
+        evaluator = RequestWideCoverageEvaluator(
+            constraints=candidate.intent.constraints, target_aspects=candidate.intent.target_aspects)
+        targets = tuple((t.kind, t.label) for t in evaluator.targets)
+        if observed.review.targets != targets:
+            return None
+        reviewed = {ref: ids for ref, _, ids in observed.review.rows}
+        if len(reviewed) != len(observed.final_matches):
+            return None
+        evidence = [set() for _ in targets]
+        sources = [set() for _ in targets]
+        for witness, matches in observed.final_matches:
+            if (type(matches) is not tuple or reviewed.get(witness.ref_no) != matches
+                    or any(type(i) is not int or not 0 <= i < len(targets) for i in matches)
+                    or tuple(sorted(set(matches))) != matches):
+                return None
+            if witness.note_status != "full":
+                continue
+            for i in matches:
+                evidence[i].add(witness.source.row_digest)
+                sources[i].add((witness.source.index, witness.source.document_id))
+        return OrdinaryJointHandoffAdvisory(
+            candidate, observed, tuple((len(e), len(s)) for e, s in zip(evidence, sources)))
+    except (ValueError, TypeError, AttributeError, KeyError, OverflowError, RecursionError):
         return None
 
 
