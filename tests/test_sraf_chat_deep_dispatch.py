@@ -383,7 +383,7 @@ def _canonical_handoff_hits():
     return hits
 
 
-def _handoff_fixture(tmp_path, monkeypatch, *, canonical=False, joint=False, truncated=False):
+def _handoff_fixture(tmp_path, monkeypatch, *, canonical=False, joint=False, truncated=False, joint_all=False):
     import json
     from agent.es.ordinary_scope_receipt import OrdinaryScopeCapture
     from agent.utils.citations import compress_evidence
@@ -433,8 +433,9 @@ def _handoff_fixture(tmp_path, monkeypatch, *, canonical=False, joint=False, tru
     c.observe_tool_evidence(rows)
     c.end_tool(success=True)
     c.observe_report_evidence(rows)
-    c.observe_prompt_selection(rows[:1])
-    compact = compress_evidence(rows[:1], _observe_row=c.observe_compressed_row)
+    picked = rows if joint_all else rows[:1]
+    c.observe_prompt_selection(picked)
+    compact = compress_evidence(picked, _observe_row=c.observe_compressed_row)
     packed = compact if canonical else [{"ref_no": x["ref_no"], "note": x["note"]} for x in compact]
     if truncated:
         packed[0]["note"] = packed[0]["note"][:5] + "…"
@@ -1227,3 +1228,95 @@ def test_private_joint_handoff_advisory_bound_to_current_initial_and_compiled_ta
     else:
         assert advisory is None
     assert state.report_job_store.list_owned_summaries(owner_kind="user", owner_id="owner") == []
+
+
+def _necessity_usage(count=2):
+    return {
+        "schema": "sraf_report_evidence_usage_v1", "selection_mode": "strong_first",
+        "llm_skipped_incomplete": False, "llm_skipped_no_evidence": False,
+        "incoming": 2, "strong": 2, "weak": 0, "picked": count, "compressed": count,
+        "llm_input": count, "incoming_identified_sources": 2,
+        "picked_identified_sources": count, "llm_input_identified_sources": count,
+        "max_for_llm": 120, "prompt_chars": 100, "truncated_notes": 0, "truncated_titles": 0,
+        "review": {"schema": "sraf_report_evidence_review_v1", "mode": "shadow",
+                   "status": "shadow", "reason": "none", "anomaly": False,
+                   "before": count, "after": count, "proposed_removed": 0, "removed": 0,
+                   "calls": 1, "batches": 1, "input_chars": 100, "elapsed_ms": 1,
+                   "batch_items_limit": 125, "batch_char_limit": 24000},
+        "citation_labels": {"schema": "sraf_report_citation_labels_v1",
+                            "status": "labels_match", "labels_seen": count,
+                            "unique_labels": count, "unmapped_labels": 0,
+                            "allowed_reference_count": count},
+        "evidence_information": {"schema": "sraf_report_evidence_information_v1",
+                                 "status": "measured_only", "rows": count,
+                                 "total_visible_chars": 500, "short_notes": 0, "date_only_notes": 0},
+    }
+
+
+@pytest.mark.parametrize("case,expected,reason", [
+    ("clean", "LOW_PRIORITY_CANDIDATE", "no_mechanical_gap_observed"),
+    ("sparse", "DEEP_RECOMMENDED", "target_support_deficits"),
+    ("truncated", "DEEP_RECOMMENDED", "partial_notes"),
+    ("incomplete", "DEEP_RECOMMENDED", "incomplete_search"),
+    ("citation", "DEEP_RECOMMENDED", "citation_labels_not_confirmed"),
+    ("short", "DEEP_RECOMMENDED", "information_quantity_warning"),
+    ("review_warning", "DEEP_RECOMMENDED", "review_warning"),
+    ("weak", "DEEP_RECOMMENDED", "weak_evidence_present"),
+    ("missing", "ABSTAIN", "joint_observation_unavailable"),
+    ("disabled", "ABSTAIN", "shadow_not_enabled"),
+    ("metrics", "ABSTAIN", "initial_quality_signals_unavailable"),
+    ("count_mismatch", "ABSTAIN", "initial_quality_signals_unavailable"),
+    ("revoked", "ABSTAIN", "joint_observation_unavailable"),
+])
+def test_initial_necessity_shadow_is_read_only_and_never_suppresses_dispatch(
+        tmp_path, monkeypatch, case, expected, reason):
+    import copy
+    from api.services import sraf_chat_deep_dispatch as dispatch
+    from api.services.sraf_initial_necessity import (
+        NecessityShadowPolicy, evaluate_auto_necessity_shadow)
+
+    auth, state, identity, ordinary, disk, _ = _handoff_fixture(
+        tmp_path, monkeypatch, joint=case != "missing",
+        joint_all=case != "sparse", truncated=case == "truncated")
+    usage = _necessity_usage(1 if case == "sparse" else 2)
+    if case == "incomplete":
+        ordinary.output["result_incomplete"] = True
+    elif case == "citation":
+        usage["citation_labels"].update(status="no_labels", labels_seen=0, unique_labels=0)
+    elif case == "short":
+        usage["evidence_information"].update(status="limited_text")
+    elif case == "review_warning":
+        usage["review"].update(anomaly=True, reason="high_rejection_rate", proposed_removed=1)
+    elif case == "weak":
+        usage.update(strong=1, weak=1)
+    elif case == "metrics":
+        usage.pop("citation_labels")
+    elif case == "count_mismatch":
+        usage["evidence_information"]["rows"] = 1
+    elif case == "revoked":
+        auth.reject_user("owner", rejected_by="operator")
+    ordinary.output["evidence_usage"] = usage
+    disk["structured_history"][ordinary.session_id][ordinary.turn_id] = copy.deepcopy(ordinary.output)
+    before = copy.deepcopy(ordinary.output)
+    decision = evaluate_auto_necessity_shadow(state, identity, ordinary,
+        policy=None if case == "disabled" else NecessityShadowPolicy())
+    audit = decision.safe_audit()
+    assert audit["recommendation"] == expected and reason in audit["reasons"]
+    assert audit["coverage_sufficient"] is False
+    assert audit["request_wide_attested"] is False
+    assert audit["dispatch_changed"] is False
+    assert audit["calibrated_gain_estimate"] is None
+    assert (audit["targets"] is None) == (expected == "ABSTAIN")
+    assert ordinary.output == before
+    assert state.report_job_store.list_owned_summaries(owner_kind="user", owner_id="owner") == []
+    if case in ("clean", "sparse", "disabled", "metrics"):
+        job, created = dispatch.admit_after_ordinary(state, identity, ordinary)
+        assert created and job.job_id
+        assert job.status == "queued"
+
+
+def test_necessity_policy_rejects_invalid_thresholds():
+    from api.services.sraf_initial_necessity import NecessityShadowPolicy
+    for kwargs in ({"min_evidence": True}, {"min_evidence": 0}, {"min_sources": 11}):
+        with pytest.raises(ValueError, match="invalid_necessity_shadow_policy"):
+            NecessityShadowPolicy(**kwargs)
