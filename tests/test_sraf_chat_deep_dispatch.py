@@ -1320,3 +1320,122 @@ def test_necessity_policy_rejects_invalid_thresholds():
     for kwargs in ({"min_evidence": True}, {"min_evidence": 0}, {"min_sources": 11}):
         with pytest.raises(ValueError, match="invalid_necessity_shadow_policy"):
             NecessityShadowPolicy(**kwargs)
+
+
+# Hand-authored counterexamples, not sampled model outputs. The reference
+# fact sets are fixed independently of the shadow rule and its thresholds.
+# Equal initial mechanical signals deliberately admit different outcomes.
+_NECESSITY_GAIN_CASES = (
+    # id, initial signals, initial claims, deep claims (None = unverified)
+    ("redundant", "clean", ("response", "cooperation"), ("response", "cooperation")),
+    ("hidden_condition", "clean", ("response", "cooperation"), ("response", "cooperation", "condition")),
+    ("hidden_correction", "clean", ("response", "wrong_deadline"), ("response", "deadline")),
+    ("new_error", "clean", ("response", "cooperation"), ("response", "cooperation", "wrong_deadline")),
+    ("deep_unverified", "clean", ("response", "cooperation"), None),
+    ("sparse_gain", "sparse", ("response",), ("response", "cooperation")),
+    ("sparse_redundant", "sparse", ("response",), ("response",)),
+    ("partial_gain", "incomplete", ("response", "cooperation"), ("response", "cooperation", "condition")),
+    ("warning_redundant", "citation", ("response", "cooperation"), ("response", "cooperation")),
+    ("unknown_gain", "missing", ("response",), ("response", "cooperation")),
+    ("unknown_outcome", "missing", ("response",), None),
+)
+_NECESSITY_GOLD_FACTS = frozenset(("response", "cooperation", "condition", "deadline"))
+_NECESSITY_MATERIAL_FACTS = frozenset(("cooperation", "condition", "deadline"))
+_NECESSITY_FIXTURE_TEXT = {
+    "response": "模擬聯合國外交回應已公布。",
+    "cooperation": "模擬合作計畫已獲確認。",
+    "condition": "模擬合作計畫仍有必要的生效條件。",
+    "deadline": "模擬期限為八月底。",
+    "wrong_deadline": "模擬期限為九月底。",
+}
+
+
+def _label_synthetic_marginal_gain(initial, deep):
+    """Reference annotation on scripted facts, independent of Evidence counts.
+
+    No positive gain credit for lost supported facts or newly unsupported
+    claims; unknown outcomes never count as safe skips. Correcting an
+    unsupported claim counts as material even without additional facts.
+    """
+    if deep is None:
+        return "UNKNOWN", False
+    initial, deep = set(initial), set(deep)
+    good = _NECESSITY_GOLD_FACTS
+    new_valid = (deep - initial) & good
+    removed_error = (initial - deep) - good
+    lost_valid = (initial - deep) & good
+    introduced_error = (deep - initial) - good
+    material = bool(new_valid & _NECESSITY_MATERIAL_FACTS or removed_error)
+    if lost_valid or introduced_error:
+        return "REGRESSION", material
+    return ("MATERIAL_GAIN" if material else "NO_MATERIAL_GAIN"), material
+
+
+def test_necessity_shadow_matched_gain_counterexamples(tmp_path, monkeypatch):
+    """Actual shadow on paired synthetic initial/deep factual annotations.
+
+    This is an adversarial decision test, not a retrieval/model/report E2E,
+    statistical quality calibration or actual compute savings experiment.
+    """
+    import copy
+    import json
+    from collections import Counter
+    from api.services.sraf_initial_necessity import (
+        NecessityShadowPolicy, evaluate_auto_necessity_shadow)
+
+    matrix = Counter()
+    critical_misses = 0
+    for case, signals, initial_claims, deep_claims in _NECESSITY_GAIN_CASES:
+        path = tmp_path / case
+        path.mkdir()
+        with monkeypatch.context() as patch:
+            _, state, identity, ordinary, disk, _ = _handoff_fixture(
+                path, patch, joint=signals != "missing", joint_all=signals != "sparse")
+            usage = _necessity_usage(1 if signals == "sparse" else 2)
+            if signals == "incomplete":
+                ordinary.output["result_incomplete"] = True
+            if signals == "citation":
+                usage["citation_labels"].update(status="no_labels", labels_seen=0, unique_labels=0)
+            ordinary.output["answer"] = " ".join(_NECESSITY_FIXTURE_TEXT[x] for x in initial_claims)
+            ordinary.output["evidence_usage"] = usage
+            disk["structured_history"][ordinary.session_id][ordinary.turn_id] = copy.deepcopy(ordinary.output)
+            before = copy.deepcopy(ordinary.output)
+            # Run the production candidate logic before inspecting outcome.
+            decision = evaluate_auto_necessity_shadow(
+                state, identity, ordinary, policy=NecessityShadowPolicy())
+            label, material = _label_synthetic_marginal_gain(initial_claims, deep_claims)
+            matrix[(decision.recommendation, label)] += 1
+            critical_misses += int(decision.recommendation == "LOW_PRIORITY_CANDIDATE" and material)
+            assert decision.safe_audit()["dispatch_changed"] is False
+            assert decision.safe_audit()["calibrated_gain_estimate"] is None
+            assert ordinary.output == before
+            assert state.report_job_store.list_owned_summaries(owner_kind="user", owner_id="owner") == []
+
+    assert matrix == Counter({
+        ("LOW_PRIORITY_CANDIDATE", "NO_MATERIAL_GAIN"): 1,
+        ("LOW_PRIORITY_CANDIDATE", "MATERIAL_GAIN"): 2,
+        ("LOW_PRIORITY_CANDIDATE", "REGRESSION"): 1,
+        ("LOW_PRIORITY_CANDIDATE", "UNKNOWN"): 1,
+        ("DEEP_RECOMMENDED", "MATERIAL_GAIN"): 2,
+        ("DEEP_RECOMMENDED", "NO_MATERIAL_GAIN"): 2,
+        ("ABSTAIN", "MATERIAL_GAIN"): 1,
+        ("ABSTAIN", "UNKNOWN"): 1,
+    })
+    assert critical_misses == 2
+    low = sum(n for (d, _), n in matrix.items() if d == "LOW_PRIORITY_CANDIDATE")
+    # Deliberately NOT an acceptance gate for skip: a passing test proves
+    # the counterexample exists. Unknown and regression are separate bins.
+    print("SRAF_NECESSITY_GAIN_COUNTEREXAMPLES=" + json.dumps({
+        "cases": len(_NECESSITY_GAIN_CASES),
+        "matrix": {d: {o: matrix[d, o] for o in
+                      ("MATERIAL_GAIN", "NO_MATERIAL_GAIN", "REGRESSION", "UNKNOWN")}
+                   for d in ("LOW_PRIORITY_CANDIDATE", "DEEP_RECOMMENDED", "ABSTAIN")},
+        "hypothetical_low_priority_count": low,
+        "material_gain_misses": critical_misses,
+        "actual_jobs_suppressed": 0,
+        "shadow_only": True,
+        "reference": "hand_authored_synthetic_fact_annotations",
+        "actual_deep_report_generated": False,
+        "actual_llm": False,
+        "calibrated": False,
+    }, sort_keys=True))
