@@ -149,12 +149,7 @@
 - Archive-first reconciliation: exact pre-compaction main memory blob `bb0b69072f7359b7936227e042761f1618c6b1a0` retained at .codex/archive/memory.md-20261207-reconcile-733-734.md. Earlier #734 archive also retained. #703–708 detailed closed receipts archived; stage timing, Worker pair, default B/C, four-source stress, A wiring and matched controlled ABC remain documented in architecture §§7.15–7.19. Real model/quality/cost gates remain open.
 - #733 VERIFIED MERGED `9bb7392bf3772c643d455ff11a0f738a1432767f` (HEAD a96d8d0094ae9cf8be6da270ec36f90454713202): 6/6 Hosted workflows, exact-head formal Codex clean 7476982997, zero threads. Main unprotected/rulesets empty, protection detail endpoint 403, native merge expected SHA succeeded. Selected-job paired download UI; ordinary-only history, retention, actual deployed browser pending.
 
-- #734 VERIFIED MERGED `fa241b40d4a6ff7e27ee99df0de4ed157f610830`, HEAD 45bbd4e954c0400024d8f568e7b4b93d5eeacc13: 7/7 Hosted workflows, exact-head Codex clean 7477204716/7477449439, zero threads, main unprotected/rulesets empty, native expected SHA merge succeeded. Candidate source witness now adds builder/tool-selected/report-incoming three tiers (digest only), exact ordinal and transport identity, bounded fail-closed and no new authority. Actual builder and synthetic regression submitted; CI/Review pending. No final prompt, durable reuse, necessity, live LLM or deployment.
-
-
-- #735 VERIFIED MERGED e13a1ad282c7a636d4384da094ecc1704aaebdbf (HEAD 5ab3b5a0b01eab469ff7c5f3142a52ded0b82d7b): 14/14 Hosted workflows PASS incl isolated ES 47794328956, UI Python jobs 146544164422/146544165066, formal Codex clean 7477664958, P1 thread resolved after exact-head verification. Native expected SHA merge successful, main unprotected/rulesets empty. #736 candidate private report prompt witness tracks picked/compressed/final/review removed, note full/truncated/empty, typed field projection and exact prompt SHA after call return; no new authority, raw data persistence, provider calls or deployment. CI/review pending.
-
-- #736 VERIFIED MERGED c7a9051c3a614db0b7b85160c0746e70ef991142 (HEAD d94695eae1c344bb154957f56efb2b0a56839f0c): 9/9 Hosted workflows, exact-head Codex clean 7478930595/no threads; UI matrix 146560266690/146560267222 success. Native expected SHA merge successful. Candidate bounded canonical builder content with exact scoped message/session/request/question and private owner/scope/saved initial check; not wired into admission/Worker or storage, no provider calls. CI/Review pending.
+- Closed #734–736 detailed receipts preserved verbatim at .codex/archive/memory.md-20261208-eta-calibration.md (blob f7b97c78152b0b74b69985e2d8f3b5d382d9242f). No activation; active gates retained.
 
 - Previous detailed handoff records preserved verbatim at .codex/archive/memory.md-20261208-handoff-reuse.md (blob 05b8a9d2ce98a40ca9b83c0aa8e109bde11cce8e). #734–743 merged; no production activation.
 
@@ -163,3 +158,5 @@
 - #744–754 receipts archived at .codex/archive/memory.md-20261208-auto-deep-queue.md; gates retained.
 
 - #754 MERGED 4bc71b320f90263f75bd7f1650982e5c0780b49c, 6/6 CLEAN 7511220050. Real ES A1/A2 1/6 sufficient vs B1/B2 5/6; sources16→26, callbacks2226→2310, no initial-prior benefit. Keep off. Candidate opt-in queue priority/aging, FIFO default. CI/Review pending.
+
+- #755 VERIFIED MERGED 50fc2586b4662843b6775b7c9801bc8911017434, HEAD d90911ce1c8fdece7b656ea8b15bf38cbf2cd903, 7/7 Hosted, exact Codex CLEAN 7513402745, no threads, native expected SHA merge. Candidate offline ETA exact profile/phase, attested complete live cohort, chronological independent holdout, elapsed risk set, abstain on censored/failure/insufficient coverage; no runtime, live samples or UI. CI/Review pending; thresholds uncalibrated.
