@@ -169,6 +169,6 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 
 - [ ] #743 merged. Production document/model revision/egress, version fast path, necessity/dispatch/retention remain open.
 
-- #744–745 handoff measured results preserved at .codex/archive/backlog.md-20261208-joint-review.md (blob 7cd8db72519be0cd2cb4b85928078cc9f038cdf3); keep off. Necessity/dispatch/retention/model/document grants open.
+- #744–746 detailed receipts archived at .codex/archive/backlog.md-20261208-joint-handoff.md; retain all outstanding operational/quality gates.
 
-- [ ] #745 verified merged; verify joint ordinary review shadow candidate, then exact ordinary capture/necessity validation and independent quality/cost; no new calls, no deep witness or production activation.
+- [ ] #746 merged. Verify joint prompt handoff/advisory; necessity shadow, gap-directed retrieval, model/document egress, actual quality/cost, dispatch, retention, E2E remain open; no activation.
