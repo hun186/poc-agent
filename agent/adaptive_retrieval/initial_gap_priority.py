@@ -13,6 +13,21 @@ from .arc_deep_planner_hint import DeepPlannerHint, hint_scope_enabled
 from .contracts import QueryConstraints, RoundEvidenceSummary
 
 
+def _rank_missing_positions(missing, current, initial):
+    """Internal pure ranking, called only after validated inputs.
+
+    Shared with the controlled paired strategy experiment so the test does
+    not silently invent a different tie-breaking policy.
+    """
+    baseline = tuple(sorted(range(len(missing)),
+                            key=lambda i: (-current[i][1], -current[i][0], i)))
+    proposed = tuple(sorted(range(len(missing)),
+                            key=lambda i: (-current[i][1], -current[i][0],
+                                -initial.get(missing[i], (0, 0))[1],
+                                -initial.get(missing[i], (0, 0))[0], i)))
+    return baseline, proposed
+
+
 @dataclass(frozen=True, repr=False)
 class InitialGapPriority:
     constraints: QueryConstraints = field(repr=False)
@@ -65,12 +80,7 @@ class InitialGapPriority:
         initial = {self.targets[i][1]: (e, s) for i, e, s in self.gaps}
         # All currently missing targets remain. Initial gaps may only break
         # exact ties in current source/evidence deficit; no new target is added.
-        baseline = tuple(sorted(range(len(missing)),
-                                key=lambda i: (-current[i][1], -current[i][0], i)))
-        proposed = tuple(sorted(range(len(missing)),
-                                key=lambda i: (-current[i][1], -current[i][0],
-                                    -initial.get(missing[i], (0, 0))[1],
-                                    -initial.get(missing[i], (0, 0))[0], i)))
+        baseline, proposed = _rank_missing_positions(missing, current, initial)
         chosen = {missing.index(label) for label in selected}
         top = len(chosen)
         # Recheck only the local, read-only trusted provenance callback.
