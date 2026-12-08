@@ -447,12 +447,20 @@ def _generate_report_from_payload(
     # authority, while the model may return only ref_no relevance decisions.
     # Default OFF until independent live precision/latency acceptance.
     compressed_before_review = len(ev_compact)
+    review_model = os.getenv("REPORT_EVIDENCE_REVIEW_MODEL_ID") or REPORT_MODEL_ID
+    joint_pilot = capture.joint_review_pilot(original_question) if capture is not None else None
+    joint_observations = []
     reviewed_rows, evidence_review = review_report_evidence(
         original_question, compressed_for_llm["ev"],
         call_llm_fn=call_llm,
-        model=os.getenv("REPORT_EVIDENCE_REVIEW_MODEL_ID") or REPORT_MODEL_ID,
+        model=review_model,
         **({"mode": "off"} if restricted else {}),
+        **({"_joint_pilot": joint_pilot, "_joint_observations": joint_observations}
+           if joint_pilot is not None else {}),
     )
+    if joint_pilot is not None:
+        capture.observe_joint_review(joint_observations, compressed_for_llm["ev"],
+                                     status=evidence_review["status"], model=review_model)
     if evidence_review["status"] == "applied":
         allowed_refs = {row["ref_no"] for row in reviewed_rows}
         ev_compact = [row for row in ev_compact if row["ref_no"] in allowed_refs]
