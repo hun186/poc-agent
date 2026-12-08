@@ -210,12 +210,47 @@ def read_canonical_handoff(
 
 
 @dataclass(frozen=True, repr=False)
+class HandoffReuseContext:
+    """Explicit trusted runner composition, never derived from Job or HTTP.
+
+    check_model must independently attest the same concrete model/revision,
+    destination and configuration, not merely an equal display name.
+    """
+    policy: DeepScopePolicy
+    check_document: Callable[..., bool]
+    model_id: str
+    check_model: Callable[..., bool]
+
+
+def _passage_digest(passage):
+    from agent.adaptive_retrieval.evidence_ledger import _digest
+    return _digest((passage.text, passage.date_iso,
+                    passage.matched_event_times, passage.event_ids))
+
+
+@dataclass(frozen=True, repr=False)
 class HandoffFacetAdvisory:
     """Private preliminary semantic support, not request-wide sufficiency."""
     targets: tuple
     witnesses: tuple
     missing_targets: tuple[int, ...]
     batches: int
+    _model_id: str
+    _archive_digest: str
+    _source_map: tuple
+    _passage_digests: tuple
+
+    def _positive_targets(self, targets, row, concrete, model_id):
+        # No negative verdicts and no partial target-label matching.
+        if (model_id != self._model_id or targets != self.targets
+                or type(row) is not tuple or len(row) != 2):
+            return frozenset()
+        pair, passage = row
+        if (dict(self._source_map).get(pair[1]) != concrete
+                or dict(self._passage_digests).get(pair) != _passage_digest(passage)):
+            return frozenset()
+        return frozenset(w.target_index for w in self.witnesses
+                         if (w.evidence_digest, w.source_digest) == pair)
 
     def safe_audit(self):
         return {"targets": len(self.targets), "positive_witnesses": len(self.witnesses),
@@ -329,4 +364,6 @@ def assess_claimed_handoff(
                     or len({s for t, e, s in accepted if t == i}) < min_sources_per_target)
     live()
     return HandoffFacetAdvisory(targets, tuple(EvidenceFacetWitness(*item)
-                                            for item in sorted(accepted)), missing, len(batches))
+                                            for item in sorted(accepted)), missing, len(batches),
+                               model_id, archive.digest, tuple(sources.items()),
+                               tuple((pair, _passage_digest(passage)) for pair, passage in rows))

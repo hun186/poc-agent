@@ -84,6 +84,8 @@ on:
       - 'sra_api/services/report_job_store.py'
       - 'sra_api/services/sraf_handoff_archive.py'
       - 'sra_api/services/sraf_claimed_handoff.py'
+      - 'sra_api/services/sraf_nround_claimed_job_runner.py'
+      - 'agent/adaptive_retrieval/trusted_execution_loop.py'
       - 'sra_api/services/sraf_handoff_es_rebuild.py'
       - 'agent/adaptive_retrieval/evidence_ledger.py'
       - 'agent/adaptive_retrieval/request_budget.py'

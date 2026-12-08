@@ -102,6 +102,7 @@ def run_trusted_nround(
     _batch_limits: SemanticBatchLimits | None = None,
     _batch_authorize: Callable[..., bool] | None = None,
     _batch_call: Callable[..., str] | None = None,
+    _handoff_reuse_targets: Callable[..., frozenset[int]] | None = None,
 ) -> TrustedNroundExecutionResult:
     """Execute bounded real client calls but NEVER claim independent RBAC.
 
@@ -124,6 +125,9 @@ def run_trusted_nround(
                 or not callable(_batch_authorize) or not callable(_batch_call)
                 or semantic_assessor is not None or job_scope_binding is None
                 or _observation_capture is not None))  # legacy scalar comparison schema
+            or (_handoff_reuse_targets is not None and (
+                _batch_limits is None or not callable(_handoff_reuse_targets)
+                or coordinator._arc_deep_semantic_reuse_enabled is not True))
             or (job_scope_binding is None and
                 not callable(attest_whole_query_scope))
             or (job_scope_binding is not None and (
@@ -444,8 +448,17 @@ def run_trusted_nround(
                     # canonicalized pair includes exact ES source digest.
                     if targets is not evaluator.targets or pair[1] not in source_map:
                         raise TrustedNroundExecutionError("semantic_batch_reuse_identity")
-                    return frozenset(i for i, target in enumerate(targets)
-                                     if semantic_key(target, evidence, pair) in positive_semantic_keys)
+                    existing = frozenset(i for i, target in enumerate(targets)
+                                         if semantic_key(target, evidence, pair) in positive_semantic_keys)
+                    if _handoff_reuse_targets is None:
+                        return existing
+                    check_batch_live()
+                    prior = _handoff_reuse_targets(targets, row, source_map[pair[1]])
+                    check_batch_live()
+                    if (type(prior) is not frozenset
+                            or any(type(i) is not int or not 0 <= i < len(targets) for i in prior)):
+                        raise TrustedNroundExecutionError("handoff_semantic_reuse_identity")
+                    return existing | prior
 
                 def remember_batch(targets, rows, verdicts, reused_masks):
                     nonlocal batch_reuse_receipt
