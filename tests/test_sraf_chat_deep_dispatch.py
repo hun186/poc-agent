@@ -1471,3 +1471,74 @@ def test_initial_gap_priority_factory_binds_verified_initial_and_live_owner(tmp_
     else:
         assert priority is None
     assert state.report_job_store.list_owned_summaries(owner_kind="user", owner_id="owner") == []
+
+
+@pytest.mark.parametrize("policy,aged,allow_adaptive,expected", [
+    (None, False, True, "auto"),
+    (300, False, True, "ordinary"),
+    (300, True, True, "auto"),
+    (300, True, False, "ordinary"),
+    (300, False, False, "ordinary"),
+])
+def test_auto_deep_claim_priority_aging_and_hold(tmp_path, monkeypatch, policy, aged,
+                                                 allow_adaptive, expected):
+    from datetime import datetime, timedelta, timezone
+    from api.services import sraf_chat_deep_dispatch as dispatch
+
+    _, state, identity, ordinary, _, _ = _handoff_fixture(tmp_path, monkeypatch)
+    auto, created = dispatch.admit_after_ordinary(state, identity, ordinary)
+    assert created
+    store = state.report_job_store
+    normal, created = store.create(job_id="rpt_priority_normal", prompt="ordinary",
+        filename=None, session_id="s", model="m", options={},
+        metadata={"priority": "background"}, idempotency_key="ordinary-priority",
+        request_hash="ordinary-priority", owner_kind="service", owner_id="scheduler")
+    assert created
+    # Only modify timestamps in the disposable test DB, without sleeping.
+    now = datetime.now(timezone.utc)
+    with store._connect() as con:
+        for job, age in ((auto, 600 if aged else 20), (normal, 10)):
+            con.execute("UPDATE report_jobs SET created_at=? WHERE job_id=?",
+                        ((now - timedelta(seconds=age)).isoformat(), job.job_id))
+    selected = store.claim_next(allow_adaptive=allow_adaptive,
+                               _auto_deep_max_wait_seconds=policy)
+    assert selected.job_id == (auto.job_id if expected == "auto" else normal.job_id)
+    assert selected.status == "running"
+    other = normal if expected == "auto" else auto
+    assert store.get(other.job_id).status == "queued"
+    # Idempotent replay never creates or reprioritizes a new Job.
+    replay, created = dispatch.admit_after_ordinary(state, identity, ordinary)
+    assert not created and replay.job_id == auto.job_id
+    if not allow_adaptive:
+        assert store.claim_next(allow_adaptive=False,
+                               _auto_deep_max_wait_seconds=policy) is None
+
+
+def test_auto_deep_claim_priority_keeps_explicit_deep_and_atomic_claim(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import datetime, timedelta, timezone
+    from api.services import sraf_chat_deep_dispatch as dispatch
+    from api.services.sraf_adaptive_job_runtime import create_adaptive_job, AdaptiveJobIntent
+
+    _, state, identity, ordinary, _, _ = _handoff_fixture(tmp_path, monkeypatch)
+    auto, created = dispatch.admit_after_ordinary(state, identity, ordinary)
+    assert created
+    store = state.report_job_store
+    explicit, created = create_adaptive_job(store,
+        intent=AdaptiveJobIntent.from_options(auto.options, auto.prompt),
+        owner_id=auto.owner_id, owner_binding=auto.metadata["adaptive_owner_binding"],
+        idempotency_key="explicit-priority", max_active_jobs=10)
+    assert created
+    now = datetime.now(timezone.utc)
+    with store._connect() as con:
+        for job, age in ((auto, 20), (explicit, 10)):
+            con.execute("UPDATE report_jobs SET created_at=? WHERE job_id=?",
+                        ((now - timedelta(seconds=age)).isoformat(), job.job_id))
+    first = store.claim_next(_auto_deep_max_wait_seconds=300)
+    assert first.job_id == explicit.job_id
+    with ThreadPoolExecutor(2) as pool:
+        claimed = list(pool.map(lambda _: store.claim_next(
+            _auto_deep_max_wait_seconds=300), range(2)))
+    assert [j.job_id for j in claimed if j is not None] == [auto.job_id]
+    assert store.get(first.job_id).status == "running"
+    assert store.get(auto.job_id).status == "running"
