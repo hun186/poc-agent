@@ -169,6 +169,8 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 
 - [ ] #743 merged. Production document/model revision/egress, version fast path, necessity/dispatch/retention remain open.
 
-- #744–754 receipts archived at .codex/archive/backlog.md-20261208-auto-deep-queue.md; gates retained.
+- #744–754 receipts archived in .codex/archive/backlog.md-20261208-eta-calibration.md; operational/quality gates retained.
 
 - [ ] #754 merged. Verify queue priority aging; foreground/model coordination, ETA, actual paired gain-cost calibration, grants, version fast path, dispatch, retention, E2E open; no activation.
+
+- [ ] #755 merged opt-in priority/aging (FIFO default). Verify offline ETA calibration; authorized complete timing samples including failures/censoring and workload/load provenance, independent holdout, owner-safe API/UI only after calibration. Foreground/model priority and all earlier open gates retained.
