@@ -169,6 +169,6 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 
 - [ ] #743 merged. Production document/model revision/egress, version fast path, necessity/dispatch/retention remain open.
 
-- #744–753 receipts archived at .codex/archive/backlog.md-20261208-cooperative-gap-prior.md; operational/quality gates retained.
+- #744–754 receipts archived at .codex/archive/backlog.md-20261208-auto-deep-queue.md; gates retained.
 
-- [ ] #753 merged. Verify cooperative lexical gap-prior pair; independent paired gain-cost holdout, model/document grants, version fast path, dispatch, retention, priority/ETA, E2E open; no activation.
+- [ ] #754 merged. Verify queue priority aging; foreground/model coordination, ETA, actual paired gain-cost calibration, grants, version fast path, dispatch, retention, E2E open; no activation.
