@@ -104,8 +104,8 @@ jobs:
           python -m tools.sraf_retrieval_benchmark --run-isolated --documents 1000 --seed 43 --top-k 10 --suite challenge --handoff-rebuild
       - name: Real ES initial-gap priority matched pairs
         run: |
-          python -m tools.sraf_retrieval_benchmark --run-isolated --documents 1000 --seed 42 --top-k 10 --initial-gap-pair
-          python -m tools.sraf_retrieval_benchmark --run-isolated --documents 1000 --seed 43 --top-k 10 --suite challenge --initial-gap-pair
+          python -m tools.sraf_retrieval_benchmark --run-isolated --documents 1000 --seed 42 --top-k 10 --initial-gap-pair --cooperative-gap-pair
+          python -m tools.sraf_retrieval_benchmark --run-isolated --documents 1000 --seed 43 --top-k 10 --suite challenge --initial-gap-pair --cooperative-gap-pair
       - name: Remove disposable ES container
         if: always()
         run: docker rm -f sraf-benchmark-es || true
