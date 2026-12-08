@@ -48,11 +48,17 @@ def _failure_category(exc: Exception) -> str:
 
 
 class ReportJobWorker:
-    def __init__(self, store: ReportJobStore, reports_root: str | Path, poll_seconds: float = .2, *, adaptive_runtime=None, on_exit=None, hold_adaptive_queue: bool = False):
+    def __init__(self, store: ReportJobStore, reports_root: str | Path, poll_seconds: float = .2, *, adaptive_runtime=None, on_exit=None, hold_adaptive_queue: bool = False, _auto_deep_max_wait_seconds: int | None = None):
         # No production default or implicit provider policy. Explicit trusted
         # runtime composition is required before a deep job can execute.
         if type(hold_adaptive_queue) is not bool or (hold_adaptive_queue and adaptive_runtime is not None):
             raise ValueError("invalid_adaptive_claim_policy")
+        if (_auto_deep_max_wait_seconds is not None and (
+                type(_auto_deep_max_wait_seconds) is not int
+                or not 30 <= _auto_deep_max_wait_seconds <= 3600
+                or adaptive_runtime is None or hold_adaptive_queue)):
+            raise ValueError("invalid_auto_deep_claim_policy")
+        self._auto_deep_max_wait_seconds = _auto_deep_max_wait_seconds
         self._hold_adaptive_queue = hold_adaptive_queue
         self.adaptive_runtime = adaptive_runtime
         self._on_exit = on_exit
@@ -69,8 +75,13 @@ class ReportJobWorker:
     def run(self):
         try:
             while not self.stop_event.is_set():
-                job = (self.store.claim_next(allow_adaptive=False)
-                       if self._hold_adaptive_queue else self.store.claim_next())
+                if self._hold_adaptive_queue:
+                    job = self.store.claim_next(allow_adaptive=False)
+                elif self._auto_deep_max_wait_seconds is not None:
+                    job = self.store.claim_next(
+                        _auto_deep_max_wait_seconds=self._auto_deep_max_wait_seconds)
+                else:
+                    job = self.store.claim_next()
                 if not job: self.stop_event.wait(self.poll_seconds); continue
                 self.execute(job)
         finally:
