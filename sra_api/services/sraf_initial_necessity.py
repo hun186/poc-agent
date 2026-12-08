@@ -130,3 +130,36 @@ def evaluate_auto_necessity_shadow(state, identity, ordinary, *, policy=None):
             tuple(gaps), len(advisory.support), total)
     except (ValueError, TypeError, AttributeError, KeyError, OverflowError, RecursionError):
         return _unknown("initial_quality_signals_invalid")
+
+
+def prepare_initial_gap_priority(state, identity, ordinary, *, constraints, policy=None):
+    """Private same-process composition; not a durable worker handoff.
+
+    Independently revalidate the saved initial and current owner/target scope.
+    The exact constraints instance is supplied by the trusted coordinator
+    composition, not a caller-provided HTTP option. Only explicit shadow
+    policy is accepted. No grant to send the result to a model.
+    """
+    from agent.adaptive_retrieval.initial_gap_priority import InitialGapPriority
+
+    if type(policy) is not NecessityShadowPolicy:
+        return None
+    advisory = _prepare_joint_handoff_advisory(state, identity, ordinary)
+    if advisory is None or advisory._candidate.intent.constraints != constraints:
+        return None
+    decision = evaluate_auto_necessity_shadow(state, identity, ordinary, policy=policy)
+    if decision.recommendation != "DEEP_RECOMMENDED" or not decision._gaps:
+        return None
+
+    def current():
+        return (_prepare_joint_handoff_advisory(state, identity, ordinary) == advisory
+                and evaluate_auto_necessity_shadow(
+                    state, identity, ordinary, policy=policy) == decision)
+
+    if not current():
+        return None
+    try:
+        return InitialGapPriority(constraints, advisory._observation.review.targets,
+                                  decision._gaps, current)
+    except ValueError:
+        return None
