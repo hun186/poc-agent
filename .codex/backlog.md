@@ -169,4 +169,4 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 
 - [ ] #743 merged. Production document/model revision/egress, version fast path, necessity/dispatch/retention remain open.
 
-- [ ] #744 P1 fixed and exact corrected Review clean; remaining Hosted CI required. Dependent paired cost test on unchanged/changed evidence compares identical final scope/output across enabled/disabled with total costs. No actual LLM, no activation; require parent merge and dependent exact-head gates before adoption.
+- [ ] #744 merged; #745 paired experiment passed stacked base, retarget/revalidate main. No net gain; prioritize zero-extra-IO necessity and existing verdict reuse; no activation. Prior record .codex/archive/backlog.md-20261208-1138-handoff-results.md.
