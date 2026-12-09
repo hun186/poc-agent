@@ -116,3 +116,78 @@ def test_synthetic_and_other_profiles_do_not_inflate_sample_counts():
     samples = tuple(replace(s, profile=replace(PROFILE, origin="synthetic"))
                     for s in _cohort())
     assert _estimate(samples)["reason"] == "insufficient_at_risk_samples"
+
+
+def _planned_estimate(samples=None, **overrides):
+    from tools.sraf_eta_calibration import EtaPlannedRun, estimate_planned_remaining
+    baseline = _cohort()
+    plan = tuple(EtaPlannedRun(s.run_digest, s.group_digest, s.split) for s in baseline)
+    args = dict(profile=PROFILE, planned_runs=plan,
+                samples=baseline if samples is None else samples,
+                plan_frozen_epoch_ms=NOW-1_000_000, elapsed_ms=0,
+                as_of_epoch_ms=NOW, cohort_attested=True)
+    args.update(overrides)
+    return estimate_planned_remaining(**args)
+
+
+def test_complete_predeclared_cohort_reuses_calibration():
+    assert _planned_estimate() == _estimate()
+    assert _planned_estimate()["runtime_enabled"] is False
+
+
+@pytest.mark.parametrize("case,reason", [
+    ("missing", "incomplete_or_unplanned_cohort"),
+    ("extra", "incomplete_or_unplanned_cohort"),
+    ("duplicate", "duplicate_or_leaked_group"),
+    ("group", "cohort_plan_mismatch"),
+    ("split", "cohort_plan_mismatch"),
+    ("profile", "cohort_plan_mismatch"),
+    ("synthetic", "cohort_plan_mismatch"),
+    ("late_plan", "observation_predates_plan"),
+    ("unattested", "unverified_cohort"),
+    ("failed", "noncompletion_at_risk"),
+    ("censored", "censored_cohort"),
+    ("empty", "incomplete_or_unplanned_cohort"),
+])
+def test_planned_cohort_fails_closed_without_success_selection(case, reason):
+    samples = list(_cohort())
+    overrides = {}
+    if case == "missing":
+        samples.pop()
+    elif case == "extra":
+        samples.append(_sample(999, 5000, "holdout"))
+    elif case == "duplicate":
+        samples.append(samples[0])
+    elif case == "group":
+        samples[0] = replace(samples[0], group_digest="f"*64)
+    elif case == "split":
+        samples[0] = replace(samples[0], split="holdout")
+    elif case == "profile":
+        samples[0] = replace(samples[0], profile=replace(PROFILE, load_digest="f"*64))
+    elif case == "synthetic":
+        samples[0] = replace(samples[0], profile=replace(PROFILE, origin="synthetic"))
+    elif case == "late_plan":
+        overrides["plan_frozen_epoch_ms"] = NOW-200_000
+    elif case == "unattested":
+        overrides["cohort_attested"] = False
+    elif case == "failed":
+        samples[0] = replace(samples[0], outcome="failed")
+    elif case == "censored":
+        samples[0] = replace(samples[0], outcome="censored")
+    elif case == "empty":
+        samples.clear()
+    result = _planned_estimate(tuple(samples), **overrides)
+    assert result["reason"] == reason
+    assert result["status"] == "unknown"
+    assert result["lower_ms"] is result["upper_ms"] is None
+    assert result["runtime_enabled"] is False
+
+
+def test_invalid_planned_identity_cannot_calibrate():
+    from tools.sraf_eta_calibration import EtaPlannedRun
+    base = _cohort()
+    plan = tuple(EtaPlannedRun(s.run_digest, s.group_digest, s.split) for s in base)
+    assert _planned_estimate(planned_runs=plan + (plan[0],))["reason"] == "duplicate_or_leaked_group"
+    assert _planned_estimate(planned_runs=plan[:-1]+(replace(plan[-1], group_digest=plan[0].group_digest),))["reason"] == "duplicate_or_leaked_group"
+    assert _planned_estimate(planned_runs=list(plan))["reason"] == "invalid_cohort_plan"
+    assert _planned_estimate(plan_frozen_epoch_ms=True)["reason"] == "invalid_cohort_plan"
