@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '..', 'sra_api', 'static', 'report_jobs_ui.js'), 'utf8');
 const ids = ['authToken','prompt','filename','jobId','watchBtn','stopBtn','submitBtn','downloadBtn',
   'progressCard','message','phaseTitle','jobStatus','phaseElapsed','observation','lastChecked','failureMessage',
-  'nroundProgress','initialReportStatus','initialDownloadBtn','retrySubmitBtn','discardSubmitBtn','listJobsBtn','jobListMessage','jobRows','jobPrev','jobNext','jobPage','jobStatusFilter'];
+  'jobTiming','nroundProgress','initialReportStatus','initialDownloadBtn','retrySubmitBtn','discardSubmitBtn','listJobsBtn','jobListMessage','jobRows','jobPrev','jobNext','jobPage','jobStatusFilter'];
 const elements = Object.fromEntries(ids.map(id => [id, {
   value: '', hidden: false, disabled: false, textContent: '', className: '', handlers: {}, children: [],
   addEventListener(kind, fn) { this.handlers[kind] = fn; },
@@ -73,10 +73,15 @@ function progress(jobId, status, phase, long=false) {
 (async () => {
   elements.authToken.value = 'secret';
   elements.jobId.value = 'job-A';
-  planned.push(response(200, progress('job-A','running','agent_execution',true)));
+  const timed = progress('job-A','running','agent_execution',true);
+  timed.progress.timing = {queue_elapsed_seconds: 12, execution_elapsed_seconds: 45, total_elapsed_seconds: 57};
+  timed.progress.eta = {schema:'sraf_word_eta_status_v1',status:'unknown',reason:'live_cohort_unavailable',lower_ms:null,upper_ms:null};
+  planned.push(response(200, timed));
   fire('watchBtn');
   await tick();
   assert.match(elements.phaseTitle.textContent, /Agent/);
+  assert.match(elements.jobTiming.textContent, /排隊耗時：12 秒；執行耗時：45 秒；總耗時：57 秒/);
+  assert.match(elements.jobTiming.textContent, /尚無可靠預估/);
   assert.match(elements.message.textContent, /不能據此判定/);
   assert.equal(elements.downloadBtn.hidden, true);
   assert.equal(timers.size, 1);
@@ -87,6 +92,7 @@ function progress(jobId, status, phase, long=false) {
   scheduled.fn();
   await tick();
   assert.equal(elements.downloadBtn.hidden, false);
+  assert.doesNotMatch(elements.jobTiming.textContent, /剩餘時間/);
   assert.equal(timers.size, 0);
   planned.push(response(200, null, 'attachment; filename="requested-report.docx"'));
   await fire('downloadBtn');
@@ -154,6 +160,8 @@ function progress(jobId, status, phase, long=false) {
   assert.equal(elements.prompt.value, '');
   assert.equal(elements.jobId.value, 'job-C');
   assert.match(elements.phaseTitle.textContent, /等待/);
+  assert.match(elements.jobTiming.textContent, /執行耗時：尚未開始/);
+  assert.match(elements.jobTiming.textContent, /尚無可靠預估/);
   fire('stopBtn');
   assert.match(elements.message.textContent, /不會被取消/);
   assert.equal(timers.size, 0);
@@ -346,7 +354,7 @@ function progress(jobId, status, phase, long=false) {
   assert.equal(calls.at(-1).opts.headers.Authorization,'Bearer new-owner');
   assert.match(elements.nroundProgress.textContent,/已完成 1 輪/);
   assert.match(elements.nroundProgress.textContent,/正在搜尋相關資料/);
-  assert.match(elements.nroundProgress.textContent,/尚無可靠預估/);
+  assert.match(elements.jobTiming.textContent,/尚無可靠預估/);
   assert.doesNotMatch(elements.nroundProgress.textContent,/DO NOT RENDER/);
   assert.equal(elements.downloadBtn.hidden,true);
   async function nextDeep(job, sidecar) {

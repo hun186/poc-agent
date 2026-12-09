@@ -8,7 +8,7 @@ import zipfile
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
-from api.services.report_job_service import DEFAULT_REPORT_MODEL, create_job, browser_status_url as _browser_status_url
+from api.services.report_job_service import DEFAULT_REPORT_MODEL, create_job, browser_status_url as _browser_status_url, observed_job_timing, uncalibrated_word_eta
 from api.services.report_job_store import ADAPTIVE_JOB_OPTION, CHAT_DEEP_KEY_PREFIX, IdempotencyConflict, ReportJobAdmissionFull
 from api.security.models import AuthPrincipal
 from api.security.principal import require_scopes
@@ -61,13 +61,14 @@ def _view(job):
     result["browser_status_url"] = _browser_status_url(job.job_id)
     # A stage is an actual Worker checkpoint. Long duration is only a
     # clock-based observation, never proof of stalled SDK, GPU queue or timeout.
+    now = datetime.now(timezone.utc)
     active = job.status in ("queued", "running")
     elapsed = None
     if active and job.phase_updated_at:
         try:
             since = datetime.fromisoformat(job.phase_updated_at)
-            if since.tzinfo is not None:
-                elapsed = round(max(0.0, (datetime.now(timezone.utc) - since).total_seconds()), 3)
+            if since.utcoffset() is not None and since <= now:
+                elapsed = round((now - since).total_seconds(), 3)
         except (ValueError, TypeError, OverflowError):
             pass
     result["progress"] = {
@@ -80,6 +81,8 @@ def _view(job):
             "active" if active else "terminal"
         ),
         "failure_category": job.failure_category if job.status == "failed" else None,
+        "timing": observed_job_timing(job, now=now),
+        "eta": uncalibrated_word_eta(job),
     }
     return result
 
