@@ -20,7 +20,7 @@ GLM_BLOBS = {
     "czjLLM/infrastructure/__init__.py": "a97d1a603965cf7d1fd0d8831fdc45bacde6e3c7",
     "czjLLM/infrastructure/ollama_lb.py": "bfb2a49748425f99c86db7c8d7ab422f4247bfd2",
     "czjLLM/utilities/__init__.py": "b564387d837d2222aa255eef33d57818120d81af",
-    "czjLLM/utilities/atomic_io.py": "4025b9d4e87f5ba3e04b8fea3e232792be6aa8e",
+    "czjLLM/utilities/atomic_io.py": "4025b9d4e87f5ba3e04b08fea3e232792be6aa8e",
     "czjLLM/utilities/slice_merge.py": "3be2bd7050a846e098fbd7dc4ef288292389520c",
 }
 ENDPOINT = "http://127.0.0.1:1"
@@ -56,6 +56,8 @@ print("SRAF_INTEROP_RESULT=" + json.dumps({"pid": os.getpid(), "result": result}
 def glm_root():
     raw = os.environ.get("SRAF_GLM_INTEROP_ROOT")
     if not raw:
+        if os.environ.get("SRAF_GLM_INTEROP_REQUIRED") == "1":
+            pytest.fail("dedicated interop requires a pinned GLM checkout")
         pytest.skip("explicit pinned GLM checkout required; dedicated CI must set it")
     root = Path(raw).resolve(strict=True)
     head = subprocess.check_output(
@@ -64,7 +66,9 @@ def glm_root():
     assert head == GLM_REF
     for path, sha in GLM_BLOBS.items():
         data = (root / path).read_bytes()
-        assert hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest() == sha
+        assert len(sha) == 40 and all(c in "0123456789abcdef" for c in sha), path
+        actual = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+        assert actual == sha, f"{path}: pinned blob mismatch"
     return root
 
 

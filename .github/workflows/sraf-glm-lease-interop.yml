@@ -35,5 +35,6 @@ jobs:
       - run: python -m pip install 'pytest>=8,<10'
       - name: Execute pinned real GLM and SRAF lifecycle in isolated state
         env:
+          SRAF_GLM_INTEROP_REQUIRED: '1'
           SRAF_GLM_INTEROP_ROOT: ${{ github.workspace }}/.interop-glm
         run: python -m pytest -q tests/test_sraf_glm_lease_interop.py
