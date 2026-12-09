@@ -70,6 +70,7 @@ on:
       - 'sra_api/services/sraf_deep_startup_config.py'
       - 'sra_api/services/sraf_deep_runtime_composition.py'
       - 'sra_api/services/report_job_worker.py'
+      - 'sra_api/services/sraf_worker_timing_capture.py'
       - 'tests/test_sraf_deep_lifespan.py'
       - 'sra_api/services/sraf_deep_grant_config.py'
       - 'sra_api/services/sraf_nround_local_models.py'

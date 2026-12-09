@@ -11,6 +11,7 @@ from api.services.sessions import ChatMessage
 from api.services.export_word_service import ExportWordService
 from api.services.turn_execution import execute_agent_turn
 from .report_job_store import ADAPTIVE_JOB_OPTION, ReportJobStore
+from .sraf_worker_timing_capture import OrdinaryWorkerTimingCapture
 
 def _failure_category(exc: Exception) -> str:
     """Best-effort classified *actual* failure, never infer a timeout by duration.
@@ -90,7 +91,7 @@ class ReportJobWorker:
                     self._on_exit()
                 except Exception:
                     logging.getLogger('uvicorn.error').error('SRAF report Worker cleanup failed')
-    def execute(self, job):
+    def execute(self, job, *, _eta_capture=None):
         # Legacy E2E/internal job-shaped callers did not expose options.
         # Durable ReportJob instances always have a decoded options dict.
         if ADAPTIVE_JOB_OPTION in getattr(job, "options", {}):
@@ -108,6 +109,12 @@ class ReportJobWorker:
         self.root.mkdir(parents=True, exist_ok=True)
         final = self.root / f"{job.job_id}.docx"
         temp = self.root / f".{job.job_id}.{os.getpid()}.{threading.get_ident()}.tmp"
+        capture = None
+        if (type(_eta_capture) is OrdinaryWorkerTimingCapture
+                and getattr(job, "status", None) == "running"
+                and getattr(job, "phase", None) == "agent_execution"
+                and _eta_capture._begin()):
+            capture = _eta_capture
         try:
             from agent.external_capabilities import (
                 CapabilityError, frozen_plan, requirement_acceptance_scope,
@@ -126,9 +133,13 @@ class ReportJobWorker:
                 turn = execute_agent_turn(payload=payload, request=None, session_id=job.session_id)
             if not self.store.update_phase(job.job_id, "docx_export"):
                 raise RuntimeError("report_job_phase_unavailable")
+            if capture is not None:
+                capture._mark("docx_export")
             content, _ = ExportWordService().build_docx_bytes(turn.output, filename=job.filename)
             if not self.store.update_phase(job.job_id, "finalizing"):
                 raise RuntimeError("report_job_phase_unavailable")
+            if capture is not None:
+                capture._mark("finalizing")
             with open(temp, "wb") as handle:
                 handle.write(content); handle.flush(); os.fsync(handle.fileno())
             if not zipfile.is_zipfile(temp): raise ValueError("Generated report is not a valid DOCX")
@@ -140,3 +151,28 @@ class ReportJobWorker:
                 job.job_id, type(exc).__name__[:80],
                 "Report generation failed", failure_category=_failure_category(exc),
             )
+        else:
+            if capture is not None:
+                self._finish_timing_capture(capture, job, "word_committed",
+                                            turn_id=turn.turn_id, basename=final.name)
+            return
+        if capture is not None:
+            self._finish_timing_capture(capture, job, "failed")
+
+    def _finish_timing_capture(self, capture, job, outcome, *, turn_id=None, basename=None):
+        # Ordinary complete/fail have no CAS result. Never infer success from
+        # a returned call alone; require exact durable terminal readback.
+        # Observation errors must not change the job or delete its artifact.
+        try:
+            row = self.store.get(job.job_id)
+            if row is None or row.started_at != job.started_at:
+                return
+            if outcome == "word_committed":
+                if (row.status, row.phase, row.turn_id, row.docx_basename) != (
+                        "completed", "completed", turn_id, basename):
+                    return
+            elif (row.status, row.phase) != ("failed", "failed"):
+                return
+            capture._finish(outcome)
+        except Exception:
+            pass
