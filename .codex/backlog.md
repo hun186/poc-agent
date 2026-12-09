@@ -173,4 +173,4 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 
 - [ ] #754 merged. Verify queue priority aging; foreground/model coordination, ETA, actual paired gain-cost calibration, grants, version fast path, dispatch, retention, E2E open; no activation.
 
-- [ ] #755 merged opt-in priority/aging (FIFO default). Verify offline ETA calibration; authorized complete timing samples including failures/censoring and workload/load provenance, independent holdout, owner-safe API/UI only after calibration. Foreground/model priority and all earlier open gates retained.
+- [ ] #755/#756 merged. Actual complete ETA cohorts, owner-safe API/UI, provider topology, atomic foreground/model admission, grant rechecks, fairness and E2E open. Candidate pure policy and integration audit: docs/operations/sraf_model_resource_coordination.md. No runtime wiring or activation. Preserve all earlier gates.
