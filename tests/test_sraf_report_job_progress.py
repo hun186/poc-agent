@@ -267,3 +267,97 @@ def test_status_view_explicit_eta_and_future_phase_abstention(tmp_path):
     assert view["progress"]["eta"]["status"] == "unknown"
     assert view["progress"]["eta"]["upper_ms"] is None
     assert view["progress"]["timing"]["queue_elapsed_seconds"] >= 0
+
+
+def test_explicit_worker_timing_capture_real_word_and_terminal_readback(tmp_path, monkeypatch):
+    from api.services.sraf_worker_timing_capture import OrdinaryWorkerTimingCapture
+    from api.services import sraf_worker_timing_capture as timing
+    store = new_store(tmp_path)
+    job = store.claim_next()
+    ticks = iter((1_000_000, 11_000_000, 21_000_000, 31_000_000))
+    # Patch module reference, not the shared time module used by other services.
+    from types import SimpleNamespace
+    monkeypatch.setattr(timing, "time", SimpleNamespace(
+        monotonic_ns=lambda: next(ticks), time_ns=lambda: 2_000_000_000_000_000_000))
+    monkeypatch.setattr(report_job_worker, "execute_agent_turn", lambda **kwargs:
+        AgentTurnResult("direct", "turn", "req", "hello", {"answer": "ok"}, {}))
+    capture = OrdinaryWorkerTimingCapture()
+    ReportJobWorker(store, tmp_path / "reports").execute(job, _eta_capture=capture)
+    assert store.get(job.job_id).status == "completed"
+    assert (tmp_path / "reports" / (job.job_id + ".docx")).exists()
+    result = capture.observation
+    assert result.outcome == "word_committed"
+    assert [(p.phase, p.duration_ms) for p in result.phases] == [
+        ("agent_execution", 30), ("docx_export", 20), ("finalizing", 10)]
+    assert "PRIVATE-PROMPT" not in repr(result)
+    assert job.job_id not in repr(result)
+    assert capture._begin() is False
+    assert capture.observation is result
+
+
+def test_explicit_worker_timing_capture_preserves_failure(tmp_path, monkeypatch):
+    from api.services.sraf_worker_timing_capture import OrdinaryWorkerTimingCapture
+    from api.services import sraf_worker_timing_capture as timing
+    from types import SimpleNamespace
+    store = new_store(tmp_path)
+    job = store.claim_next()
+    ticks = iter((1_000_000, 11_000_000))
+    monkeypatch.setattr(timing, "time", SimpleNamespace(
+        monotonic_ns=lambda: next(ticks), time_ns=lambda: 2_000_000_000_000_000_000))
+    def failed(**kwargs):
+        raise RuntimeError("PRIVATE-ERROR")
+    monkeypatch.setattr(report_job_worker, "execute_agent_turn", failed)
+    capture = OrdinaryWorkerTimingCapture()
+    ReportJobWorker(store, tmp_path / "reports").execute(job, _eta_capture=capture)
+    assert store.get(job.job_id).status == "failed"
+    assert capture.observation.outcome == "failed"
+    assert [(p.phase, p.duration_ms) for p in capture.observation.phases] == [
+        ("agent_execution", 10)]
+    assert "PRIVATE-ERROR" not in repr(capture.observation)
+
+
+@pytest.mark.parametrize("terminal_read", ["missing", "error", "not_committed"])
+def test_worker_timing_capture_abstains_on_unverified_terminal(tmp_path, monkeypatch, terminal_read):
+    from api.services.sraf_worker_timing_capture import OrdinaryWorkerTimingCapture
+    store = new_store(tmp_path)
+    job = store.claim_next()
+    monkeypatch.setattr(report_job_worker, "execute_agent_turn", lambda **kwargs:
+        AgentTurnResult("direct", "turn", "req", "hello", {"answer": "ok"}, {}))
+    orig_get = store.get
+    def read(job_id):
+        if terminal_read == "error":
+            raise RuntimeError("readback unavailable")
+        if terminal_read == "missing":
+            return None
+        return job
+    monkeypatch.setattr(store, "get", read)
+    capture = OrdinaryWorkerTimingCapture()
+    ReportJobWorker(store, tmp_path / "reports").execute(job, _eta_capture=capture)
+    assert orig_get(job.job_id).status == "completed"
+    assert (tmp_path / "reports" / (job.job_id + ".docx")).exists()
+    assert capture.observation is None
+
+
+def test_worker_timing_capture_default_off(tmp_path, monkeypatch):
+    from api.services import sraf_worker_timing_capture as timing
+    store = new_store(tmp_path)
+    job = store.claim_next()
+    def forbidden(self):
+        pytest.fail("default worker must not start capture")
+    monkeypatch.setattr(timing.OrdinaryWorkerTimingCapture, "_begin", forbidden)
+    monkeypatch.setattr(report_job_worker, "execute_agent_turn", lambda **kwargs:
+        AgentTurnResult("direct", "turn", "req", "hello", {"answer": "ok"}, {}))
+    ReportJobWorker(store, tmp_path / "reports").execute(job)
+    assert store.get(job.job_id).status == "completed"
+
+
+def test_timing_capture_rejects_reversed_monotonic_clock(monkeypatch):
+    from api.services import sraf_worker_timing_capture as timing
+    from types import SimpleNamespace
+    ticks = iter((20_000_000, 10_000_000))
+    monkeypatch.setattr(timing, "time", SimpleNamespace(
+        monotonic_ns=lambda: next(ticks), time_ns=lambda: 2_000_000_000_000_000_000))
+    capture = timing.OrdinaryWorkerTimingCapture()
+    assert capture._begin()
+    capture._finish("failed")
+    assert capture.observation is None
