@@ -232,6 +232,30 @@
     controls();
     if (text) message(text);
   }
+  function renderTiming(job) {
+    const node = $('jobTiming');
+    if (!node) return; // Older page markup remains compatible.
+    const timing = job.progress.timing;
+    const seconds = value => typeof value === 'number' && Number.isFinite(value) &&
+      value >= 0 && value <= Number.MAX_SAFE_INTEGER ? Math.floor(value) + ' 秒' : '無法確認';
+    const queue = timing ? seconds(timing.queue_elapsed_seconds) : '無法確認';
+    const execution = timing ? seconds(timing.execution_elapsed_seconds) : '無法確認';
+    const total = timing ? seconds(timing.total_elapsed_seconds) : '無法確認';
+    let summary = '排隊耗時：' + queue + '；執行耗時：' +
+      (job.status === 'queued' ? '尚未開始' : execution) + '；總耗時：' + total + '。';
+    // Only the fixed unknown/not-applicable contract is supported in this
+    // release. Never render arbitrary numeric bounds or remote reason text.
+    if (!terminal.has(job.status)) {
+      const eta = job.progress.eta;
+      const queued = job.status === 'queued' && eta &&
+        eta.schema === 'sraf_word_eta_status_v1' && eta.status === 'unknown' &&
+        eta.reason === 'queue_not_calibrated';
+      summary += ' Word 完成剩餘時間：尚無可靠預估。' +
+        (queued ? ' 目前仍在排隊，尚無可靠的排隊預估。' : '');
+    }
+    node.textContent = summary;
+    node.hidden = false;
+  }
   function update(job) {
     const progress = job.progress;
     if (job.job_id !== currentId || !Object.prototype.hasOwnProperty.call(statuses, job.status) ||
@@ -239,6 +263,7 @@
       throw new Error('invalid_contract');
     }
     $('progressCard').hidden = false;
+    renderTiming(job);
     $('phaseTitle').textContent = phases[progress.phase];
     $('jobStatus').textContent = statuses[job.status];
     $('phaseElapsed').textContent = typeof progress.elapsed_seconds === 'number' &&
@@ -339,7 +364,7 @@
           ? stops[data.termination] : '未確認';
         summary += ' 檢索停止原因：' + reason + '；不等於 Word 已完成。';
       }
-      if (!terminal.has(job.status)) {
+      if (!terminal.has(job.status) && !$('jobTiming')) {
         summary += ' 預估剩餘時間：尚無可靠預估。';
       }
       node.textContent = summary;

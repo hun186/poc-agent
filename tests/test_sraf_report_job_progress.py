@@ -204,3 +204,66 @@ def test_wrapped_urllib3_response_body_timeout_marks_real_timeout(tmp_path, monk
     assert result["progress"]["failure_category"] == "timeout"
     assert "PRIVATE-TOKEN" not in str(result)
     assert "PRIVATE-ENDPOINT" not in str(result)
+
+
+def test_observed_job_timing_and_explicit_eta_abstention(tmp_path):
+    from dataclasses import replace
+    from api.services.report_job_service import observed_job_timing, uncalibrated_word_eta
+    store = new_store(tmp_path)
+    base = store.get("rpt_progress")
+    now = datetime(2026, 12, 9, 4, 0, tzinfo=timezone.utc)
+    created = (now - timedelta(seconds=90)).isoformat()
+    started = (now - timedelta(seconds=60)).isoformat()
+    finished = (now - timedelta(seconds=10)).isoformat()
+    queued = replace(base, created_at=created)
+    running = replace(queued, status="running", started_at=started, phase="agent_execution")
+    completed = replace(running, status="completed", finished_at=finished, phase="completed")
+    cancelled = replace(queued, status="cancelled", finished_at=finished)
+    assert observed_job_timing(queued, now=now) == {
+        "queue_elapsed_seconds": 90, "execution_elapsed_seconds": None, "total_elapsed_seconds": 90}
+    assert observed_job_timing(running, now=now) == {
+        "queue_elapsed_seconds": 30, "execution_elapsed_seconds": 60, "total_elapsed_seconds": 90}
+    assert observed_job_timing(completed, now=now) == {
+        "queue_elapsed_seconds": 30, "execution_elapsed_seconds": 50, "total_elapsed_seconds": 80}
+    assert observed_job_timing(cancelled, now=now) == {
+        "queue_elapsed_seconds": 80, "execution_elapsed_seconds": None, "total_elapsed_seconds": 80}
+    assert uncalibrated_word_eta(queued)["reason"] == "queue_not_calibrated"
+    assert uncalibrated_word_eta(running)["reason"] == "live_cohort_unavailable"
+    for job in (completed, cancelled):
+        assert uncalibrated_word_eta(job)["status"] == "not_applicable"
+    for job in (queued, running, completed, cancelled):
+        eta = uncalibrated_word_eta(job)
+        assert eta["lower_ms"] is eta["upper_ms"] is None
+        assert eta["completion_guaranteed"] is False
+        assert "PRIVATE-PROMPT" not in repr(eta)
+
+
+def test_observed_timing_rejects_inconsistent_or_future_clock(tmp_path):
+    from dataclasses import replace
+    from api.services.report_job_service import observed_job_timing
+    base = new_store(tmp_path).get("rpt_progress")
+    now = datetime.now(timezone.utc)
+    created = (now - timedelta(seconds=30)).isoformat()
+    base = replace(base, created_at=created)
+    for job in (
+        replace(base, created_at="2026-01-01T00:00:00"),
+        replace(base, created_at=(now + timedelta(seconds=10)).isoformat()),
+        replace(base, status="running", started_at=(now - timedelta(seconds=40)).isoformat()),
+        replace(base, status="running", started_at="invalid"),
+        replace(base, status="completed", finished_at=now.isoformat()),
+        replace(base, status="cancelled", finished_at=(now + timedelta(seconds=1)).isoformat()),
+        replace(base, status="queued", started_at=now.isoformat()),
+    ):
+        assert all(v is None for v in observed_job_timing(job, now=now).values())
+
+
+def test_status_view_explicit_eta_and_future_phase_abstention(tmp_path):
+    from dataclasses import replace
+    job = new_store(tmp_path).claim_next()
+    future = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
+    view = _view(replace(job, phase_updated_at=future))
+    assert view["progress"]["elapsed_seconds"] is None
+    assert view["progress"]["observation"] == "duration_unavailable"
+    assert view["progress"]["eta"]["status"] == "unknown"
+    assert view["progress"]["eta"]["upper_ms"] is None
+    assert view["progress"]["timing"]["queue_elapsed_seconds"] >= 0
