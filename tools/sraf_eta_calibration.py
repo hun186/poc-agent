@@ -129,3 +129,61 @@ def estimate_remaining(*, profile, samples, elapsed_ms, as_of_epoch_ms,
             "holdout_at_risk": m, "estimate_scope": "word_completion",
             "lower_ms": lower, "upper_ms": upper, "holdout_covered": covered,
             "completion_guaranteed": False, "runtime_enabled": False}
+
+
+
+@dataclass(frozen=True, repr=False)
+class EtaPlannedRun:
+    """Private operator-predeclared identity, not a job admission or grant."""
+    run_digest: str
+    group_digest: str
+    split: str
+
+
+def estimate_planned_remaining(*, profile, planned_runs, samples,
+                               plan_frozen_epoch_ms, elapsed_ms,
+                               as_of_epoch_ms, cohort_attested=False):
+    """Validate complete predeclared phase cohort before existing calibration.
+
+    One exact profile per plan. Missing phase entry, incomplete collection,
+    or an unplanned receipt fails closed. A failed/censored observation is
+    retained, never replaced with a successful run. Freeze time and operator
+    attestation must be independently verified; these values are not signatures
+    or proof that the plan was actually registered before execution.
+    """
+    if not _valid_profile(profile) or profile.origin != "authorized_live":
+        return _unknown("unverified_live_profile")
+    if cohort_attested is not True:
+        return _unknown("unverified_cohort")
+    if (type(planned_runs) is not tuple or not 1 <= len(planned_runs) <= 512
+            or type(samples) is not tuple or len(samples) > 512
+            or type(plan_frozen_epoch_ms) is not int
+            or type(as_of_epoch_ms) is not int
+            or not 0 <= plan_frozen_epoch_ms <= as_of_epoch_ms
+            or any(type(p) is not EtaPlannedRun
+                   or not _digest(p.run_digest) or not _digest(p.group_digest)
+                   or type(p.split) is not str
+                   or p.split not in ("development", "holdout")
+                   for p in planned_runs)):
+        return _unknown("invalid_cohort_plan")
+    planned = {p.run_digest: p for p in planned_runs}
+    if (len(planned) != len(planned_runs)
+            or len({p.group_digest for p in planned_runs}) != len(planned_runs)):
+        return _unknown("duplicate_or_leaked_group")
+    if any(not _valid_sample(sample) for sample in samples):
+        return _unknown("invalid_receipts")
+    observed = {sample.run_digest: sample for sample in samples}
+    if len(observed) != len(samples):
+        return _unknown("duplicate_or_leaked_group")
+    if observed.keys() != planned.keys():
+        return _unknown("incomplete_or_unplanned_cohort")
+    for run_digest, sample in observed.items():
+        plan = planned[run_digest]
+        if (sample.profile != profile or sample.group_digest != plan.group_digest
+                or sample.split != plan.split):
+            return _unknown("cohort_plan_mismatch")
+        if sample.observed_end_epoch_ms - sample.duration_ms < plan_frozen_epoch_ms:
+            return _unknown("observation_predates_plan")
+    return estimate_remaining(profile=profile, samples=samples,
+                              elapsed_ms=elapsed_ms, as_of_epoch_ms=as_of_epoch_ms,
+                              cohort_attested=cohort_attested)
