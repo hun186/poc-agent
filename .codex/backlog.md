@@ -173,4 +173,4 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 
 - [ ] #754 merged. Verify queue priority aging; foreground/model coordination, ETA, actual paired gain-cost calibration, grants, version fast path, dispatch, retention, E2E open; no activation.
 
-- [ ] #755–757 merged. Candidate private local atomic arbiter and concurrent offline tests; verify exact HEAD CI/review. Actual shared provider topology/GLM authority, transport binding and post-wait grant rechecks, uncertain provider termination, starvation, ETA cohorts/API/UI and E2E remain open; no activation. See docs/operations/sraf_model_resource_coordination.md. Preserve all earlier gates.
+- [ ] #755–758 merged. Candidate guarded lifecycle contract; exact-head CI/review pending. Real authoritative lease owner (GLM shared pool/priority/quarantine), exact transport binding, provider termination evidence, topology, fairness, ETA cohorts/API/UI and E2E remain open. Do not wrap live calls with local arbiter or adapt TTL-only leases as termination proof. See docs/operations/sraf_model_resource_coordination.md. Preserve all earlier gates.

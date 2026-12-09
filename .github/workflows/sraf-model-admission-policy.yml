@@ -6,6 +6,8 @@ on:
       - 'tests/test_sraf_model_admission_policy.py'
       - 'agent/llm_utils/model_slot_arbiter.py'
       - 'tests/test_sraf_model_slot_arbiter.py'
+      - 'agent/llm_utils/model_lease_lifecycle.py'
+      - 'tests/test_sraf_model_lease_lifecycle.py'
       - '.github/workflows/sraf-model-admission-policy.yml'
   workflow_dispatch:
 permissions:
@@ -24,5 +26,5 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: python -m pip install 'pytest>=8,<10'
-      - run: python -m compileall -q agent/llm_utils/model_admission_policy.py tests/test_sraf_model_admission_policy.py agent/llm_utils/model_slot_arbiter.py tests/test_sraf_model_slot_arbiter.py
-      - run: python -m pytest -q tests/test_sraf_model_admission_policy.py tests/test_sraf_model_slot_arbiter.py
+      - run: python -m compileall -q agent/llm_utils/model_admission_policy.py tests/test_sraf_model_admission_policy.py agent/llm_utils/model_slot_arbiter.py tests/test_sraf_model_slot_arbiter.py agent/llm_utils/model_lease_lifecycle.py tests/test_sraf_model_lease_lifecycle.py
+      - run: python -m pytest -q tests/test_sraf_model_admission_policy.py tests/test_sraf_model_slot_arbiter.py tests/test_sraf_model_lease_lifecycle.py
