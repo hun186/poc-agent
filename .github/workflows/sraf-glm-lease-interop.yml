@@ -1,0 +1,39 @@
+name: SRAF GLM pinned cross-process lease interop (offline provider)
+on:
+  pull_request:
+    paths:
+      - 'tests/test_sraf_glm_lease_interop.py'
+      - 'agent/llm_utils/model_lease_lifecycle.py'
+      - '.github/workflows/sraf-glm-lease-interop.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  interop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.10', '3.11']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: hun186/GenerativeLanguageModel
+          ref: 96667a9dcb49ee06b7371341508692d38c1f9d26
+          path: .interop-glm
+          persist-credentials: false
+          sparse-checkout: |
+            czjLLM/infrastructure
+            czjLLM/utilities
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: python -m pip install 'pytest>=8,<10'
+      - name: Execute pinned real GLM and SRAF lifecycle in isolated state
+        env:
+          SRAF_GLM_INTEROP_ROOT: ${{ github.workspace }}/.interop-glm
+        run: python -m pytest -q tests/test_sraf_glm_lease_interop.py
