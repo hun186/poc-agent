@@ -11,7 +11,7 @@ from api.services.sessions import ChatMessage
 from api.services.export_word_service import ExportWordService
 from api.services.turn_execution import execute_agent_turn
 from .report_job_store import ADAPTIVE_JOB_OPTION, ReportJobStore
-from .sraf_worker_timing_capture import OrdinaryWorkerTimingCapture
+from .sraf_worker_timing_capture import OrdinaryWorkerTimingCapture, DeepWorkerTimingCapture
 
 def _failure_category(exc: Exception) -> str:
     """Best-effort classified *actual* failure, never infer a timeout by duration.
@@ -98,13 +98,29 @@ class ReportJobWorker:
             # Never fall through to the ordinary Agent, even on denial,
             # missing configuration or an invalid persisted intent.
             from api.services.sraf_adaptive_job_runtime import AdaptiveJobRuntime
+            capture = None
+            if (type(_eta_capture) is DeepWorkerTimingCapture
+                    and getattr(job, "status", None) == "running"
+                    and getattr(job, "phase", None) == "agent_execution"
+                    and _eta_capture._begin()):
+                capture = _eta_capture
             try:
                 if type(self.adaptive_runtime) is not AdaptiveJobRuntime:
                     raise ValueError("adaptive_runtime_unavailable")
                 self.root.mkdir(parents=True, exist_ok=True)
-                self.adaptive_runtime.execute(self.store, job, self.root)
+                if capture is None:
+                    self.adaptive_runtime.execute(self.store, job, self.root)
+                else:
+                    self.adaptive_runtime.execute(self.store, job, self.root,
+                                                  _eta_capture=capture)
             except Exception:
                 self.store.fail_adaptive_claim(job)
+                if capture is not None:
+                    self._finish_timing_capture(capture, job, "failed")
+            else:
+                if capture is not None:
+                    self._finish_timing_capture(capture, job, "word_committed",
+                                                basename=f"{job.job_id}.docx")
             return
         self.root.mkdir(parents=True, exist_ok=True)
         final = self.root / f"{job.job_id}.docx"
