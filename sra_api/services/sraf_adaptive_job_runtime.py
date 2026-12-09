@@ -200,7 +200,7 @@ class AdaptiveJobRuntime:
             if not _model_name(self.report_model_id):
                 raise ValueError("adaptive_runtime_model_invalid")
 
-    def execute(self, store: ReportJobStore, job: ReportJob, reports_root: Path) -> None:
+    def execute(self, store: ReportJobStore, job: ReportJob, reports_root: Path, *, _eta_capture=None) -> None:
         intent = AdaptiveJobIntent.from_options(job.options, job.prompt)
         c = intent.constraints
         if (job.owner_kind != "user" or not job.owner_id
@@ -336,5 +336,6 @@ class AdaptiveJobRuntime:
             report_call=self.report_call, report_model_id=self.report_model_id,
             check_question_branches=self.check_question_branches,
             query_for_snippet=c.question[:2048],
+            **({"_eta_capture": _eta_capture} if _eta_capture is not None else {}),
         )
         outcome.generate_and_publish_word(reports_root)
