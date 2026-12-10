@@ -271,3 +271,54 @@ def test_arc_a2b_invalid_model_payload_is_unavailable_not_empty():
     assert build_proposal_input("甲" * (MAX_QUERY_CHARS + 1), original) is None
     assert build_proposal_input("甲", []) is None
     assert parse_proposal('[[],[]]', original, excluded={"甲"}) == original
+
+
+@pytest.mark.parametrize("trusted", [False, True])
+def test_regional_language_prompt_one_call_and_existing_es_evidence_path(monkeypatch, trusted):
+    """Controlled model response verifies wiring, not real translation quality."""
+    query = "分析日本經濟與貨幣政策"
+    cores = ["日本經濟", "貨幣政策"]
+    calls = []
+    monkeypatch.setenv("TOPIC_LLM_URL", "http://unused.invalid")
+    monkeypatch.setattr(query_terms, "extract_manual_terms_from_query", lambda _q: [])
+    # Isolate the alias path; production OpenCC retains its existing behavior.
+    monkeypatch.setattr(query_terms, "expand_zh_script_variants", lambda term: [term])
+
+    def transport(prompt, *, system_prompt):
+        calls.append((prompt, system_prompt))
+        if system_prompt == query_terms.KEYWORD_EXTRACTION_SYSTEM_PROMPT:
+            return json.dumps(cores, ensure_ascii=False)
+        assert system_prompt == query_terms.SYNONYM_EXPANSION_SYSTEM_PROMPT
+        for rule in ("地域感知多語同義詞擴充", "不限中英文", "1～2 種當地語言",
+                     "日本経済", "金融政策", "実質賃金", "春闘", "不新增語言欄位",
+                     "不確定就省略", "不得因語種選擇改變原本語意軸"):
+            assert rule in system_prompt
+        assert query in prompt
+        return json.dumps({"日本經濟": ["Japanese economy", "日本経済"],
+                           "貨幣政策": ["monetary policy", "金融政策"]}, ensure_ascii=False)
+
+    if trusted:
+        monkeypatch.setattr(query_terms, "call_llm", lambda *a, **k: pytest.fail("ordinary fallback"))
+        output = query_terms.compute_effective_terms(query, model_call=transport)
+    else:
+        monkeypatch.setattr(query_terms, "call_llm", transport)
+        output = query_terms.compute_effective_terms(query)
+    core, grouped, _, _, effective, axes = output
+    assert len(calls) == 2  # one extraction and one expansion, no language call
+    assert core == cores
+    assert axes == [{"日本經濟", "Japanese economy", "日本経済"},
+                    {"貨幣政策", "monetary policy", "金融政策"}]
+    assert match_topic("日本経済と金融政策の動向", "", "", axes)[0]
+    assert not match_topic("日本経済の動向", "", "", axes)[0]
+    assert not match_topic("日本経済と春闘の動向", "", "", axes)[0]
+    body = build_main_query_body(
+        query=query, must_high_value=False, must_selected=False, size=5,
+        date_from=None, date_to=None, selected_boost=6.0, high_value_boost=2.5,
+        recency_boost=False, recency_field="importDT", recency_scale="30d",
+        core_terms=core, syn_terms=[v for values in grouped.values() for v in values],
+        all_terms=effective,
+    )
+    serialized = json.dumps(body, ensure_ascii=False)
+    for term in ("日本経済", "金融政策"):
+        assert '"match_phrase": {"multidim_event_json.evidence_snippets.text": "' + term + '"}' in serialized
+    assert "春闘" not in effective
