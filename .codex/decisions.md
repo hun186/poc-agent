@@ -163,3 +163,5 @@
 - `.codex/archive/architecture.md-20261213-bucket-review-compaction.md` — exact pre-compaction content and blob `b173070fcd9139c4bc7e88a7589a3bbcaf45659d`.
 - `.codex/archive/decisions.md-20261213-bucket-review-compaction.md` — exact pre-compaction content and blob `d124f8736bee2923d1387e80ddca98a055ef0d7b`.
 Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived files were fetched back and exact blob SHA and decoded content matched before active rewrite. Prior archive links and full historical receipts are retained in these snapshots. Read archived material only for specific historical investigation; current code and exact-head receipts supersede old candidate status.
+
+- ETA ledger design: one exact cohort per explicit private database, append-only via supported API, independent plan fingerprint and complete-roster check. Never replace a failure with success. Do not conflate local database completeness with independent attestation, live calibration or runtime permission.
