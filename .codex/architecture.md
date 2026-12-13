@@ -1,4 +1,4 @@
-# System Architecture — SRAF (compacted 2026-11-12)
+# System Architecture — SRAF (compacted 2026-12-13)
 
 ## Current Summary
 - **Core and boundaries:** Production FastAPI ASGI `app.py` / `sra_api/` (`api/` compatibility namespace), real Agent/LLM, Elasticsearch, SQL Server, DOCX/Word. `agent/` owns routing/retrieval/refinement/report generation; `data_ingestion/` owns ingest. This is real production code, not a mocked/demo API.
@@ -33,66 +33,11 @@
 - **2026-11-12 #402 report trace candidate on merged #401 main:** `agent/utils/report_evidence_trace.py` is a fixed-schema count-only logger invoked by `agent/report_agent.py` exactly before report-model call (plus fail-closed incomplete/empty skip branch), recording real memory counts at inbound, strong/weak pick, compression, field-packed Evidence, prompt characters, and existing note/title truncations; no raw Evidence, UUID, dates, prompt or model response. It removes unconditional raw per-Evidence stdout printing. `SRAF_EVIDENCE_TRACE=1` separately affects the retrieval builder and report-stage trace; random IDs are not request-correlated, no new public route, storage, ES/LLM call, queue or token count.
 
 
-## 2026-11-15 #397 P1-d — source-diverse report Evidence candidate (NOT MERGED)
-- Optional report-only selection stage between date/topic-verified Data Agent Evidence and `compress_evidence`: source-diverse, strong-first bounded by existing `REPORT_MAX_EVIDENCE_SNIPS`; default OFF. Reuses canonical `pick_doc_id`; does not change ES, Event/Timeline verification, source ingest, Report Job ownership or API contracts. Existing compression/citation numbering remains authoritative.
 
-
-## 2026-11-15 #397 P1-e — offline source-coverage comparison candidate (NOT MERGED)
-- Ancillary operator-only `tools/sraf_evidence_trace_compare.py` consumes two saved count-only log records with stdlib and emits only numeric deltas; independent of FastAPI, ES, LLM, SQL, Schedule/Handoff, runtime Report Jobs and DOCX. No persistent output or network activity.
-
-
-## 2026-11-15 #397 — Report Evidence count-only Word/OpenWebUI visibility (CANDIDATE, NOT MERGED)
-- Report Agent creates a numeric-only `evidence_usage` after actual field-selection/LLM-input boundary; the presenter validates fixed schema/mode/integer bounds before shared labels feed both `markdown_presenter._render_data_agent` and `docx.data_agent_section.add_data_agent_section`. Source identifiers/notes/prompts stay out; no new external search/LLM call. Raw log `SRAF_EVIDENCE_TRACE=1` remains separately opt-in.
-
-
-## 2026-11-15 #397 — Experimental request-shared structured Evidence candidate budget (CANDIDATE)
-- Evidence builder sets a shared parser budget only with explicit opt-in; parser may favor bounded `_source` for structured Event documents while preserving original within-block Event/Timeline identity, ES-hit ordinal and strict postfilter. Unstructured sources and default-off retain old inner_hits-first/20-per-doc semantics. Fixed whole-builder counts/scanned rows/text chars cap availability; no API or storage change.
-
-
-## 2026-11-15 — #397 P1-d / postfilter Evidence fairness (CANDIDATE, NOT MERGED)
-- Created separate double opt-in `SRAF_EVIDENCE_SHARED_SOURCE_BUDGET=1` AND `SRAF_EVIDENCE_VALID_FAIR_BUDGET=1`, leaving main/#411 shared-source mode and default OFF untouched. Pre-source parser quotas water-filled by original ES hit ordinal within 2048 scanned/parsed citations and 1MiB shared source text; a deterministic strong-first round robin limits only date/topic-validated Evidence to 1024. Fixed count-only trace records eligible/selected/not_selected. No ES re-query/LLM/SQL/auth changes. 
-- Synthetic 500+12 structured records, 980 wrong-date then 120 valid, invalid topic, later valid doc rescue, same UUID across indices, long text budget, and trace privacy tests. Hosted Python3.10/3.11 exact-head CI, formal Codex Review and real private ES/LLM/DOCX/performance acceptance are PENDING. Candidate quotas can still scan a bounded prefix and cannot prove exhaustive recall, perfect fairness or token budgets.
-
-## 2026-11-15 #413 B0 — independent multi-round strategy boundary (CANDIDATE)
-- Initial Data Agent/keyword extraction and original ES/Evidence/date pipeline are unchanged. New `agent/adaptive_retrieval/{contracts,planner}.py` is a callable, unconnected second-stage strategy planner with distinct Chinese prompt and strict, fail-closed model-output schema.
-- Request-wide summaries and immutable, trusted-input original date/analysis-date/index/field/entity/keyword constraints are required before making decisions. The planner cannot execute ES, write Report Jobs, alter server-owned constraints or repair parsed dates by itself. Future adapter must preserve only SHOULD optional semantic terms, canonical date/topic checks and cross-round evidence dedup/monotonic checkpoints.
-
-## 2026-11-15 #413 asynchronous Report Job prerequisite (candidate; NOT MERGED)
-- Extend existing SQLite v2 ReportJobStore only; do not create a second queue. Store.create optionally performs one BEGIN IMMEDIATE idempotency/replay + queued/running admission-count + insert. HTTP Report Job submission uses REPORT_JOBS_MAX_ACTIVE (0 = historical unlimited). Worker remains single local daemon; admission is not a distributed GPU quota.
-- A new CAS queued→cancelled transition permits immediate queued-job cancellation by its verified owner/admin through existing RBAC. No in-flight cancellation, no cross-restart resume and no adaptive agent execution yet.
-
-
-## 2026-11-15 #406 candidate: Event-scoped weak rescue origin guard
-- Existing opt-in `agent/es/evidence_core/rescue.py` now consults `event_anchor.same_event_as_strict_anchor` after independent linked Event/Timeline date validation. `snippet.py` propagates internal Citation.block_index to EvidenceSnippet.block_index (never serialized in builder public JSON); structured multi-Event weak borrowing requires same source_hit_ordinal, same block_index and intersecting bounded Event IDs, whereas truly legacy nonstructured same-hit rescue remains unchanged. This is a *rescue gate*, not a query-level subject classifier, trusted original-question anchor or live N-round function.
-
-
-## 2026-11-15 #406 per-request original report question propagation candidate
-- ReportAgent already gives DataAgent `question_raw`. DataAgent's `run_data_agent` establishes a bounded ContextVar before creating each fresh CodeAgent/ES tool instance. `bind_requirement_acceptance` now captures that value alongside (not replacing) the existing E2E acceptance scope; decorated Tool.forward restores the question within each worker-thread call, resetting after every call. No service/global state or ES tool-generated arguments are trusted as the original. This is private transport plumbing for future subject shadow, **not** a new permission or a report selection rule.
-
-
-## 2026-11-15 #406 original subject shadow integration (candidate)
-- The existing ReportAgent → DataAgent `question_raw` source is carried to new per-request ES tool instances via #427 scoped worker execution. `ESSearchNews.forward` now passes `get_original_report_question()` through an internal optional `original_question` parameter to canonical `build_hits_and_evidence`. Only under existing Evidence Trace, builder parses the conservative #426 explicit subject marker (not LLM keywords) and injects a value object into `topic_shadow.observe_topic_shadow`. Counts record direct literal subject presence vs not present among date-qualified rejected two-group slices, with no raw content output, no ES/LLM extra call, and no change in report admission. Real multi-Event document-context borrowing remains later work, not implicitly authorized by metadata.
-
-
-## 2026-11-15 #406 trace-only Event-local subject borrowing (candidate)
-- `agent/es/evidence_core/topic_shadow.py` now divides rejected two-group, nonliteral subject passages into (a) same structured Event/block as an already date-validated strict TEXT-only, original-question-subject Evidence source, and (b) no such provable context. Uses the existing `event_anchor.same_event_as_strict_anchor` to preserve ES-hit and per-block Event identity; legacy same-document context intentionally cannot qualify as *same Event*. Per-hit and global anchor caps bound worst-case comparisons. The entire stage is still within `SRAF_EVIDENCE_TRACE=1` and remains outside report Evidence admission and output API.
-
-
-## 2026-11-24 #413 — deep startup configuration boundary (candidate)
-- Server-owned `load_deep_startup_config` parses an explicit environment snapshot into immutable DeepGrantConfig and LocalDeepModels only. Absent/0 flag leaves the existing worker unchanged; no implicit model/index or provider calls. Next composition must validate the real ES transport and construct the live DeepScopePolicy from validated grant data and bind the exact policy/model callbacks to the existing worker before exposing deep admission. This candidate does not mount anything in lifespan.
-
-
-## 2026-11-25 #413 — chat retry boundary candidate
-- Internal sraf_chat_deep_turn shares explicit admission's exact Worker/store/policy resolution; authenticated account generation plus one validated client turn token derives a reserved key. A retry may look up the original accepted Job without re-running deep work, after rechecking current grant, original question, request hash and checkpoint. New admission and public chat response not wired by this candidate.
-
-
-## 2026-11-25 #413 — candidate real Chat dispatch integration
-- Startup freezes explicit auto opt-in and trusted browser base. Non-meta authenticated Markdown Chat gets private identity before ordinary execution, enables request-local ES receipt only for eligible turns, then after ordinary response, snapshot/session persistence and trace, exact compile + receipt/owner/policy comparison → existing atomic adaptive Job insert or verified replay → append status link. No provider calls or separate queue in dispatch. Default off; no actual OpenWebUI deployment tested.
-
-
-## 2026-11-25 #413 — portable deep runtime / ordinary-only isolation candidate
-- Deployment topology is operator-owned config, not a hardcoded endpoint or an implicit trust policy. Dedicated deep ES URL override preserves ordinary and ingestion settings; actual TLS identity always required. Explicit ordinary-only startup isolation disables deep policy/auto dispatch on typed configuration/setup failure and holds queued deep jobs in the existing SQLite queue. Unexpected runtime/shared infrastructure faults still fail startup. A stable server-side identity handoff is future work; no raw user headers or automatic transport downgrade.
-
+## Retained earlier retrieval and job architecture
+- #397 optional source-diverse report selection only between verified Evidence and compression; preserve canonical pick_doc_id/ref_no, strong-first, default-OFF and existing report caps. Count-only evidence_usage validated once for Word/Markdown; existing opt-in trace and offline numeric comparison independent of live queries. Shared source parser budget and fairness double opt-in preserve inner/source bounded union, numeric IDs and one-item text arrays; global 2048 scanned/parsed, 1 MiB, 1024 valid selected limits, structured block and date/source-hit identity, legacy unchanged. Not exhaustive recall or token budget.
+- #406 original question ContextVar captured across Tool.forward thread lifetime and reset; separate from refined terms. Trace-only explicit subject marker, direct strict text anchor and same structured Event/source-hit/block/intersecting IDs for weak borrowing; no new authority or query-level NER; legacy same-hit unchanged. No automatic subject admission.
+- #413 existing SQLite v2 only, atomic idempotency/active cap/queued insert, owner-scoped queued cancel; not GPU quota or hard in-flight cancel/resume. Deep planner proposes optional axes under frozen original hard scope; same canonical ES/Date/Evidence, checkpoint and bounded generation reserve. Exact owner generation and stable per-turn retry, after persisted ordinary result, exact compile/scope and policy checks, atomic adaptive insert or verified replay. Default off; no public header trust, TLS downgrade, implicit endpoints or separate queue. Explicit typed ordinary-only isolation holds existing queued deep jobs; unexpected shared failures fail startup. Exact prior implementation details archived.
 
 ## #413 — optional private listener candidate
 - Main API owns state and Worker; one explicit private Uvicorn server task shares event loop without lifespan/signal ownership. Launcher actual public port fences collision. Default disabled, expected config/bind faults isolated, stop admission/drain before shared resource shutdown. No public route/auth downgrade.
@@ -189,3 +134,20 @@
 - #688–704 verified integration: preparation, batch/reuse/recovery/capacity, strategy decisions, A4/A6, unified stage/dispatch receipts. #705 actual default B/C Worker/Word verified; candidate four-source benchmark-only stress profile, see §§7.15–7.16. No production activation. Prior full architecture archived at .codex/archive/architecture.md-20261206-ranked-receipt.md.
 
 - #730 progress, #731 ref, #732 bounded retention/download merged. Paired report manager candidate: once-per-watch explicit owner/dual download+read scope initial-report availability probe verifies archived JSON; no BLOB read on recurring status polls. Independent initial Word button even when deep queued/failed; deep button only completed. Existing one download controller, account/job fencing, no late result exposure; no new data storage or provider calls. Node browser harness + HTTP tests for availability/denial/corruption/terminal states. CI/review and real UI deployment pending; not complete ordinary-only history/retention/handoff/necessity/priority/ETA.
+
+
+## Current integrated delivery and outstanding limits
+- ARC #648–670 semantic marginal gains, bounded stagnation rescue/reconsideration, per-facet strategy, conditional omission and paired resource observation merged; #671–729 integrated guarded original lexical preparation, actual isolated ES/Worker/Word controlled A/B/C, batch recovery/reuse/differential masks, A4/A6 selection and count-only receipts. See `docs/operations/sraf_intelligent_retrieval_architecture.md` §§6–7 for exact receipts and current compatibility. Controlled natural, sparse, two-aspect and signed-bearer ASGI tests are not actual model quality, private network/TLS or production. Cooperative lexical remains incompatible with pressure/candidate expansion unless separately validated. Keep independent planner/report/source egress grants, verified tokenizer/model context, source provenance, actual model and operational acceptance open. No actual provider enablement.
+- Ordinary #729 private default and user Word delivery observed; listener diagnostic still unreliable, date projection/statistics remain open. #730–733 true status, paired owner reference, bounded initial archive/download and selected-job paired GUI merged. #734–754 first-round handoff/reuse, necessity shadow and paired controlled benefit/cost code merged; actual retention, gain/cost, grants, full paired E2E and ordinary-only history still open. See `docs/operations/sraf_report_job_progress.md` and current architecture for precise defaults.
+- #755–761 queue priority/aging and process-local/pinned GLM lease interop code accepted; HOLD production shared provider authority pending GLM #506 strict shared priority, legacy migration, uncertain terminal quarantine/reconciliation and topology; no substitute local TTL arbiter. Real provider fairness, post-wait grants and integration open.
+- #762–767 truthful phase/status/unknown ETA, offline cohort estimator/completeness, ordinary/deep private monotonic captures, exact mode/model/workload/load identity merged. No default capture, collector, runtime ETA, independent attestation or live calibration. #768 candidate offline frozen schema workload/load classifier; still needs latest exact-head review. No numeric ETA until authorized complete cohort and exact comparable current profile. Retain clock consistency, real workload/load observations, persistence, interruption/censoring, live holdout, OpenWebUI active progress/version switching and full E2E.
+- A2c #766 merged prompt-only region-aware language selection, unchanged call count/JSON; user observed possible Arabic terms without raw log, defers actual multilingual analyzer, foreign-script/OpenCC, recall/precision, source identity and cost tests until machine available. Do not tune further without live evidence.
+
+
+
+## Archived History (2026-12-13)
+- `.codex/archive/memory.md-20261213-bucket-review-compaction.md` — exact pre-compaction content and blob `fa5d9448f05b3a2272c28c7b02978f0b93806199`.
+- `.codex/archive/backlog.md-20261213-bucket-review-compaction.md` — exact pre-compaction content and blob `7d574aaceaa944d70c1ff7b0c7cac3b2357c54a7`.
+- `.codex/archive/architecture.md-20261213-bucket-review-compaction.md` — exact pre-compaction content and blob `b173070fcd9139c4bc7e88a7589a3bbcaf45659d`.
+- `.codex/archive/decisions.md-20261213-bucket-review-compaction.md` — exact pre-compaction content and blob `d124f8736bee2923d1387e80ddca98a055ef0d7b`.
+Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived files were fetched back and exact blob SHA and decoded content matched before active rewrite. Prior archive links and full historical receipts are retained in these snapshots. Read archived material only for specific historical investigation; current code and exact-head receipts supersede old candidate status.
