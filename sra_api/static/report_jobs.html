@@ -45,7 +45,7 @@
     </section>
     <section class="panel" aria-labelledby="historyTitle">
       <h2 id="historyTitle">我的報告歷史（僅目前登入帳號）</h2>
-      <p class="hint">選擇報告任務（含配對初報）或獨立留存的單輪初報，再讀取本人紀錄。每頁最多 20 筆；初報清單顯示可用的留存標題、識別及時間；無標題時保留識別碼，下載時才驗證內容。</p>
+      <p class="hint">選擇報告任務（含配對初報）或獨立留存的單輪初報，再讀取本人紀錄。每頁最多 20 筆；初報清單顯示可用的留存標題、識別及時間；無標題時保留識別碼，下載時才驗證內容。關鍵詞為區分大小寫的文字包含比對，不搜尋正文或提示詞。</p>
       <p class="hint" id="reportContentCaveat"><strong>內容可信度提醒：</strong>「已完成」只代表 Report Job 產製及保存流程完成，不代表 Word 中的事件、數字、引用或資料來源已經查證。請在正式使用或對外發送前核對證據。</p>
       <div class="actions">
         <label for="historyKind">報告類型</label>
@@ -60,6 +60,7 @@
           <option value="interrupted">服務中斷</option>
           <option value="cancelled">已取消</option>
         </select>
+        <div class="grow"><label for="historyKeyword">歷史關鍵詞</label><input id="historyKeyword" maxlength="100" autocomplete="off" placeholder="標題、檔名或識別碼"></div>
         <button id="listJobsBtn" type="button" class="secondary">讀取我的報告紀錄</button>
         <span id="jobListMessage" class="hint" role="status" aria-live="polite">尚未讀取。</span>
       </div>

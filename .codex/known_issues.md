@@ -138,3 +138,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - Standalone history UI candidate not a complete unified cross-mode listing; metadata only, no title, exact content verified only during download. Retention remains default off; no legacy backfill or real browser validation.
 
 - Title metadata is not report truth or verified content at list time; no backfill and legacy rows may have no title. New optional sidecar needs disk custody, no automatic deletion.
+
+- Search is literal case-sensitive, not full text; query body could still be logged by deployment, no log suppression guarantee; no cross-mode merged order or performance claims.

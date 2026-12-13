@@ -173,6 +173,11 @@
   async function loadHistory(offset) {
     if (historyBusy) return;
     const archive = initialHistory();
+    const keyword = $('historyKeyword') ? $('historyKeyword').value.trim() : '';
+    if (Array.from(keyword).length > 100 || /[\u0000-\u001f\u007f-\u009f]/u.test(keyword)) {
+      $('jobListMessage').textContent = '關鍵詞格式不正確。';
+      return;
+    }
     const filter = archive ? '' : $('jobStatusFilter').value;
     if (filter && !Object.prototype.hasOwnProperty.call(statuses, filter)) {
       $('jobListMessage').textContent = '不支援的狀態篩選，請重新選擇。';
@@ -196,8 +201,12 @@
     try {
       const endpoint = archive ? '/v1/report/jobs/initial-reports?limit=20&offset=' + offset :
         '/v1/report/jobs?limit=20&offset=' + offset + (filter ? '&status=' + encodeURIComponent(filter) : '');
-      const response = await fetch(endpoint + '&include_titles=true', {
-        method: 'GET', headers: {Authorization: 'Bearer ' + access},
+      const searchEndpoint = archive ? '/v1/report/jobs/initial-reports/search' : '/v1/report/jobs/history-search';
+      const searchBody = {keyword, limit: 20, offset, status: filter || null};
+      const response = await fetch(keyword ? searchEndpoint : endpoint + '&include_titles=true', {
+        method: keyword ? 'POST' : 'GET',
+        headers: {Authorization: 'Bearer ' + access, ...(keyword ? {'Content-Type': 'application/json'} : {})},
+        ...(keyword ? {body: JSON.stringify(searchBody)} : {}),
         signal: ctrl.signal, credentials: 'omit', cache: 'no-store', redirect: 'error'
       });
       if (run !== historyGeneration || ctrl.signal.aborted || access !== token() || archive !== initialHistory()) return;
@@ -206,6 +215,7 @@
       if (run !== historyGeneration || ctrl.signal.aborted || access !== token() || archive !== initialHistory()) return;
       if (!data || !Array.isArray(data.items) || data.items.length > 20 ||
           data.limit !== 20 || data.offset !== offset ||
+          (keyword && data.search_applied !== true) ||
           (archive ? (typeof data.has_more !== 'boolean' ||
                       (data.has_more && data.items.length !== 20)) :
             (data.status !== (filter || null) ||
@@ -728,6 +738,10 @@
     clearHistory();
     $('jobListMessage').textContent = '篩選已變更；請按「讀取我的報告紀錄」取得新的授權清單。';
   });
+  if ($('historyKeyword')) $('historyKeyword').addEventListener('input', function () {
+    clearHistory();
+    $('jobListMessage').textContent = '關鍵詞已變更；請重新讀取自己的清單。';
+  });
   $('listJobsBtn').addEventListener('click', function () { loadHistory(0); });
   $('jobPrev').addEventListener('click', function () {
     if (!historyBusy && historyOffset > 0) loadHistory(Math.max(0, historyOffset - 20));
@@ -745,6 +759,7 @@
   $('authToken').addEventListener('input', function () {
     ++authVersion;
     pendingSubmission = null;
+    if ($('historyKeyword')) $('historyKeyword').value = '';
     clearHistory();
     $('jobListMessage').textContent = '身分已變更；請重新讀取自己的清單。';
     $('progressCard').hidden = true;
@@ -769,6 +784,7 @@
     ++authVersion;
     pendingSubmission = null;
     $('authToken').value = '';
+    if ($('historyKeyword')) $('historyKeyword').value = '';
     clearHistory();
     $('progressCard').hidden = true;
     clearNround();

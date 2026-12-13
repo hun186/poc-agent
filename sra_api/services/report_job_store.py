@@ -635,7 +635,7 @@ class ReportJobStore:
         finally:
             con.close()
 
-    def list_ordinary_initial(self, *, owner_id, owner_binding, limit=20, offset=0, include_titles=False):
+    def list_ordinary_initial(self, *, owner_id, owner_binding, limit=20, offset=0, include_titles=False, keyword=None):
         """Owner-bound metadata page, not verification of Word or snapshot bytes.
 
         No BLOB materialization, global totals, or schema creation on read.
@@ -648,18 +648,47 @@ class ReportJobStore:
                 or type(limit) is not int or not 1 <= limit <= 100
                 or type(offset) is not int or not 0 <= offset < _ORDINARY_ARCHIVE_MAX_ROWS):
             raise ValueError("ordinary_initial_list_invalid")
+        keyword = self._history_keyword(keyword)
         con = self._connect()
         try:
             with con:
                 con.execute("BEGIN")
                 if not self._check_ordinary_archive_schema(con, create=False):
                     return [], False
-                rows = con.execute(
+                sql = (
                     f"SELECT report_id,session_id,turn_id,snapshot_sha256,created_at,"
                     f"typeof(snapshot_json) AS snapshot_type,length(snapshot_json) AS snapshot_size "
-                    f"FROM {_ORDINARY_ARCHIVE} WHERE owner_id=? AND owner_binding=? "
-                    "ORDER BY created_at DESC,report_id DESC LIMIT ? OFFSET ?",
-                    (owner_id, owner_binding, limit + 1, offset)).fetchall()
+                    f"FROM {_ORDINARY_ARCHIVE} WHERE owner_id=? AND owner_binding=?"
+                )
+                args = [owner_id, owner_binding]
+                if keyword is not None:
+                    sql += " AND (instr(report_id,?)>0"
+                    args.append(keyword)
+                    title_table = False
+                    if include_titles is True:
+                        try:
+                            title_table = self._check_initial_title_schema(con, create=False)
+                        except (ValueError, sqlite3.Error):
+                            pass
+                    if title_table:
+                        def safe_match(title):
+                            value = _safe_initial_title(title)
+                            return int(value is not None and keyword in value)
+                        con.create_function("sraf_safe_history_title", 1, safe_match)
+                        sql += (
+                            f" OR EXISTS (SELECT 1 FROM {_INITIAL_TITLE_TABLE} t "
+                            f"WHERE t.record_id={_ORDINARY_ARCHIVE}.report_id "
+                            f"AND t.snapshot_sha256={_ORDINARY_ARCHIVE}.snapshot_sha256 "
+                            "AND typeof(t.display_title)='text' "
+                            "AND length(CAST(t.display_title AS BLOB)) BETWEEN 1 AND 400 "
+                            "AND instr(t.display_title,?)>0 "
+                            "AND sraf_safe_history_title(t.display_title)=1)"
+                        )
+                        args.append(keyword)
+                    sql += ")"
+                sql += " ORDER BY created_at DESC,report_id DESC LIMIT ? OFFSET ?"
+                args.extend((limit + 1, offset))
+                rows = con.execute(sql, args).fetchall()
                 items = []
                 for row in rows:
                     ref = InitialReportRef(row["session_id"], row["turn_id"], row["snapshot_sha256"])
@@ -909,7 +938,33 @@ class ReportJobStore:
             ).rowcount
             return changed == 1
 
-    def list_owned_summaries(self, *, owner_kind: str, owner_id: str, limit: int = 20, offset: int = 0, status: str | None = None, deep_owner_binding: str | None = None, include_initial_titles: bool = False) -> list[dict[str, Any]]:
+    @staticmethod
+    def _paired_history_title(con, job_id, owner_id, binding):
+        try:
+            ref = ReportJobStore._initial_ref_in_transaction(con, job_id, owner_id, binding)
+            if ref is None or not ReportJobStore._check_initial_archive_schema(con, create=False):
+                return None
+            present = con.execute(
+                f"SELECT 1 FROM {_INITIAL_ARCHIVE} WHERE job_id=? "
+                "AND typeof(snapshot_json)='blob' AND length(snapshot_json) BETWEEN 1 AND ?",
+                (job_id, _INITIAL_ARCHIVE_MAX_BYTES)).fetchone()
+            if present:
+                return ReportJobStore._read_initial_title(con, job_id, ref.snapshot_sha256)
+        except (ValueError, TypeError, sqlite3.Error, RecursionError, OverflowError):
+            pass
+        return None
+
+    @staticmethod
+    def _history_keyword(value):
+        if value is None:
+            return None
+        if (type(value) is not str or not 1 <= len(value) <= 100
+                or value != value.strip()
+                or any(unicodedata.category(ch).startswith("C") for ch in value)):
+            raise ValueError("invalid_history_keyword")
+        return value
+
+    def list_owned_summaries(self, *, owner_kind: str, owner_id: str, limit: int = 20, offset: int = 0, status: str | None = None, deep_owner_binding: str | None = None, include_initial_titles: bool = False, keyword: str | None = None) -> list[dict[str, Any]]:
         """Read only this exact principal's Job metadata, never prompts/secrets.
 
         Legacy rows with NULL owner identifiers are deliberately invisible.
@@ -950,30 +1005,52 @@ class ReportJobStore:
         if status is not None:
             sql += " AND status=?"
             arguments.append(status)
-        sql += " ORDER BY created_at DESC,job_id DESC LIMIT ? OFFSET ?"
-        arguments.extend((limit, offset))
-        with self._connect() as con:
-            if include_initial_titles is True:
-                con.execute("BEGIN")
-            rows = [dict(row) for row in con.execute(sql, arguments)]
-            if include_initial_titles is True and owner_kind == "user" and deep_owner_binding:
-                for item in rows:
-                    item["display_title"] = None
-                    try:
-                        ref = self._initial_ref_in_transaction(
+        keyword = self._history_keyword(keyword)
+        titles = include_initial_titles is True and owner_kind == "user" and bool(deep_owner_binding)
+        con = self._connect()
+        try:
+            with con:
+                if titles or keyword is not None:
+                    con.execute("BEGIN")
+                if keyword is not None:
+                    # Literal substring, not LIKE wildcards or regex. Filter
+                    # authorized metadata BEFORE ORDER/LIMIT/OFFSET.
+                    sql += " AND (instr(job_id,?)>0 OR instr(COALESCE(filename,''),?)>0"
+                    arguments.extend((keyword, keyword))
+                    title_table = False
+                    if titles:
+                        try:
+                            title_table = self._check_initial_title_schema(con, create=False)
+                        except (ValueError, sqlite3.Error):
+                            pass
+                    if title_table:
+                        # The correlated sidecar predicate narrows candidates;
+                        # use the exact same ref/digest/scope validation as
+                        # the projection, so a hidden title cannot match.
+                        def verified_match(job_id):
+                            title = self._paired_history_title(con, job_id, owner_id, deep_owner_binding)
+                            return int(title is not None and keyword in title)
+                        con.create_function("sraf_verified_history_title", 1, verified_match)
+                        sql += (
+                            f" OR EXISTS (SELECT 1 FROM {_INITIAL_TITLE_TABLE} t "
+                            "WHERE t.record_id=report_jobs.job_id "
+                            "AND typeof(t.display_title)='text' "
+                            "AND length(CAST(t.display_title AS BLOB)) BETWEEN 1 AND 400 "
+                            "AND instr(t.display_title,?)>0 "
+                            "AND sraf_verified_history_title(report_jobs.job_id)=1)"
+                        )
+                        arguments.append(keyword)
+                    sql += ")"
+                sql += " ORDER BY created_at DESC,job_id DESC LIMIT ? OFFSET ?"
+                arguments.extend((limit, offset))
+                rows = [dict(row) for row in con.execute(sql, arguments)]
+                if titles:
+                    for item in rows:
+                        item["display_title"] = self._paired_history_title(
                             con, item["job_id"], owner_id, deep_owner_binding)
-                        if ref is None or not self._check_initial_archive_schema(con, create=False):
-                            continue
-                        present = con.execute(
-                            f"SELECT 1 FROM {_INITIAL_ARCHIVE} WHERE job_id=? "
-                            "AND typeof(snapshot_json)='blob' AND length(snapshot_json) BETWEEN 1 AND ?",
-                            (item["job_id"], _INITIAL_ARCHIVE_MAX_BYTES)).fetchone()
-                        if present:
-                            item["display_title"] = self._read_initial_title(
-                                con, item["job_id"], ref.snapshot_sha256)
-                    except (ValueError, TypeError, sqlite3.Error, RecursionError, OverflowError):
-                        continue
-        return rows
+                return rows
+        finally:
+            con.close()
 
     def get_chat_deep_replay(self, *, owner_id: str, key: str) -> ReportJob | None:
         """Internal owner-key lookup; caller must authenticate and revalidate."""
