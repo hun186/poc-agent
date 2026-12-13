@@ -272,3 +272,10 @@ Candidate ordinary-only retention: private explicit server state pilot default o
 #775 VERIFIED MERGED 4e2f1962c6b5f624765dda56db71b77ad8326dc9, HEAD 395635334c2582b48053ab4b55a6f472750cbdf3, 7/7 Hosted, 10/10 checks, Codex CLEAN 7670100885, zero threads, readback. UI 49095207836: 796 each +2+1+2.
 
 Candidate exact-owner standalone initial history GET /v1/report/jobs/initial-reports and /initial-reports/{report_id}/word. Existing read/download/legacy scopes and current user role/credential/generation rechecks; no admin/service bypass, no public raw snapshot, session/hash/binding or global totals. Bounded deterministic metadata-only page (20 default, max100, offset<=65535), no BLOB loading; metadata is not content verification. Download verifies exact archived bytes and rechecks auth after Word export; no provider, fake job, latest session, or new retention activation. Controlled HTTP/SQLite/Word tests pending. UI and operational policy still open; no atomic auth/store transaction.
+
+
+### Core standalone initial history UI
+
+#776 VERIFIED MERGED 3f3c2909ae0a033c5e61e41098d248d8ab38f321, HEAD c2b699a8d284960cc1b303963e38343c07bc9792, 7/7 Hosted, 10/10 checks, exact Codex CLEAN 7670262176, zero threads, readback. UI 49096345314: 798 each +2+1+2.
+
+Candidate existing report manager history selector: Report Job/paired vs independent ordinary archive, explicit owner-scoped separate 20-row pages, status filter only for Jobs, no cross-list merge or title extraction. Strict standalone ID/metadata validation, selected exact Word via existing shared download controller with auth/token/history generation fence; switching view/account clears rows and aborts archive download. No new API/schema/model/ES calls or activation. Old backend fails standalone view safely; no proof that metadata is valid report content. Node and existing HTTP regressions pending. Retention pilot remains off; actual startup/config, titles, unified cross-mode search/order/dedup, browser and private E2E open.

@@ -33,9 +33,7 @@
 
 - **2026-11-12 #397 P1-c conservative design (candidate):** the source-only stage requires the prior #404 flag and new independent `SRAF_EVIDENCE_SOURCE_REFILL` opt-in. Restrict to strict Evidence-text anchored ordinal; inspect only existing ES response `_source` with hard per-doc/event/JSON/text caps, and reparse an allowlisted source-only structured projection rather than creating a second date linker. Require complete local Event/Timeline links, canonical date validation, at least one literal text topic-axis match, no metadata-only rescue. Keep original strict before new source strict and weak, never cross-doc UUID match, no LLM/ES/SQL calls, default results unchanged, and no auto-deploy without operator acceptance.
 
-- **2026-11-12 #401 merge strategy:** preserve full current main (merged #403–#405) and old #401 history with a two-parent integration commit, then reapply reviewed trace-only parser/snippet modules and explicitly integrate count-only instrumentation around both #404/#405 rescue branches. Never replay stale `.codex` snapshots or roll back source date guards. Trace stage key allowlist and bounded integer values protect privacy; record only candidates/selected counts with no raw text, identities, dates, Event IDs, or source paths. No new API/LLM/ES calls. Final exact-head CI and independent Codex Review are merge prerequisites.
 
-- **2026-11-12 #402 integration decision:** preserve all current #401 retrieval trace, #403 alias grouping, #404/#405 bounded date-safe Evidence rescues and still-valid Product/Excel/Report API contracts. Reapply previously reviewed #402 count-only report boundary with its existing `SRAF_EVIDENCE_TRACE=1` opt-in, remove unconditional raw Evidence preview logging rather than moving secrets behind a flag, and keep a separate schema from retrieval. Do not invent cross-stage correlation or token accuracy; validate new exact-head Python3.10/3.11 Hosted CI and independent formal Codex Review before merge.
 
 
 
@@ -178,3 +176,7 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - Ordinary-only snapshots must not create a fake Job. Explicit scoped retention and same logical paired cap, no automatic migration or activation; keep exact observed turn identity instead of prompt/client-key dedup.
 
 - List only owner/generation metadata, no BLOB reads or global totals; existing export and revalidation on selected download. Separate history route before generic Job ID; preserve existing endpoints.
+
+- Historical #401/#402 integration merge retained exact original main and prior branch history; preserve existing retrieval trace, alias and bounded date-safe evidence behavior. Full detailed merge decisions archived.
+- Archive-first compaction: exact full prior backlog/architecture/decisions saved in `.codex/archive/{backlog,architecture,decisions}.md-20261213-ordinary-history-ui.md` at 534b5fe478ed37ab18108c44182f99040ae61d84, readback exact SHA/content (50b69da0e1d50d3c461d2d3b4c1fb6ae3867f15e, 1becfa75ccc5d96d8eb0f70e5fbd1bbb787ef897, 896a77610372b1ab78d8ebf1e74db905ad68bf5b). Preserve earlier archive references and all unresolved gates.
+- Separate archive and Job history pages avoid ambiguous merged pagination; one existing owner-fenced download controller and no new credentials. No fabricated title or availability.

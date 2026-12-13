@@ -44,9 +44,13 @@
   let historyController = null;
   let historyBusy = false;
   let historyOffset = 0;
+  let archiveDownloadActive = false;
+  const archiveId = /^ini_[0-9a-f]{64}$/;
+  function initialHistory() { return $('historyKind') && $('historyKind').value === 'initial'; }
 
   function clearHistory() {
     ++historyGeneration;
+    if (archiveDownloadActive) abortDownload();
     if (historyController !== null) historyController.abort();
     historyController = null;
     historyBusy = false;
@@ -111,9 +115,55 @@
     $('jobPrev').disabled = offset === 0;
     $('jobNext').disabled = items.length < 20;
   }
+  function renderInitialHistory(data, offset, run, access) {
+    const tbody = $('jobRows');
+    tbody.replaceChildren();
+    const seen = new Set();
+    for (const item of data.items) {
+      if (!item || typeof item.report_id !== 'string' || !archiveId.test(item.report_id) ||
+          seen.has(item.report_id) || item.execution_mode !== 'ordinary' ||
+          item.retention !== 'metadata_only' || taipeiCreatedTime(item.created_at) === '—') {
+        throw new Error('invalid_initial_history');
+      }
+      seen.add(item.report_id);
+      const tr = document.createElement('tr');
+      for (const value of [item.report_id, '單輪初報', '留存紀錄（下載時驗證）',
+                           taipeiCreatedTime(item.created_at)]) {
+        const td = document.createElement('td');
+        td.textContent = value;
+        tr.appendChild(td);
+      }
+      const td = document.createElement('td');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'secondary';
+      button.textContent = '下載初報 Word';
+      button.addEventListener('click', function () {
+        if (run === historyGeneration && access === token() && initialHistory()) {
+          return download(false, item.report_id, run);
+        }
+      });
+      td.appendChild(button);
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+    }
+    if (!data.items.length) {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = 5;
+      td.textContent = '此頁沒有獨立留存初報；不代表過往未產製初報。';
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+    }
+    historyOffset = offset;
+    $('jobPage').textContent = '第 ' + (Math.floor(offset / 20) + 1) + ' 頁';
+    $('jobPrev').disabled = offset === 0;
+    $('jobNext').disabled = !data.has_more || offset + 20 > 65535;
+  }
   async function loadHistory(offset) {
     if (historyBusy) return;
-    const filter = $('jobStatusFilter').value;
+    const archive = initialHistory();
+    const filter = archive ? '' : $('jobStatusFilter').value;
     if (filter && !Object.prototype.hasOwnProperty.call(statuses, filter)) {
       $('jobListMessage').textContent = '不支援的狀態篩選，請重新選擇。';
       return;
@@ -123,6 +173,7 @@
       $('jobListMessage').textContent = '請先使用 SRAF 帳號登入，並確認具有報告讀取權限。';
       return;
     }
+    if (archiveDownloadActive) abortDownload();
     const run = ++historyGeneration;
     const ctrl = new AbortController();
     historyController = ctrl;
@@ -133,25 +184,33 @@
     $('jobRows').replaceChildren();
     $('jobListMessage').textContent = '正在讀取目前身分的報告清單…';
     try {
-      const response = await fetch('/v1/report/jobs?limit=20&offset=' + offset +
-        (filter ? '&status=' + encodeURIComponent(filter) : ''), {
+      const endpoint = archive ? '/v1/report/jobs/initial-reports?limit=20&offset=' + offset :
+        '/v1/report/jobs?limit=20&offset=' + offset + (filter ? '&status=' + encodeURIComponent(filter) : '');
+      const response = await fetch(endpoint, {
         method: 'GET', headers: {Authorization: 'Bearer ' + access},
         signal: ctrl.signal, credentials: 'omit', cache: 'no-store', redirect: 'error'
       });
-      if (run !== historyGeneration || ctrl.signal.aborted) return;
+      if (run !== historyGeneration || ctrl.signal.aborted || access !== token() || archive !== initialHistory()) return;
       if (!response.ok) throw new Error('http_' + response.status);
       const data = await response.json();
-      if (run !== historyGeneration || ctrl.signal.aborted) return;
+      if (run !== historyGeneration || ctrl.signal.aborted || access !== token() || archive !== initialHistory()) return;
       if (!data || !Array.isArray(data.items) || data.items.length > 20 ||
           data.limit !== 20 || data.offset !== offset ||
-          data.status !== (filter || null) ||
-          (filter && data.items.some(item => item.status !== filter))) {
+          (archive ? (typeof data.has_more !== 'boolean' ||
+                      (data.has_more && data.items.length !== 20)) :
+            (data.status !== (filter || null) ||
+             (filter && data.items.some(item => item.status !== filter))))) {
         throw new Error('invalid_contract');
       }
-      renderHistory(data.items, offset);
-      $('jobListMessage').textContent = '已讀取此頁本人報告摘要；點選「追蹤」查看真正執行狀態。';
+      if (archive) {
+        renderInitialHistory(data, offset, run, access);
+        $('jobListMessage').textContent = '已讀取獨立初報留存紀錄；下載時重新核對原始內容。';
+      } else {
+        renderHistory(data.items, offset);
+        $('jobListMessage').textContent = '已讀取此頁本人報告摘要；點選「追蹤」查看真正執行狀態。';
+      }
     } catch (_) {
-      if (run !== historyGeneration || ctrl.signal.aborted) return;
+      if (run !== historyGeneration || ctrl.signal.aborted || access !== token() || archive !== initialHistory()) return;
       $('jobListMessage').textContent = '無法取得報告清單（權限或服務異常）；未顯示任何其他帳號資料。';
       $('jobRows').replaceChildren();
     } finally {
@@ -182,6 +241,7 @@
   function abortDownload() {
     if (downloadController !== null) downloadController.abort();
     downloadController = null;
+    archiveDownloadActive = false;
     $('downloadBtn').disabled = false;
     $('initialDownloadBtn').disabled = false;
   }
@@ -580,8 +640,11 @@
     }
     return filename;
   }
-  async function download(initial = false) {
-    const id = initial ? initialId : completedId;
+  async function download(initial = false, standaloneId = null, historyRun = null) {
+    const archive = standaloneId !== null;
+    const id = archive ? standaloneId : initial ? initialId : completedId;
+    if (archive && (typeof id !== 'string' || !archiveId.test(id) ||
+        historyRun !== historyGeneration || !initialHistory())) return;
     if (!id || !safeId(id) || !token()) {
       message(initial ? '請先確認原始初報留存及有效的 SRAF 登入狀態。' :
         '只有已完成的任務可以下載，且必須使用有效的 SRAF 登入狀態。', 'error');
@@ -593,14 +656,21 @@
     const access = token();
     const ctrl = new AbortController();
     downloadController = ctrl;
+    archiveDownloadActive = archive;
     const stillAuthorized = () =>
       !ctrl.signal.aborted && downloadController === ctrl &&
-      access === token() && currentId === id &&
-      (initial ? authVersion === version && initialId === id : authVersion === version && completedId === id);
+      access === token() && authVersion === version &&
+      (archive ? historyRun === historyGeneration && initialHistory() :
+        currentId === id &&
+        (initial ? authVersion === version && initialId === id : authVersion === version && completedId === id));
+    const reportMessage = (value, tone) => archive
+      ? $('jobListMessage').textContent = value : message(value, tone);
     $('downloadBtn').disabled = true;
     $('initialDownloadBtn').disabled = true;
     try {
-      const response = await fetch('/v1/report/jobs/' + encodeURIComponent(id) + (initial ? '/initial-word' : '/word'), {
+      const response = await fetch('/v1/report/jobs/' +
+        (archive ? 'initial-reports/' + encodeURIComponent(id) + '/word' :
+          encodeURIComponent(id) + (initial ? '/initial-word' : '/word')), {
         method: 'GET', headers: {Authorization: 'Bearer ' + access},
         signal: ctrl.signal, cache: 'no-store', credentials: 'omit', redirect: 'error'
       });
@@ -609,7 +679,7 @@
         if (initial && [401, 403, 404].includes(response.status)) {
           clearInitial();
         }
-        message(response.status === 401 || response.status === 403 || response.status === 404
+        reportMessage(response.status === 401 || response.status === 403 || response.status === 404
           ? '無法下載：沒有權限或找不到成果。'
           : '下載失敗（HTTP ' + response.status + '），請確認文件是否仍可用。', 'error');
         return;
@@ -621,23 +691,29 @@
       const anchor = document.createElement('a');
       anchor.href = url;
       anchor.download = authorizedDocxFilename(response.headers.get('content-disposition'),
-        (initial ? 'initial-' : 'report-') + id + '.docx');
+        (initial || archive ? 'initial-' : 'report-') + id + '.docx');
       anchor.style.display = 'none';
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
       setTimeout(function () { URL.revokeObjectURL(url); }, 30000);
-      message('已向瀏覽器提供 Word 下載；請先核對內容及證據，再作正式用途。', 'success');
+      reportMessage('已向瀏覽器提供 Word 下載；請先核對內容及證據，再作正式用途。', 'success');
     } catch (_) {
-      if (stillAuthorized()) message('下載連線失敗；請檢查網路與權限後再試。', 'error');
+      if (stillAuthorized()) reportMessage('下載連線失敗；請檢查網路與權限後再試。', 'error');
     } finally {
       if (downloadController === ctrl) {
         downloadController = null;
+        archiveDownloadActive = false;
         $('downloadBtn').disabled = false;
         $('initialDownloadBtn').disabled = false;
       }
     }
   }
+  if ($('historyKind')) $('historyKind').addEventListener('change', function () {
+    clearHistory();
+    $('jobStatusFilter').disabled = initialHistory();
+    $('jobListMessage').textContent = '報告類型已變更；請重新讀取自己的清單。';
+  });
   $('jobStatusFilter').addEventListener('change', function () {
     clearHistory();
     $('jobListMessage').textContent = '篩選已變更；請按「讀取我的報告紀錄」取得新的授權清單。';

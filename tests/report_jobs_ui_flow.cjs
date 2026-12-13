@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '..', 'sra_api', 'static', 'report_jobs_ui.js'), 'utf8');
 const ids = ['authToken','prompt','filename','jobId','watchBtn','stopBtn','submitBtn','downloadBtn',
   'progressCard','message','phaseTitle','jobStatus','phaseElapsed','observation','lastChecked','failureMessage',
-  'jobTiming','nroundProgress','initialReportStatus','initialDownloadBtn','retrySubmitBtn','discardSubmitBtn','listJobsBtn','jobListMessage','jobRows','jobPrev','jobNext','jobPage','jobStatusFilter'];
+  'jobTiming','nroundProgress','initialReportStatus','initialDownloadBtn','retrySubmitBtn','discardSubmitBtn','listJobsBtn','jobListMessage','jobRows','jobPrev','jobNext','jobPage','jobStatusFilter','historyKind'];
 const elements = Object.fromEntries(ids.map(id => [id, {
   value: '', hidden: false, disabled: false, textContent: '', className: '', handlers: {}, children: [],
   addEventListener(kind, fn) { this.handlers[kind] = fn; },
@@ -479,5 +479,55 @@ function progress(jobId, status, phase, long=false) {
   await tick();
   assert.equal(elements.initialDownloadBtn.hidden,true);
   assert.equal(elements.downloadBtn.hidden,false);
+  // Standalone history shares the same page, never invents a Job.
+  elements.historyKind.value = 'initial';
+  fire('historyKind','change');
+  assert.equal(elements.jobStatusFilter.disabled,true);
+  const iid = 'ini_' + 'a'.repeat(64);
+  const entry = {report_id:iid,created_at:'2026-12-13T00:00:00+00:00',
+    execution_mode:'ordinary',retention:'metadata_only',prompt:'DO NOT SHOW'};
+  const archivePage = {items:[entry],limit:20,offset:0,has_more:false};
+  planned.push(response(200,archivePage));
+  fire('listJobsBtn');
+  await tick();
+  assert.equal(calls.at(-1).url,'/v1/report/jobs/initial-reports?limit=20&offset=0');
+  assert.equal(elements.jobRows.children[0].children[0].textContent,iid);
+  assert.match(elements.jobRows.children[0].children[2].textContent,/下載時驗證/);
+  assert.doesNotMatch(JSON.stringify(elements.jobRows.children),/DO NOT SHOW/);
+  const archivedButton = elements.jobRows.children[0].children[4].children[0];
+  planned.push(response(200,null,'attachment; filename="initial-report.docx"'));
+  await archivedButton.handlers.click();
+  assert.equal(calls.at(-1).url,'/v1/report/jobs/initial-reports/'+iid+'/word');
+  assert.equal(downloadedNames.at(-1),'initial-report.docx');
+  let releaseArchive;
+  planned.push(new Promise(resolve=>{releaseArchive=resolve;}));
+  const archiveClicks = downloadClicks;
+  const pendingArchive = archivedButton.handlers.click();
+  await tick();
+  elements.historyKind.value = 'jobs';
+  fire('historyKind','change');
+  releaseArchive(response(200,null));
+  await pendingArchive;
+  assert.equal(downloadClicks,archiveClicks);
+  assert.equal(elements.jobRows.children.length,0);
+  assert.equal(elements.jobStatusFilter.disabled,false);
+  const previousCalls=calls.length;
+  await archivedButton.handlers.click();
+  assert.equal(calls.length,previousCalls);
+  elements.historyKind.value='initial';
+  fire('historyKind','change');
+  let releaseArchiveList;
+  planned.push(new Promise(resolve=>{releaseArchiveList=resolve;}));
+  fire('listJobsBtn');
+  await tick();
+  elements.authToken.value='new-owner';
+  fire('authToken','input');
+  releaseArchiveList(response(200,archivePage));
+  await tick();
+  assert.equal(elements.jobRows.children.length,0);
+  planned.push(response(200,{...archivePage,items:[{...entry,report_id:'invalid'}]}));
+  fire('listJobsBtn');
+  await tick();
+  assert.equal(elements.jobRows.children.length,0);
   console.log('Report Job UI behavior PASS: owner-scope headers, live phases, terminal stops, errors, download and token change');
 })().catch(err => { console.error(err); process.exitCode = 1; });
