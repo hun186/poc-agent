@@ -37,7 +37,11 @@ class OrdinaryWorkerTimingCapture:
     _phases = _PHASES
     _execution_mode = "ordinary"
 
-    def __init__(self):
+    def __init__(self, *, _observe_entry_clock=False):
+        if type(_observe_entry_clock) is not bool:
+            raise ValueError('invalid_entry_clock_policy')
+        self._observe_entry_clock = _observe_entry_clock
+        self._entry_epochs = []
         self._lock = threading.Lock()
         self._used = False
         self._starts = []
@@ -48,6 +52,28 @@ class OrdinaryWorkerTimingCapture:
         with self._lock:
             return self._observation
 
+    @property
+    def phase_entry_epochs(self):
+        """Independent UTC readings, available only for an explicit capture.
+
+        Not inferred from terminal time; failed clock reads leave the selected
+        sample unavailable. The caller must still check monotonic consistency.
+        """
+        with self._lock:
+            return tuple(zip(self._phases, self._entry_epochs))
+
+    def _record_entry_epoch(self):
+        if self._observe_entry_clock:
+            try:
+                epoch = time.time_ns() // 1_000_000
+                if epoch <= 0 or (self._entry_epochs and epoch < self._entry_epochs[-1]):
+                    raise ValueError("entry_clock_unavailable")
+                # A missing earlier reading invalidates all later readings.
+                if len(self._entry_epochs) == len(self._starts) - 1:
+                    self._entry_epochs.append(epoch)
+            except Exception:
+                self._entry_epochs.clear()
+
     def _begin(self):
         with self._lock:
             if self._used:
@@ -55,6 +81,7 @@ class OrdinaryWorkerTimingCapture:
             self._used = True
             try:
                 self._starts = [time.monotonic_ns()]
+                self._record_entry_epoch()
                 return True
             except Exception:
                 return False
@@ -71,6 +98,7 @@ class OrdinaryWorkerTimingCapture:
                     self._starts.clear()
                     return
                 self._starts.append(now)
+                self._record_entry_epoch()
             except Exception:
                 self._starts.clear()
 

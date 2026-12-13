@@ -361,3 +361,91 @@ def test_timing_capture_rejects_reversed_monotonic_clock(monkeypatch):
     assert capture._begin()
     capture._finish("failed")
     assert capture.observation is None
+
+def _eta_collection_fixture(job, connection, *, mode="ordinary", phase="agent_execution"):
+    from tools.sraf_eta_calibration import (
+        EtaPlannedRun, EtaProfileIdentity, EtaBucketSchema, EtaBucketAxis,
+        EtaPhaseFeatureObservation, classify_eta_bucket, build_eta_profile,
+    )
+    from tools.sraf_eta_ledger import EtaLedgerPlan, initialize_eta_ledger, plan_digest
+    from tools.sraf_eta_worker_collection import EtaWorkerCollectionBinding
+    epoch = 2_000_000_000_000
+    start = epoch + (10 if phase == "docx_export" and mode == "ordinary" else
+                     20 if phase == "docx_export" else 20 if phase == "finalizing" else 0)
+    run = EtaPlannedRun("a"*64, "b"*64, "development")
+    features = []
+    buckets = []
+    for kind in ("workload", "load"):
+        schema = EtaBucketSchema(kind, phase, (EtaBucketAxis("count", "count", (1,), 8),), 5000)
+        feature = EtaPhaseFeatureObservation(run.run_digest, schema, (("count", 1),),
+                                             epoch-1, epoch-2000)
+        features.append(feature)
+        buckets.append(classify_eta_bucket(schema=schema, values=feature.values,
+                                           observed_epoch_ms=feature.observed_epoch_ms,
+                                           phase_entry_epoch_ms=start,
+                                           schema_frozen_epoch_ms=feature.schema_frozen_epoch_ms,
+                                           observation_attested=True))
+    identity = EtaProfileIdentity(mode, "1"*64, (("report", "2"*64, "3"*64),),
+                                  "4"*64, "5"*64, "6"*64,
+                                  buckets[0].schema_digest, buckets[0].bucket_digest,
+                                  buckets[1].schema_digest, buckets[1].bucket_digest)
+    profile = build_eta_profile(identity=identity, phase=phase, origin="synthetic",
+                                identity_attested=True)
+    plan = EtaLedgerPlan(profile, (run,), epoch-1000)
+    digest = plan_digest(plan)
+    initialize_eta_ledger(connection, plan=plan, expected_plan_digest=digest, plan_attested=True)
+    return EtaWorkerCollectionBinding(job, run, identity, features[0], features[1], digest)
+
+
+@pytest.mark.parametrize("case", ["success", "failed", "clock_drift", "wrong_claim", "ledger_error"])
+def test_explicit_worker_collection_real_word_and_private_ledger(tmp_path, monkeypatch, case):
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from api.services import sraf_worker_timing_capture as timing
+    from tools.sraf_eta_ledger import read_eta_ledger
+    from tools.sraf_eta_worker_collection import execute_claim_with_eta_collection
+    store = new_store(tmp_path)
+    job = store.claim_next()
+    db = sqlite3.connect(tmp_path / "eta.sqlite")
+    try:
+        binding = _eta_collection_fixture(job, db)
+        epoch = 2_000_000_000_000
+        ticks = iter((1, 11, 21, 31) if case != "failed" else (1, 11))
+        epochs = iter((epoch, epoch+10, epoch+20, epoch+30+(case == "clock_drift"))
+                      if case != "failed" else (epoch, epoch+10))
+        monkeypatch.setattr(timing, "time", SimpleNamespace(
+            monotonic_ns=lambda: next(ticks)*1_000_000, time_ns=lambda: next(epochs)*1_000_000))
+        calls = []
+        def agent(**kwargs):
+            calls.append(1)
+            if case == "failed":
+                raise RuntimeError("PRIVATE-FAILURE")
+            return AgentTurnResult("direct", "turn", "req", "hello", {"answer": "ok"}, {})
+        monkeypatch.setattr(report_job_worker, "execute_agent_turn", agent)
+        if case == "wrong_claim":
+            binding = replace(binding, claimed_job=replace(job))
+        if case == "ledger_error":
+            import tools.sraf_eta_worker_collection as collection
+            def unavailable(*args, **kwargs):
+                raise sqlite3.OperationalError("PRIVATE-DB")
+            monkeypatch.setattr(collection, "append_eta_sample", unavailable)
+        worker = ReportJobWorker(store, tmp_path / "reports")
+        result = execute_claim_with_eta_collection(worker, job, connection=db, binding=binding,
+                                                   binding_attested=True)
+        snap = read_eta_ledger(db, expected_plan_digest=binding.expected_plan_digest)
+        assert calls == [1]
+        assert store.get(job.job_id).status == ("failed" if case == "failed" else "completed")
+        assert result.runtime_enabled is False
+        if case in ("success", "failed"):
+            assert result.status == "sample_stored" and snap.complete
+            assert snap.samples[0].outcome == ("failed" if case == "failed" else "word_committed")
+            assert snap.samples[0].duration_ms == (10 if case == "failed" else 30)
+        else:
+            assert result.status == {"clock_drift": "sample_unavailable", "wrong_claim": "collection_not_admitted",
+                                     "ledger_error": "collection_failed"}[case]
+            assert not snap.complete and snap.samples == ()
+        if case != "failed":
+            assert (tmp_path / "reports" / (job.job_id + ".docx")).exists()
+        assert "PRIVATE-PROMPT" not in repr(result)
+    finally:
+        db.close()
