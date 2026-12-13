@@ -143,3 +143,12 @@ def test_word_eta_and_observed_timing_have_dedicated_status_display():
     assert 'queue_elapsed_seconds' in js and 'execution_elapsed_seconds' in js
     assert 'sraf_word_eta_status_v1' in js
     assert '尚無可靠預估' in js
+
+
+def test_standalone_history_uses_same_owner_ui_without_fake_job():
+    html = (STATIC / "report_jobs.html").read_text(encoding="utf-8")
+    js = (STATIC / "report_jobs_ui.js").read_text(encoding="utf-8")
+    assert 'id="historyKind"' in html
+    assert "initial-reports?limit=20&offset=" in js
+    assert "historyRun === historyGeneration && initialHistory()" in js
+    assert "metadata_only" in js

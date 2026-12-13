@@ -134,3 +134,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - Independent ordinary retention remains private/default off; no legacy unscoped history backfill, public list/download or automatic deletion; exact readback may fail under save throttling. Auth recheck and DB commit not atomic across stores.
 
 - History metadata does not verify archived bytes; only download revalidates exact contents. Offset pagination is not a frozen snapshot across requests; new rows can shift pages. Default retention still off.
+
+- Standalone history UI candidate not a complete unified cross-mode listing; metadata only, no title, exact content verified only during download. Retention remains default off; no legacy backfill or real browser validation.
