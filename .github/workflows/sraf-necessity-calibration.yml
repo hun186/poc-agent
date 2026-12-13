@@ -4,6 +4,8 @@ on:
     paths:
       - 'tools/sraf_necessity_calibration.py'
       - 'tools/sraf_eta_calibration.py'
+      - 'tools/sraf_eta_ledger.py'
+      - 'tests/test_sraf_eta_ledger.py'
       - 'tests/test_sraf_eta_calibration.py'
       - 'tests/test_sraf_necessity_calibration.py'
       - '.github/workflows/sraf-necessity-calibration.yml'
@@ -24,5 +26,5 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: python -m pip install 'pytest>=8,<10'
-      - run: python -m compileall -q tools/sraf_necessity_calibration.py tests/test_sraf_necessity_calibration.py tools/sraf_eta_calibration.py tests/test_sraf_eta_calibration.py
-      - run: python -m pytest -q tests/test_sraf_necessity_calibration.py tests/test_sraf_eta_calibration.py
+      - run: python -m compileall -q tools/sraf_necessity_calibration.py tests/test_sraf_necessity_calibration.py tools/sraf_eta_calibration.py tests/test_sraf_eta_calibration.py tools/sraf_eta_ledger.py tests/test_sraf_eta_ledger.py
+      - run: python -m pytest -q tests/test_sraf_necessity_calibration.py tests/test_sraf_eta_calibration.py tests/test_sraf_eta_ledger.py

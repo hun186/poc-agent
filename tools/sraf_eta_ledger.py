@@ -1,0 +1,218 @@
+"""Explicit offline single-cohort SQLite ledger, not a runtime collector.
+
+The operator owns a dedicated private SQLite connection and its filesystem
+permissions, backup/retention, and independent provenance. The ledger does
+not authenticate an observation, open a path, discover a job or grant access.
+No default path, API, production connection, or automatic deletion.
+"""
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass
+import json
+import sqlite3
+
+from tools.sraf_eta_calibration import (
+    EtaPlannedRun, EtaProfile, EtaSample, _digest, _profile_digest,
+    _valid_profile, _valid_sample,
+)
+
+_MAX_ROWS = 512
+_MAX_PAYLOAD = 131072
+_MAX_EPOCH = 2**53 - 1
+_DDL = "CREATE TABLE eta_ledger_v1 (entry_key TEXT PRIMARY KEY, payload TEXT NOT NULL) WITHOUT ROWID"
+
+
+class EtaLedgerError(ValueError):
+    """Fixed non-sensitive failure; no raw SQLite errors or private data."""
+
+
+@dataclass(frozen=True, repr=False)
+class EtaLedgerPlan:
+    profile: EtaProfile
+    planned_runs: tuple[EtaPlannedRun, ...]
+    frozen_epoch_ms: int
+
+
+@dataclass(frozen=True, repr=False)
+class EtaLedgerSnapshot:
+    plan: EtaLedgerPlan
+    samples: tuple[EtaSample, ...]
+
+    @property
+    def missing_count(self):
+        return len(self.plan.planned_runs) - len(self.samples)
+
+    @property
+    def complete(self):
+        return self.missing_count == 0
+
+
+def _json(value):
+    return json.dumps(value, sort_keys=True, ensure_ascii=True, separators=(",", ":"),
+                      allow_nan=False)
+
+
+def _plan_payload(plan):
+    if (type(plan) is not EtaLedgerPlan or not _valid_profile(plan.profile)
+            or type(plan.frozen_epoch_ms) is not int
+            or not 0 <= plan.frozen_epoch_ms <= _MAX_EPOCH
+            or type(plan.planned_runs) is not tuple
+            or not 1 <= len(plan.planned_runs) <= _MAX_ROWS
+            or any(type(p) is not EtaPlannedRun or not _digest(p.run_digest)
+                   or not _digest(p.group_digest) or type(p.split) is not str
+                   or p.split not in ("development", "holdout")
+                   for p in plan.planned_runs)):
+        raise EtaLedgerError("invalid_plan")
+    if (len({p.run_digest for p in plan.planned_runs}) != len(plan.planned_runs)
+            or len({p.group_digest for p in plan.planned_runs}) != len(plan.planned_runs)):
+        raise EtaLedgerError("duplicate_plan_identity")
+    return _json({"profile": asdict(plan.profile), "frozen_epoch_ms": plan.frozen_epoch_ms,
+                  "planned_runs": [asdict(p) for p in
+                                   sorted(plan.planned_runs, key=lambda p: p.run_digest)]})
+
+
+def plan_digest(plan):
+    """Stable roster fingerprint; independently retain it outside the ledger."""
+    return _profile_digest("sraf_eta_ledger_plan_v1", _plan_payload(plan))
+
+
+def _sample_payload(sample, plan, roster):
+    if (not _valid_sample(sample) or sample.observed_end_epoch_ms > _MAX_EPOCH
+            or sample.profile != plan.profile):
+        raise EtaLedgerError("invalid_sample")
+    planned = roster.get(sample.run_digest)
+    if (planned is None or planned.group_digest != sample.group_digest
+            or planned.split != sample.split
+            or sample.observed_end_epoch_ms - sample.duration_ms < plan.frozen_epoch_ms):
+        raise EtaLedgerError("sample_plan_mismatch")
+    return _json(asdict(sample))
+
+
+def _decode_plan(payload):
+    try:
+        raw = json.loads(payload)
+        plan = EtaLedgerPlan(EtaProfile(**raw["profile"]),
+                             tuple(EtaPlannedRun(**p) for p in raw["planned_runs"]),
+                             raw["frozen_epoch_ms"])
+        if _plan_payload(plan) != payload:
+            raise EtaLedgerError("invalid_stored_plan")
+        return plan
+    except (TypeError, ValueError, KeyError, RecursionError, OverflowError):
+        raise EtaLedgerError("invalid_stored_plan") from None
+
+
+def _decode_sample(payload, plan, roster):
+    try:
+        raw = json.loads(payload)
+        raw["profile"] = EtaProfile(**raw["profile"])
+        sample = EtaSample(**raw)
+        if _sample_payload(sample, plan, roster) != payload:
+            raise EtaLedgerError("invalid_stored_sample")
+        return sample
+    except (TypeError, ValueError, KeyError, RecursionError, OverflowError):
+        raise EtaLedgerError("invalid_stored_sample") from None
+
+
+@contextmanager
+def _transaction(connection, *, write):
+    # Never commit or roll back the caller's transaction.
+    if type(connection) is not sqlite3.Connection or connection.in_transaction:
+        raise EtaLedgerError("dedicated_idle_connection_required")
+    try:
+        connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+        databases = connection.execute("PRAGMA database_list").fetchall()
+        if (any(row[1] not in ("main", "temp") for row in databases)
+                or connection.execute("SELECT 1 FROM temp.sqlite_master LIMIT 1").fetchone()):
+            raise EtaLedgerError("dedicated_connection_required")
+        yield
+        connection.commit()
+    except BaseException as exc:
+        if connection.in_transaction:
+            connection.rollback()
+        if isinstance(exc, sqlite3.Error):
+            raise EtaLedgerError("ledger_io_error") from None
+        raise
+
+
+def _schema(connection):
+    # No application tables, triggers, views, or unrelated database migration.
+    rows = connection.execute(
+        "SELECT type, name, sql FROM main.sqlite_master LIMIT 2"
+    ).fetchall()
+    if not rows:
+        return False
+    if len(rows) != 1 or tuple(rows[0]) != ("table", "eta_ledger_v1", _DDL):
+        raise EtaLedgerError("unexpected_database_schema")
+    return True
+
+
+def _read(connection, expected_plan_digest):
+    if not _digest(expected_plan_digest) or not _schema(connection):
+        raise EtaLedgerError("unverified_or_missing_plan")
+    # Check lengths before reading any payload. Bound both rows and text.
+    lengths = connection.execute(
+        "SELECT length(entry_key), length(payload), typeof(entry_key), typeof(payload) "
+        "FROM main.eta_ledger_v1 LIMIT ?", (_MAX_ROWS + 2,)
+    ).fetchall()
+    if (not 1 <= len(lengths) <= _MAX_ROWS + 1
+            or any(k is None or not 1 <= k <= 71 or n is None or not 1 <= n <= _MAX_PAYLOAD
+                   or kt != "text" or nt != "text" for k, n, kt, nt in lengths)):
+        raise EtaLedgerError("invalid_ledger_size")
+    rows = connection.execute(
+        "SELECT entry_key, payload FROM main.eta_ledger_v1 ORDER BY entry_key "
+        "LIMIT ?", (_MAX_ROWS + 2,)
+    ).fetchall()
+    entries = dict(rows)
+    if len(entries) != len(rows) or "plan" not in entries:
+        raise EtaLedgerError("invalid_ledger_entries")
+    plan = _decode_plan(entries.pop("plan"))
+    if plan_digest(plan) != expected_plan_digest:
+        raise EtaLedgerError("plan_digest_mismatch")
+    roster = {p.run_digest: p for p in plan.planned_runs}
+    samples = []
+    for key, payload in entries.items():
+        sample = _decode_sample(payload, plan, roster)
+        if key != "sample:" + sample.run_digest:
+            raise EtaLedgerError("sample_key_mismatch")
+        samples.append(sample)
+    return EtaLedgerSnapshot(plan, tuple(samples))
+
+
+def initialize_eta_ledger(connection, *, plan, expected_plan_digest,
+                          plan_attested=False):
+    """Explicit creation on an empty dedicated DB; exact replay is harmless."""
+    if plan_attested is not True or not _digest(expected_plan_digest):
+        raise EtaLedgerError("unverified_plan")
+    payload = _plan_payload(plan)
+    if len(payload) > _MAX_PAYLOAD or plan_digest(plan) != expected_plan_digest:
+        raise EtaLedgerError("plan_digest_mismatch")
+    with _transaction(connection, write=True):
+        if _schema(connection):
+            return _read(connection, expected_plan_digest)
+        connection.execute(_DDL)
+        connection.execute("INSERT INTO main.eta_ledger_v1 VALUES (?, ?)", ("plan", payload))
+        return _read(connection, expected_plan_digest)
+
+
+def read_eta_ledger(connection, *, expected_plan_digest):
+    """Read a consistent validated snapshot; completeness is not attestation."""
+    with _transaction(connection, write=False):
+        return _read(connection, expected_plan_digest)
+
+
+def append_eta_sample(connection, *, expected_plan_digest, sample,
+                      sample_attested=False):
+    """Atomic append or identical replay; never replace a terminal outcome."""
+    if sample_attested is not True:
+        raise EtaLedgerError("unverified_sample")
+    with _transaction(connection, write=True):
+        snapshot = _read(connection, expected_plan_digest)
+        roster = {p.run_digest: p for p in snapshot.plan.planned_runs}
+        payload = _sample_payload(sample, snapshot.plan, roster)
+        existing = next((s for s in snapshot.samples if s.run_digest == sample.run_digest), None)
+        if existing is not None:
+            if existing != sample:
+                raise EtaLedgerError("conflicting_terminal_sample")
+            return False
+        connection.execute("INSERT INTO main.eta_ledger_v1 VALUES (?, ?)",
+                           ("sample:" + sample.run_digest, payload))
+        return True
