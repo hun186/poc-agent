@@ -21,6 +21,7 @@ from api.core.url_utils import abs_url
 from api.security.principal import require_scopes
 from api.security.models import AuthPrincipal
 from api.services.sraf_chat_deep_dispatch import prepare_auto_chat, append_deep_chat_status
+from api.services.sraf_ordinary_retention import prepare_ordinary_retention, retain_unpaired_ordinary
 from api.services.sraf_session_namespace import (
     SCOPED_CHAT_HEADER, bind_openwebui_session, require_legacy_session,
 )
@@ -171,6 +172,7 @@ def _execute_chat(payload, request, principal, *, handoff=None):
             request.app.state, principal,
             turn_tokens=turn_tokens, fmt=fmt, scoped_session=scoped,
         )
+        retention_context = prepare_ordinary_retention(request.app.state, principal, scoped)
         # 3) 一般任務由共用 turn execution service 執行。
         #query_for_agent = _build_query_for_agent(
         #    session_key=session_key,
@@ -284,6 +286,7 @@ def _execute_chat(payload, request, principal, *, handoff=None):
         if handoff is not None:
             revalidate_handoff_chat(context, mapping)
         append_deep_chat_status(resp, request.app.state, deep_identity, turn)
+        retain_unpaired_ordinary(request.app.state, retention_context, turn, resp)
         if handoff is not None:
             revalidate_handoff_chat(context, mapping)
         return resp

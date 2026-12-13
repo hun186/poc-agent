@@ -1558,3 +1558,100 @@ def test_auto_deep_claim_priority_keeps_explicit_deep_and_atomic_claim(tmp_path,
     assert [j.job_id for j in claimed if j is not None] == [auto.job_id]
     assert store.get(first.job_id).status == "running"
     assert store.get(auto.job_id).status == "running"
+
+
+@pytest.mark.parametrize("case", ["retained", "default_off", "paired", "missing", "capacity", "revoked", "store_error"])
+def test_ordinary_only_private_retention_without_fake_job(http, monkeypatch, case):
+    from api.services import sraf_chat_deep_dispatch as dispatch
+    from api.services import report_job_store as storage
+    from api.services.report_job_store import ReportJobStore
+    import sqlite3
+    client, app, identity, events, auth = http
+    app.state._ordinary_retention_pilot = case != "default_off"
+    if case != "paired":
+        app.state.deep_chat_auto_base_url = None
+    original = chat.execute_agent_turn
+    disk = {}
+    def execute(**kw):
+        turn = original(**kw)
+        tid = "c"*32
+        out = dict(turn.output, session_id=turn.session_id, turn_id=tid, request_id=tid)
+        if case != "missing":
+            disk["structured_history"] = {turn.session_id: {tid: out.copy()}}
+        if case == "revoked":
+            auth.reject_user("owner", rejected_by="operator")
+        return replace(turn, turn_id=tid, request_id=tid, output=out)
+    monkeypatch.setattr(chat, "execute_agent_turn", execute)
+    monkeypatch.setattr(dispatch.API_STORE, "read_raw", lambda: disk)
+    if case == "capacity":
+        monkeypatch.setattr(storage, "_INITIAL_ARCHIVE_TOTAL_BYTES", 1)
+    if case == "store_error":
+        def fail(*a, **k):
+            raise sqlite3.OperationalError("synthetic disk failure")
+        monkeypatch.setattr(ReportJobStore, "retain_ordinary_initial", fail)
+    msg = message(post(client))
+    assert "一般版正文" in msg["content"]
+    assert ("deep_report" in msg["context"]) == (case == "paired")
+    store = ReportJobStore(app.state.report_job_store.db_path)
+    with sqlite3.connect(store.db_path) as con:
+        table = con.execute("SELECT 1 FROM sqlite_master WHERE name='sraf_ordinary_initial_archive'").fetchone()
+        rows = con.execute("SELECT report_id,owner_binding FROM sraf_ordinary_initial_archive").fetchall() if table else []
+        assert con.execute("SELECT COUNT(*) FROM report_jobs").fetchone()[0] == (case == "paired")
+    if case == "retained":
+        assert len(rows) == 1
+        report_id, binding = rows[0]
+        assert report_id not in str(msg)
+        snapshot = store.read_ordinary_initial(report_id=report_id, owner_id="owner", owner_binding=binding)
+        assert snapshot == next(iter(next(iter(disk["structured_history"].values())).values()))
+        assert store.read_ordinary_initial(report_id=report_id, owner_id="other", owner_binding=binding) is None
+        assert store.read_ordinary_initial(report_id=report_id, owner_id="owner", owner_binding="0"*64) is None
+        disk.clear()
+        assert store.read_ordinary_initial(report_id=report_id, owner_id="owner", owner_binding=binding) == snapshot
+        with sqlite3.connect(store.db_path) as con:
+            con.execute("UPDATE sraf_ordinary_initial_archive SET snapshot_json=?", (b"{}",))
+        assert store.read_ordinary_initial(report_id=report_id, owner_id="owner", owner_binding=binding) is None
+    else:
+        assert not rows
+
+
+def test_ordinary_archive_exact_replay_conflict_and_shared_cap(http, monkeypatch):
+    from api.services import sraf_chat_deep_dispatch as dispatch
+    from api.services import report_job_store as storage
+    import sqlite3
+    client, app, identity, events, auth = http
+    app.state._ordinary_retention_pilot = True
+    app.state.deep_chat_auto_base_url = None
+    original = chat.execute_agent_turn
+    disk = {}
+    observed = []
+    def execute(**kw):
+        turn = original(**kw)
+        tid = "d"*32
+        out = dict(turn.output, session_id=turn.session_id, turn_id=tid, request_id=tid)
+        disk["structured_history"] = {turn.session_id: {tid: out.copy()}}
+        result = replace(turn, turn_id=tid, request_id=tid, output=out)
+        observed.append(result)
+        return result
+    monkeypatch.setattr(chat, "execute_agent_turn", execute)
+    monkeypatch.setattr(dispatch.API_STORE, "read_raw", lambda: disk)
+    message(post(client))
+    store = app.state.report_job_store
+    ref = dispatch._observed_initial_report_ref(observed[-1])
+    kwargs = dict(owner_id="owner", owner_binding=active_account_binding("owner"))
+    rid = store.retain_ordinary_initial(ref=ref, **kwargs)
+    assert rid == store.retain_ordinary_initial(ref=ref, **kwargs)
+    import json
+    from hashlib import sha256
+    altered = dict(observed[-1].output, answer="different")
+    raw = json.dumps(altered, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+    with pytest.raises(ValueError, match="ordinary_initial_conflict"):
+        store.retain_ordinary_initial(ref=replace(ref, snapshot_sha256=sha256(raw).hexdigest(),
+                                                 _snapshot_json=raw), **kwargs)
+    # Existing ordinary bytes count against paired capacity too.
+    monkeypatch.setattr(storage, "_INITIAL_ARCHIVE_TOTAL_BYTES", len(ref._snapshot_json))
+    with store._connect() as con:
+        con.execute("BEGIN IMMEDIATE")
+        store._register_initial_snapshot(con, "synthetic-pair", ref)
+        assert con.execute("SELECT COUNT(*) FROM sraf_chat_initial_report_archive").fetchone()[0] == 0
+    with sqlite3.connect(store.db_path) as con:
+        assert con.execute("SELECT COUNT(*) FROM sraf_ordinary_initial_archive").fetchone()[0] == 1

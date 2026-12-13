@@ -130,3 +130,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - Periodic observer requires caller-provided cross-thread SQLite connection and exclusive custody until joined; in-flight filesystem I/O may stall, unconfirmed join withholds terminal telemetry. No automatic closure inference.
 
 - Paired retention detail cannot infer why content was absent (cap, old record, deletion); missing association not proof no initial existed. No auto deletion or full ordinary-only archive.
+
+- Independent ordinary retention remains private/default off; no legacy unscoped history backfill, public list/download or automatic deletion; exact readback may fail under save throttling. Auth recheck and DB commit not atomic across stores.

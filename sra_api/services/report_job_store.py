@@ -71,6 +71,18 @@ _PAIR_META = (
 _INITIAL_ARCHIVE = "sraf_chat_initial_report_archive"
 _INITIAL_ARCHIVE_MAX_BYTES = 8 * 1024 * 1024
 _INITIAL_ARCHIVE_TOTAL_BYTES = 512 * 1024 * 1024
+_ORDINARY_ARCHIVE = "sraf_ordinary_initial_archive"
+_ORDINARY_ARCHIVE_MAX_ROWS = 65536
+_ORDINARY_ARCHIVE_META = (
+    ("report_id", "TEXT", 1, None, 1),
+    ("owner_id", "TEXT", 1, None, 0),
+    ("owner_binding", "TEXT", 1, None, 0),
+    ("session_id", "TEXT", 1, None, 0),
+    ("turn_id", "TEXT", 1, None, 0),
+    ("snapshot_sha256", "TEXT", 1, None, 0),
+    ("snapshot_json", "BLOB", 1, None, 0),
+    ("created_at", "TEXT", 1, None, 0),
+)
 _ARCHIVE_META = (
     ("job_id", "TEXT", 1, None, 1),
     ("snapshot_json", "BLOB", 1, None, 0),
@@ -437,13 +449,121 @@ class ReportJobStore:
         return True
 
     @staticmethod
+    def _check_ordinary_archive_schema(con, *, create):
+        found = con.execute("SELECT type FROM sqlite_master WHERE name=?",
+                            (_ORDINARY_ARCHIVE,)).fetchone()
+        if found is None:
+            if not create:
+                return False
+            con.execute(f"""CREATE TABLE {_ORDINARY_ARCHIVE} (
+                report_id TEXT NOT NULL PRIMARY KEY,
+                owner_id TEXT NOT NULL, owner_binding TEXT NOT NULL,
+                session_id TEXT NOT NULL, turn_id TEXT NOT NULL,
+                snapshot_sha256 TEXT NOT NULL, snapshot_json BLOB NOT NULL,
+                created_at TEXT NOT NULL
+            )""")
+        elif found["type"] != "table":
+            raise ValueError("ordinary_archive_schema_unverified")
+        info = tuple((r["name"], r["type"].upper(), r["notnull"], r["dflt_value"], r["pk"])
+                     for r in con.execute(f"PRAGMA table_info({_ORDINARY_ARCHIVE})"))
+        if info != _ORDINARY_ARCHIVE_META:
+            raise ValueError("ordinary_archive_schema_unverified")
+        return True
+
+    @staticmethod
+    def _initial_archive_bytes(con):
+        total = 0
+        for table, present in (
+            (_INITIAL_ARCHIVE, ReportJobStore._check_initial_archive_schema(con, create=False)),
+            (_ORDINARY_ARCHIVE, ReportJobStore._check_ordinary_archive_schema(con, create=False)),
+        ):
+            if present:
+                total += con.execute(f"SELECT COALESCE(SUM(length(CAST(snapshot_json AS BLOB))),0) "
+                                     f"FROM {table}").fetchone()[0]
+        return total
+
+    @staticmethod
+    def _ordinary_report_id(owner_id, owner_binding, ref):
+        raw = json.dumps(["sraf-ordinary-initial-v1", owner_id, owner_binding,
+                          ref.session_id, ref.turn_id], ensure_ascii=False,
+                         separators=(",", ":")).encode("utf-8")
+        return "ini_" + sha256(raw).hexdigest()
+
+    def retain_ordinary_initial(self, *, owner_id, owner_binding, ref):
+        """Private insert-only snapshot, not a Job or authorization grant.
+
+        Caller must independently authenticate and bind the actual saved turn.
+        Global logical initial archive cap is shared with paired snapshots.
+        """
+        if (type(owner_id) is not str or not 1 <= len(owner_id) <= 256
+                or not _valid_initial_ref(ref, owner_binding)
+                or _decode_initial_snapshot(ref, ref._snapshot_json) is None):
+            raise ValueError("ordinary_initial_unverified")
+        report_id = self._ordinary_report_id(owner_id, owner_binding, ref)
+        con = self._connect()
+        try:
+            with con:
+                con.execute("BEGIN IMMEDIATE")
+                self._check_ordinary_archive_schema(con, create=True)
+                existing = con.execute(
+                    f"SELECT owner_id,owner_binding,session_id,turn_id,snapshot_sha256,"
+                    f"CASE WHEN typeof(snapshot_json)='blob' AND length(snapshot_json) BETWEEN 1 AND ? "
+                    f"THEN snapshot_json ELSE NULL END AS snapshot_json FROM {_ORDINARY_ARCHIVE} "
+                    "WHERE report_id=?", (_INITIAL_ARCHIVE_MAX_BYTES, report_id)).fetchone()
+                if existing is not None:
+                    if tuple(existing) != (owner_id, owner_binding, ref.session_id, ref.turn_id,
+                                           ref.snapshot_sha256, ref._snapshot_json):
+                        raise ValueError("ordinary_initial_conflict")
+                    return report_id
+                count = con.execute(f"SELECT COUNT(*) FROM {_ORDINARY_ARCHIVE}").fetchone()[0]
+                if (count >= _ORDINARY_ARCHIVE_MAX_ROWS or
+                        self._initial_archive_bytes(con) + len(ref._snapshot_json) > _INITIAL_ARCHIVE_TOTAL_BYTES):
+                    return None
+                con.execute(f"INSERT INTO {_ORDINARY_ARCHIVE} VALUES (?,?,?,?,?,?,?,?)",
+                            (report_id, owner_id, owner_binding, ref.session_id, ref.turn_id,
+                             ref.snapshot_sha256, ref._snapshot_json, datetime.now(timezone.utc).isoformat()))
+                return report_id
+        finally:
+            con.close()
+
+    def read_ordinary_initial(self, *, report_id, owner_id, owner_binding):
+        """Private exact owner/generation read, no public listing or download."""
+        if (type(report_id) is not str or not re.fullmatch(r"ini_[0-9a-f]{64}", report_id)
+                or type(owner_id) is not str or not owner_id
+                or type(owner_binding) is not str or not re.fullmatch(r"[0-9a-f]{64}", owner_binding)):
+            return None
+        con = None
+        try:
+            con = self._connect()
+            with con:
+                con.execute("BEGIN")
+                if not self._check_ordinary_archive_schema(con, create=False):
+                    return None
+                row = con.execute(
+                    f"SELECT session_id,turn_id,snapshot_sha256,snapshot_json FROM {_ORDINARY_ARCHIVE} "
+                    "WHERE report_id=? AND owner_id=? AND owner_binding=? "
+                    "AND typeof(snapshot_json)='blob' AND length(snapshot_json) BETWEEN 1 AND ?",
+                    (report_id, owner_id, owner_binding, _INITIAL_ARCHIVE_MAX_BYTES)).fetchone()
+                if row is None:
+                    return None
+                ref = InitialReportRef(row["session_id"], row["turn_id"], row["snapshot_sha256"])
+                if (not _valid_initial_ref(ref, owner_binding) or
+                        self._ordinary_report_id(owner_id, owner_binding, ref) != report_id):
+                    return None
+                return _decode_initial_snapshot(ref, row["snapshot_json"])
+        except (ValueError, TypeError, sqlite3.Error, RecursionError, OverflowError):
+            return None
+        finally:
+            if con is not None:
+                con.close()
+
+    @staticmethod
     def _register_initial_snapshot(con, job_id, ref):
         raw = ref._snapshot_json
         if _decode_initial_snapshot(ref, raw) is None:
             raise ValueError("initial_archive_snapshot_unverified")
         ReportJobStore._check_initial_archive_schema(con, create=True)
-        used = con.execute(f"SELECT COALESCE(SUM(length(snapshot_json)),0) "
-                           f"FROM {_INITIAL_ARCHIVE}").fetchone()[0]
+        used = ReportJobStore._initial_archive_bytes(con)
         if used + len(raw) > _INITIAL_ARCHIVE_TOTAL_BYTES:
             return  # preserve reference, do not evict or claim archived
         con.execute(f"INSERT INTO {_INITIAL_ARCHIVE} VALUES (?,?)", (job_id, raw))
