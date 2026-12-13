@@ -54,7 +54,8 @@ def test_atomic_admission_replay_and_rollback(tmp_path):
 
 
 @pytest.mark.parametrize("pilot,mode", [(False, "shadow"), (True, "off"), (True, "shadow")])
-def test_actual_worker_routes_deep_job_to_real_word_without_single_round(tmp_path, monkeypatch, pilot, mode):
+@pytest.mark.parametrize("observe", [False, True])
+def test_actual_worker_routes_deep_job_to_real_word_without_single_round(tmp_path, monkeypatch, pilot, mode, observe):
     from agent import report_agent
     import api.services.report_job_worker as worker_mod
     from docx import Document
@@ -94,8 +95,26 @@ def test_actual_worker_routes_deep_job_to_real_word_without_single_round(tmp_pat
     root = tmp_path / "reports"
     worker = ReportJobWorker(store, root, adaptive_runtime=runtime)
     claim = store.claim_next()
-    worker.execute(claim)
+    from api.services import sraf_worker_timing_capture as timing
+    from types import SimpleNamespace
+    capture = timing.DeepWorkerTimingCapture()
+    ticks = iter((1_000_000, 21_000_000, 31_000_000))
+    monkeypatch.setattr(timing, "time", SimpleNamespace(
+        monotonic_ns=lambda: next(ticks), time_ns=lambda: 2_000_000_000_000_000_000))
+    if observe:
+        worker.execute(claim, _eta_capture=capture)
+    else:
+        worker.execute(claim)
     persisted = store.get(job.job_id)
+    if observe:
+        result = capture.observation
+        assert result.outcome == "word_committed"
+        assert result.execution_mode == "adaptive_multiround"
+        assert [(p.phase, p.duration_ms) for p in result.phases] == [
+            ("agent_execution", 30), ("docx_export", 10)]
+        assert job.job_id not in repr(result)
+    else:
+        assert capture.observation is None
     assert persisted.status == "completed"
     assert calls == ["deep-report:synthetic"]
     assert report_agent.REPORT_MODEL_ID == "ordinary:synthetic"
@@ -124,7 +143,8 @@ def test_actual_worker_routes_deep_job_to_real_word_without_single_round(tmp_pat
 
 
 @pytest.mark.parametrize("mode", ["missing_runtime", "denied_policy", "missing_checkpoint", "tampered_intent"])
-def test_deep_worker_fails_closed_without_ordinary_fallback(tmp_path, monkeypatch, mode):
+@pytest.mark.parametrize("observe", [False, True])
+def test_deep_worker_fails_closed_without_ordinary_fallback(tmp_path, monkeypatch, mode, observe):
     import api.services.report_job_worker as worker_mod
     store = _queue(tmp_path)
     job, _ = _submit(store)
@@ -143,9 +163,22 @@ def test_deep_worker_fails_closed_without_ordinary_fallback(tmp_path, monkeypatc
                 con.execute("UPDATE report_jobs SET options_json=? WHERE job_id=?",
                             (json.dumps({ADAPTIVE_JOB_OPTION: {"bad": True}}), job.job_id))
     root = tmp_path / "reports"
-    ReportJobWorker(store, root, adaptive_runtime=runtime).execute(store.claim_next())
+    from api.services import sraf_worker_timing_capture as timing
+    from types import SimpleNamespace
+    capture = timing.DeepWorkerTimingCapture()
+    ticks = iter((1_000_000, 11_000_000))
+    monkeypatch.setattr(timing, "time", SimpleNamespace(
+        monotonic_ns=lambda: next(ticks), time_ns=lambda: 2_000_000_000_000_000_000))
+    worker = ReportJobWorker(store, root, adaptive_runtime=runtime)
+    worker.execute(store.claim_next(), **({"_eta_capture": capture} if observe else {}))
     assert store.get(job.job_id).status == "failed"
     assert not list(root.glob("*.docx"))
+    if observe:
+        assert capture.observation.outcome == "failed"
+        assert capture.observation.execution_mode == "adaptive_multiround"
+        assert [(p.phase, p.duration_ms) for p in capture.observation.phases] == [("agent_execution", 10)]
+    else:
+        assert capture.observation is None
 
 
 def test_status_projection_hides_private_intent(tmp_path):

@@ -125,6 +125,7 @@ def execute_claimed_nround_job(
     _batch_authorize: Callable[..., bool] | None = None,
     _batch_call: Callable[..., str] | None = None,
     _handoff_context=None,
+    _eta_capture=None,
 ) -> ClaimedNroundRetrieval:
     """Run an explicitly claimed and pre-registered N-round sidecar job.
 
@@ -139,6 +140,8 @@ def execute_claimed_nround_job(
         from api.services.sraf_claimed_handoff import HandoffReuseContext, assess_claimed_handoff
         from api.services.sraf_deep_scope_policy import DeepScopePolicy
 
+    from api.services.sraf_worker_timing_capture import DeepWorkerTimingCapture
+    timing = _eta_capture if type(_eta_capture) is DeepWorkerTimingCapture else None
     lease: str | None = None
     job_started = perf_counter_ns()
     preparation_elapsed_ms = 0
@@ -546,6 +549,8 @@ def execute_claimed_nround_job(
                 )
                 if not admitted:
                     raise ClaimedNroundJobExecutionError("nround_word_not_admitted")
+                if timing is not None:
+                    timing._mark("docx_export")
                 scope.recheck_export_policy()
                 export_started = perf_counter_ns()
                 content, _ = ExportWordService().build_docx_bytes(output, filename=claimed_job.filename)
