@@ -279,3 +279,10 @@ Candidate exact-owner standalone initial history GET /v1/report/jobs/initial-rep
 #776 VERIFIED MERGED 3f3c2909ae0a033c5e61e41098d248d8ab38f321, HEAD c2b699a8d284960cc1b303963e38343c07bc9792, 7/7 Hosted, 10/10 checks, exact Codex CLEAN 7670262176, zero threads, readback. UI 49096345314: 798 each +2+1+2.
 
 Candidate existing report manager history selector: Report Job/paired vs independent ordinary archive, explicit owner-scoped separate 20-row pages, status filter only for Jobs, no cross-list merge or title extraction. Strict standalone ID/metadata validation, selected exact Word via existing shared download controller with auth/token/history generation fence; switching view/account clears rows and aborts archive download. No new API/schema/model/ES calls or activation. Old backend fails standalone view safely; no proof that metadata is valid report content. Node and existing HTTP regressions pending. Retention pilot remains off; actual startup/config, titles, unified cross-mode search/order/dedup, browser and private E2E open.
+
+
+### Core initial report titles
+
+#777 VERIFIED MERGED 73fc0132c67a2e6f0c83020542fd7ded36289197, HEAD 31f5d3f458d56463d459051bb23469aee22c32a8, 6/6 Hosted, 8/8 checks, exact Codex CLEAN 7670723711, zero threads, readback. UI 49099520322: 799 each +2+1+2. Three exact archive blobs verified.
+
+Candidate title projection: only first bounded literal report heading or labelled existing structured core terms from already verified canonical initial snapshot, no raw question/prompt/source/citation/reasoning or new model calls. Optional insert-only digest-bound title sidecar in same archive transaction; savepoint suppresses optional schema/insert error, no backfill/overwrite; old records use existing filename/ID. Opt-in include_titles=true on both histories, standalone existing scopes, paired only current exact user with dual download/read scopes and matching ref/archive metadata; default API shapes unchanged, no BLOB load, no content verification by title. Plain text UI, existing ID retained. Controlled tests pending. No activation, title completeness guarantee, unified search or retention policy.

@@ -136,3 +136,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - History metadata does not verify archived bytes; only download revalidates exact contents. Offset pagination is not a frozen snapshot across requests; new rows can shift pages. Default retention still off.
 
 - Standalone history UI candidate not a complete unified cross-mode listing; metadata only, no title, exact content verified only during download. Retention remains default off; no legacy backfill or real browser validation.
+
+- Title metadata is not report truth or verified content at list time; no backfill and legacy rows may have no title. New optional sidecar needs disk custody, no automatic deletion.

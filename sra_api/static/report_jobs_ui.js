@@ -73,6 +73,16 @@
       hour12: false
     }).format(parsed) + '（台灣時間）';
   }
+  function historyLabel(item, id, useFilename) {
+    const title = item.display_title;
+    if (typeof title === 'string' && title.trim() === title && title.length > 0 &&
+        Array.from(title).length <= 100 && !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(title)) {
+      return title + ' · ' + id;
+    }
+    if (useFilename && typeof item.filename === 'string' && item.filename.length > 0 &&
+        item.filename.length <= 185) return item.filename + ' · ' + id;
+    return id;
+  }
   function renderHistory(items, offset) {
     const tbody = $('jobRows');
     tbody.replaceChildren();
@@ -85,7 +95,7 @@
       }
       const tr = document.createElement('tr');
       for (const value of [
-        item.job_id, statuses[item.status], phases[item.phase], taipeiCreatedTime(item.created_at)
+        historyLabel(item, item.job_id, true), statuses[item.status], phases[item.phase], taipeiCreatedTime(item.created_at)
       ]) {
         const td = document.createElement('td');
         td.textContent = value === null || value === undefined ? '—' : String(value);
@@ -127,7 +137,7 @@
       }
       seen.add(item.report_id);
       const tr = document.createElement('tr');
-      for (const value of [item.report_id, '單輪初報', '留存紀錄（下載時驗證）',
+      for (const value of [historyLabel(item, item.report_id, false), '單輪初報', '留存紀錄（下載時驗證）',
                            taipeiCreatedTime(item.created_at)]) {
         const td = document.createElement('td');
         td.textContent = value;
@@ -186,7 +196,7 @@
     try {
       const endpoint = archive ? '/v1/report/jobs/initial-reports?limit=20&offset=' + offset :
         '/v1/report/jobs?limit=20&offset=' + offset + (filter ? '&status=' + encodeURIComponent(filter) : '');
-      const response = await fetch(endpoint, {
+      const response = await fetch(endpoint + '&include_titles=true', {
         method: 'GET', headers: {Authorization: 'Bearer ' + access},
         signal: ctrl.signal, credentials: 'omit', cache: 'no-store', redirect: 'error'
       });

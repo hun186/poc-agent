@@ -266,7 +266,7 @@ function progress(jobId, status, phase, long=false) {
   ],limit:20,offset:0,status:null}));
   fire('listJobsBtn');
   await tick();  // DOM click listener does not return the fetch Promise.
-  assert.equal(calls.at(-1).url,'/v1/report/jobs?limit=20&offset=0');
+  assert.equal(calls.at(-1).url,'/v1/report/jobs?limit=20&offset=0&include_titles=true');
   assert.equal(calls.at(-1).opts.method,'GET');
   assert.equal(calls.at(-1).opts.headers.Authorization,'Bearer secret');
   assert.equal(elements.jobRows.children.length,1,
@@ -310,7 +310,7 @@ function progress(jobId, status, phase, long=false) {
   }],limit:20,offset:0,status:'failed'}));
   fire('listJobsBtn');
   await tick();
-  assert.equal(calls.at(-1).url,'/v1/report/jobs?limit=20&offset=0&status=failed');
+  assert.equal(calls.at(-1).url,'/v1/report/jobs?limit=20&offset=0&status=failed&include_titles=true');
   assert.equal(elements.jobRows.children.length,1);
   assert.equal(elements.jobRows.children[0].children[0].textContent,'job-failed');
   assert.equal(elements.jobNext.disabled,true);
@@ -485,13 +485,13 @@ function progress(jobId, status, phase, long=false) {
   assert.equal(elements.jobStatusFilter.disabled,true);
   const iid = 'ini_' + 'a'.repeat(64);
   const entry = {report_id:iid,created_at:'2026-12-13T00:00:00+00:00',
-    execution_mode:'ordinary',retention:'metadata_only',prompt:'DO NOT SHOW'};
+    execution_mode:'ordinary',retention:'metadata_only',display_title:'國際能源供應情勢',prompt:'DO NOT SHOW'};
   const archivePage = {items:[entry],limit:20,offset:0,has_more:false};
   planned.push(response(200,archivePage));
   fire('listJobsBtn');
   await tick();
-  assert.equal(calls.at(-1).url,'/v1/report/jobs/initial-reports?limit=20&offset=0');
-  assert.equal(elements.jobRows.children[0].children[0].textContent,iid);
+  assert.equal(calls.at(-1).url,'/v1/report/jobs/initial-reports?limit=20&offset=0&include_titles=true');
+  assert.equal(elements.jobRows.children[0].children[0].textContent,'國際能源供應情勢 · '+iid);
   assert.match(elements.jobRows.children[0].children[2].textContent,/下載時驗證/);
   assert.doesNotMatch(JSON.stringify(elements.jobRows.children),/DO NOT SHOW/);
   const archivedButton = elements.jobRows.children[0].children[4].children[0];
