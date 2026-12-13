@@ -7,6 +7,8 @@ qualifies for a live estimate. This is a conservative candidate policy, not
 a statistical guarantee or a deadline.
 """
 from dataclasses import dataclass
+import hashlib
+import json
 import re
 
 _MAX_AGE_MS = 30 * 86400 * 1000
@@ -187,3 +189,77 @@ def estimate_planned_remaining(*, profile, planned_runs, samples,
     return estimate_remaining(profile=profile, samples=samples,
                               elapsed_ms=elapsed_ms, as_of_epoch_ms=as_of_epoch_ms,
                               cohort_attested=cohort_attested)
+
+
+@dataclass(frozen=True, repr=False)
+class EtaProfileIdentity:
+    """Private, externally established comparison identity; not a live probe.
+
+    All digests must identify the actual immutable artifact or canonical
+    manifest, not a model display name, raw prompt hash or mutable tag.
+    Workload buckets use only information available at prediction time.
+    Load buckets use a separately measured, phase-appropriate load classifier.
+    """
+    execution_mode: str
+    release_digest: str
+    model_artifacts: tuple[tuple[str, str, str], ...]
+    template_digest: str
+    strategy_digest: str
+    topology_digest: str
+    workload_schema_digest: str
+    workload_bucket_digest: str
+    load_schema_digest: str
+    load_bucket_digest: str
+
+
+def _profile_digest(domain, values):
+    payload = json.dumps([domain, values], ensure_ascii=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("ascii")).hexdigest()
+
+
+def build_eta_profile(*, identity, phase, origin, identity_attested=False):
+    """Derive an exact, versioned offline profile or abstain with None.
+
+    Identity attestation is supplied by an independent trusted caller; this
+    helper does not authenticate it, discover models, measure load, or confer
+    live collection authority. Cohort attestation remains separately required.
+    Unknown or incomplete identities must not be replaced with placeholders.
+    """
+    if (identity_attested is not True or type(identity) is not EtaProfileIdentity
+            or type(identity.execution_mode) is not str
+            or identity.execution_mode not in ("ordinary", "adaptive_multiround")
+            or type(phase) is not str or phase not in _PHASES
+            or (identity.execution_mode == "adaptive_multiround" and phase == "finalizing")
+            or type(origin) is not str or origin not in ("authorized_live", "synthetic")):
+        return None
+    digests = (identity.release_digest, identity.template_digest,
+               identity.strategy_digest, identity.topology_digest,
+               identity.workload_schema_digest, identity.workload_bucket_digest,
+               identity.load_schema_digest, identity.load_bucket_digest)
+    if not all(_digest(d) for d in digests):
+        return None
+    models = identity.model_artifacts
+    if type(models) is not tuple or not 1 <= len(models) <= 16:
+        return None
+    roles = set()
+    for entry in models:
+        if type(entry) is not tuple or len(entry) != 3:
+            return None
+        role, artifact, runtime = entry
+        if (type(role) is not str or not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", role)
+                or role in roles or not _digest(artifact) or not _digest(runtime)):
+            return None
+        roles.add(role)
+    # Role order has no semantic significance; every role's artifact/runtime
+    # identity does. Do not drop models to make unrelated cohorts compatible.
+    configuration = _profile_digest("sraf_eta_configuration_v1", [
+        identity.execution_mode, identity.release_digest, sorted(models),
+        identity.template_digest, identity.strategy_digest, identity.topology_digest,
+    ])
+    workload = _profile_digest("sraf_eta_workload_v1", [
+        identity.workload_schema_digest, identity.workload_bucket_digest,
+    ])
+    load = _profile_digest("sraf_eta_load_v1", [
+        identity.load_schema_digest, identity.load_bucket_digest,
+    ])
+    return EtaProfile(configuration, workload, load, phase, origin)

@@ -191,3 +191,84 @@ def test_invalid_planned_identity_cannot_calibrate():
     assert _planned_estimate(planned_runs=plan[:-1]+(replace(plan[-1], group_digest=plan[0].group_digest),))["reason"] == "duplicate_or_leaked_group"
     assert _planned_estimate(planned_runs=list(plan))["reason"] == "invalid_cohort_plan"
     assert _planned_estimate(plan_frozen_epoch_ms=True)["reason"] == "invalid_cohort_plan"
+
+
+def _identity():
+    from tools.sraf_eta_calibration import EtaProfileIdentity
+    return EtaProfileIdentity(
+        "ordinary", "1"*64, (("topic", "2"*64, "3"*64), ("report", "4"*64, "5"*64)),
+        "6"*64, "7"*64, "8"*64, "9"*64, "a"*64, "b"*64, "c"*64,
+    )
+
+
+def _profile(identity=None, **overrides):
+    from tools.sraf_eta_calibration import build_eta_profile
+    args = dict(identity=_identity() if identity is None else identity,
+                phase="agent_execution", origin="authorized_live",
+                identity_attested=True)
+    args.update(overrides)
+    return build_eta_profile(**args)
+
+
+def test_profile_identity_is_stable_for_model_role_order_and_private():
+    ident = _identity()
+    profile = _profile(ident)
+    assert profile is not None
+    assert profile == _profile(replace(ident, model_artifacts=tuple(reversed(ident.model_artifacts))))
+    assert all(len(v) == 64 for v in (profile.configuration_digest, profile.workload_digest,
+                                     profile.load_digest))
+    assert "2"*64 not in repr(ident)
+    assert profile.configuration_digest not in repr(profile)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("execution_mode", "adaptive_multiround"),
+    ("release_digest", "d"*64),
+    ("model_artifacts", (("topic", "d"*64, "3"*64), ("report", "4"*64, "5"*64))),
+    ("model_artifacts", (("topic", "2"*64, "d"*64), ("report", "4"*64, "5"*64))),
+    ("template_digest", "d"*64),
+    ("strategy_digest", "d"*64),
+    ("topology_digest", "d"*64),
+    ("workload_schema_digest", "d"*64),
+    ("workload_bucket_digest", "d"*64),
+    ("load_schema_digest", "d"*64),
+    ("load_bucket_digest", "d"*64),
+])
+def test_profile_separates_every_comparison_dimension(field, value):
+    old = _profile()
+    new = _profile(replace(_identity(), **{field: value}))
+    assert new is not None and old != new
+    samples = tuple(replace(s, profile=old) for s in _cohort())
+    assert _estimate(samples, profile=new)["reason"] == "insufficient_at_risk_samples"
+
+
+@pytest.mark.parametrize("overrides", [
+    {"identity_attested": False}, {"identity_attested": 1},
+    {"phase": "queued"}, {"phase": []}, {"origin": "unknown"}, {"origin": []},
+    {"identity": {}},
+])
+def test_profile_requires_valid_attested_identity(overrides):
+    assert _profile(**overrides) is None
+
+
+@pytest.mark.parametrize("field,value", [
+    ("execution_mode", "unknown"), ("execution_mode", []),
+    ("release_digest", "model:latest"), ("load_bucket_digest", None),
+    ("model_artifacts", ()),
+    ("model_artifacts", [("topic", "2"*64, "3"*64)]),
+    ("model_artifacts", (("topic", "2"*64, "3"*64), ("topic", "4"*64, "5"*64))),
+    ("model_artifacts", (("report/private", "2"*64, "3"*64),)),
+    ("model_artifacts", (("report", "latest", "3"*64),)),
+    ("model_artifacts", (("report", "2"*64),)),
+])
+def test_profile_rejects_incomplete_or_malformed_identity(field, value):
+    assert _profile(replace(_identity(), **{field: value})) is None
+
+
+def test_profile_distinguishes_phase_and_origin_without_fabricating_deep_finalizing():
+    assert _profile(phase="docx_export") != _profile()
+    assert _profile(phase="finalizing") is not None
+    assert _profile(replace(_identity(), execution_mode="adaptive_multiround"), phase="finalizing") is None
+    synthetic = _profile(origin="synthetic")
+    assert synthetic != _profile()
+    assert _estimate(profile=synthetic)["reason"] == "unverified_live_profile"
