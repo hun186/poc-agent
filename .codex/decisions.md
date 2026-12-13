@@ -165,3 +165,5 @@
 Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived files were fetched back and exact blob SHA and decoded content matched before active rewrite. Prior archive links and full historical receipts are retained in these snapshots. Read archived material only for specific historical investigation; current code and exact-head receipts supersede old candidate status.
 
 - ETA ledger design: one exact cohort per explicit private database, append-only via supported API, independent plan fingerprint and complete-roster check. Never replace a failure with success. Do not conflate local database completeness with independent attestation, live calibration or runtime permission.
+
+- Recovery must not infer termination from restart/timeout; independent closed-attempt evidence and latest persisted positive lower bound only for censoring, no automatic fallback to failure/success or guessed duration.
