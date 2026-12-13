@@ -356,3 +356,119 @@ def test_bucket_identity_integrates_with_existing_exact_profile():
     assert old != new
     samples = tuple(replace(s, profile=old) for s in _cohort())
     assert _estimate(samples, profile=new)["reason"] == "insufficient_at_risk_samples"
+
+
+def _binding_args(mode="ordinary", phase="agent_execution"):
+    from api.services.sraf_worker_timing_capture import PhaseObservation, WorkerTimingObservation
+    from tools.sraf_eta_calibration import EtaPhaseFeatureObservation, EtaPlannedRun
+    phases = (PhaseObservation("agent_execution", 3000),
+              PhaseObservation("docx_export", 1000))
+    if mode == "ordinary":
+        phases += (PhaseObservation("finalizing", 200),)
+    entry = NOW - next(p.duration_ms for p in phases if p.phase == phase)
+    plan = EtaPlannedRun("e"*64, "f"*64, "development")
+    vals = (("active_jobs", 2), ("gpu_util", 75))
+    features = tuple(EtaPhaseFeatureObservation(
+        plan.run_digest, _bucket_schema(kind, phase), vals, entry-10, NOW-20000,
+    ) for kind in ("workload", "load"))
+    buckets = tuple(_bucket(f.schema, f.values, observed_epoch_ms=f.observed_epoch_ms,
+                            phase_entry_epoch_ms=entry,
+                            schema_frozen_epoch_ms=f.schema_frozen_epoch_ms) for f in features)
+    ident = replace(_identity(), execution_mode=mode,
+                    workload_schema_digest=buckets[0].schema_digest,
+                    workload_bucket_digest=buckets[0].bucket_digest,
+                    load_schema_digest=buckets[1].schema_digest,
+                    load_bucket_digest=buckets[1].bucket_digest)
+    return dict(plan=plan, identity=ident, phase=phase, origin="synthetic",
+                timing=WorkerTimingObservation("word_committed", phases, NOW, mode),
+                phase_entry_epoch_ms=entry, plan_frozen_epoch_ms=NOW-10000,
+                workload=features[0], load=features[1], binding_attested=True)
+
+
+@pytest.mark.parametrize("mode,phase", [("ordinary", "agent_execution"),
+                                        ("ordinary", "docx_export"),
+                                        ("ordinary", "finalizing"),
+                                        ("adaptive_multiround", "agent_execution"),
+                                        ("adaptive_multiround", "docx_export")])
+def test_bind_worker_sample_exact_phase_profile_and_plan(mode, phase):
+    from tools.sraf_eta_calibration import bind_worker_eta_sample
+    args = _binding_args(mode, phase)
+    result = bind_worker_eta_sample(**args)
+    assert result is not None
+    assert result.profile == _profile(args["identity"], phase=phase, origin="synthetic")
+    assert result.run_digest == args["plan"].run_digest
+    assert result.group_digest == args["plan"].group_digest
+    assert result.split == args["plan"].split
+    assert result.duration_ms == NOW - args["phase_entry_epoch_ms"]
+    assert result.outcome == "word_committed"
+    assert _estimate(profile=result.profile)["reason"] == "unverified_live_profile"
+
+
+def test_bind_actual_single_use_capture_preserves_failure_not_success(monkeypatch):
+    from api.services import sraf_worker_timing_capture as worker
+    from tools.sraf_eta_calibration import bind_worker_eta_sample
+    args = _binding_args()
+    ticks = iter((1_000_000, 3_001_000_000))
+    monkeypatch.setattr(worker.time, "monotonic_ns", lambda: next(ticks))
+    monkeypatch.setattr(worker.time, "time_ns", lambda: NOW*1_000_000)
+    capture = worker.OrdinaryWorkerTimingCapture()
+    assert capture._begin()
+    capture._finish("failed")
+    result = bind_worker_eta_sample(**dict(args, timing=capture.observation))
+    assert result is not None and result.outcome == "failed" and result.duration_ms == 3000
+    assert not capture._begin()
+
+
+@pytest.mark.parametrize("case", [
+    "unattested", "missing", "wrong_mode", "wrong_run", "wrong_phase", "wrong_kind",
+    "changed_bucket", "stale", "future", "clock_drift", "late_schema", "late_plan",
+    "missing_success_phase", "reversed_phase", "increasing_duration", "deep_finalizing",
+    "wrong_outcome", "wrong_origin", "invalid_plan",
+])
+def test_bind_worker_sample_rejects_mismatched_or_unreliable_inputs(case):
+    from api.services.sraf_worker_timing_capture import PhaseObservation
+    from tools.sraf_eta_calibration import bind_worker_eta_sample
+    args = _binding_args()
+    obs = args["timing"]
+    load = args["load"]
+    if case == "unattested":
+        args["binding_attested"] = False
+    elif case == "missing":
+        args["timing"] = None
+    elif case == "wrong_mode":
+        args["identity"] = replace(args["identity"], execution_mode="adaptive_multiround")
+    elif case == "wrong_run":
+        args["load"] = replace(load, run_digest="a"*64)
+    elif case == "wrong_phase":
+        args["load"] = replace(load, schema=replace(load.schema, phase="docx_export"))
+    elif case == "wrong_kind":
+        args["load"] = args["workload"]
+    elif case == "changed_bucket":
+        args["load"] = replace(load, values=(("active_jobs", 3), ("gpu_util", 75)))
+    elif case == "stale":
+        args["load"] = replace(load, observed_epoch_ms=args["phase_entry_epoch_ms"]-5001)
+    elif case == "future":
+        args["load"] = replace(load, observed_epoch_ms=args["phase_entry_epoch_ms"]+1)
+    elif case == "clock_drift":
+        args["phase_entry_epoch_ms"] += 1
+    elif case == "late_schema":
+        args["load"] = replace(load, schema_frozen_epoch_ms=args["plan_frozen_epoch_ms"]+1)
+    elif case == "late_plan":
+        args["plan_frozen_epoch_ms"] = args["phase_entry_epoch_ms"]+1
+    elif case == "missing_success_phase":
+        args["timing"] = replace(obs, phases=obs.phases[:1])
+    elif case == "reversed_phase":
+        args["timing"] = replace(obs, phases=tuple(reversed(obs.phases)))
+    elif case == "increasing_duration":
+        args["timing"] = replace(obs, phases=(obs.phases[0], PhaseObservation("docx_export", 3001),
+                                              obs.phases[2]))
+    elif case == "deep_finalizing":
+        args["timing"] = replace(obs, execution_mode="adaptive_multiround")
+        args["identity"] = replace(args["identity"], execution_mode="adaptive_multiround")
+    elif case == "wrong_outcome":
+        args["timing"] = replace(obs, outcome="interrupted")
+    elif case == "wrong_origin":
+        args["origin"] = "unknown"
+    elif case == "invalid_plan":
+        args["plan"] = replace(args["plan"], split="test")
+    assert bind_worker_eta_sample(**args) is None

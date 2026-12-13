@@ -346,3 +346,93 @@ def classify_eta_bucket(*, schema, values, observed_epoch_ms,
         schema_digest, sorted(buckets.items()),
     ])
     return EtaBucketIdentity(schema_digest, bucket_digest)
+
+
+@dataclass(frozen=True, repr=False)
+class EtaPhaseFeatureObservation:
+    """Externally observed run-bound pre-phase metric vector."""
+    run_digest: str
+    schema: EtaBucketSchema
+    values: tuple[tuple[str, int], ...]
+    observed_epoch_ms: int
+    schema_frozen_epoch_ms: int
+
+
+def bind_worker_eta_sample(*, plan, identity, phase, origin, timing,
+                           phase_entry_epoch_ms, plan_frozen_epoch_ms,
+                           workload, load, binding_attested=False):
+    """Offline bridge from a Worker observation to one planned phase sample.
+
+    A trusted independent caller must establish the actual run/timing origin,
+    model manifest, feature provenance, phase entry and clock consistency.
+    The Worker observation has no run ID; matching fields and a boolean cannot
+    authenticate that association. This function does not grant authority,
+    store anything, collect missing phases, or establish a complete cohort.
+    Exact UTC-entry agreement is intentionally conservative: even clock
+    rounding differences abstain rather than bias chronological holdout.
+    """
+    from api.services.sraf_worker_timing_capture import (
+        PhaseObservation, WorkerTimingObservation,
+    )
+
+    if (binding_attested is not True or type(plan) is not EtaPlannedRun
+            or not _digest(plan.run_digest) or not _digest(plan.group_digest)
+            or type(plan.split) is not str or plan.split not in ("development", "holdout")
+            or type(identity) is not EtaProfileIdentity
+            or type(timing) is not WorkerTimingObservation
+            or type(timing.execution_mode) is not str
+            or timing.execution_mode not in ("ordinary", "adaptive_multiround")
+            or timing.execution_mode != identity.execution_mode
+            or type(phase) is not str or phase not in _PHASES
+            or type(timing.outcome) is not str or timing.outcome not in ("word_committed", "failed")
+            or type(timing.phases) is not tuple
+            or any(type(t) is not int for t in (phase_entry_epoch_ms,
+                                               plan_frozen_epoch_ms,
+                                               timing.observed_end_epoch_ms))
+            or not 0 <= plan_frozen_epoch_ms <= phase_entry_epoch_ms < timing.observed_end_epoch_ms):
+        return None
+    phases = ("agent_execution", "docx_export", "finalizing")
+    if timing.execution_mode == "adaptive_multiround":
+        phases = phases[:2]
+    if (not 1 <= len(timing.phases) <= len(phases)
+            or (timing.outcome == "word_committed" and len(timing.phases) != len(phases))
+            or any(type(p) is not PhaseObservation or type(p.phase) is not str
+                   or p.phase != expected or type(p.duration_ms) is not int
+                   or not 0 < p.duration_ms <= _MAX_DURATION_MS
+                   or p.duration_ms > timing.observed_end_epoch_ms
+                   for p, expected in zip(timing.phases, phases))):
+        return None
+    durations = tuple(p.duration_ms for p in timing.phases)
+    if (any(a < b for a, b in zip(durations, durations[1:]))
+            or timing.observed_end_epoch_ms - durations[0] < plan_frozen_epoch_ms):
+        return None
+    duration = next((p.duration_ms for p in timing.phases if p.phase == phase), None)
+    if duration is None or timing.observed_end_epoch_ms - duration != phase_entry_epoch_ms:
+        return None
+
+    for feature, kind, schema_digest, bucket_digest in (
+        (workload, "workload", identity.workload_schema_digest, identity.workload_bucket_digest),
+        (load, "load", identity.load_schema_digest, identity.load_bucket_digest),
+    ):
+        if (type(feature) is not EtaPhaseFeatureObservation
+                or type(feature.run_digest) is not str or feature.run_digest != plan.run_digest
+                or type(feature.schema) is not EtaBucketSchema
+                or feature.schema.kind != kind or feature.schema.phase != phase
+                or type(feature.schema_frozen_epoch_ms) is not int
+                or feature.schema_frozen_epoch_ms > plan_frozen_epoch_ms):
+            return None
+        bucket = classify_eta_bucket(
+            schema=feature.schema, values=feature.values,
+            observed_epoch_ms=feature.observed_epoch_ms,
+            phase_entry_epoch_ms=phase_entry_epoch_ms,
+            schema_frozen_epoch_ms=feature.schema_frozen_epoch_ms,
+            observation_attested=True,
+        )
+        if (bucket is None or bucket.schema_digest != schema_digest
+                or bucket.bucket_digest != bucket_digest):
+            return None
+    profile = build_eta_profile(identity=identity, phase=phase, origin=origin,
+                                identity_attested=True)
+    sample = EtaSample(profile, plan.run_digest, plan.group_digest, plan.split,
+                       duration, timing.observed_end_epoch_ms, timing.outcome)
+    return sample if _valid_sample(sample) else None
