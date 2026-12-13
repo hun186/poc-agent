@@ -1,4 +1,4 @@
-# Architecture and Engineering Decisions — SRAF (compacted 2026-11-12)
+# Architecture and Engineering Decisions — SRAF (compacted 2026-12-13)
 
 ## Current Summary
 ### Core authority and trust
@@ -38,59 +38,11 @@
 - **2026-11-12 #402 integration decision:** preserve all current #401 retrieval trace, #403 alias grouping, #404/#405 bounded date-safe Evidence rescues and still-valid Product/Excel/Report API contracts. Reapply previously reviewed #402 count-only report boundary with its existing `SRAF_EVIDENCE_TRACE=1` opt-in, remove unconditional raw Evidence preview logging rather than moving secrets behind a flag, and keep a separate schema from retrieval. Do not invent cross-stage correlation or token accuracy; validate new exact-head Python3.10/3.11 Hosted CI and independent formal Codex Review before merge.
 
 
-## 2026-11-15 #397 P1-d — source-diverse report Evidence candidate (NOT MERGED)
-- Preserve default strict-first report Evidence selection; alternative is explicit opt-in `SRAF_REPORT_DIVERSE_EVIDENCE=1`, round-robin among prevalidated source IDs within strong/weak classes. Unknown IDs are separate groups; no data mutation/ES fetch/LLM call. Deterministic count coverage is preferable to silently promising semantic ranking or a token limit. Keep feature off for live use until separately approved evidence.
 
-
-## 2026-11-15 #397 P1-a — identified source coverage counters (NOT MERGED)
-- Reuse existing opt-in `SRAF_EVIDENCE_TRACE=1` and emit numeric identified-source coverage for incoming/picked/actual LLM-input rows; no independent second trace channel or ID hashes. Reconcile post-field-selector rows by existing `ref_no` instead of requiring the LLM to receive UUIDs. Keep additive v1 count-only log schema, no HTTP/API response change.
-
-
-## 2026-11-15 #397 P1-e — offline source-coverage comparison candidate (NOT MERGED)
-- Prefer one opt-in offline stdlib compare CLI over collecting private report/ES content or adding live API probes. Strict read-only bounded regular input, one record per file, numeric allowlist output, generic INCOMPLETE error with no local paths/raw payload. Comparison success is `PASS_PARTIAL`, never full report or token acceptance.
-
-
-## 2026-11-15 #397 — Report Evidence count-only Word/OpenWebUI visibility (CANDIDATE, NOT MERGED)
-- Use shared strict numeric-only Evidence usage contract and one common display formatter for Word/OpenWebUI; no direct ingestion of arbitrary logs into DOCX or browser, and no IDs/prompts in added count metrics. Preserve existing `SRAF_EVIDENCE_TRACE` logger and default-OFF source-diverse choice independently. Explicitly distinguish known-source retention from topic coverage and whole-corpus completeness.
-
-
-## 2026-11-15 #397 — Experimental request-shared structured Evidence candidate budget (CANDIDATE)
-- Never remove parser limits wholesale. Opt-in source preference only for documents with structured Event/Timeline, with a shared 1024 candidate and separate 2048 source-row/1MiB text ceilings; no additional ES round trip or automatic live enablement. Retain Event IDs & block-local date guard before Evidence survives, and leave unstructured/default-off path stable. Production activation requires operator acceptance/reversal.
-
-- **Codex #411 P2 fix at new HEAD (recheck pending):** preserve inner-hit citations by deduplicated, bounded union with source citations even if 1MiB source scan cuts off before a date-valid tail match; restore exact default-OFF parsed-before-selected trace count semantics; preserve numeric string paragraph/source IDs after JSON normalization. Added partial-source and numeric-ID regressions. Latest-head full Hosted CI/formal independent Codex re-review remain required before merge.
-
-- **2026-11-15 PR #411 latest Codex P2 array-text follow-up:** preserve existing one-element list-valued `text` (e.g. `['內容']`) under opt-in shared-source scan by bounding the one-item container then validating the inner string against original 4096-char and 1MiB request ceilings; reject nested/multi-valued arrays. Regression covers default OFF vs ON, four date-valid rows and oversized input rejection. Exact-head Python3.10/3.11 CI and fresh formal Codex Review still required; no private ES/LLM/DOCX claim.
-
-- **2026-11-15 PR #411 Codex P3 Trace fix (pending latest-head re-review):** add fixed `inner+source` parser-mode enum to `EvidenceTrace.parsed_hit` allowlist (previously silently downgraded to `none`). Add default-OFF `inner` versus opt-in `inner+source` diagnostic count/absence-of-private-text regression to existing Python3.10/3.11 Evidence Trace workflow. Still no private ES/report/latency acceptance.
-
-
-## 2026-11-15 — #397 P1-d / postfilter Evidence fairness (CANDIDATE, NOT MERGED)
-- Created separate double opt-in `SRAF_EVIDENCE_SHARED_SOURCE_BUDGET=1` AND `SRAF_EVIDENCE_VALID_FAIR_BUDGET=1`, leaving main/#411 shared-source mode and default OFF untouched. Pre-source parser quotas water-filled by original ES hit ordinal within 2048 scanned/parsed citations and 1MiB shared source text; a deterministic strong-first round robin limits only date/topic-validated Evidence to 1024. Fixed count-only trace records eligible/selected/not_selected. No ES re-query/LLM/SQL/auth changes. 
-- Synthetic 500+12 structured records, 980 wrong-date then 120 valid, invalid topic, later valid doc rescue, same UUID across indices, long text budget, and trace privacy tests. Hosted Python3.10/3.11 exact-head CI, formal Codex Review and real private ES/LLM/DOCX/performance acceptance are PENDING. Candidate quotas can still scan a bounded prefix and cannot prove exhaustive recall, perfect fairness or token budgets.
-
-- **Follow-up before formal review:** source text quota now reserves an up-to-4096-char minimum per active ES source when total shared 1MiB can support it, so a single later long valid record is not starved by an early 2000-row source; strict global budget remains. Demand planner also counts returned direct named `evi` inner hits when `_source` snippets are absent, maintaining 3 verified inner hits in that scenario. Added dual-Python synthetic regression, still no live acceptance.
-
-- **2026-11-15 extra fairness regression:** parser transfers only *unused actual* source-character budget from earlier ES hits to later hits; retains every later hit's reserved text share plus global 1,048,576-character ceiling. Prevents a legitimate 3996-character last hit from being dropped after 300 short prior documents despite unused budget. Python3.10/3.11 exact-HEAD CI and fresh independent Review mandatory.
-
-## 2026-11-15 #413 — partial Evidence is preferable to silent timeout (CANDIDATE)
-- Add an optional trusted-internal next-ES-page admission hook before enabling adaptive rounds, with a monotonic deadline and reserved generation time, no user-facing algorithm feature flag. If denied, retain only canonical date/topic-validated Evidence and explicitly mark search incomplete; never silently return no relevant articles or fabricate unexamined citations. In-flight ES/network cancellation and end-to-end OpenWebUI/proxy deadline are separate obligations and require independent validation.
-
-## 2026-11-15 #413 B0 — user-approved two-agent strategy (CANDIDATE)
-- Keep original first-round keyword extraction/prompt. Build a **separate round-2..N AdaptiveRetrievalPlanner** using prior search history, verified Evidence coverage gaps and cumulative budget to propose new optional semantic search axes. Both agents must reuse the same canonical ES, Event/Timeline date verifier, Evidence filtering and report modules; no second retrieval stack.
-- Hard date/analysis periods, index, fields, core entities and manual-only keywords remain frozen in trusted server-owned QueryConstraints. Search result shortage never relaxes date. If original date parsing is demonstrably wrong, planner may only request trusted automated reparse (no human approval); revalidated versioned scope/checkpoint is later work, never direct LLM date mutation.
-- No production integration before #397 single-round verified health, query-plan adapter, long Job budget/cancel and private acceptance.
-
-## 2026-11-15 #413 long-report execution decision (PR CANDIDATE)
-- Build future adaptive N-round retrieval inside the existing Report Job Worker/Agent; do not keep a Chat Completions HTTP connection open for 30m retrieval+10m generation. Preserve standard single-round Chat response, optionally submit a durable deep Job after single-round results only when verified user/tenant ownership, idempotency and resource admission are established; return a status link, not a promised completed DOCX.
-- First narrow foundation: optional transactional bounded queue admission and queued-only cancellation, default preserving existing HTTP behavior. No unreviewed mode flag enables a fake adaptive job. Browser capability links, per-round canonical verified Evidence checkpoints, request-wide budget/stop and final OpenWebUI opt-in remain separate gates.
-
-
-## 2026-11-15 #406 conservative question-subject semantics
-- Distinguish request-local *original question* (#425) from LLM-refined/Data Agent core search terms. For first-stage offline subject-anchor policy use one explicit first-line user-written subject marker and exact unique semantic-axis membership; no generic NER heuristics or LLM-generated aliases are allowed to become mandatory without independent verification. This introduces a fail-closed optional candidate for subsequent shadow diagnostics only; it does not infer that ordinary unlabeled questions have no needed topic, nor does it authorize 3→2 Evidence admission. Real original-question disambiguation and precision/recall validation are separate gated work.
-
-
-## 2026-11-25 #413 — portable deep runtime / ordinary-only isolation candidate
-- Prefer portable explicit endpoints, DNS/loopback where identity matches and strict HTTPS, not blanket trust of private addresses. Keep ordinary-only opt-in isolation independent of authorization. Hold personal-token Pipe #505 pending service-side identity exchange design. No mandatory secret rotation or forced HTTPS change to existing OpenWebUI, no unreviewed bypass for credential-bearing transport.
+## Retained earlier decisions
+- #397 source-diverse selection explicit default-off; preserve verified strict-first source grouping, original report limit and count-only ref_no reconciliation, no new trace channel or raw content. Shared structured parser bounded inner/source union preserves numeric IDs and one-item text arrays, 2048 scans/1MiB/1024 valid selections; fair text reserve and transfer only unused actual quota, two opt-in flags, default path unchanged. No claim of exhaustive recall or token calibration.
+- #406 original question independent of LLM terms; conservative explicit subject marker unique semantic axis, trace-only until independently verified real quality; same structured Event/block source-hit identity and date gate, no inferred mandatory NER or automatic 3→2 admission.
+- #413 one existing queue, immutable original scope, canonical ES/Evidence, bounded optional planner axes and generation reserve. Partial verified evidence explicitly incomplete rather than fake no-evidence; actual cancellation and proxy deadlines separate. Ordinary response saved before background deep admission, owner/tenant/idempotency and budget gates; queued-only cancellation. Date repair requires trusted reparse/versioning, never direct planner mutation. Explicit portable topology and strict TLS, typed ordinary-only isolation, #505 personal-token Pipe HOLD until stable server-side identity exchange. No default enabling or auth bypass.
 
 - ARC A8b: use a dedicated TLS-verified operator-approved endpoint/model/index instead of the mutable default LLM singleton, disable environment proxies/netrc and redirects, and refuse oversized/incomplete responses. Operator egress attestation and ARC reservation are necessary but not owner/source authorization. No model verdict can remove Evidence.
 
@@ -199,3 +151,15 @@
 - Initial retention candidate: canonical bytes from already observed exact snapshot, immutable bounded private archive in existing SQLite transaction; no automatic eviction, no latest-turn fallback or LLM reexecution. Read-time hash and current generation checks, dual existing scopes. Keep old reference-only rows honest. Capacity/retention lifecycle and UI availability separately designed; no deployment.
 
 - Selected-job paired UI: separately verify initial archive once per watch; no repeated large BLOB verification per poll. Initial and deep download have independent conditions but shared controller/authorization fencing. Original link and legacy UI remain unchanged; no fabricated availability, no new credentials. Download revalidates.
+
+
+- ETA policy: #762–768 exact phase/mode, immutable model/runtime/release, workload/load schema and bucket identity; pre-phase measurement and frozen schema, reject missing/stale/future; no guessed thresholds or live attestation by bool. Real sample provenance, persistence, completeness and holdout required before runtime. No numeric ETA on insufficient data.
+
+
+
+## Archived History (2026-12-13)
+- `.codex/archive/memory.md-20261213-bucket-review-compaction.md` — exact pre-compaction content and blob `fa5d9448f05b3a2272c28c7b02978f0b93806199`.
+- `.codex/archive/backlog.md-20261213-bucket-review-compaction.md` — exact pre-compaction content and blob `7d574aaceaa944d70c1ff7b0c7cac3b2357c54a7`.
+- `.codex/archive/architecture.md-20261213-bucket-review-compaction.md` — exact pre-compaction content and blob `b173070fcd9139c4bc7e88a7589a3bbcaf45659d`.
+- `.codex/archive/decisions.md-20261213-bucket-review-compaction.md` — exact pre-compaction content and blob `d124f8736bee2923d1387e80ddca98a055ef0d7b`.
+Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived files were fetched back and exact blob SHA and decoded content matched before active rewrite. Prior archive links and full historical receipts are retained in these snapshots. Read archived material only for specific historical investigation; current code and exact-head receipts supersede old candidate status.
