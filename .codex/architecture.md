@@ -161,3 +161,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - Explicit periodic observation uses same capture and separately owned same-file SQLite connection; bounded shutdown, no production startup. GLM central snapshot and page activities do not establish full GPU load.
 
 - Core priority resumed; ETA/GLM interop parked. Paired-report selected-job retention detail reuses exact owner-bound read, no new queue/schema or service dependency.
+
+- Ordinary-only archive candidate: explicit private server pilot, no fake job; shared paired/standalone initial byte cap in existing SQLite transaction, separate immutable turn identity. No public API/activation.

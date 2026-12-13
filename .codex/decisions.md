@@ -174,3 +174,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 
 - Owner direction 2026-12-13 supersedes ETA/interop expansion: prioritize core ordinary/deep report delivery, retrieval and usability; park ETA after #773 and GLM #506 shared resource coordination as auxiliary later work. Preserve all evidence and HOLD/live/security gates. Both projects independently install/run/update without fixed repo path/start order or mandatory peer service. No automatic runtime ETA or cross-project integration; return only after core maturity and actual need/evidence. No GLM repo mutation in this SRAF task.
 - Paired report retention visibility before any destructive lifecycle; preserve legacy boolean and one selected-job probe.
+
+- Ordinary-only snapshots must not create a fake Job. Explicit scoped retention and same logical paired cap, no automatic migration or activation; keep exact observed turn identity instead of prompt/client-key dedup.
