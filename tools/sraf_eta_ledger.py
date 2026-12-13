@@ -150,7 +150,8 @@ def _read(connection, expected_plan_digest):
         raise EtaLedgerError("unverified_or_missing_plan")
     # Check lengths before reading any payload. Bound both rows and text.
     lengths = connection.execute(
-        "SELECT length(entry_key), length(payload), typeof(entry_key), typeof(payload) "
+        "SELECT length(CAST(entry_key AS BLOB)), length(CAST(payload AS BLOB)), "
+        "typeof(entry_key), typeof(payload) "
         "FROM main.eta_ledger_v1 LIMIT ?", (_MAX_ROWS + 2,)
     ).fetchall()
     if (not 1 <= len(lengths) <= _MAX_ROWS + 1

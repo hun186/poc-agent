@@ -166,7 +166,7 @@ def test_rejects_wrong_expected_roster_and_duplicate_plan():
         db.close()
 
 
-@pytest.mark.parametrize("change", ["payload", "key", "plan", "extra", "oversize"])
+@pytest.mark.parametrize("change", ["payload", "key", "plan", "extra", "oversize", "nul_oversize"])
 def test_corrupt_ledger_refuses_read_and_append(change):
     plan = _plan()
     db = sqlite3.connect(":memory:")
@@ -183,6 +183,9 @@ def test_corrupt_ledger_refuses_read_and_append(change):
             db.execute("INSERT INTO eta_ledger_v1 VALUES ('extra', '{}')")
         elif change == "oversize":
             db.execute("UPDATE eta_ledger_v1 SET payload=? WHERE entry_key LIKE 'sample:%'", ("x"*131073,))
+        elif change == "nul_oversize":
+            db.execute("UPDATE eta_ledger_v1 SET payload=? WHERE entry_key LIKE 'sample:%'",
+                       ("x\\x00" + "x"*131073,))
         db.commit()
         with pytest.raises(EtaLedgerError):
             _read(db, plan)
