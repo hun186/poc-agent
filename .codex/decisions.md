@@ -180,3 +180,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - Historical #401/#402 integration merge retained exact original main and prior branch history; preserve existing retrieval trace, alias and bounded date-safe evidence behavior. Full detailed merge decisions archived.
 - Archive-first compaction: exact full prior backlog/architecture/decisions saved in `.codex/archive/{backlog,architecture,decisions}.md-20261213-ordinary-history-ui.md` at 534b5fe478ed37ab18108c44182f99040ae61d84, readback exact SHA/content (50b69da0e1d50d3c461d2d3b4c1fb6ae3867f15e, 1becfa75ccc5d96d8eb0f70e5fbd1bbb787ef897, 896a77610372b1ab78d8ebf1e74db905ad68bf5b). Preserve earlier archive references and all unresolved gates.
 - Separate archive and Job history pages avoid ambiguous merged pagination; one existing owner-fenced download controller and no new credentials. No fabricated title or availability.
+
+- Title projection derives only explicit heading or labelled core terms from verified archive, optional read scopes and no prompt exposure. No auto migration or extra provider calls.

@@ -1680,7 +1680,7 @@ def test_ordinary_initial_history_owner_paging_and_exact_word(http, monkeypatch)
         counter[0] += 1
         tid = ("%032x" % counter[0])
         out = dict(turn.output, session_id=turn.session_id, turn_id=tid, request_id=tid,
-                   answer="ordinary-%s" % counter[0])
+                   answer="# 國際能源供應情勢 %s\n\nordinary-%s" % (counter[0], counter[0]))
         disk["structured_history"] = {turn.session_id: {tid: out.copy()}}
         return replace(turn, turn_id=tid, request_id=tid, output=out)
     monkeypatch.setattr(chat, "execute_agent_turn", execute)
@@ -1701,6 +1701,9 @@ def test_ordinary_initial_history_owner_paging_and_exact_word(http, monkeypatch)
     item = page["items"][0]
     assert set(item) == {"report_id", "created_at", "execution_mode", "retention"}
     assert item["execution_mode"] == "ordinary" and item["retention"] == "metadata_only"
+    titles = client.get(path + "?limit=1&include_titles=true").json()["items"]
+    assert len(titles) == 1 and titles[0]["report_id"] == item["report_id"]
+    assert titles[0]["display_title"] in ("國際能源供應情勢 1", "國際能源供應情勢 2")
     rid = item["report_id"]
     second = client.get(path + "?limit=1&offset=1").json()
     assert not second["has_more"] and second["items"][0]["report_id"] != rid
@@ -1711,7 +1714,7 @@ def test_ordinary_initial_history_owner_paging_and_exact_word(http, monkeypatch)
                                            owner_binding=active_account_binding("owner"))
     response = client.get(word)
     assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
-    assert snapshot["answer"] in "\n".join(p.text for p in Document(BytesIO(response.content)).paragraphs)
+    assert snapshot["answer"].split("\n")[-1] in "\n".join(p.text for p in Document(BytesIO(response.content)).paragraphs)
     owner = identity["principal"]
     identity["principal"] = replace(owner, scopes=owner.scopes - {REPORT_LEGACY_DOWNLOAD})
     assert client.get(path).status_code == 403 and client.get(word).status_code == 403
@@ -1765,3 +1768,50 @@ def test_ordinary_initial_history_binding_and_revocation_during_export(http, mon
     monkeypatch.setattr(report_jobs.ExportWordService, "build_docx_bytes", revoked)
     assert client.get(word).status_code == 404
     assert client.get(path).status_code == 404
+
+
+@pytest.mark.parametrize("out,expected", [
+    ({"answer":"# 國際能源供應情勢\n正文"}, "國際能源供應情勢"),
+    ({"answer":"## 摘要\n正文", "query_meta":{"core_terms":["能源","供應"]}}, "主題詞：能源、供應"),
+    ({"answer":"正文\n# 後段標題","question":"private question"}, None),
+    ({"answer":"# <script>\n正文"}, None),
+    ({"answer":"# abc\u202eDEF\n正文"}, None),
+    ({"answer":"# "+"長"*101+"\n正文"}, None),
+    ({"answer":"正文", "data_agent":{"runs":[{"query_meta":{"core_terms":["聯合國","外交"]}}]}}, "主題詞：聯合國、外交"),
+    ({"answer":"正文","citations":[{"title":"private source"}]}, None),
+])
+def test_initial_history_literal_title_rules(out, expected):
+    from api.services.report_job_store import _initial_display_title
+    assert _initial_display_title(out) == expected
+
+
+def test_paired_initial_history_title_requires_current_download_scopes(http, monkeypatch):
+    from api.services import sraf_chat_deep_dispatch as dispatch
+    from api.routers import report_jobs
+    from api.security.scopes import REPORT_LEGACY_DOWNLOAD
+    import sqlite3
+    client, app, identity, events, auth = http
+    app.include_router(report_jobs.router)
+    original = chat.execute_agent_turn
+    disk = {}
+    def execute(**kw):
+        turn = original(**kw)
+        tid = "f"*32
+        out = dict(turn.output, session_id=turn.session_id, turn_id=tid, request_id=tid,
+                   answer="# 聯合國外交回應\n報告正文")
+        disk["structured_history"] = {turn.session_id: {tid: out.copy()}}
+        return replace(turn, turn_id=tid, request_id=tid, output=out)
+    monkeypatch.setattr(chat, "execute_agent_turn", execute)
+    monkeypatch.setattr(dispatch.API_STORE, "read_raw", lambda: disk)
+    jid = message(post(client))["context"]["deep_report"]["job_id"]
+    path = "/v1/report/jobs"
+    assert "display_title" not in client.get(path).json()["items"][0]
+    row = client.get(path+"?include_titles=true").json()["items"][0]
+    assert row["job_id"] == jid and row["display_title"] == "聯合國外交回應"
+    owner = identity["principal"]
+    identity["principal"] = replace(owner, scopes=owner.scopes - {REPORT_LEGACY_DOWNLOAD})
+    assert "display_title" not in client.get(path+"?include_titles=true").json()["items"][0]
+    identity["principal"] = owner
+    with sqlite3.connect(app.state.report_job_store.db_path) as con:
+        con.execute("UPDATE sraf_initial_report_titles SET snapshot_sha256=?", ("0"*64,))
+    assert client.get(path+"?include_titles=true").json()["items"][0]["display_title"] is None

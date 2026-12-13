@@ -134,17 +134,27 @@ def list_my_jobs(
     offset: int = Query(default=0, ge=0, le=10000),
     status: Literal["queued", "running", "completed", "failed", "interrupted", "cancelled"] | None = Query(default=None),
     principal: AuthPrincipal = Depends(require_scopes(REPORT_JOB_READ)),
+    include_titles: bool = False,
 ):
     """Owner-scoped, read-only list; admin scope never grants global enumeration."""
+    # A title can contain report information: require the existing dual
+    # download scopes/current user, without changing legacy Job enumeration.
+    title_binding = _initial_history_binding(principal) if include_titles else None
     items = _store(request).list_owned_summaries(
         owner_kind=principal.kind,
         owner_id=principal.subject,
         limit=limit,
         offset=offset,
         status=status,
-        deep_owner_binding=binding_for_principal(principal),
+        deep_owner_binding=title_binding or binding_for_principal(principal),
+        include_initial_titles=title_binding is not None,
     )
-    return {"items": items, "limit": limit, "offset": offset, "status": status}
+    result = {"items": items, "limit": limit, "offset": offset, "status": status}
+    if include_titles:
+        if title_binding is not None and _initial_history_binding(principal) != title_binding:
+            raise HTTPException(404, "Report history unavailable", headers=_INITIAL_HISTORY_HEADERS)
+        return JSONResponse(result, headers=_INITIAL_HISTORY_HEADERS)
+    return result
 
 
 _INITIAL_HISTORY_SCOPES = frozenset({REPORT_JOB_READ, REPORT_JOB_DOWNLOAD, REPORT_LEGACY_DOWNLOAD})
@@ -164,6 +174,7 @@ def list_ordinary_initial_reports(
     request: Request,
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0, le=65535),
+    include_titles: bool = False,
     principal: AuthPrincipal = Depends(require_scopes(REPORT_JOB_READ, REPORT_JOB_DOWNLOAD,
                                                       REPORT_LEGACY_DOWNLOAD)),
 ):
@@ -173,7 +184,8 @@ def list_ordinary_initial_reports(
         raise HTTPException(404, "Initial report history unavailable", headers=_INITIAL_HISTORY_HEADERS)
     try:
         items, has_more = _store(request).list_ordinary_initial(
-            owner_id=principal.subject, owner_binding=binding, limit=limit, offset=offset)
+            owner_id=principal.subject, owner_binding=binding, limit=limit, offset=offset,
+            include_titles=include_titles)
     except Exception:
         raise HTTPException(503, "Initial report history unavailable",
                             headers=_INITIAL_HISTORY_HEADERS) from None

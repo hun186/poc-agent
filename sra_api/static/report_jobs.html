@@ -45,7 +45,7 @@
     </section>
     <section class="panel" aria-labelledby="historyTitle">
       <h2 id="historyTitle">我的報告歷史（僅目前登入帳號）</h2>
-      <p class="hint">選擇報告任務（含配對初報）或獨立留存的單輪初報，再讀取本人紀錄。每頁最多 20 筆；初報清單只顯示留存識別及時間，下載時才驗證內容。</p>
+      <p class="hint">選擇報告任務（含配對初報）或獨立留存的單輪初報，再讀取本人紀錄。每頁最多 20 筆；初報清單顯示可用的留存標題、識別及時間；無標題時保留識別碼，下載時才驗證內容。</p>
       <p class="hint" id="reportContentCaveat"><strong>內容可信度提醒：</strong>「已完成」只代表 Report Job 產製及保存流程完成，不代表 Word 中的事件、數字、引用或資料來源已經查證。請在正式使用或對外發送前核對證據。</p>
       <div class="actions">
         <label for="historyKind">報告類型</label>
@@ -63,7 +63,7 @@
         <button id="listJobsBtn" type="button" class="secondary">讀取我的報告紀錄</button>
         <span id="jobListMessage" class="hint" role="status" aria-live="polite">尚未讀取。</span>
       </div>
-      <div class="scroll"><table class="history-table"><thead><tr><th>報告識別</th><th>狀態</th><th>執行階段／留存</th><th>建立／留存時間</th><th>操作</th></tr></thead><tbody id="jobRows"></tbody></table></div>
+      <div class="scroll"><table class="history-table"><thead><tr><th>報告標題／識別</th><th>狀態</th><th>執行階段／留存</th><th>建立／留存時間</th><th>操作</th></tr></thead><tbody id="jobRows"></tbody></table></div>
       <div class="actions">
         <button id="jobPrev" type="button" class="secondary" disabled>上一頁</button>
         <span id="jobPage" class="hint">第 1 頁</span>

@@ -8,6 +8,7 @@ import json
 import re
 import sqlite3
 import time
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -87,6 +88,59 @@ _ARCHIVE_META = (
     ("job_id", "TEXT", 1, None, 1),
     ("snapshot_json", "BLOB", 1, None, 0),
 )
+
+
+_INITIAL_TITLE_TABLE = "sraf_initial_report_titles"
+_INITIAL_TITLE_META = (
+    ("record_id", "TEXT", 1, None, 1),
+    ("snapshot_sha256", "TEXT", 1, None, 0),
+    ("display_title", "TEXT", 1, None, 0),
+)
+
+
+def _safe_initial_title(value):
+    # Plain bounded display text only; never use as filename or HTML.
+    if (type(value) is not str or not 1 <= len(value) <= 100
+            or value != value.strip()
+            or any(unicodedata.category(ch).startswith("C") for ch in value)
+            or any(ch in value for ch in "<>\x60[]\\")
+            or any(ch.isspace() and ch != " " for ch in value)):
+        return None
+    return value
+
+
+def _initial_display_title(out):
+    """Conservative literal heading, or labelled existing structured core terms.
+
+    No question/prompt, source text, citation title, reasoning or model call.
+    Only a first nonempty Markdown heading is considered, not later sections.
+    """
+    answer = out.get("answer")
+    if type(answer) is str:
+        first = answer[:1024].lstrip().split("\n", 1)[0].strip()
+        match = re.fullmatch(r"#{1,2} +(.+?) *#*", first)
+        if match and ("\n" in answer[:1024] or len(answer) < 1024):
+            value = _safe_initial_title(match.group(1))
+            if value and value not in {"報告", "分析報告", "研究報告", "摘要", "前言", "結論",
+                                       "AI 代理人輸出報告", "AI 代理人回答", "情報分析報告"}:
+                return value
+    qm = out.get("query_meta")
+    terms = qm.get("core_terms") if type(qm) is dict else None
+    if terms is None:
+        da = out.get("data_agent")
+        runs = da.get("runs") if type(da) is dict else None
+        last = runs[-1] if type(runs) is list and runs else None
+        qm = last.get("query_meta") if type(last) is dict else None
+        terms = qm.get("core_terms") if type(qm) is dict else None
+    if type(terms) is list and 1 <= len(terms) <= 64:
+        chosen = []
+        for term in terms[:4]:
+            if type(term) is str and len(term) <= 24 and _safe_initial_title(term):
+                if term not in chosen:
+                    chosen.append(term)
+        if chosen:
+            return _safe_initial_title("主題詞：" + "、".join(chosen))
+    return None
 
 
 _HANDOFF_TABLE = "sraf_chat_evidence_handoff"
@@ -471,6 +525,58 @@ class ReportJobStore:
         return True
 
     @staticmethod
+    def _check_initial_title_schema(con, *, create):
+        found = con.execute("SELECT type FROM sqlite_master WHERE name=?",
+                            (_INITIAL_TITLE_TABLE,)).fetchone()
+        if found is None:
+            if not create:
+                return False
+            con.execute(f"""CREATE TABLE {_INITIAL_TITLE_TABLE} (
+                record_id TEXT NOT NULL PRIMARY KEY,
+                snapshot_sha256 TEXT NOT NULL,
+                display_title TEXT NOT NULL
+            )""")
+        elif found["type"] != "table":
+            raise ValueError("initial_title_schema_unverified")
+        info = tuple((r["name"], r["type"].upper(), r["notnull"], r["dflt_value"], r["pk"])
+                     for r in con.execute(f"PRAGMA table_info({_INITIAL_TITLE_TABLE})"))
+        if info != _INITIAL_TITLE_META:
+            raise ValueError("initial_title_schema_unverified")
+        return True
+
+    @staticmethod
+    def _register_initial_title(con, record_id, ref, out):
+        title = _initial_display_title(out)
+        if title is None:
+            return
+        # Optional metadata must never block the already verified report
+        # retention. Savepoint confines schema/insert errors to the title.
+        con.execute("SAVEPOINT initial_title")
+        try:
+            ReportJobStore._check_initial_title_schema(con, create=True)
+            con.execute(f"INSERT INTO {_INITIAL_TITLE_TABLE} VALUES (?,?,?)",
+                        (record_id, ref.snapshot_sha256, title))
+        except (ValueError, sqlite3.Error):
+            con.execute("ROLLBACK TO initial_title")
+        finally:
+            con.execute("RELEASE initial_title")
+
+    @staticmethod
+    def _read_initial_title(con, record_id, digest):
+        try:
+            if not ReportJobStore._check_initial_title_schema(con, create=False):
+                return None
+            row = con.execute(
+                f"SELECT display_title FROM {_INITIAL_TITLE_TABLE} "
+                "WHERE record_id=? AND snapshot_sha256=? "
+                "AND typeof(display_title)='text' "
+                "AND length(CAST(display_title AS BLOB)) BETWEEN 1 AND 400",
+                (record_id, digest)).fetchone()
+            return _safe_initial_title(row["display_title"]) if row else None
+        except (ValueError, TypeError, sqlite3.Error):
+            return None
+
+    @staticmethod
     def _initial_archive_bytes(con):
         total = 0
         for table, present in (
@@ -496,8 +602,10 @@ class ReportJobStore:
         Global logical initial archive cap is shared with paired snapshots.
         """
         if (type(owner_id) is not str or not 1 <= len(owner_id) <= 256
-                or not _valid_initial_ref(ref, owner_binding)
-                or _decode_initial_snapshot(ref, ref._snapshot_json) is None):
+                or not _valid_initial_ref(ref, owner_binding)):
+            raise ValueError("ordinary_initial_unverified")
+        out = _decode_initial_snapshot(ref, ref._snapshot_json)
+        if out is None:
             raise ValueError("ordinary_initial_unverified")
         report_id = self._ordinary_report_id(owner_id, owner_binding, ref)
         con = self._connect()
@@ -522,11 +630,12 @@ class ReportJobStore:
                 con.execute(f"INSERT INTO {_ORDINARY_ARCHIVE} VALUES (?,?,?,?,?,?,?,?)",
                             (report_id, owner_id, owner_binding, ref.session_id, ref.turn_id,
                              ref.snapshot_sha256, ref._snapshot_json, datetime.now(timezone.utc).isoformat()))
+                self._register_initial_title(con, report_id, ref, out)
                 return report_id
         finally:
             con.close()
 
-    def list_ordinary_initial(self, *, owner_id, owner_binding, limit=20, offset=0):
+    def list_ordinary_initial(self, *, owner_id, owner_binding, limit=20, offset=0, include_titles=False):
         """Owner-bound metadata page, not verification of Word or snapshot bytes.
 
         No BLOB materialization, global totals, or schema creation on read.
@@ -565,6 +674,9 @@ class ReportJobStore:
                     items.append({"report_id": row["report_id"], "created_at": created,
                                   "execution_mode": "ordinary",
                                   "retention": "metadata_only"})
+                    if include_titles is True:
+                        items[-1]["display_title"] = self._read_initial_title(
+                            con, row["report_id"], ref.snapshot_sha256)
                 return items[:limit], len(items) > limit
         finally:
             con.close()
@@ -603,13 +715,15 @@ class ReportJobStore:
     @staticmethod
     def _register_initial_snapshot(con, job_id, ref):
         raw = ref._snapshot_json
-        if _decode_initial_snapshot(ref, raw) is None:
+        out = _decode_initial_snapshot(ref, raw)
+        if out is None:
             raise ValueError("initial_archive_snapshot_unverified")
         ReportJobStore._check_initial_archive_schema(con, create=True)
         used = ReportJobStore._initial_archive_bytes(con)
         if used + len(raw) > _INITIAL_ARCHIVE_TOTAL_BYTES:
             return  # preserve reference, do not evict or claim archived
         con.execute(f"INSERT INTO {_INITIAL_ARCHIVE} VALUES (?,?)", (job_id, raw))
+        ReportJobStore._register_initial_title(con, job_id, ref, out)
 
     @staticmethod
     def _initial_lookup_args(job_id, owner_id, owner_binding):
@@ -795,7 +909,7 @@ class ReportJobStore:
             ).rowcount
             return changed == 1
 
-    def list_owned_summaries(self, *, owner_kind: str, owner_id: str, limit: int = 20, offset: int = 0, status: str | None = None, deep_owner_binding: str | None = None) -> list[dict[str, Any]]:
+    def list_owned_summaries(self, *, owner_kind: str, owner_id: str, limit: int = 20, offset: int = 0, status: str | None = None, deep_owner_binding: str | None = None, include_initial_titles: bool = False) -> list[dict[str, Any]]:
         """Read only this exact principal's Job metadata, never prompts/secrets.
 
         Legacy rows with NULL owner identifiers are deliberately invisible.
@@ -839,8 +953,27 @@ class ReportJobStore:
         sql += " ORDER BY created_at DESC,job_id DESC LIMIT ? OFFSET ?"
         arguments.extend((limit, offset))
         with self._connect() as con:
-            rows = con.execute(sql, arguments).fetchall()
-        return [dict(row) for row in rows]
+            if include_initial_titles is True:
+                con.execute("BEGIN")
+            rows = [dict(row) for row in con.execute(sql, arguments)]
+            if include_initial_titles is True and owner_kind == "user" and deep_owner_binding:
+                for item in rows:
+                    item["display_title"] = None
+                    try:
+                        ref = self._initial_ref_in_transaction(
+                            con, item["job_id"], owner_id, deep_owner_binding)
+                        if ref is None or not self._check_initial_archive_schema(con, create=False):
+                            continue
+                        present = con.execute(
+                            f"SELECT 1 FROM {_INITIAL_ARCHIVE} WHERE job_id=? "
+                            "AND typeof(snapshot_json)='blob' AND length(snapshot_json) BETWEEN 1 AND ?",
+                            (item["job_id"], _INITIAL_ARCHIVE_MAX_BYTES)).fetchone()
+                        if present:
+                            item["display_title"] = self._read_initial_title(
+                                con, item["job_id"], ref.snapshot_sha256)
+                    except (ValueError, TypeError, sqlite3.Error, RecursionError, OverflowError):
+                        continue
+        return rows
 
     def get_chat_deep_replay(self, *, owner_id: str, key: str) -> ReportJob | None:
         """Internal owner-key lookup; caller must authenticate and revalidate."""
