@@ -263,3 +263,86 @@ def build_eta_profile(*, identity, phase, origin, identity_attested=False):
         identity.load_schema_digest, identity.load_bucket_digest,
     ])
     return EtaProfile(configuration, workload, load, phase, origin)
+
+
+@dataclass(frozen=True, repr=False)
+class EtaBucketAxis:
+    """One integer feature; upper bounds are inclusive, maximum is explicit."""
+    name: str
+    unit: str
+    upper_bounds: tuple[int, ...]
+    maximum: int
+
+
+@dataclass(frozen=True, repr=False)
+class EtaBucketSchema:
+    kind: str
+    phase: str
+    axes: tuple[EtaBucketAxis, ...]
+    max_age_ms: int
+
+
+@dataclass(frozen=True, repr=False)
+class EtaBucketIdentity:
+    schema_digest: str
+    bucket_digest: str
+
+
+def classify_eta_bucket(*, schema, values, observed_epoch_ms,
+                        phase_entry_epoch_ms, schema_frozen_epoch_ms,
+                        observation_attested=False):
+    """Classify pre-phase workload or load against an explicit frozen schema.
+
+    No built-in performance thresholds or live probes. The independent caller
+    must attest the measurement, units, schema freeze and availability at
+    prediction time; wall-clock ordering alone is not provenance. Missing,
+    stale, future, out-of-range or extra dimensions abstain. Neither raw
+    feature values nor names are returned. No run IDs or prompt text.
+    """
+    if (observation_attested is not True or type(schema) is not EtaBucketSchema
+            or type(schema.kind) is not str or schema.kind not in ("workload", "load")
+            or type(schema.phase) is not str or schema.phase not in _PHASES
+            or type(schema.max_age_ms) is not int
+            or not 0 <= schema.max_age_ms <= _MAX_DURATION_MS
+            or type(schema.axes) is not tuple or not 1 <= len(schema.axes) <= 16
+            or type(values) is not tuple or len(values) != len(schema.axes)
+            or any(type(t) is not int for t in (
+                observed_epoch_ms, phase_entry_epoch_ms, schema_frozen_epoch_ms))
+            or not 0 <= schema_frozen_epoch_ms <= observed_epoch_ms <= phase_entry_epoch_ms
+            or phase_entry_epoch_ms - observed_epoch_ms > schema.max_age_ms):
+        return None
+    axes = {}
+    for axis in schema.axes:
+        if (type(axis) is not EtaBucketAxis
+                or type(axis.name) is not str
+                or not re.fullmatch(r"[a-z][a-z0-9_]{0,47}", axis.name)
+                or axis.name in axes
+                or type(axis.unit) is not str
+                or not re.fullmatch(r"[a-z][a-z0-9_]{0,23}", axis.unit)
+                or type(axis.maximum) is not int or not 0 <= axis.maximum <= 2**53-1
+                or type(axis.upper_bounds) is not tuple or len(axis.upper_bounds) > 15
+                or any(type(b) is not int or not 0 <= b < axis.maximum
+                       for b in axis.upper_bounds)
+                or tuple(sorted(set(axis.upper_bounds))) != axis.upper_bounds):
+            return None
+        axes[axis.name] = axis
+    buckets = {}
+    for pair in values:
+        if type(pair) is not tuple or len(pair) != 2:
+            return None
+        name, value = pair
+        if (type(name) is not str or name not in axes or name in buckets
+                or type(value) is not int or not 0 <= value <= axes[name].maximum):
+            return None
+        buckets[name] = sum(value > bound for bound in axes[name].upper_bounds)
+    if buckets.keys() != axes.keys():
+        return None
+    schema_digest = _profile_digest("sraf_eta_bucket_schema_v1", [
+        schema.kind, schema.phase, schema.max_age_ms,
+        [[a.name, a.unit, a.upper_bounds, a.maximum] for a in
+         (axes[name] for name in sorted(axes))],
+    ])
+    bucket_digest = _profile_digest("sraf_eta_bucket_v1", [
+        schema_digest, sorted(buckets.items()),
+    ])
+    return EtaBucketIdentity(schema_digest, bucket_digest)

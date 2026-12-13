@@ -272,3 +272,87 @@ def test_profile_distinguishes_phase_and_origin_without_fabricating_deep_finaliz
     synthetic = _profile(origin="synthetic")
     assert synthetic != _profile()
     assert _estimate(profile=synthetic)["reason"] == "unverified_live_profile"
+
+
+def _bucket_schema(kind="load", phase="agent_execution"):
+    from tools.sraf_eta_calibration import EtaBucketAxis, EtaBucketSchema
+    return EtaBucketSchema(kind, phase, (
+        EtaBucketAxis("active_jobs", "count", (0, 2, 4), 16),
+        EtaBucketAxis("gpu_util", "percent", (25, 75), 100),
+    ), 5000)
+
+
+def _bucket(schema=None, values=None, **overrides):
+    from tools.sraf_eta_calibration import classify_eta_bucket
+    args = dict(schema=_bucket_schema() if schema is None else schema,
+                values=(("active_jobs", 2), ("gpu_util", 75)) if values is None else values,
+                observed_epoch_ms=NOW-1000, phase_entry_epoch_ms=NOW,
+                schema_frozen_epoch_ms=NOW-10000, observation_attested=True)
+    args.update(overrides)
+    return classify_eta_bucket(**args)
+
+
+def test_bucket_inclusive_boundaries_and_canonical_order():
+    schema = _bucket_schema()
+    baseline = _bucket(schema)
+    assert baseline is not None
+    assert baseline == _bucket(replace(schema, axes=tuple(reversed(schema.axes))),
+                               (("gpu_util", 26), ("active_jobs", 1)))
+    for vals in ((("active_jobs", 3), ("gpu_util", 75)),
+                 (("active_jobs", 2), ("gpu_util", 76)),
+                 (("active_jobs", 0), ("gpu_util", 75))):
+        changed = _bucket(schema, vals)
+        assert changed.schema_digest == baseline.schema_digest
+        assert changed.bucket_digest != baseline.bucket_digest
+    assert "active_jobs" not in repr(baseline)
+
+
+def test_bucket_schema_changes_are_never_comparable():
+    schema = _bucket_schema()
+    base = _bucket(schema)
+    for changed in (replace(schema, kind="workload"),
+                    replace(schema, phase="docx_export"),
+                    replace(schema, max_age_ms=4000),
+                    replace(schema, axes=(replace(schema.axes[0], upper_bounds=(0, 3, 4)),
+                                          schema.axes[1])),
+                    replace(schema, axes=(replace(schema.axes[0], unit="slots"), schema.axes[1])),
+                    replace(schema, axes=(replace(schema.axes[0], maximum=20), schema.axes[1]))):
+        other = _bucket(changed)
+        assert other is not None
+        assert base.schema_digest != other.schema_digest
+        assert base.bucket_digest != other.bucket_digest
+
+
+@pytest.mark.parametrize("overrides", [
+    {"observation_attested": False}, {"observation_attested": 1},
+    {"observed_epoch_ms": NOW+1}, {"observed_epoch_ms": NOW-5001},
+    {"schema_frozen_epoch_ms": NOW-999}, {"phase_entry_epoch_ms": True},
+    {"values": (("active_jobs", 2),)}, {"values": (("active_jobs", 2), ("active_jobs", 3))},
+    {"values": (("active_jobs", 2), ("unknown", 75))},
+    {"values": (("active_jobs", True), ("gpu_util", 75))},
+    {"values": (("active_jobs", -1), ("gpu_util", 75))},
+    {"values": (("active_jobs", 2), ("gpu_util", 101))},
+    {"values": (("active_jobs", 2), ("gpu_util", 75.0))},
+])
+def test_bucket_abstains_on_missing_unattested_or_hindsight_data(overrides):
+    assert _bucket(**overrides) is None
+
+
+@pytest.mark.parametrize("bounds", [(2, 0), (0, 2, 2), (-1,), (16,), (True,), [0, 2]])
+def test_bucket_invalid_schema_rejected(bounds):
+    schema = _bucket_schema()
+    assert _bucket(replace(schema, axes=(replace(schema.axes[0], upper_bounds=bounds),
+                                        schema.axes[1]))) is None
+
+
+def test_bucket_identity_integrates_with_existing_exact_profile():
+    schema = _bucket_schema()
+    a = _bucket(schema)
+    b = _bucket(schema, (("active_jobs", 3), ("gpu_util", 75)))
+    old = _profile(replace(_identity(), load_schema_digest=a.schema_digest,
+                           load_bucket_digest=a.bucket_digest))
+    new = _profile(replace(_identity(), load_schema_digest=b.schema_digest,
+                           load_bucket_digest=b.bucket_digest))
+    assert old != new
+    samples = tuple(replace(s, profile=old) for s in _cohort())
+    assert _estimate(samples, profile=new)["reason"] == "insufficient_at_risk_samples"
