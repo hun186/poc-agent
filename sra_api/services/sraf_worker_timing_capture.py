@@ -42,6 +42,8 @@ class OrdinaryWorkerTimingCapture:
             raise ValueError('invalid_entry_clock_policy')
         self._observe_entry_clock = _observe_entry_clock
         self._entry_epochs = []
+        self._progress_stopped = False
+        self._last_progress_ns = None
         self._lock = threading.Lock()
         self._used = False
         self._starts = []
@@ -61,6 +63,41 @@ class OrdinaryWorkerTimingCapture:
         """
         with self._lock:
             return tuple(zip(self._phases, self._entry_epochs))
+
+    def stop_progress(self):
+        """Stop further in-flight reads, including absent terminal readback."""
+        with self._lock:
+            self._progress_stopped = True
+
+    def progress(self, phase):
+        """Selected phase entry to observation, not a provider-liveness proof.
+
+        Earlier reached phases remain observable until terminal readback.
+        No I/O under this lock. Missing/inconsistent clocks abstain.
+        """
+        with self._lock:
+            try:
+                if (self._progress_stopped or not self._observe_entry_clock
+                        or not self._starts or phase not in self._phases
+                        or len(self._entry_epochs) != len(self._starts)):
+                    return None
+                index = self._phases.index(phase)
+                if index >= len(self._starts):
+                    return None
+                now = time.monotonic_ns()
+                epoch = time.time_ns() // 1_000_000
+                if (now < self._starts[-1] or now-self._starts[0] > _MAX_NS
+                        or (self._last_progress_ns is not None and now < self._last_progress_ns)):
+                    self._progress_stopped = True
+                    return None
+                elapsed = (now-self._starts[index]) // 1_000_000
+                entry = self._entry_epochs[index]
+                if epoch-entry != elapsed:
+                    return None
+                self._last_progress_ns = now
+                return entry, elapsed, epoch
+            except Exception:
+                return None
 
     def _record_entry_epoch(self):
         if self._observe_entry_clock:
@@ -94,7 +131,8 @@ class OrdinaryWorkerTimingCapture:
                     self._starts.clear()
                     return
                 now = time.monotonic_ns()
-                if now < self._starts[-1]:
+                if (now < self._starts[-1] or
+                        (self._last_progress_ns is not None and now < self._last_progress_ns)):
                     self._starts.clear()
                     return
                 self._starts.append(now)
@@ -110,7 +148,8 @@ class OrdinaryWorkerTimingCapture:
                     return
                 end = time.monotonic_ns()
                 epoch = time.time_ns() // 1_000_000
-                if end < self._starts[-1] or end - self._starts[0] > _MAX_NS:
+                if (end < self._starts[-1] or end - self._starts[0] > _MAX_NS
+                        or (self._last_progress_ns is not None and end < self._last_progress_ns)):
                     return
                 phases = tuple(PhaseObservation(phase, (end - start) // 1_000_000)
                                for phase, start in zip(self._phases, self._starts))

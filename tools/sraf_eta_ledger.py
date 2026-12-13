@@ -262,9 +262,10 @@ def read_eta_ledger(connection, *, expected_plan_digest):
 
 
 def append_eta_sample(connection, *, expected_plan_digest, sample,
-                      sample_attested=False):
+                      sample_attested=False, expected_attempt_digest=None):
     """Atomic append or identical replay; never replace a terminal outcome."""
-    if sample_attested is not True:
+    if (sample_attested is not True or (expected_attempt_digest is not None
+            and not _digest(expected_attempt_digest))):
         raise EtaLedgerError("unverified_sample")
     with _transaction(connection, write=True):
         snapshot = _read(connection, expected_plan_digest)
@@ -278,6 +279,9 @@ def append_eta_sample(connection, *, expected_plan_digest, sample,
         checkpoint = next((p for p in snapshot.progress
                            if p.run_digest == sample.run_digest), None)
         if checkpoint is not None:
+            if (expected_attempt_digest is not None
+                    and checkpoint.attempt_digest != expected_attempt_digest):
+                raise EtaLedgerError("terminal_attempt_mismatch")
             _check_terminal_progress(sample, checkpoint)
         connection.execute("INSERT INTO main.eta_ledger_v1 VALUES (?, ?)",
                            ("sample:" + sample.run_digest, payload))

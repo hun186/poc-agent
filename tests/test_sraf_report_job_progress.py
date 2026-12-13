@@ -449,3 +449,111 @@ def test_explicit_worker_collection_real_word_and_private_ledger(tmp_path, monke
         assert "PRIVATE-PROMPT" not in repr(result)
     finally:
         db.close()
+
+
+@pytest.mark.parametrize("case", ["success", "failure", "stale", "clock_drift", "wrong_db"])
+def test_periodic_worker_progress_real_sqlite(tmp_path, monkeypatch, case):
+    from dataclasses import replace
+    from types import SimpleNamespace
+    import threading
+    import time
+    from api.services import sraf_worker_timing_capture as timing
+    from tools.sraf_eta_ledger import read_eta_ledger
+    from tools.sraf_eta_worker_collection import EtaPeriodicCollection, execute_claim_with_eta_collection
+    store = new_store(tmp_path)
+    job = store.claim_next()
+    path = tmp_path / "eta.sqlite"
+    db = sqlite3.connect(path)
+    progress_db = sqlite3.connect(tmp_path / "wrong.sqlite" if case == "wrong_db" else path,
+                                  check_same_thread=False)
+    try:
+        binding = _eta_collection_fixture(job, db)
+        if case == "stale":
+            binding = replace(binding, load=replace(binding.load, observed_epoch_ms=1))
+        epoch = 2_000_000_000_000
+        lock = threading.Lock()
+        clock = [0]
+        def advance(ms):
+            with lock:
+                clock[0] = ms
+        def mono():
+            with lock:
+                return (clock[0]+1)*1_000_000
+        def utc():
+            with lock:
+                return (epoch+clock[0]+(case == "clock_drift" and clock[0]>0))*1_000_000
+        monkeypatch.setattr(timing, "time", SimpleNamespace(monotonic_ns=mono, time_ns=utc))
+        def agent(**kwargs):
+            advance(100)
+            deadline = time.monotonic()+4
+            while time.monotonic()<deadline:
+                snap = read_eta_ledger(db, expected_plan_digest=binding.expected_plan_digest)
+                if snap.progress:
+                    break
+                if case == "wrong_db":
+                    break
+                if case in ("stale", "clock_drift") and time.monotonic() > deadline-2.5:
+                    break
+                time.sleep(.02)
+            if case in ("success", "failure"):
+                assert snap.progress[0].elapsed_ms == 100
+                assert snap.unresolved_progress_count == 1
+            else:
+                assert not snap.progress
+            advance(200)
+            if case == "failure":
+                raise RuntimeError("controlled")
+            return AgentTurnResult("direct", "turn", "req", "hello", {"answer": "ok"}, {})
+        monkeypatch.setattr(report_job_worker, "execute_agent_turn", agent)
+        original_phase = store.update_phase
+        def phase(job_id, value):
+            advance(300 if value == "docx_export" else 400)
+            return original_phase(job_id, value)
+        monkeypatch.setattr(store, "update_phase", phase)
+        original_complete = store.complete
+        def complete(*args, **kwargs):
+            advance(500)
+            return original_complete(*args, **kwargs)
+        monkeypatch.setattr(store, "complete", complete)
+        result = execute_claim_with_eta_collection(
+            ReportJobWorker(store, tmp_path / "reports"), job, connection=db, binding=binding,
+            binding_attested=True, periodic=EtaPeriodicCollection(progress_db, "c"*64, 1),
+        )
+        assert result.progress_joined
+        snap = read_eta_ledger(db, expected_plan_digest=binding.expected_plan_digest)
+        assert store.get(job.job_id).status == ("failed" if case == "failure" else "completed")
+        if case in ("success", "failure"):
+            assert result.status == "sample_stored"
+            assert snap.complete and snap.unresolved_progress_count == 0
+            assert snap.progress[0].elapsed_ms == 100
+            assert snap.samples[0].duration_ms == (200 if case == "failure" else 500)
+        elif case == "wrong_db":
+            assert result.status == "sample_stored" and not snap.progress
+        else:
+            assert result.status == "sample_unavailable" and not snap.progress and not snap.samples
+    finally:
+        progress_db.close()
+        db.close()
+
+
+def test_capture_progress_stops_and_rejects_unreached_phase(monkeypatch):
+    from types import SimpleNamespace
+    from api.services import sraf_worker_timing_capture as timing
+    now = [10]
+    epoch = 2_000_000_000_000
+    monkeypatch.setattr(timing, "time", SimpleNamespace(
+        monotonic_ns=lambda: now[0]*1_000_000, time_ns=lambda: (epoch+now[0])*1_000_000))
+    capture = timing.DeepWorkerTimingCapture(_observe_entry_clock=True)
+    assert capture.progress("agent_execution") is None
+    assert capture._begin()
+    assert capture.progress("docx_export") is None
+    now[0] = 20
+    capture._mark("docx_export")
+    now[0] = 30
+    assert capture.progress("agent_execution") == (epoch+10, 20, epoch+30)
+    assert capture.progress("docx_export") == (epoch+20, 10, epoch+30)
+    capture.stop_progress()
+    assert capture.progress("docx_export") is None
+    now[0] = 40
+    capture._finish("word_committed")
+    assert capture.observation.phases[0].duration_ms == 30
