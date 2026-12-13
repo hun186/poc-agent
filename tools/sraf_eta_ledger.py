@@ -12,7 +12,7 @@ import sqlite3
 
 from tools.sraf_eta_calibration import (
     EtaPlannedRun, EtaProfile, EtaSample, _digest, _profile_digest,
-    _valid_profile, _valid_sample,
+    _valid_profile, _valid_sample, _MAX_DURATION_MS,
 )
 
 _MAX_ROWS = 512
@@ -33,9 +33,20 @@ class EtaLedgerPlan:
 
 
 @dataclass(frozen=True, repr=False)
+class EtaProgressCheckpoint:
+    """Externally attested phase observation, not a heartbeat or liveness proof."""
+    run_digest: str
+    attempt_digest: str
+    phase_entry_epoch_ms: int
+    elapsed_ms: int
+    observed_epoch_ms: int
+
+
+@dataclass(frozen=True, repr=False)
 class EtaLedgerSnapshot:
     plan: EtaLedgerPlan
     samples: tuple[EtaSample, ...]
+    progress: tuple[EtaProgressCheckpoint, ...] = ()
 
     @property
     def missing_count(self):
@@ -44,6 +55,11 @@ class EtaLedgerSnapshot:
     @property
     def complete(self):
         return self.missing_count == 0
+
+    @property
+    def unresolved_progress_count(self):
+        terminal = {sample.run_digest for sample in self.samples}
+        return sum(p.run_digest not in terminal for p in self.progress)
 
 
 def _json(value):
@@ -85,6 +101,41 @@ def _sample_payload(sample, plan, roster):
             or sample.observed_end_epoch_ms - sample.duration_ms < plan.frozen_epoch_ms):
         raise EtaLedgerError("sample_plan_mismatch")
     return _json(asdict(sample))
+
+
+def _progress_payload(checkpoint, plan, roster):
+    if (type(checkpoint) is not EtaProgressCheckpoint
+            or not _digest(checkpoint.run_digest)
+            or checkpoint.run_digest not in roster
+            or not _digest(checkpoint.attempt_digest)
+            or any(type(t) is not int for t in (
+                checkpoint.phase_entry_epoch_ms, checkpoint.elapsed_ms,
+                checkpoint.observed_epoch_ms))
+            or not 0 <= checkpoint.elapsed_ms <= _MAX_DURATION_MS
+            or not plan.frozen_epoch_ms <= checkpoint.phase_entry_epoch_ms
+                   <= checkpoint.observed_epoch_ms <= _MAX_EPOCH
+            or checkpoint.observed_epoch_ms - checkpoint.phase_entry_epoch_ms
+                   != checkpoint.elapsed_ms):
+        raise EtaLedgerError("invalid_progress_checkpoint")
+    return _json(asdict(checkpoint))
+
+
+def _decode_progress(payload, plan, roster):
+    try:
+        checkpoint = EtaProgressCheckpoint(**json.loads(payload))
+        if _progress_payload(checkpoint, plan, roster) != payload:
+            raise EtaLedgerError("invalid_stored_progress")
+        return checkpoint
+    except (TypeError, ValueError, KeyError, RecursionError, OverflowError):
+        raise EtaLedgerError("invalid_stored_progress") from None
+
+
+def _check_terminal_progress(sample, checkpoint):
+    if (sample.duration_ms < checkpoint.elapsed_ms
+            or sample.observed_end_epoch_ms < checkpoint.observed_epoch_ms
+            or sample.observed_end_epoch_ms - sample.duration_ms
+               != checkpoint.phase_entry_epoch_ms):
+        raise EtaLedgerError("terminal_progress_mismatch")
 
 
 def _decode_plan(payload):
@@ -152,15 +203,15 @@ def _read(connection, expected_plan_digest):
     lengths = connection.execute(
         "SELECT length(CAST(entry_key AS BLOB)), length(CAST(payload AS BLOB)), "
         "typeof(entry_key), typeof(payload) "
-        "FROM main.eta_ledger_v1 LIMIT ?", (_MAX_ROWS + 2,)
+        "FROM main.eta_ledger_v1 LIMIT ?", (2 * _MAX_ROWS + 2,)
     ).fetchall()
-    if (not 1 <= len(lengths) <= _MAX_ROWS + 1
-            or any(k is None or not 1 <= k <= 71 or n is None or not 1 <= n <= _MAX_PAYLOAD
+    if (not 1 <= len(lengths) <= 2 * _MAX_ROWS + 1
+            or any(k is None or not 1 <= k <= 73 or n is None or not 1 <= n <= _MAX_PAYLOAD
                    or kt != "text" or nt != "text" for k, n, kt, nt in lengths)):
         raise EtaLedgerError("invalid_ledger_size")
     rows = connection.execute(
         "SELECT entry_key, payload FROM main.eta_ledger_v1 ORDER BY entry_key "
-        "LIMIT ?", (_MAX_ROWS + 2,)
+        "LIMIT ?", (2 * _MAX_ROWS + 2,)
     ).fetchall()
     entries = dict(rows)
     if len(entries) != len(rows) or "plan" not in entries:
@@ -170,12 +221,22 @@ def _read(connection, expected_plan_digest):
         raise EtaLedgerError("plan_digest_mismatch")
     roster = {p.run_digest: p for p in plan.planned_runs}
     samples = []
+    progress = {}
     for key, payload in entries.items():
-        sample = _decode_sample(payload, plan, roster)
-        if key != "sample:" + sample.run_digest:
-            raise EtaLedgerError("sample_key_mismatch")
-        samples.append(sample)
-    return EtaLedgerSnapshot(plan, tuple(samples))
+        if key.startswith("progress:"):
+            checkpoint = _decode_progress(payload, plan, roster)
+            if key != "progress:" + checkpoint.run_digest:
+                raise EtaLedgerError("progress_key_mismatch")
+            progress[checkpoint.run_digest] = checkpoint
+        else:
+            sample = _decode_sample(payload, plan, roster)
+            if key != "sample:" + sample.run_digest:
+                raise EtaLedgerError("sample_key_mismatch")
+            samples.append(sample)
+    for sample in samples:
+        if sample.run_digest in progress:
+            _check_terminal_progress(sample, progress[sample.run_digest])
+    return EtaLedgerSnapshot(plan, tuple(samples), tuple(progress.values()))
 
 
 def initialize_eta_ledger(connection, *, plan, expected_plan_digest,
@@ -210,6 +271,80 @@ def append_eta_sample(connection, *, expected_plan_digest, sample,
         roster = {p.run_digest: p for p in snapshot.plan.planned_runs}
         payload = _sample_payload(sample, snapshot.plan, roster)
         existing = next((s for s in snapshot.samples if s.run_digest == sample.run_digest), None)
+        if existing is not None:
+            if existing != sample:
+                raise EtaLedgerError("conflicting_terminal_sample")
+            return False
+        checkpoint = next((p for p in snapshot.progress
+                           if p.run_digest == sample.run_digest), None)
+        if checkpoint is not None:
+            _check_terminal_progress(sample, checkpoint)
+        connection.execute("INSERT INTO main.eta_ledger_v1 VALUES (?, ?)",
+                           ("sample:" + sample.run_digest, payload))
+        return True
+
+
+def record_eta_progress(connection, *, expected_plan_digest, checkpoint,
+                        observation_attested=False):
+    """Persist a monotonic lower bound for one planned run/attempt.
+
+    Independent caller establishes run, attempt, phase and both clocks.
+    No automatic timer, process identity check, or live monitoring.
+    Exact replay is idempotent; never move to a new attempt or backdate.
+    """
+    if observation_attested is not True:
+        raise EtaLedgerError("unverified_progress")
+    with _transaction(connection, write=True):
+        snapshot = _read(connection, expected_plan_digest)
+        roster = {p.run_digest: p for p in snapshot.plan.planned_runs}
+        payload = _progress_payload(checkpoint, snapshot.plan, roster)
+        if any(s.run_digest == checkpoint.run_digest for s in snapshot.samples):
+            raise EtaLedgerError("terminal_run_closed")
+        previous = next((p for p in snapshot.progress
+                         if p.run_digest == checkpoint.run_digest), None)
+        key = "progress:" + checkpoint.run_digest
+        if previous is not None:
+            if previous == checkpoint:
+                return False
+            if (previous.attempt_digest != checkpoint.attempt_digest
+                    or previous.phase_entry_epoch_ms != checkpoint.phase_entry_epoch_ms
+                    or checkpoint.elapsed_ms <= previous.elapsed_ms
+                    or checkpoint.observed_epoch_ms <= previous.observed_epoch_ms):
+                raise EtaLedgerError("conflicting_progress_checkpoint")
+            connection.execute("UPDATE main.eta_ledger_v1 SET payload=? WHERE entry_key=?",
+                               (payload, key))
+        else:
+            connection.execute("INSERT INTO main.eta_ledger_v1 VALUES (?, ?)", (key, payload))
+        return True
+
+
+def close_eta_progress_as_censored(connection, *, expected_plan_digest,
+                                   expected_checkpoint, attempt_closed_attested=False):
+    """Explicit offline reconciliation using ONLY the persisted lower bound.
+
+    The caller must independently establish that the exact attempt will no
+    longer produce a valid terminal receipt. Restart/timeout alone does not
+    prove this. The expected checkpoint acts as a compare-and-set fence.
+    No inferred end time, no failure/success classification or zero duration.
+    Missing or zero-duration progress stays missing. No automatic invocation.
+    """
+    if attempt_closed_attested is not True:
+        raise EtaLedgerError("unverified_attempt_closure")
+    with _transaction(connection, write=True):
+        snapshot = _read(connection, expected_plan_digest)
+        roster = {p.run_digest: p for p in snapshot.plan.planned_runs}
+        _progress_payload(expected_checkpoint, snapshot.plan, roster)
+        stored = next((p for p in snapshot.progress
+                       if p.run_digest == expected_checkpoint.run_digest), None)
+        if stored != expected_checkpoint:
+            raise EtaLedgerError("progress_checkpoint_mismatch")
+        if stored.elapsed_ms <= 0:
+            raise EtaLedgerError("no_positive_observed_duration")
+        planned = roster[stored.run_digest]
+        sample = EtaSample(snapshot.plan.profile, planned.run_digest, planned.group_digest,
+                           planned.split, stored.elapsed_ms, stored.observed_epoch_ms, "censored")
+        payload = _sample_payload(sample, snapshot.plan, roster)
+        existing = next((s for s in snapshot.samples if s.run_digest == stored.run_digest), None)
         if existing is not None:
             if existing != sample:
                 raise EtaLedgerError("conflicting_terminal_sample")
