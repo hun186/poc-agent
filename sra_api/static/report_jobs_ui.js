@@ -201,7 +201,7 @@
     note.hidden = false;
     note.textContent = '正在核對原始初報留存…';
     try {
-      const response = await fetch('/v1/report/jobs/' + encodeURIComponent(job.job_id) + '/initial-report', {
+      const response = await fetch('/v1/report/jobs/' + encodeURIComponent(job.job_id) + '/initial-report' + '?detail=true', {
         method: 'GET', headers: {Authorization: 'Bearer ' + access},
         signal: ctrl.signal, cache: 'no-store', credentials: 'omit', redirect: 'error'
       });
@@ -210,11 +210,24 @@
       const data = await response.json();
       if (!current()) return;
       if (!data || typeof data.available !== 'boolean') throw new Error('invalid_initial');
+      const retention = data.retention;
+      // Old backend may return only available. Never enable a contradictory detail.
+      if (retention !== undefined &&
+          (!['retained','no_verified_reference','reference_only','unverified'].includes(retention) ||
+           data.available !== (retention === 'retained'))) throw new Error('invalid_retention');
       initialId = data.available ? job.job_id : '';
       $('initialDownloadBtn').hidden = !initialId;
-      note.textContent = data.available
-        ? '已核對留存的單輪初報；不必等待深度報告，可獨立下載。'
-        : '目前沒有可核實的留存初報；原 OpenWebUI 初報連結不變。';
+      if (data.available) {
+        note.textContent = '已核對留存的單輪初報；不必等待深度報告，可獨立下載。';
+      } else if (retention === 'reference_only') {
+        note.textContent = '已有初報關聯，但目前沒有留存內容可下載；原 OpenWebUI 初報連結不變。';
+      } else if (retention === 'no_verified_reference') {
+        note.textContent = '目前尚無可核實的初報關聯；原 OpenWebUI 初報連結不變。';
+      } else if (retention === 'unverified') {
+        note.textContent = '目前無法驗證留存初報內容；可重新查詢任務。';
+      } else {
+        note.textContent = '目前沒有可核實的留存初報；原 OpenWebUI 初報連結不變。';
+      }
     } catch (_) {
       if (!current()) return;
       initialId = '';

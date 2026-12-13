@@ -408,7 +408,7 @@ function progress(jobId, status, phase, long=false) {
   planned.push(response(200, paired('queued','queued')), response(200,{available:true}));
   fire('watchBtn');
   await tick();
-  assert.equal(calls.at(-1).url,'/v1/report/jobs/job-paired/initial-report');
+  assert.equal(calls.at(-1).url,'/v1/report/jobs/job-paired/initial-report?detail=true');
   assert.equal(elements.initialDownloadBtn.hidden,false);
   assert.equal(elements.downloadBtn.hidden,true);
   const pairTimer = [...timers].find(([,t]) => t.delay === 3000);
@@ -458,6 +458,23 @@ function progress(jobId, status, phase, long=false) {
   assert.equal(elements.initialDownloadBtn.hidden,true);
   assert.equal(elements.initialReportStatus.hidden,true);
   planned.push(response(200, paired('completed','completed')), response(200,{available:false}));
+  fire('watchBtn');
+  await tick();
+  assert.equal(elements.initialDownloadBtn.hidden,true);
+  assert.equal(elements.downloadBtn.hidden,false);
+  for (const [retention, expected] of [
+    ['reference_only', /已有初報關聯/],
+    ['no_verified_reference', /尚無可核實/],
+    ['unverified', /無法驗證/],
+  ]) {
+    planned.push(response(200, paired('completed','completed')), response(200,{available:false,retention}));
+    fire('watchBtn');
+    await tick();
+    assert.equal(elements.initialDownloadBtn.hidden,true);
+    assert.equal(elements.downloadBtn.hidden,false);
+    assert.match(elements.initialReportStatus.textContent,expected);
+  }
+  planned.push(response(200, paired('completed','completed')), response(200,{available:true,retention:'reference_only'}));
   fire('watchBtn');
   await tick();
   assert.equal(elements.initialDownloadBtn.hidden,true);
