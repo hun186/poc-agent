@@ -132,3 +132,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - Paired retention detail cannot infer why content was absent (cap, old record, deletion); missing association not proof no initial existed. No auto deletion or full ordinary-only archive.
 
 - Independent ordinary retention remains private/default off; no legacy unscoped history backfill, public list/download or automatic deletion; exact readback may fail under save throttling. Auth recheck and DB commit not atomic across stores.
+
+- History metadata does not verify archived bytes; only download revalidates exact contents. Offset pagination is not a frozen snapshot across requests; new rows can shift pages. Default retention still off.

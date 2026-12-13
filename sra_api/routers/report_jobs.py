@@ -18,6 +18,7 @@ from api.services.export_word_service import ExportWordService
 from shared.http.download_filename import build_content_disposition
 from api.services.sraf_session_namespace import is_reserved_session
 from api.services.sraf_deep_scope_policy import binding_for_principal, bound_deep_owner_matches
+from api.services.sraf_ordinary_retention import _current_binding
 from agent.adaptive_retrieval.job_checkpoint import NroundCheckpointStore
 from api.services.sraf_nround_owned_progress import NroundOwnedProgressError, get_owned_nround_progress
 
@@ -144,6 +145,67 @@ def list_my_jobs(
         deep_owner_binding=binding_for_principal(principal),
     )
     return {"items": items, "limit": limit, "offset": offset, "status": status}
+
+
+_INITIAL_HISTORY_SCOPES = frozenset({REPORT_JOB_READ, REPORT_JOB_DOWNLOAD, REPORT_LEGACY_DOWNLOAD})
+_INITIAL_HISTORY_HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+                            "X-Content-Type-Options": "nosniff"}
+
+
+def _initial_history_binding(principal):
+    try:
+        return _current_binding(principal, required=_INITIAL_HISTORY_SCOPES)
+    except Exception:
+        return None
+
+
+@router.get("/initial-reports")
+def list_ordinary_initial_reports(
+    request: Request,
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=65535),
+    principal: AuthPrincipal = Depends(require_scopes(REPORT_JOB_READ, REPORT_JOB_DOWNLOAD,
+                                                      REPORT_LEGACY_DOWNLOAD)),
+):
+    """Exact current user only; metadata is not a download capability."""
+    binding = _initial_history_binding(principal)
+    if binding is None:
+        raise HTTPException(404, "Initial report history unavailable", headers=_INITIAL_HISTORY_HEADERS)
+    try:
+        items, has_more = _store(request).list_ordinary_initial(
+            owner_id=principal.subject, owner_binding=binding, limit=limit, offset=offset)
+    except Exception:
+        raise HTTPException(503, "Initial report history unavailable",
+                            headers=_INITIAL_HISTORY_HEADERS) from None
+    if _initial_history_binding(principal) != binding:
+        raise HTTPException(404, "Initial report history unavailable", headers=_INITIAL_HISTORY_HEADERS)
+    return JSONResponse({"items": items, "limit": limit, "offset": offset, "has_more": has_more},
+                        headers=_INITIAL_HISTORY_HEADERS)
+
+
+@router.get("/initial-reports/{report_id}/word")
+def download_ordinary_initial_report(
+    report_id: str, request: Request,
+    principal: AuthPrincipal = Depends(require_scopes(REPORT_JOB_READ, REPORT_JOB_DOWNLOAD,
+                                                      REPORT_LEGACY_DOWNLOAD)),
+):
+    """Read exact original snapshot, never current session or a new model call."""
+    binding = _initial_history_binding(principal)
+    if binding is None:
+        raise HTTPException(404, "Archived initial report unavailable", headers=_INITIAL_HISTORY_HEADERS)
+    out = _store(request).read_ordinary_initial(report_id=report_id, owner_id=principal.subject,
+                                                owner_binding=binding)
+    if out is None or _initial_history_binding(principal) != binding:
+        raise HTTPException(404, "Archived initial report unavailable", headers=_INITIAL_HISTORY_HEADERS)
+    try:
+        data, filename = ExportWordService().build_docx_bytes(out, filename="initial-report.docx")
+    except Exception:
+        raise HTTPException(500, "Initial report export failed", headers=_INITIAL_HISTORY_HEADERS) from None
+    if _initial_history_binding(principal) != binding:
+        raise HTTPException(404, "Archived initial report unavailable", headers=_INITIAL_HISTORY_HEADERS)
+    return Response(data, media_type=DOCX, headers={
+        **_INITIAL_HISTORY_HEADERS, "Content-Disposition": build_content_disposition(filename),
+    })
 
 
 @router.get("/{job_id}", responses={404: {"description": "Not found"}})

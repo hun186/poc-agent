@@ -1,7 +1,6 @@
 """Private opt-in ordinary-only snapshot retention, independent of deep runtime.
 
-No public ID, API, new grant, queue, automatic history migration or startup
-configuration. The server composition must explicitly enable this candidate.
+No new grant, queue, automatic history migration or startup configuration. The server composition must explicitly enable this candidate.
 """
 from dataclasses import dataclass
 
@@ -26,16 +25,16 @@ class OrdinaryRetentionContext:
     store: ReportJobStore
 
 
-def _current_binding(principal):
+def _current_binding(principal, *, required=_REQUIRED):
     if (type(principal) is not AuthPrincipal or principal.kind != "user"
-            or not _REQUIRED.issubset(principal.scopes) or not principal.credential_id):
+            or not required.issubset(principal.scopes) or not principal.credential_id):
         return None
     auth = auth_store_module.AUTH_STORE
     row = auth.get_user(principal.subject)
     if (type(row) is not dict or row.get("status") != "active"
             or row.get("role") not in VALID_ROLES
             or normalize_role(row["role"]) != principal.role
-            or not _REQUIRED.issubset(scopes_for_user_role(principal.role))
+            or not required.issubset(scopes_for_user_role(principal.role))
             or auth.is_token_denied(principal.credential_id)):
         return None
     return binding_for_principal(principal)
