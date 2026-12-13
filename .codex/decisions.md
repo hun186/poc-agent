@@ -176,3 +176,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - Paired report retention visibility before any destructive lifecycle; preserve legacy boolean and one selected-job probe.
 
 - Ordinary-only snapshots must not create a fake Job. Explicit scoped retention and same logical paired cap, no automatic migration or activation; keep exact observed turn identity instead of prompt/client-key dedup.
+
+- List only owner/generation metadata, no BLOB reads or global totals; existing export and revalidation on selected download. Separate history route before generic Job ID; preserve existing endpoints.

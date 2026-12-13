@@ -1655,3 +1655,113 @@ def test_ordinary_archive_exact_replay_conflict_and_shared_cap(http, monkeypatch
         assert con.execute("SELECT COUNT(*) FROM sraf_chat_initial_report_archive").fetchone()[0] == 0
     with sqlite3.connect(store.db_path) as con:
         assert con.execute("SELECT COUNT(*) FROM sraf_ordinary_initial_archive").fetchone()[0] == 1
+
+
+def test_ordinary_initial_history_owner_paging_and_exact_word(http, monkeypatch):
+    from api.services import sraf_chat_deep_dispatch as dispatch
+    from api.routers import report_jobs
+    from api.security.models import AuthPrincipal
+    from api.security.scopes import REPORT_LEGACY_DOWNLOAD
+    from io import BytesIO
+    from docx import Document
+    import sqlite3
+
+    client, app, identity, events, auth = http
+    app.include_router(report_jobs.router)
+    app.state._ordinary_retention_pilot = True
+    app.state.deep_chat_auto_base_url = None
+    path = "/v1/report/jobs/initial-reports"
+    assert client.get(path).json() == {"items": [], "limit": 20, "offset": 0, "has_more": False}
+    original = chat.execute_agent_turn
+    disk = {}
+    counter = [0]
+    def execute(**kw):
+        turn = original(**kw)
+        counter[0] += 1
+        tid = ("%032x" % counter[0])
+        out = dict(turn.output, session_id=turn.session_id, turn_id=tid, request_id=tid,
+                   answer="ordinary-%s" % counter[0])
+        disk["structured_history"] = {turn.session_id: {tid: out.copy()}}
+        return replace(turn, turn_id=tid, request_id=tid, output=out)
+    monkeypatch.setattr(chat, "execute_agent_turn", execute)
+    monkeypatch.setattr(dispatch.API_STORE, "read_raw", lambda: disk)
+    message(post(client))
+    message(post(client))
+    disk.clear()
+    store = app.state.report_job_store
+    with sqlite3.connect(store.db_path) as con:
+        assert con.execute("SELECT COUNT(*) FROM report_jobs").fetchone()[0] == 0
+        con.execute("UPDATE sraf_ordinary_initial_archive SET created_at=?",
+                    ("2026-12-13T00:00:00+00:00",))
+    first = client.get(path + "?limit=1")
+    assert first.status_code == 200
+    assert first.headers["cache-control"] == "no-store"
+    page = first.json()
+    assert page["has_more"] and len(page["items"]) == 1
+    item = page["items"][0]
+    assert set(item) == {"report_id", "created_at", "execution_mode", "retention"}
+    assert item["execution_mode"] == "ordinary" and item["retention"] == "metadata_only"
+    rid = item["report_id"]
+    second = client.get(path + "?limit=1&offset=1").json()
+    assert not second["has_more"] and second["items"][0]["report_id"] != rid
+    assert client.get(path + "?limit=101").status_code == 422
+    assert client.get(path + "?offset=65536").status_code == 422
+    word = path + "/" + rid + "/word"
+    snapshot = store.read_ordinary_initial(report_id=rid, owner_id="owner",
+                                           owner_binding=active_account_binding("owner"))
+    response = client.get(word)
+    assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    assert snapshot["answer"] in "\n".join(p.text for p in Document(BytesIO(response.content)).paragraphs)
+    owner = identity["principal"]
+    identity["principal"] = replace(owner, scopes=owner.scopes - {REPORT_LEGACY_DOWNLOAD})
+    assert client.get(path).status_code == 403 and client.get(word).status_code == 403
+    identity["principal"] = AuthPrincipal("service", "owner", None, owner.scopes, "synthetic")
+    assert client.get(path).status_code == 404 and client.get(word).status_code == 404
+    identity["principal"] = owner
+    with sqlite3.connect(store.db_path) as con:
+        con.execute("UPDATE sraf_ordinary_initial_archive SET snapshot_json=? WHERE report_id=?", (b"{}", rid))
+    assert client.get(path).status_code == 200  # metadata is not a content check
+    assert client.get(word).status_code == 404
+    assert client.get(path + "/invalid/word").status_code == 404
+
+
+def test_ordinary_initial_history_binding_and_revocation_during_export(http, monkeypatch):
+    from api.services import sraf_chat_deep_dispatch as dispatch
+    from api.routers import report_jobs
+    from api.services.report_job_store import InitialReportRef
+    from api.services.sraf_session_namespace import bind_openwebui_session
+    from api.services.auth_tokens import create_token
+    from api.services.auth_support import AuthUser
+    from api.security.principal import optional_principal
+    import json
+    from hashlib import sha256
+
+    client, app, identity, events, auth = http
+    app.include_router(report_jobs.router)
+    owner = identity["principal"]
+    binding = active_account_binding("owner")
+    session = bind_openwebui_session(owner, ("archive",)).key
+    tid = "e"*32
+    raw = json.dumps({"mode":"SRA_REPORT","session_id":session,"turn_id":tid,
+                      "request_id":tid,"answer":"private original"}, sort_keys=True,
+                     ensure_ascii=False,separators=(",",":")).encode()
+    ref = InitialReportRef(session, tid, sha256(raw).hexdigest(), raw)
+    rid = app.state.report_job_store.retain_ordinary_initial(owner_id="owner",
+                                                            owner_binding=binding, ref=ref)
+    path = "/v1/report/jobs/initial-reports"
+    word = path + "/" + rid + "/word"
+    other_row = auth.get_user("other")
+    other = optional_principal("Bearer " + create_token(
+        AuthUser("other", other_row["role"], "active"), auth.get_user))
+    identity["principal"] = other
+    assert client.get(path).json()["items"] == []
+    assert client.get(word).status_code == 404
+    identity["principal"] = owner
+    export = report_jobs.ExportWordService.build_docx_bytes
+    def revoked(self, *a, **k):
+        result = export(self, *a, **k)
+        auth.reject_user("owner", rejected_by="operator")
+        return result
+    monkeypatch.setattr(report_jobs.ExportWordService, "build_docx_bytes", revoked)
+    assert client.get(word).status_code == 404
+    assert client.get(path).status_code == 404

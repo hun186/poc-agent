@@ -163,3 +163,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - Core priority resumed; ETA/GLM interop parked. Paired-report selected-job retention detail reuses exact owner-bound read, no new queue/schema or service dependency.
 
 - Ordinary-only archive candidate: explicit private server pilot, no fake job; shared paired/standalone initial byte cap in existing SQLite transaction, separate immutable turn identity. No public API/activation.
+
+- Standalone initial history uses owner-bound metadata-only pages and independently verified exact snapshot Word, no new queue or table.

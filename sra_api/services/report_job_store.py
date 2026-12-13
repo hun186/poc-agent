@@ -526,8 +526,51 @@ class ReportJobStore:
         finally:
             con.close()
 
+    def list_ordinary_initial(self, *, owner_id, owner_binding, limit=20, offset=0):
+        """Owner-bound metadata page, not verification of Word or snapshot bytes.
+
+        No BLOB materialization, global totals, or schema creation on read.
+        The trusted caller independently authenticates the owner. Invalid
+        metadata fails the page instead of silently hiding an archive error.
+        """
+        if (type(owner_id) is not str or not 1 <= len(owner_id) <= 256
+                or type(owner_binding) is not str
+                or not re.fullmatch(r"[0-9a-f]{64}", owner_binding)
+                or type(limit) is not int or not 1 <= limit <= 100
+                or type(offset) is not int or not 0 <= offset < _ORDINARY_ARCHIVE_MAX_ROWS):
+            raise ValueError("ordinary_initial_list_invalid")
+        con = self._connect()
+        try:
+            with con:
+                con.execute("BEGIN")
+                if not self._check_ordinary_archive_schema(con, create=False):
+                    return [], False
+                rows = con.execute(
+                    f"SELECT report_id,session_id,turn_id,snapshot_sha256,created_at,"
+                    f"typeof(snapshot_json) AS snapshot_type,length(snapshot_json) AS snapshot_size "
+                    f"FROM {_ORDINARY_ARCHIVE} WHERE owner_id=? AND owner_binding=? "
+                    "ORDER BY created_at DESC,report_id DESC LIMIT ? OFFSET ?",
+                    (owner_id, owner_binding, limit + 1, offset)).fetchall()
+                items = []
+                for row in rows:
+                    ref = InitialReportRef(row["session_id"], row["turn_id"], row["snapshot_sha256"])
+                    created = row["created_at"]
+                    if (not _valid_initial_ref(ref, owner_binding)
+                            or self._ordinary_report_id(owner_id, owner_binding, ref) != row["report_id"]
+                            or type(created) is not str or len(created) > 40
+                            or datetime.fromisoformat(created).utcoffset() != timedelta(0)
+                            or row["snapshot_type"] != "blob"
+                            or not 1 <= row["snapshot_size"] <= _INITIAL_ARCHIVE_MAX_BYTES):
+                        raise ValueError("ordinary_initial_metadata_unverified")
+                    items.append({"report_id": row["report_id"], "created_at": created,
+                                  "execution_mode": "ordinary",
+                                  "retention": "metadata_only"})
+                return items[:limit], len(items) > limit
+        finally:
+            con.close()
+
     def read_ordinary_initial(self, *, report_id, owner_id, owner_binding):
-        """Private exact owner/generation read, no public listing or download."""
+        """Private exact owner/generation read; caller must authorize access."""
         if (type(report_id) is not str or not re.fullmatch(r"ini_[0-9a-f]{64}", report_id)
                 or type(owner_id) is not str or not owner_id
                 or type(owner_binding) is not str or not re.fullmatch(r"[0-9a-f]{64}", owner_binding)):
