@@ -6,7 +6,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 import zipfile
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, Response, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from api.services.report_job_service import DEFAULT_REPORT_MODEL, create_job, browser_status_url as _browser_status_url, observed_job_timing, uncalibrated_word_eta
 from api.services.report_job_store import ADAPTIVE_JOB_OPTION, CHAT_DEEP_KEY_PREFIX, IdempotencyConflict, ReportJobAdmissionFull
@@ -257,6 +257,7 @@ def initial_report_availability(
     job_id: str, request: Request,
     principal: AuthPrincipal = Depends(require_scopes(REPORT_JOB_READ, REPORT_JOB_DOWNLOAD,
                                                      REPORT_LEGACY_DOWNLOAD)),
+    detail: bool = False,
 ):
     """Explicit selected-job probe, not part of the recurring status poll.
 
@@ -270,15 +271,22 @@ def initial_report_availability(
     binding = binding_for_principal(principal)
     if binding is None:
         raise HTTPException(404, "Archived initial report unavailable")
-    available = store.get_initial_report_snapshot(job_id=job_id, owner_id=principal.subject,
-                                                  owner_binding=binding) is not None
+    if detail:
+        retention = store.get_initial_report_retention(job_id=job_id, owner_id=principal.subject,
+                                                       owner_binding=binding)
+        available = retention == "retained"
+    else:
+        available = store.get_initial_report_snapshot(job_id=job_id, owner_id=principal.subject,
+                                                      owner_binding=binding) is not None
     current = store.get(job_id)
     if (current is None or not bound_deep_owner_matches(current, principal)
             or binding_for_principal(principal) != binding):
         raise HTTPException(404, "Archived initial report unavailable")
-    return Response(
-        content=('{"available":true}' if available else '{"available":false}'),
-        media_type="application/json",
+    result = {"available": available}
+    if detail:
+        result["retention"] = retention
+    return JSONResponse(
+        content=result,
         headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
                  "X-Content-Type-Options": "nosniff"},
     )

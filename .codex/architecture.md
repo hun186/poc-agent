@@ -159,3 +159,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - Explicit offline single-claim Worker collection uses existing execute/capture and terminal readback, independent entry UTC, external feature provenance and isolated ledger. No queue/startup wiring or periodic progress yet.
 
 - Explicit periodic observation uses same capture and separately owned same-file SQLite connection; bounded shutdown, no production startup. GLM central snapshot and page activities do not establish full GPU load.
+
+- Core priority resumed; ETA/GLM interop parked. Paired-report selected-job retention detail reuses exact owner-bound read, no new queue/schema or service dependency.

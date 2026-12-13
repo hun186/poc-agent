@@ -493,32 +493,52 @@ class ReportJobStore:
         finally:
             con.close()
 
-    def get_initial_report_snapshot(self, *, job_id: str, owner_id: str,
-                                    owner_binding: str) -> dict | None:
-        """Only an exact owner's original archived snapshot, never a newer turn.
-
-        Verify association and archive under one SQLite read transaction.
-        The caller must authenticate and revalidate the current principal.
-        """
+    def _read_initial_report(self, *, job_id: str, owner_id: str,
+                             owner_binding: str) -> tuple[str, dict | None]:
+        """One owner-bound read snapshot; status never implies deletion cause."""
         if not self._initial_lookup_args(job_id, owner_id, owner_binding):
-            return None
-        con = self._connect()
+            return "unverified", None
+        con = None
         try:
+            con = self._connect()
             with con:
                 con.execute("BEGIN")
                 ref = self._initial_ref_in_transaction(con, job_id, owner_id, owner_binding)
-                if ref is None or not self._check_initial_archive_schema(con, create=False):
-                    return None
+                if ref is None:
+                    return "no_verified_reference", None
+                if not self._check_initial_archive_schema(con, create=False):
+                    return "reference_only", None
                 row = con.execute(
-                    f"SELECT snapshot_json FROM {_INITIAL_ARCHIVE} WHERE job_id=? "
-                    "AND typeof(snapshot_json)='blob' AND length(snapshot_json) BETWEEN 1 AND ?",
-                    (job_id, _INITIAL_ARCHIVE_MAX_BYTES),
+                    f"SELECT CASE WHEN typeof(snapshot_json)='blob' "
+                    "AND length(snapshot_json) BETWEEN 1 AND ? "
+                    f"THEN snapshot_json ELSE NULL END AS snapshot_json FROM {_INITIAL_ARCHIVE} "
+                    "WHERE job_id=?", (_INITIAL_ARCHIVE_MAX_BYTES, job_id),
                 ).fetchone()
-                return _decode_initial_snapshot(ref, row["snapshot_json"]) if row else None
-        except (ValueError, TypeError, sqlite3.Error):
-            return None
+                if row is None:
+                    return "reference_only", None
+                out = _decode_initial_snapshot(ref, row["snapshot_json"])
+                return ("retained", out) if out is not None else ("unverified", None)
+        except (ValueError, TypeError, sqlite3.Error, RecursionError, OverflowError):
+            return "unverified", None
         finally:
-            con.close()
+            if con is not None:
+                con.close()
+
+    def get_initial_report_snapshot(self, *, job_id: str, owner_id: str,
+                                    owner_binding: str) -> dict | None:
+        """Only an exact owner's original archived snapshot, never a newer turn."""
+        return self._read_initial_report(job_id=job_id, owner_id=owner_id,
+                                         owner_binding=owner_binding)[1]
+
+    def get_initial_report_retention(self, *, job_id: str, owner_id: str,
+                                     owner_binding: str) -> str:
+        """Private fixed status only; caller must authenticate current owner.
+
+        No cause inference, global capacity, paths, raw data or permission
+        grant. Missing association is not proof that an initial never existed.
+        """
+        return self._read_initial_report(job_id=job_id, owner_id=owner_id,
+                                         owner_binding=owner_binding)[0]
 
     @staticmethod
     def _check_handoff_schema(con, *, create):

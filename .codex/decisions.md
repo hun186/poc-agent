@@ -171,3 +171,6 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - Start with explicit one-claim terminal collection using existing Worker, never a second queue or automatic provider admission. Observer failures do not affect report completion.
 
 - Progress observation only under explicit interval and separate exclusive connection; preserve independent feature/attempt validation and stop before terminal write. No hard wall-clock guarantee for stalled filesystem.
+
+- Owner direction 2026-12-13 supersedes ETA/interop expansion: prioritize core ordinary/deep report delivery, retrieval and usability; park ETA after #773 and GLM #506 shared resource coordination as auxiliary later work. Preserve all evidence and HOLD/live/security gates. Both projects independently install/run/update without fixed repo path/start order or mandatory peer service. No automatic runtime ETA or cross-project integration; return only after core maturity and actual need/evidence. No GLM repo mutation in this SRAF task.
+- Paired report retention visibility before any destructive lifecycle; preserve legacy boolean and one selected-job probe.

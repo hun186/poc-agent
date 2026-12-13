@@ -128,3 +128,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - Exact entry UTC versus monotonic residual may differ by rounding; collect controlled and real clock evidence before changing tolerance. Explicit Worker collection does not authenticate external feature/model identity or permit live access.
 
 - Periodic observer requires caller-provided cross-thread SQLite connection and exclusive custody until joined; in-flight filesystem I/O may stall, unconfirmed join withholds terminal telemetry. No automatic closure inference.
+
+- Paired retention detail cannot infer why content was absent (cap, old record, deletion); missing association not proof no initial existed. No auto deletion or full ordinary-only archive.

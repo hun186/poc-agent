@@ -260,6 +260,11 @@ def test_verified_initial_snapshot_pair_is_atomic_owner_bound_and_immutable(http
     probe = "/v1/report/jobs/" + job_id + "/initial-report"
     available = client.get(probe)
     assert available.status_code == 200 and available.json() == {"available": True}
+    detail = client.get(probe + "?detail=true")
+    assert detail.status_code == 200 and detail.json() == {"available": True, "retention": "retained"}
+    assert detail.headers["cache-control"] == "no-store"
+    assert detail.headers["referrer-policy"] == "no-referrer"
+    assert ref.snapshot_sha256 not in detail.text and ref.session_id not in detail.text
     assert available.headers["cache-control"] == "no-store"
     assert available.headers["referrer-policy"] == "no-referrer"
     response = client.get(url)
@@ -271,9 +276,11 @@ def test_verified_initial_snapshot_pair_is_atomic_owner_bound_and_immutable(http
     identity["principal"] = replace(owner, scopes=owner.scopes - {REPORT_LEGACY_DOWNLOAD})
     assert client.get(url).status_code == 403
     assert client.get(probe).status_code == 403
+    assert client.get(probe + "?detail=true").status_code == 403
     identity["principal"] = replace(owner, subject="other")
     assert client.get(url).status_code == 404
     assert client.get(probe).status_code == 404
+    assert client.get(probe + "?detail=true").status_code == 404
     identity["principal"] = owner
     with sqlite3.connect(store.db_path) as con:
         con.execute("UPDATE sraf_chat_initial_report_archive SET snapshot_json=? WHERE job_id=?",
@@ -282,6 +289,14 @@ def test_verified_initial_snapshot_pair_is_atomic_owner_bound_and_immutable(http
                                              owner_binding=binding) is None
     assert client.get(url).status_code == 404
     assert client.get(probe).json() == {"available": False}
+    assert client.get(probe + "?detail=true").json() == {"available": False, "retention": "unverified"}
+    with sqlite3.connect(store.db_path) as con:
+        con.execute("DELETE FROM sraf_chat_initial_report_archive WHERE job_id=?", (job_id,))
+    assert client.get(probe + "?detail=true").json() == {"available": False, "retention": "reference_only"}
+    with sqlite3.connect(store.db_path) as con:
+        con.execute("DELETE FROM sraf_chat_initial_report_refs WHERE job_id=?", (job_id,))
+    assert client.get(probe + "?detail=true").json() == {"available": False, "retention": "no_verified_reference"}
+    assert client.get(url).status_code == 404
 
 
 @pytest.mark.parametrize("case", ["missing", "different", "wrong_turn"])
@@ -350,6 +365,7 @@ def test_initial_archive_limit_does_not_evict_or_fake_retention(http, monkeypatc
     store = app.state.report_job_store
     assert store.get_initial_report_ref(**kwargs) is not None
     assert store.get_initial_report_snapshot(**kwargs) is None
+    assert store.get_initial_report_retention(**kwargs) == "reference_only"
 
 
 def test_initial_archive_insert_failure_rolls_back_pair_and_job(http, monkeypatch):
