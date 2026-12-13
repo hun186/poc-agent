@@ -54,7 +54,7 @@ def test_atomic_admission_replay_and_rollback(tmp_path):
 
 
 @pytest.mark.parametrize("pilot,mode", [(False, "shadow"), (True, "off"), (True, "shadow")])
-@pytest.mark.parametrize("observe", [False, True])
+@pytest.mark.parametrize("observe", [False, True, "ledger"])
 def test_actual_worker_routes_deep_job_to_real_word_without_single_round(tmp_path, monkeypatch, pilot, mode, observe):
     from agent import report_agent
     import api.services.report_job_worker as worker_mod
@@ -101,12 +101,32 @@ def test_actual_worker_routes_deep_job_to_real_word_without_single_round(tmp_pat
     ticks = iter((1_000_000, 21_000_000, 31_000_000))
     monkeypatch.setattr(timing, "time", SimpleNamespace(
         monotonic_ns=lambda: next(ticks), time_ns=lambda: 2_000_000_000_000_000_000))
-    if observe:
+    if observe == "ledger":
+        from test_sraf_report_job_progress import _eta_collection_fixture
+        from tools.sraf_eta_worker_collection import execute_claim_with_eta_collection
+        from tools.sraf_eta_ledger import read_eta_ledger
+        epoch = 2_000_000_000_000
+        epochs = iter((epoch, epoch+20, epoch+30))
+        monkeypatch.setattr(timing, "time", SimpleNamespace(
+            monotonic_ns=lambda: next(ticks), time_ns=lambda: next(epochs)*1_000_000))
+        db = sqlite3.connect(tmp_path / "eta.sqlite")
+        try:
+            binding = _eta_collection_fixture(claim, db, mode="adaptive_multiround",
+                                              phase="docx_export")
+            collection = execute_claim_with_eta_collection(worker, claim, connection=db,
+                                                            binding=binding, binding_attested=True)
+            assert collection.status == "sample_stored"
+            snapshot = read_eta_ledger(db, expected_plan_digest=binding.expected_plan_digest)
+            assert snapshot.complete and snapshot.samples[0].duration_ms == 10
+            assert snapshot.samples[0].profile.phase == "docx_export"
+        finally:
+            db.close()
+    elif observe:
         worker.execute(claim, _eta_capture=capture)
     else:
         worker.execute(claim)
     persisted = store.get(job.job_id)
-    if observe:
+    if observe is True:
         result = capture.observation
         assert result.outcome == "word_committed"
         assert result.execution_mode == "adaptive_multiround"

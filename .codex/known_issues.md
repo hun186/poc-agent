@@ -124,3 +124,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - ETA ledger candidate requires independently protected dedicated connection/path and trusted provenance; hashes are not anonymization/signatures, direct DB tampering or deletion is not prevented by API append-only semantics. No automatic restart recovery or durable live observation yet.
 
 - Recovery checkpoint clock agreement deliberately exact; real clock sampling/rounding, trusted attempt binding and closure provenance remain unverified. No real automatic recovery yet.
+
+- Exact entry UTC versus monotonic residual may differ by rounding; collect controlled and real clock evidence before changing tolerance. Explicit Worker collection does not authenticate external feature/model identity or permit live access.

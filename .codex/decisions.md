@@ -167,3 +167,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - ETA ledger design: one exact cohort per explicit private database, append-only via supported API, independent plan fingerprint and complete-roster check. Never replace a failure with success. Do not conflate local database completeness with independent attestation, live calibration or runtime permission.
 
 - Recovery must not infer termination from restart/timeout; independent closed-attempt evidence and latest persisted positive lower bound only for censoring, no automatic fallback to failure/success or guessed duration.
+
+- Start with explicit one-claim terminal collection using existing Worker, never a second queue or automatic provider admission. Observer failures do not affect report completion.
