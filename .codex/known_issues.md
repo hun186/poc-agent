@@ -126,3 +126,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - Recovery checkpoint clock agreement deliberately exact; real clock sampling/rounding, trusted attempt binding and closure provenance remain unverified. No real automatic recovery yet.
 
 - Exact entry UTC versus monotonic residual may differ by rounding; collect controlled and real clock evidence before changing tolerance. Explicit Worker collection does not authenticate external feature/model identity or permit live access.
+
+- Periodic observer requires caller-provided cross-thread SQLite connection and exclusive custody until joined; in-flight filesystem I/O may stall, unconfirmed join withholds terminal telemetry. No automatic closure inference.

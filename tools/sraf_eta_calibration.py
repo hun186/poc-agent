@@ -410,6 +410,29 @@ def bind_worker_eta_sample(*, plan, identity, phase, origin, timing,
     if duration is None or timing.observed_end_epoch_ms - duration != phase_entry_epoch_ms:
         return None
 
+    profile = build_observed_eta_profile(
+        plan=plan, identity=identity, phase=phase, origin=origin,
+        phase_entry_epoch_ms=phase_entry_epoch_ms,
+        plan_frozen_epoch_ms=plan_frozen_epoch_ms, workload=workload, load=load,
+        binding_attested=True,
+    )
+    sample = EtaSample(profile, plan.run_digest, plan.group_digest, plan.split,
+                       duration, timing.observed_end_epoch_ms, timing.outcome)
+    return sample if _valid_sample(sample) else None
+
+
+def build_observed_eta_profile(*, plan, identity, phase, origin, phase_entry_epoch_ms,
+                               plan_frozen_epoch_ms, workload, load,
+                               binding_attested=False):
+    """Validate frozen pre-phase feature identity for progress and terminal receipts."""
+    profile = build_eta_profile(identity=identity, phase=phase, origin=origin,
+                                identity_attested=binding_attested)
+    if (profile is None or type(plan) is not EtaPlannedRun
+            or not _digest(plan.run_digest) or not _digest(plan.group_digest)
+            or type(plan.split) is not str or plan.split not in ("development", "holdout")
+            or type(plan_frozen_epoch_ms) is not int or type(phase_entry_epoch_ms) is not int
+            or not 0 <= plan_frozen_epoch_ms <= phase_entry_epoch_ms):
+        return None
     for feature, kind, schema_digest, bucket_digest in (
         (workload, "workload", identity.workload_schema_digest, identity.workload_bucket_digest),
         (load, "load", identity.load_schema_digest, identity.load_bucket_digest),
@@ -431,8 +454,4 @@ def bind_worker_eta_sample(*, plan, identity, phase, origin, timing,
         if (bucket is None or bucket.schema_digest != schema_digest
                 or bucket.bucket_digest != bucket_digest):
             return None
-    profile = build_eta_profile(identity=identity, phase=phase, origin=origin,
-                                identity_attested=True)
-    sample = EtaSample(profile, plan.run_digest, plan.group_digest, plan.split,
-                       duration, timing.observed_end_epoch_ms, timing.outcome)
-    return sample if _valid_sample(sample) else None
+    return profile

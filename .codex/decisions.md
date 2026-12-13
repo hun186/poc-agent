@@ -169,3 +169,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - Recovery must not infer termination from restart/timeout; independent closed-attempt evidence and latest persisted positive lower bound only for censoring, no automatic fallback to failure/success or guessed duration.
 
 - Start with explicit one-claim terminal collection using existing Worker, never a second queue or automatic provider admission. Observer failures do not affect report completion.
+
+- Progress observation only under explicit interval and separate exclusive connection; preserve independent feature/attempt validation and stop before terminal write. No hard wall-clock guarantee for stalled filesystem.
