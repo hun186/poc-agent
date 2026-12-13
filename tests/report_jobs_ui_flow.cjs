@@ -272,7 +272,7 @@ function progress(jobId, status, phase, long=false) {
   assert.equal(elements.jobRows.children.length,1,
     'history status=' + elements.jobListMessage.textContent +
     ' pending=' + planned.length + ' last_url=' + calls.at(-1).url);
-  assert.equal(elements.jobRows.children[0].children[0].textContent,'job-history-A');
+  assert.equal(elements.jobRows.children[0].children[0].textContent,'secret.docx · job-history-A');
   assert.match(elements.jobRows.children[0].children[3].textContent, /2026.*11.*08.*18:00:00.*台灣時間/);
   assert.doesNotMatch(elements.jobRows.children[0].children[3].textContent, /T10:00:00Z/);
   assert.equal(elements.jobRows.children[0].children[2].textContent,'報告已完成');
@@ -286,6 +286,16 @@ function progress(jobId, status, phase, long=false) {
   assert.equal(calls.at(-1).url,'/v1/report/jobs/job-history-A');
   assert.equal(elements.jobId.value,'job-history-A');
 
+  // Valid title takes precedence; missing title falls back to filename or ID.
+  planned.push(response(200,{items:[
+    {job_id:'job-title',status:'completed',phase:'completed',filename:'fallback.docx',display_title:'聯合國外交回應'},
+    {job_id:'job-invalid-title',status:'completed',phase:'completed',filename:'fallback.docx',display_title:'bad\u202etitle'},
+    {job_id:'job-id-only',status:'completed',phase:'completed',display_title:null}
+  ],limit:20,offset:0,status:null}));
+  fire('listJobsBtn');
+  await tick();
+  assert.deepEqual(elements.jobRows.children.map(row=>row.children[0].textContent),
+    ['聯合國外交回應 · job-title','fallback.docx · job-invalid-title','job-id-only']);
   // Both filtered and unfiltered histories must handle persisted cancelled status.
   planned.push(response(200, {items:[{
     job_id:'job-history-cancelled',status:'cancelled',phase:'cancelled',
