@@ -185,7 +185,7 @@ def test_corrupt_ledger_refuses_read_and_append(change):
             db.execute("UPDATE eta_ledger_v1 SET payload=? WHERE entry_key LIKE 'sample:%'", ("x"*131073,))
         elif change == "nul_oversize":
             db.execute("UPDATE eta_ledger_v1 SET payload=? WHERE entry_key LIKE 'sample:%'",
-                       ("x\\x00" + "x"*131073,))
+                       ("x" + chr(0) + "x"*131073,))
         db.commit()
         with pytest.raises(EtaLedgerError):
             _read(db, plan)
