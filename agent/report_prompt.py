@@ -9,6 +9,7 @@ REPORT_SYSTEM_PROMPT = """
   "q": "精煉後問句（用於檢索/統計與撰寫）",
   "q0": "使用者原始問句（僅供展示/稽核，可不使用）",
   "t": ["date_from 或 null", "date_to 或 null"],
+  "event_window": {"contained": [], "overlap_only": [], "outside": [], "mixed": [], "unknown": []}, # 選填，各陣列為現有 ref_no
   "agg": {
     "docs": 整體文件數,
     "snips": 整體片段數,
@@ -34,6 +35,14 @@ REPORT_SYSTEM_PROMPT = """
     ...
   ]
 }
+
+若提供 event_window，這是程式依實際送入報告的結構化時間區間與 t 計算之關係，不是語意判決、事件真實性或完整檢索保證：
+- contained：提供的時間區間均落在查詢範圍內；仍須依 tp 保留原精度。
+- overlap_only：提供的區間均僅部分重疊；不能據此確認事件發生於指定範圍。
+- outside：提供的區間均不重疊；不能作為範圍內事件的日期證據。
+- mixed：多個區間關係不同；不得將整段所有事件視為範圍內發生。
+- unknown：缺乏可驗證的結構化區間，不得以文章日期補成事件日期。
+若未提供 event_window，不得臆造分類；任何分類均不取代 note 的實質支持性判斷。
 
 重要：ev 欄位可能缺少（例如沒有 d/title/s/id）。
 你必須只根據「實際收到的欄位」分析與撰寫，不得假設缺欄位存在。

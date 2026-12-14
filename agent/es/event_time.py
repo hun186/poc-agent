@@ -248,3 +248,84 @@ def query_period_bounds(date_from: Optional[str], date_to: Optional[str], precis
         upper = date.fromisoformat(ceiling(date_to)) + timedelta(days=1)
         bounds["lt"] = (upper + timedelta(days=1) if subday else upper).isoformat()
     return bounds
+
+
+def observe_report_window_relation(rows, date_from, date_to):
+    """Classify supplied structured intervals relative to the report window.
+
+    Advisory only: neither lexical relevance nor event truth, not a verdict
+    about unreturned dates. Never infer an event from a publication date.
+    No mutation, external lookup, model call or evidence admission.
+    """
+    def bound(value):
+        if type(value) is not str or len(value) != 10:
+            return None
+        parsed = parse_structured_time(value, "day", "query")
+        return parsed.start if parsed is not None and parsed.start == value else None
+
+    if date_from is None and date_to is None:
+        return None
+    start = bound(date_from)
+    end = bound(date_to)
+    if ((date_from is not None and start is None)
+            or (date_to is not None and end is None)
+            or (start and end and start > end)):
+        return None
+    if type(rows) is not list or len(rows) > 500:
+        return None
+
+    refs = set()
+    groups = {key: [] for key in ("contained", "overlap_only", "outside", "mixed", "unknown")}
+    for row in rows:
+        if type(row) is not dict:
+            return None
+        ref = row.get("ref_no")
+        if type(ref) is not int or ref <= 0 or ref in refs:
+            return None
+        refs.add(ref)
+        # Legacy date and article-date fallback have no structured provenance.
+        if not row.get("tp"):
+            groups["unknown"].append(ref)
+            continue
+        times = row.get("times")
+        if type(times) is not list or not 1 <= len(times) <= 128:
+            groups["unknown"].append(ref)
+            continue
+        # Do not grant a positive classification if the compact projection
+        # contradicts its own granularity; preserve the row as unknown.
+        if ((len(times) > 1 and row.get("tp") != "multiple")
+                or (len(times) == 1 and (type(times[0]) is not dict
+                    or row.get("tp") != times[0].get("time_precision")))):
+            groups["unknown"].append(ref)
+            continue
+        relations = set()
+        for item in times:
+            if type(item) is not dict or item.get("source") not in (
+                    "Event", "Event_Timeline", "evidence_text"):
+                relations.add("unknown")
+                break
+            precision = item.get("time_precision")
+            iso = item.get("time_iso")
+            if (type(precision) is not str or precision not in _PRECISIONS
+                    or type(iso) is not str or len(iso) > 128):
+                relations.add("unknown")
+                break
+            point = parse_structured_time(iso, precision, item["source"])
+            if (point is None or point.start != item.get("date_start")
+                    or point.end != item.get("date_end")
+                    or point.precision != precision
+                    or (item["source"] == "evidence_text" and precision != "day")):
+                relations.add("unknown")
+                break
+            if not point.overlaps(start, end):
+                relations.add("outside")
+            elif (not start or point.start >= start) and (not end or point.end <= end):
+                relations.add("contained")
+            else:
+                relations.add("overlap_only")
+        # Multi-event rows cannot be reduced to their most favorable interval.
+        relation = ("unknown" if "unknown" in relations else
+                    next(iter(relations)) if len(relations) == 1 else "mixed")
+        groups[relation].append(ref)
+
+    return {key: sorted(values) for key, values in groups.items()}
