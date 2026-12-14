@@ -345,3 +345,103 @@ def test_joint_partial_invalid_response_or_revocation_discards_whole_advisory():
         assert meta["status"] == "fallback"
         assert meta["calls"] == len(calls) == 2  # no additional retry
         assert "PRIVATE" not in json.dumps(meta)
+
+
+def test_high_rejection_private_confirmation_applies_only_in_on():
+    from agent.utils.report_evidence_review import (
+        HighRejectionPilot, HIGH_REJECTION_PROMPT,
+    )
+    for mode in ("shadow", "on"):
+        rows = _rows(3)
+        pristine = copy.deepcopy(rows)
+        seen, grants = [], []
+
+        def primary(p, **kw):
+            return _response(p, reject={1, 2})
+
+        def confirm(p, **kw):
+            assert kw["model"] == "independent-fixture"
+            assert kw["system_prompt"] == HIGH_REJECTION_PROMPT
+            assert json.loads(p)["q0"] == "original"
+            assert [r["ref_no"] for r in json.loads(p)["ev"]] == [1, 2]
+            seen.append(p)
+            return _response(p, reject={1, 2})
+
+        def authorize(model, prompt, system, limit):
+            grants.append((model, prompt, system, limit))
+            return True
+
+        pilot = HighRejectionPilot("independent-fixture", confirm,
+                                   lambda *_: True, authorize)
+        kept, meta = review_report_evidence(
+            "original", rows, mode=mode, model="primary-fixture",
+            call_llm_fn=primary, _high_rejection_pilot=pilot)
+        assert rows == pristine
+        assert len(grants) == 2 and grants[0] == grants[1]
+        assert len(seen) == 1 and meta["calls"] == meta["batches"] == 2
+        assert meta["proposed_removed"] == 2
+        assert meta["reason"] == "high_rejection_rate" and meta["anomaly"]
+        assert meta["status"] == ("applied" if mode == "on" else "shadow")
+        assert meta["removed"] == (2 if mode == "on" else 0)
+        assert kept == (rows[2:] if mode == "on" else rows)
+        assert all(any(row is original for original in rows) for row in kept)
+
+
+def test_high_rejection_confirmation_disagreement_failure_and_revocation():
+    from agent.utils.report_evidence_review import HighRejectionPilot
+    for fault in ("disagreement", "missing", "duplicate", "invalid", "timeout", "revoked"):
+        rows = _rows(3)
+        granted = [True]
+
+        def primary(p, **kw):
+            return _response(p, reject={1, 2})
+
+        def confirm(p, **kw):
+            if fault == "timeout":
+                raise TimeoutError("PRIVATE")
+            if fault == "revoked":
+                granted[0] = False
+            raw = _response(p, reject={1} if fault == "disagreement" else {1, 2})
+            if fault == "missing":
+                data = json.loads(raw)
+                data["decisions"].pop()
+                return json.dumps(data)
+            if fault == "duplicate":
+                return raw.replace('"relevant":', '"relevant": true, "relevant":', 1)
+            return "PRIVATE INVALID" if fault == "invalid" else raw
+
+        pilot = HighRejectionPilot("independent", confirm, lambda *_: True,
+                                   lambda *_: granted[0])
+        kept, meta = review_report_evidence(
+            "original", rows, mode="on", model="primary",
+            call_llm_fn=primary, _high_rejection_pilot=pilot)
+        assert kept == rows and meta["removed"] == 0
+        assert meta["status"] == "fallback" and meta["reason"] == "excessive_rejection"
+        assert meta["calls"] == 2 and "PRIVATE" not in json.dumps(meta)
+
+
+def test_high_rejection_no_extra_call_without_admission_or_for_all_negative():
+    from agent.utils.report_evidence_review import HighRejectionPilot
+    for fault in ("all", "budget", "denied", "fit", "same_model", "same_callback", "none"):
+        rows = _rows(3)
+        attempts = []
+
+        def primary(p, **kw):
+            return _response(p, reject={1, 2, 3} if fault == "all" else {1, 2})
+
+        def confirm(p, **kw):
+            attempts.append(1)
+            raise AssertionError("unexpected call")
+
+        pilot = HighRejectionPilot(
+            "primary" if fault == "same_model" else "independent",
+            primary if fault == "same_callback" else confirm,
+            lambda *_: fault != "fit",
+            lambda *_: fault != "denied")
+        kept, meta = review_report_evidence(
+            "original", rows, mode="on", model="primary",
+            call_llm_fn=primary, max_calls=1 if fault == "budget" else 4,
+            _high_rejection_pilot=None if fault == "none" else pilot)
+        assert kept == rows and meta["removed"] == 0
+        assert meta["status"] == "fallback" and meta["calls"] == 1
+        assert not attempts
