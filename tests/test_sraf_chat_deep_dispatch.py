@@ -1815,3 +1815,82 @@ def test_paired_initial_history_title_requires_current_download_scopes(http, mon
     with sqlite3.connect(app.state.report_job_store.db_path) as con:
         con.execute("UPDATE sraf_initial_report_titles SET snapshot_sha256=?", ("0"*64,))
     assert client.get(path+"?include_titles=true").json()["items"][0]["display_title"] is None
+
+
+def test_initial_history_search_literal_before_pagination_and_owner(http):
+    from api.routers import report_jobs
+    from api.services.report_job_store import InitialReportRef
+    from api.services.sraf_session_namespace import bind_openwebui_session
+    from hashlib import sha256
+    import json
+    import sqlite3
+
+    client, app, identity, events, auth = http
+    app.include_router(report_jobs.router)
+    owner = identity["principal"]
+    binding = active_account_binding("owner")
+    session = bind_openwebui_session(owner, ("search-archive",)).key
+    store = app.state.report_job_store
+    ids = {}
+    for i, title in enumerate(("能源%_供應", "能源一般", "外交", "能源%_分析"), 1):
+        tid = "%032x" % i
+        raw = json.dumps({"mode":"SRA_REPORT","session_id":session,"turn_id":tid,
+                          "request_id":tid,"answer":"# "+title+"\\nBODY_PRIVATE"},
+                         ensure_ascii=False,sort_keys=True,separators=(",",":")).encode()
+        # Actual newline in saved report, not a two-character escape.
+        out = json.loads(raw)
+        out["answer"] = "# "+title+"\nBODY_PRIVATE"
+        raw = json.dumps(out,ensure_ascii=False,sort_keys=True,separators=(",",":")).encode()
+        ids[title] = store.retain_ordinary_initial(owner_id="owner",owner_binding=binding,
+                    ref=InitialReportRef(session,tid,sha256(raw).hexdigest(),raw))
+    path="/v1/report/jobs/initial-reports/search"
+    def search(keyword, **kw):
+        result=client.post(path,json={"keyword":keyword,**kw})
+        assert result.status_code==200, result.text
+        assert result.headers["cache-control"]=="no-store"
+        assert result.json()["search_applied"] is True
+        return result.json()
+    first=search("%_",limit=1)
+    second=search("%_",limit=1,offset=1)
+    assert first["has_more"] and not second["has_more"]
+    assert {first["items"][0]["report_id"],second["items"][0]["report_id"]}=={ids["能源%_供應"],ids["能源%_分析"]}
+    assert search("BODY_PRIVATE")["items"]==[]
+    assert search(ids["外交"])["items"][0]["report_id"]==ids["外交"]
+    assert client.post(path,json={"keyword":" "}).status_code==422
+    assert client.post(path,json={"keyword":"能源","status":"running"}).status_code==422
+    with sqlite3.connect(store.db_path) as con:
+        con.execute("UPDATE sraf_initial_report_titles SET snapshot_sha256=? WHERE record_id=?",("0"*64,ids["能源%_供應"]))
+    assert [x["report_id"] for x in search("%_")["items"]]==[ids["能源%_分析"]]
+
+
+def test_paired_history_search_cannot_match_hidden_title(http, monkeypatch):
+    from api.services import sraf_chat_deep_dispatch as dispatch
+    from api.routers import report_jobs
+    from api.security.scopes import REPORT_LEGACY_DOWNLOAD
+    client, app, identity, events, auth = http
+    app.include_router(report_jobs.router)
+    original=chat.execute_agent_turn
+    disk={}
+    def execute(**kw):
+        turn=original(**kw)
+        tid="f"*32
+        out=dict(turn.output,session_id=turn.session_id,turn_id=tid,request_id=tid,
+                 answer="# 專屬能源標題\n正文")
+        disk["structured_history"]={turn.session_id:{tid:out.copy()}}
+        return replace(turn,turn_id=tid,request_id=tid,output=out)
+    monkeypatch.setattr(chat,"execute_agent_turn",execute)
+    monkeypatch.setattr(dispatch.API_STORE,"read_raw",lambda:disk)
+    jid=message(post(client))["context"]["deep_report"]["job_id"]
+    path="/v1/report/jobs/history-search"
+    def search(keyword,**kw):
+        result=client.post(path,json={"keyword":keyword,**kw})
+        assert result.status_code==200,result.text
+        assert result.json()["search_applied"] is True
+        return result.json()["items"]
+    assert search("專屬能源")[0]["job_id"]==jid
+    assert search("專屬能源",status="completed")==[]
+    assert search(PROMPT)==[]
+    owner=identity["principal"]
+    identity["principal"]=replace(owner,scopes=owner.scopes-{REPORT_LEGACY_DOWNLOAD})
+    assert search("專屬能源")==[]
+    assert search(jid)[0]["job_id"]==jid

@@ -167,3 +167,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - Candidate existing report manager history selector: Report Job/paired vs independent ordinary archive, explicit owner-scoped separate 20-row pages, status filter only for Jobs, no cross-list merge or title extraction. Strict standalone ID/metadata validation, selected exact Word via existing shared download controller with auth/token/history generation fence; switching view/account clears rows and aborts archive download. No new API/schema/model/ES calls or activation. Old backend fails standalone view safely; no proof that metadata is valid report content. Node and existing HTTP regressions pending. Retention pilot remains off; actual startup/config, titles, unified cross-mode search/order/dedup, browser and private E2E open.
 
 - Optional initial title projection insert-only with exact snapshot digest, no prompt or BLOB list reads; fallback filename/ID, no new runtime activation.
+
+- Metadata-only history search uses literal parameterized SQL before pagination and existing title validation; no corpus index or provider call.

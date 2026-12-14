@@ -195,6 +195,74 @@ def list_ordinary_initial_reports(
                         headers=_INITIAL_HISTORY_HEADERS)
 
 
+class ReportHistorySearch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    keyword: str = Field(min_length=1, max_length=100)
+    limit: int = Field(default=20, ge=1, le=100, strict=True)
+    offset: int = Field(default=0, ge=0, le=65535, strict=True)
+    status: Literal["queued", "running", "completed", "failed", "interrupted", "cancelled"] | None = None
+
+
+def _history_search_keyword(body):
+    from api.services.report_job_store import ReportJobStore
+    try:
+        return ReportJobStore._history_keyword(body.keyword)
+    except ValueError:
+        raise HTTPException(422, "Invalid history keyword", headers=_INITIAL_HISTORY_HEADERS) from None
+
+
+@router.post("/history-search")
+def search_my_jobs(
+    body: ReportHistorySearch, request: Request,
+    principal: AuthPrincipal = Depends(require_scopes(REPORT_JOB_READ)),
+):
+    """Read-only explicit search; never search prompts or report bodies."""
+    keyword = _history_search_keyword(body)
+    if body.offset > 10000:
+        raise HTTPException(422, "Invalid history offset", headers=_INITIAL_HISTORY_HEADERS)
+    title_binding = _initial_history_binding(principal)
+    binding = title_binding or binding_for_principal(principal)
+    try:
+        items = _store(request).list_owned_summaries(
+            owner_kind=principal.kind, owner_id=principal.subject, limit=body.limit,
+            offset=body.offset, status=body.status, deep_owner_binding=binding,
+            include_initial_titles=title_binding is not None, keyword=keyword)
+    except Exception:
+        raise HTTPException(503, "Report history unavailable", headers=_INITIAL_HISTORY_HEADERS) from None
+    if (binding_for_principal(principal) != binding
+            or (title_binding is not None and _initial_history_binding(principal) != title_binding)):
+        raise HTTPException(404, "Report history unavailable", headers=_INITIAL_HISTORY_HEADERS)
+    return JSONResponse({"items": items, "limit": body.limit, "offset": body.offset,
+                         "status": body.status, "search_applied": True},
+                        headers=_INITIAL_HISTORY_HEADERS)
+
+
+@router.post("/initial-reports/search")
+def search_my_initial_reports(
+    body: ReportHistorySearch, request: Request,
+    principal: AuthPrincipal = Depends(require_scopes(REPORT_JOB_READ, REPORT_JOB_DOWNLOAD,
+                                                      REPORT_LEGACY_DOWNLOAD)),
+):
+    keyword = _history_search_keyword(body)
+    if body.status is not None:
+        raise HTTPException(422, "Invalid initial history status", headers=_INITIAL_HISTORY_HEADERS)
+    binding = _initial_history_binding(principal)
+    if binding is None:
+        raise HTTPException(404, "Initial report history unavailable", headers=_INITIAL_HISTORY_HEADERS)
+    try:
+        items, has_more = _store(request).list_ordinary_initial(
+            owner_id=principal.subject, owner_binding=binding, limit=body.limit,
+            offset=body.offset, include_titles=True, keyword=keyword)
+    except Exception:
+        raise HTTPException(503, "Initial report history unavailable",
+                            headers=_INITIAL_HISTORY_HEADERS) from None
+    if _initial_history_binding(principal) != binding:
+        raise HTTPException(404, "Initial report history unavailable", headers=_INITIAL_HISTORY_HEADERS)
+    return JSONResponse({"items": items, "limit": body.limit, "offset": body.offset,
+                         "has_more": has_more, "search_applied": True},
+                        headers=_INITIAL_HISTORY_HEADERS)
+
+
 @router.get("/initial-reports/{report_id}/word")
 def download_ordinary_initial_report(
     report_id: str, request: Request,

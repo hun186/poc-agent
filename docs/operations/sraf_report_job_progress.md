@@ -289,3 +289,10 @@ Candidate title projection: only first bounded literal report heading or labelle
 
 
 #778 initial HEAD 8d85e0917701f5d56cd4a7b3b3e9b761aa5b310d HOLD: 5/7 Hosted workflows passed, 7/10 checks passed; UI 49101215574 both Python jobs 807 passed/1 failed, OFF-1B 49101215583 same browser assertion. Exact Codex P2 4903666215: filename fallback changed expected visible label from ID to filename + ID. Corrected outdated assertion and added explicit title precedence/invalid-title fallback/ID-only behavior. No gate reduction; latest-head CI/review pending; no history search development until this candidate is accepted.
+
+
+### Core report history metadata search
+
+#778 VERIFIED MERGED f942c69caaea65b836f829e57e42326230276251, exact HEAD 659fef6ef307c9f90f56537157dbad6990d0d502, 7/7 Hosted, 10/10 checks, exact Codex CLEAN 7671240846, historical P2 resolved, merge readback. UI 49102959929: 808 each +2+1+2.
+
+Candidate literal case-sensitive metadata history search: explicit read-only POST /v1/report/jobs/history-search and /initial-reports/search, bounded keyword 1–100 and existing pages/status; no keyword URL or echo, no full text/prompt/LLM/ES, no wildcard syntax. Filter owner/generation and eligible title metadata before SQL pagination, paired title uses same exact existing read/download scopes and ref/digest check as projection, unauthorized title cannot affect matches. Standalone titles exact digest/safe metadata, no title means ID only; old API unchanged, UI explicit search_applied marker avoids unfiltered fallback, clears keyword on auth change. No cross-mode unified search, indexing/performance validation at production scale, body-log suppression guarantee, automatic retention activation or migration. Controlled HTTP/SQLite/Node tests pending.

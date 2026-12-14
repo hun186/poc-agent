@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '..', 'sra_api', 'static', 'report_jobs_ui.js'), 'utf8');
 const ids = ['authToken','prompt','filename','jobId','watchBtn','stopBtn','submitBtn','downloadBtn',
   'progressCard','message','phaseTitle','jobStatus','phaseElapsed','observation','lastChecked','failureMessage',
-  'jobTiming','nroundProgress','initialReportStatus','initialDownloadBtn','retrySubmitBtn','discardSubmitBtn','listJobsBtn','jobListMessage','jobRows','jobPrev','jobNext','jobPage','jobStatusFilter','historyKind'];
+  'jobTiming','nroundProgress','initialReportStatus','initialDownloadBtn','retrySubmitBtn','discardSubmitBtn','listJobsBtn','jobListMessage','jobRows','jobPrev','jobNext','jobPage','jobStatusFilter','historyKind','historyKeyword'];
 const elements = Object.fromEntries(ids.map(id => [id, {
   value: '', hidden: false, disabled: false, textContent: '', className: '', handlers: {}, children: [],
   addEventListener(kind, fn) { this.handlers[kind] = fn; },
@@ -539,5 +539,31 @@ function progress(jobId, status, phase, long=false) {
   fire('listJobsBtn');
   await tick();
   assert.equal(elements.jobRows.children.length,0);
+  // Search is a read-only POST, no keyword in URL and no unfiltered fallback.
+  elements.historyKeyword.value='能源%_';
+  fire('historyKeyword','input');
+  planned.push(response(200,{...archivePage,search_applied:true}));
+  fire('listJobsBtn');
+  await tick();
+  assert.equal(calls.at(-1).url,'/v1/report/jobs/initial-reports/search');
+  assert.equal(calls.at(-1).opts.method,'POST');
+  assert.deepEqual(JSON.parse(calls.at(-1).opts.body),{keyword:'能源%_',limit:20,offset:0,status:null});
+  assert.equal(elements.jobRows.children.length,1);
+  planned.push(response(200,archivePage));
+  fire('listJobsBtn');
+  await tick();
+  assert.equal(elements.jobRows.children.length,0);
+  elements.historyKind.value='jobs';
+  fire('historyKind','change');
+  elements.jobStatusFilter.value='failed';
+  fire('jobStatusFilter','change');
+  planned.push(response(200,{items:[],limit:20,offset:0,status:'failed',search_applied:true}));
+  fire('listJobsBtn');
+  await tick();
+  assert.equal(calls.at(-1).url,'/v1/report/jobs/history-search');
+  assert.deepEqual(JSON.parse(calls.at(-1).opts.body),{keyword:'能源%_',limit:20,offset:0,status:'failed'});
+  elements.authToken.value='third-owner';
+  fire('authToken','input');
+  assert.equal(elements.historyKeyword.value,'');
   console.log('Report Job UI behavior PASS: owner-scope headers, live phases, terminal stops, errors, download and token change');
 })().catch(err => { console.error(err); process.exitCode = 1; });
