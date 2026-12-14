@@ -26,7 +26,8 @@ from .planner import AdaptiveRetrievalPlanner
 def review_and_advise_ordinary(*, parent, arc, round_number, hits, baseline,
                                groups, counts, pressure, question, date_from,
                                date_to, index, source_ids, axes, min_evidence,
-                               min_sources, deadline, authorize, assess):
+                               min_sources, deadline, authorize, assess,
+                               _ordinary_complete_pit_batch: bool = False):
     """Consume only the observation produced directly by this exact invocation.
 
     Return (selection, advice). Failures preserve the original baseline and
@@ -42,6 +43,7 @@ def review_and_advise_ordinary(*, parent, arc, round_number, hits, baseline,
                 or current_arc_budget() != (arc, round_number)
                 or type(deadline) not in (int, float)
                 or not math.isfinite(deadline)
+                or type(_ordinary_complete_pit_batch) is not bool
                 or not callable(authorize) or not callable(assess)):
             return baseline, abstain
 
@@ -94,7 +96,9 @@ def review_and_advise_ordinary(*, parent, arc, round_number, hits, baseline,
             date_to=date_to, index=index, source_ids=source_ids, axes=axes,
             min_evidence=min_evidence, min_sources=min_sources,
             deadline=deadline, authorize=guarded_authorize,
-            assess=guarded_assess, _gain_observations=observations)
+            assess=guarded_assess, _gain_observations=observations,
+            **({"_ordinary_complete_pit_batch": True}
+               if _ordinary_complete_pit_batch else {}))
         if (len(observations) != 1 or request_seen is None or not current()
                 or not guarded_authorize(request_seen)):
             return baseline, abstain

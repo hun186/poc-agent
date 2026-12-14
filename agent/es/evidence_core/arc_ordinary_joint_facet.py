@@ -71,7 +71,8 @@ class OrdinaryJointGainObservation:
 def select_joint_ordinary_facets(*, hits, baseline, groups, counts, pressure,
                                  question, date_from, date_to, index, source_ids,
                                  axes, min_evidence, min_sources, deadline,
-                                 authorize, assess, _gain_observations=None):
+                                 authorize, assess, _gain_observations=None,
+                                 _ordinary_complete_pit_batch: bool = False):
     """Preserve baseline on any failure; append at most two novel candidates.
 
     Candidate selection precedes semantic assessment and is bounded by the
@@ -83,6 +84,7 @@ def select_joint_ordinary_facets(*, hits, baseline, groups, counts, pressure,
     """
     scope = current_arc_budget()
     if (scope is None or type(deadline) not in (int, float)
+            or type(_ordinary_complete_pit_batch) is not bool
             or not callable(authorize) or not callable(assess)
             or (_gain_observations is not None and
                 (type(_gain_observations) is not list or _gain_observations))
@@ -120,7 +122,9 @@ def select_joint_ordinary_facets(*, hits, baseline, groups, counts, pressure,
             hits, baseline, groups, counts=counts, pressure=pressure,
             original_question=question, date_from=date_from, date_to=date_to,
             allowed_years=None, _retained_source_ordinals=retained,
-            _ordinary_probe_axes=axes)
+            _ordinary_probe_axes=axes,
+            **({"_ordinary_complete_pit_batch": True}
+               if _ordinary_complete_pit_batch else {}))
         if (status != "pilot_candidate_prepared"
                 or not 1 <= len(candidates) <= MAX_ADD
                 or list(map(_identity, candidates)) != identities
