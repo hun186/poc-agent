@@ -37,6 +37,7 @@ from sra_api.middleware.product_preview_body_limit import ProductPreviewBodyLimi
 from shared.runtime_provenance import requirement_sql_registry_path
 from sra_api.startup_diagnostics import startup_phase
 from api.services.sraf_deep_startup_config import load_deep_startup_config, DeepStartupConfigError
+from api.services.sraf_ordinary_retention import load_initial_retention_config
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -44,11 +45,14 @@ async def lifespan(app: FastAPI):
     previous_thread = getattr(previous, "thread", None)
     if previous_thread is not None and previous_thread.is_alive():
         raise RuntimeError("report_worker_previous_lifespan_active")
+    app.state._ordinary_retention_pilot = False
     app.state.deep_scope_policy = None
     app.state.deep_chat_auto_base_url = None
     app.state.handoff_listener_status = "DISABLED"
     app.state.handoff_listener_runtime = None
     env_snapshot = dict(os.environ)
+    with startup_phase("initial_report_retention_config"):
+        retention_enabled, retention_limit = load_initial_retention_config(env_snapshot)
     # Explicit operator choice only; never silently downgrade security.
     failure_policy = env_snapshot.get("SRAF_DEEP_STARTUP_FAILURE_POLICY", "fail_startup")
     if failure_policy not in ("fail_startup", "ordinary_only"):
@@ -136,7 +140,10 @@ async def lifespan(app: FastAPI):
                 app.state.deep_startup_status = "DEGRADED_ADAPTIVE_CONFIG"
                 logging.getLogger("uvicorn.error").warning("SRAF deep runtime disabled: adaptive setup invalid; ordinary-only startup")
         with startup_phase("report_job_store"):
-            store = ReportJobStore(os.getenv("REPORT_JOBS_DB_PATH", ".api_jobs/jobs.sqlite3"), int(os.getenv("REPORT_JOBS_SQLITE_BUSY_TIMEOUT_MS", "5000")))
+            store = ReportJobStore(os.getenv("REPORT_JOBS_DB_PATH", ".api_jobs/jobs.sqlite3"),
+                                   int(os.getenv("REPORT_JOBS_SQLITE_BUSY_TIMEOUT_MS", "5000")),
+                                   **({"initial_archive_total_bytes": retention_limit}
+                                      if retention_limit is not None else {}))
             reports_root = Path(os.getenv("REPORT_JOBS_REPORTS_ROOT", ".api_jobs/reports"))
             store.initialize()
             store.recover_running()
@@ -158,6 +165,7 @@ async def lifespan(app: FastAPI):
             app.state.deep_scope_policy = composition.policy if composition is not None else None
             app.state.deep_chat_auto_base_url = deep_config.chat_auto_base_url if composition is not None else None
             worker.start()
+            app.state._ordinary_retention_pilot = retention_enabled
             if composition is not None:
                 app.state.deep_startup_status = "CONFIGURED"
         if env_snapshot.get("SRAF_HANDOFF_ENABLED", "0") != "0":
@@ -166,6 +174,7 @@ async def lifespan(app: FastAPI):
                 app, env_snapshot, project_root=Path(__file__).resolve().parents[1])
         yield
     finally:
+        app.state._ordinary_retention_pilot = False
         if handoff is not None:
             await handoff.stop()
         app.state.deep_scope_policy = None

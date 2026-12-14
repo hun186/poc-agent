@@ -1894,3 +1894,51 @@ def test_paired_history_search_cannot_match_hidden_title(http, monkeypatch):
     identity["principal"]=replace(owner,scopes=owner.scopes-{REPORT_LEGACY_DOWNLOAD})
     assert search("專屬能源")==[]
     assert search(jid)[0]["job_id"]==jid
+
+
+def test_configured_archive_capacity_preserves_existing_and_pair_reference(http, monkeypatch):
+    from api.services import sraf_chat_deep_dispatch as dispatch
+    from api.services.report_job_store import ReportJobStore
+    import sqlite3
+
+    client, app, identity, events, auth = http
+    db = app.state.report_job_store.db_path
+    store = ReportJobStore(db, initial_archive_total_bytes=1024 * 1024)
+    app.state.report_job_store = store
+    app.state._ordinary_retention_pilot = True
+    original = chat.execute_agent_turn
+    disk = {}
+    calls = [0]
+    def execute(**kw):
+        turn = original(**kw)
+        calls[0] += 1
+        tid = "%032x" % calls[0]
+        out = dict(turn.output, session_id=turn.session_id, turn_id=tid,
+                   request_id=tid, answer="a" * 600000)
+        disk["structured_history"] = {turn.session_id: {tid: out.copy()}}
+        return replace(turn, turn_id=tid, request_id=tid, output=out)
+    monkeypatch.setattr(chat, "execute_agent_turn", execute)
+    monkeypatch.setattr(dispatch.API_STORE, "read_raw", lambda: disk)
+    base_url = app.state.deep_chat_auto_base_url
+    app.state.deep_chat_auto_base_url = None
+    assert "一般版正文" in message(post(client, key="capacity-first"))["content"]
+    binding = active_account_binding("owner")
+    page, _ = store.list_ordinary_initial(owner_id="owner", owner_binding=binding)
+    assert len(page) == 1
+    rid = page[0]["report_id"]
+    # Same SQLite archive cap applies to paired snapshots via normal admission.
+    app.state.deep_chat_auto_base_url = base_url
+    paired = message(post(client, key="capacity-paired", chat_id="capacity-other"))
+    jid = paired["context"]["deep_report"]["job_id"]
+    assert store.get_initial_report_retention(job_id=jid, owner_id="owner",
+                                             owner_binding=binding) == "reference_only"
+    # Lowering the setting below current usage does not evict or deny reads.
+    lower = ReportJobStore(db, initial_archive_total_bytes=1)
+    app.state.report_job_store = lower
+    app.state.deep_chat_auto_base_url = None
+    assert "一般版正文" in message(post(client, key="capacity-lower"))["content"]
+    assert lower.read_ordinary_initial(report_id=rid, owner_id="owner",
+                                       owner_binding=binding)["answer"] == "a" * 600000
+    with sqlite3.connect(db) as con:
+        assert con.execute("SELECT COUNT(*) FROM sraf_ordinary_initial_archive").fetchone()[0] == 1
+        assert con.execute("SELECT COUNT(*) FROM sraf_chat_initial_report_archive").fetchone()[0] == 0
