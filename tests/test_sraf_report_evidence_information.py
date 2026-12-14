@@ -53,3 +53,45 @@ def test_invalid_rows_fail_closed_without_leaking_private_notes():
         assert quality["rows"] == 0
         assert "x" not in str(quality)
         assert evidence_information_notice(quality)
+
+
+def test_final_evidence_limits_counts_union_not_sum_and_qualifies_only_all():
+    from agent.utils.report_evidence_information import (
+        assess_report_evidence_limits, evidence_limits_notice,
+    )
+    rows = [{"ref_no": 1, "scope": "meta", "note": "private note"},
+            {"ref_no": 2, "scope": "meta"},
+            {"ref_no": 3, "scope": "mixed"}]
+    window = {"contained": [2], "overlap_only": [1, 3], "outside": [],
+              "mixed": [], "unknown": []}
+    info = assess_report_evidence_limits(rows, window)
+    assert info["metadata_only"] == info["temporal_limited"] == 2
+    assert info["either_limited"] == info["rows"] == 3
+    assert info["status"] == "all_rows_limited"
+    assert "private note" not in str(info)
+    assert "不代表片段必然無關" in evidence_limits_notice(info)
+    window["overlap_only"] = [1]
+    window["unknown"] = [3]
+    info = assess_report_evidence_limits(rows, window)
+    assert info["status"] == "measured_only"
+    assert evidence_limits_notice(info) is None
+    assert assess_report_evidence_limits(rows[:2])["status"] == "all_rows_limited"
+    assert assess_report_evidence_limits([])["status"] == "no_evidence"
+    assert assess_report_evidence_limits([{"ref_no": 1, "weak": True}])["status"] == "measured_only"
+
+
+def test_final_evidence_limits_abstains_on_malformed_partition():
+    from agent.utils.report_evidence_information import (
+        assess_report_evidence_limits, evidence_limits_notice,
+    )
+    rows = [{"ref_no": 1, "scope": "meta"}, {"ref_no": 2}]
+    valid = {"contained": [2], "overlap_only": [1], "outside": [],
+             "mixed": [], "unknown": []}
+    for invalid in ({}, {**valid, "unknown": [1]}, {**valid, "contained": []},
+                    {**valid, "contained": [True]}, {**valid, "outside": [9]},
+                    {**valid, "mixed": "PRIVATE"}):
+        info = assess_report_evidence_limits(rows, invalid)
+        assert info["status"] == "not_assessed"
+        assert evidence_limits_notice(info) is None
+        assert "PRIVATE" not in str(info)
+    assert assess_report_evidence_limits(rows + rows)["status"] == "not_assessed"
