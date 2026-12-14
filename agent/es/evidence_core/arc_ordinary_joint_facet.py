@@ -63,6 +63,9 @@ class OrdinaryJointGainObservation:
     prompt_bytes: int
     response_bytes: int
     callback_elapsed_seconds: float
+    axes: tuple[int, ...]
+    min_evidence: int
+    min_sources: int
 
 
 def select_joint_ordinary_facets(*, hits, baseline, groups, counts, pressure,
@@ -230,7 +233,8 @@ def select_joint_ordinary_facets(*, hits, baseline, groups, counts, pressure,
                 return baseline
             observation = OrdinaryJointGainObservation(
                 tuple(gains), n, len(candidates), len(added), 1,
-                len(prompt.encode("utf-8")), len(raw.encode("utf-8")), elapsed)
+                len(prompt.encode("utf-8")), len(raw.encode("utf-8")), elapsed,
+                target.axes, target.min_evidence, target.min_sources)
         if (not live(False) or authorize(request) is not True
                 or not bound() or not live(False)):
             return baseline
