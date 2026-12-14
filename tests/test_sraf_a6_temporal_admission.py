@@ -271,3 +271,82 @@ def test_private_ordinary_facet_producer_one_slot_and_fail_closed():
             else:
                 assert result is None
         groups[1].discard("changed")
+
+def test_joint_ordinary_facet_review_single_call_selects_only_confirmed_gap():
+    import json
+    from agent.es.arc_request_budget import ArcUnits
+    from agent.es.evidence_core.arc_ordinary_joint_facet import select_joint_ordinary_facets
+
+    raw = _hit([
+        _citation("美國 政策 出口管制 完整事件一", "E1"),
+        _citation("美國 政策 出口管制 完整事件二", "E1"),
+        _citation("美國 政策 出口管制 完整事件三", "E1"),
+        _citation("美國 政策 已充分面向", "E1"),
+        _citation("美國 出口管制 當日增補", "E1"),
+        _citation("美國 出口管制 年度候選", "E2"),
+    ], uuid="SYNTHETIC-JOINT", docid="joint-private-source")
+    raw["_source"]["multidim_event_json"][0]["Event"][1].update(
+        time_iso="2023", time_precision="year")
+    hits, _ = parse_es_hits([raw], query_for_snippet="美國 政策 出口管制",
+                            config=EvidenceBuildConfig())
+    groups = [{"美國"}, {"政策"}, {"出口管制"}]
+    start = end = "2023-08-24"
+    counts = StrictSliceCounts()
+    baseline = collect_snippets(hits, date_from=start, date_to=end,
+                                term_groups=groups, min_groups_required=None,
+                                arc_counts=counts)
+    assert len(baseline) == 3
+    for mode, calls_expected in (
+            ("gap", 1), ("unknown", 1), ("sufficient", 1),
+            ("candidate_negative", 1), ("partial", 1), ("denied", 0),
+            ("revoked", 1), ("changed", 1), ("spent", 0), ("expired", 0)):
+        calls, grants = [], []
+        deadline = time.monotonic() + (0 if mode == "expired" else 120)
+        budget = ArcRequestBudget(model_deadline_monotonic=deadline)
+        def authorize(request):
+            grants.append(request)
+            return mode != "denied" and not (mode == "revoked" and len(grants) > 1)
+        def assess(request, timeout):
+            calls.append(request)
+            data = json.loads(request.prompt.split("\n", 1)[1])
+            assert "joint-private-source" not in request.prompt
+            assert len(data["rows"]) == 5
+            assert all("年度候選" not in row["text"] for row in data["rows"])
+            assert 0 < timeout <= 120
+            result = []
+            for item in data["rows"]:
+                if item["ordinal"] <= 3:
+                    label = ["supports", "supports",
+                             {"unknown": "uncertain", "sufficient": "supports"}.get(
+                                 mode, "not_support")]
+                elif "當日增補" in item["text"]:
+                    label = ["supports", "not_support",
+                             "not_support" if mode == "candidate_negative" else "supports"]
+                else:
+                    label = ["supports", "supports", "not_support"]
+                result.append({"ordinal": item["ordinal"], "labels": label})
+            if mode == "changed":
+                groups[1].add("changed")
+            return json.dumps({"rows": result[:-1] if mode == "partial" else result})
+        with bind_arc_budget((budget, 1)):
+            if mode == "spent":
+                assert budget.reserve(1, ArcUnits(llm_calls=1))
+            result = select_joint_ordinary_facets(
+                hits=hits, baseline=baseline, groups=groups, counts=counts,
+                pressure=CandidatePressure("eq", 1, 1),
+                question="主題：美國\n請分析政策及出口管制",
+                date_from=start, date_to=end, index="news_a",
+                source_ids=("joint-private-source",), axes=(1, 2),
+                min_evidence=2, min_sources=1, deadline=deadline,
+                authorize=authorize, assess=assess)
+            assert len(calls) == calls_expected
+            assert budget.snapshot()[0].llm_calls == calls_expected + (mode == "spent")
+            if mode == "gap":
+                assert len(result) == 4
+                assert all(a is b for a, b in zip(result, baseline))
+                assert result[-1].text == "美國 出口管制 當日增補"
+                assert result[-1].weak_evidence is True
+                assert not budget.reserve(1, ArcUnits(llm_calls=1))
+            else:
+                assert result is baseline
+        groups[1].discard("changed")

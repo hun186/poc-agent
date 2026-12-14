@@ -171,3 +171,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - Metadata-only history search uses literal parameterized SQL before pagination and existing title validation; no corpus index or provider call.
 
 - Private ordinary facet label producer candidate: one immutable request with exact baseline digest, separate source authorization scope, bounded text-only prompt and strict ordered JSON label matrix. Recheck authorization, exact input and shared time fence before/after; nonrefundable existing ARC call reservation. No transport or production caller; no second A6 call in the same round. Actual model adapter and composed gain evaluation separate.
+
+- Private joint ordinary facet candidate reuses A6 bounded allocator through explicit speculative probe axes distinct from attested gaps. Exact baseline and candidate projection bound to one request, complete matrix, append-only positive assigned-facet support for confirmed baseline gaps, novel normalized text, existing date/source and ARC limits. No default caller, new transport, scope expansion or extra model slot.

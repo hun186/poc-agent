@@ -330,7 +330,8 @@ def _compare_low_volume(hits, strict, groups, *, counts, pressure,
 def prepare_low_volume_pilot(hits, strict, groups, *, counts, pressure,
                              original_question, date_from, date_to, allowed_years,
                              _complete_pit_batch: bool = False, _facet_plan=None,
-                             _retained_source_ordinals=None, _ordinary_gap_axes=None):
+                             _retained_source_ordinals=None, _ordinary_gap_axes=None,
+                             _ordinary_probe_axes=None):
     """Private candidate preparation, not authorization or a live selection.
 
     Return the existing counterfactual counts and identities plus a narrower
@@ -351,8 +352,14 @@ def prepare_low_volume_pilot(hits, strict, groups, *, counts, pressure,
                    for i in _retained_source_ordinals)
             or _retained_source_ordinals != frozenset(e.source_hit_ordinal for e in strict)):
         raise ValueError("invalid_retained_source_scope")
+    if _ordinary_probe_axes is not None:
+        # Private joint-review staging only: hypotheses, NOT semantic gaps.
+        # No row may be admitted until the joint review verifies the deficit.
+        if _ordinary_gap_axes is not None:
+            raise ValueError("ambiguous_ordinary_axes")
+        _ordinary_gap_axes = _ordinary_probe_axes
     if _ordinary_gap_axes is not None:
-        # Explicit, trusted caller-supplied semantic deficits, not lexical
+        # Explicit trusted semantic deficits, or private staging hypotheses, not lexical
         # counts or a model-generated permission. Never share deep authority.
         if (_retained_source_ordinals is None or _facet_plan is not None
                 or not 1 <= len(strict) <= MAX_ROWS
