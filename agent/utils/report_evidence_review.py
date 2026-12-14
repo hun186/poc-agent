@@ -416,9 +416,11 @@ def review_report_evidence(
                         and pilot.fits_model(pilot.model, confirmation_prompt,
                                              HIGH_REJECTION_PROMPT,
                                              pilot.response_bytes) is True
+                        and time.monotonic() - began < MAX_WALL_SECONDS
                         and pilot.authorize(pilot.model, confirmation_prompt,
                                             HIGH_REJECTION_PROMPT,
-                                            pilot.response_bytes) is True)
+                                            pilot.response_bytes) is True
+                        and time.monotonic() - began < MAX_WALL_SECONDS)
             if (len(confirmation_prompt) > char_cap
                     or needed > pilot.response_bytes or not confirmation_live()):
                 return finish("fallback", "excessive_rejection", anomaly=True)
@@ -440,7 +442,8 @@ def review_report_evidence(
             # Strict duplicate-key validation for the extra verdict.
             validated = json.loads(response, object_pairs_hook=_unique_pairs)
             confirmed = _parse_decisions(_compact(validated), sorted(rejected))
-            if confirmed != rejected:
+            if (confirmed != rejected
+                    or time.monotonic() - began >= MAX_WALL_SECONDS):
                 return finish("fallback", "excessive_rejection", anomaly=True)
         except Exception:
             return finish("fallback", "excessive_rejection", anomaly=True)
@@ -459,6 +462,11 @@ def review_report_evidence(
                       anomaly=proposed > len(baseline) * ANOMALY_REJECT_RATIO)
 
     kept = [row for row in baseline if row["ref_no"] not in rejected]
+    # Commit only while the independently confirmed high-rejection proposal
+    # still fits the original wall budget, including local response parsing.
+    if (proposed > len(baseline) * MAX_REJECT_RATIO
+            and time.monotonic() - began >= MAX_WALL_SECONDS):
+        return finish("fallback", "excessive_rejection", anomaly=True)
     report["after"] = len(kept)
     report["removed"] = proposed
     report["status"] = "applied"
