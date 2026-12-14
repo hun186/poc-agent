@@ -18,7 +18,8 @@ from agent.utils.evidence_pack import filter_ev_fields
 from agent.utils.evidence_pack import guess_report_need_fields
 from agent.utils.report_evidence_trace import emit_report_evidence_trace, count_identified_sources
 from agent.utils.report_evidence_selection import select_source_diverse_evidence, select_strong_first_evidence
-from agent.utils.report_evidence_review import review_report_evidence
+from agent.utils.report_evidence_review import HighRejectionPilot, review_report_evidence
+from agent.external_capabilities import requirement_acceptance_active
 from agent.utils.report_citation_audit import audit_report_citation_labels, citation_integrity_notice
 from agent.utils.report_evidence_information import (
     assess_report_evidence_information, evidence_information_notice,
@@ -100,6 +101,7 @@ def ask_with_report(
     _arc_review_policy=None,
     _arc_a6_policy=None,
     _arc_review_deadline_monotonic: float | None = None,
+    _high_rejection_pilot: HighRejectionPilot | None = None,
 ) -> Dict[str, Any]:
     if trace is None:
         trace = {}
@@ -149,6 +151,7 @@ def ask_with_report(
 
     return _generate_report_from_payload(
         payload, original_question, refined_question, trace, t_total_start,
+        _high_rejection_pilot=_high_rejection_pilot,
     )
 
 
@@ -159,6 +162,7 @@ def _generate_report_from_payload(
     report_call: Callable[..., str] | None = None,
     nround_report_model_id: str | None = None,
     _a9_frozen_replay: bool = False,
+    _high_rejection_pilot: HighRejectionPilot | None = None,
 ) -> Dict[str, Any]:
     """Shared synthesis only; caller owns retrieval and its authorization."""
     nround = nround_progress is not None
@@ -454,6 +458,17 @@ def _generate_report_from_payload(
     review_model = os.getenv("REPORT_EVIDENCE_REVIEW_MODEL_ID") or REPORT_MODEL_ID
     joint_pilot = capture.joint_review_pilot(original_question) if capture is not None else None
     joint_observations = []
+    # Only an explicitly composed, trusted ordinary-report caller may pass
+    # this private capability. Never derive it from a request, env, capture
+    # fixture, or model response. Incomplete search and operator E2E preserve
+    # the original reviewer behavior. No implicit secondary transport.
+    confirmation_pilot = (
+        _high_rejection_pilot
+        if type(_high_rejection_pilot) is HighRejectionPilot
+        and not restricted and capture is None and joint_pilot is None
+        and not search_quality and not requirement_acceptance_active()
+        else None
+    )
     reviewed_rows, evidence_review = review_report_evidence(
         original_question, compressed_for_llm["ev"],
         call_llm_fn=call_llm,
@@ -461,6 +476,8 @@ def _generate_report_from_payload(
         **({"mode": "off"} if restricted else {}),
         **({"_joint_pilot": joint_pilot, "_joint_observations": joint_observations}
            if joint_pilot is not None else {}),
+        **({"_high_rejection_pilot": confirmation_pilot}
+           if confirmation_pilot is not None else {}),
     )
     if joint_pilot is not None:
         capture.observe_joint_review(joint_observations, compressed_for_llm["ev"],
