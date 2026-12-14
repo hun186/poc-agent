@@ -286,8 +286,10 @@ def review_report_evidence(
         refs.append(ref)
         # The LLM only sees a fixed allowlist; it cannot replace the original.
         prompts.append({key: row[key] for key in
-                        ("ref_no", "note", "title", "d", "tp", "times", "weak", "scope")
+                        ("ref_no", "note", "title", "d", "tp", "times", "weak")
                         if key in row})
+        if row.get("scope") in ("text", "meta", "mixed"):
+            prompts[-1]["scope"] = row["scope"]
 
     batches: list[list[dict[str, Any]]] = []
     current: list[dict[str, Any]] = []
