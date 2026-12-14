@@ -329,3 +329,23 @@ def observe_report_window_relation(rows, date_from, date_to):
         groups[relation].append(ref)
 
     return {key: sorted(values) for key, values in groups.items()}
+
+
+def linked_intervals_contained(times, date_from, date_to):
+    """Conservative admission for optional ordinary A6 semantic additions.
+
+    Both explicit bounds and ALL linked canonical intervals must be contained.
+    This does not narrow ordinary retrieval, prove semantic relevance, or
+    infer a precise date from a coarse interval. A whole-year query may
+    legitimately contain a year-precision interval.
+    """
+    if (date_from is None or date_to is None
+            or type(times) is not list or not 1 <= len(times) <= 128
+            or any(type(item) is not dict
+                   or item.get("source") not in ("Event", "Event_Timeline")
+                   for item in times)):
+        return False
+    relation = observe_report_window_relation(
+        [{"ref_no": 1, "tp": times[0].get("time_precision") if len(times) == 1
+          else "multiple", "times": times}], date_from, date_to)
+    return relation is not None and relation["contained"] == [1]

@@ -22,6 +22,7 @@ from .parser import parse_es_hits
 from .question_anchor import derive_explicit_question_anchor
 from .snippet import build_evidence_snippet
 from ..arc_request_budget import ArcRequestBudget, ArcUnits, bind_arc_budget, current_arc_budget
+from ..event_time import linked_intervals_contained
 
 _INDEX = re.compile(r"[a-z0-9][a-z0-9_.-]{0,127}\Z")
 
@@ -115,6 +116,11 @@ def _inspect_zero_pool(case, *, prepared=None):
                 for c in h.citations:
                     e = build_evidence_snippet(h, c, date_from=start, date_to=end)
                     if e is None or not c.linked_complete or not e.structured_time_context or not e.matched_event_time_candidates or not e.event_ids:
+                        continue
+                    # Unlike the legacy recall path, a semantic repair
+                    # proposal must have all linked intervals in-window.
+                    # Do this before facet allocation and any model request.
+                    if not linked_intervals_contained(e.event_time_candidates, start, end):
                         continue
                     if not alias_matches(anchor.literal, e.text):
                         continue
