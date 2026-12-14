@@ -59,7 +59,8 @@ def _compatible(index):
 
 def apply_bound_ordinary_a6(scope, *, body, first_response, raw, selected,
                             selected_evidence, meta, query_for_snippet,
-                            deadline, authorize, assess, missing_facet_axes=None):
+                            deadline, authorize, assess, missing_facet_axes=None,
+                            facet_assessment=None):
     """Append approved rows only after exact bounded canonical replay.
 
     Return the same baseline object on abstention. This is a private
@@ -68,6 +69,8 @@ def apply_bound_ordinary_a6(scope, *, body, first_response, raw, selected,
     the concrete primary receipt, never UUID or citation metadata. An optional
     missing_facet_axes tuple must come from a trusted independent assessment
     of this exact retained baseline and group mapping; no public input binds it.
+    Alternatively a private facet_assessment carries exact-bound independent
+    labels; never use both. Neither is an authorization or transport.
     """
     from agent.external_capabilities import requirement_acceptance_active
 
@@ -81,7 +84,9 @@ def apply_bound_ordinary_a6(scope, *, body, first_response, raw, selected,
             or not 0 < len(query_for_snippet) <= 8192
             or type(baseline) is not list
             or not 1 <= len(baseline) <= MAX_ROWS
-            or (missing_facet_axes is None and len(baseline) >= TARGET_STRICT)):
+            or (missing_facet_axes is not None and facet_assessment is not None)
+            or (missing_facet_axes is None and facet_assessment is None
+                and len(baseline) >= TARGET_STRICT)):
         return baseline
     receipt = scope.primary
     budget, ordinal = budget_scope
@@ -158,7 +163,8 @@ def apply_bound_ordinary_a6(scope, *, body, first_response, raw, selected,
             date_to=scope.date_to, term_groups=groups, min_groups_required=None,
             arc_counts=counts)
         if (not 1 <= len(strict) <= MAX_ROWS
-                or (missing_facet_axes is None and len(strict) >= TARGET_STRICT)):
+                or (missing_facet_axes is None and facet_assessment is None
+                    and len(strict) >= TARGET_STRICT)):
             return baseline
         expected_origins = sorted({e.source_hit_ordinal for e in strict})
         if (any(type(row) is not dict or type(row.get(_ORIGIN)) is not int
@@ -182,7 +188,7 @@ def apply_bound_ordinary_a6(scope, *, body, first_response, raw, selected,
             question=scope.original_question, date_from=scope.date_from,
             date_to=scope.date_to, index=receipt.index, source_ids=receipt.ids,
             deadline=deadline, authorize=authorize_bound, assess=assess,
-            missing_facet_axes=missing_facet_axes)
+            missing_facet_axes=missing_facet_axes, facet_assessment=facet_assessment)
         if result is strict or not still_bound():
             return baseline
         # Preserve the exact original dict rows, not a reconstructed prefix.
