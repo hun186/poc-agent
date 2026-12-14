@@ -7,7 +7,7 @@ efficacy requirement. Both arms use the same actual trusted-loop executor.
 from __future__ import annotations
 
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import hashlib
 import json
 import os
@@ -126,6 +126,86 @@ def generate_ordinary_pit_fixture():
     return docs, tuple(cases), hashlib.sha256(encoded.encode("ascii")).hexdigest()
 
 
+LEXICAL_VERSION = "sraf-ordinary-pit-lexical-v1"
+
+
+def generate_ordinary_lexical_fixture():
+    """New corpus only; distinct vocabulary may or may not alter full PIT retrieval."""
+    original, cases, _ = generate_ordinary_pit_fixture()
+    selected = cases[:2]
+    ids = set().union(*(case.ids | case.wrong for case in selected))
+    docs = [d for d in original if d["uuid"] in ids]
+    result = []
+    for case in selected:
+        truth, valid, wrong = dict(case.truth), set(case.ids), set(case.wrong)
+        positive = case.scenario == "positive"
+        for i, term in enumerate(("出口許可", "貿易限制"), 1):
+            identity = f"ordinary-lexical-{case.ordinal}-{i}"
+            text = (f"{case.entity}{term}：第{i}批設備申請遭駁回，供應鏈延遲。"
+                    if positive else f"{case.entity}{term}：第{i}場課程預告，無實際措施。")
+            labels = ("supports", "supports", "not_support", "supports") if positive else (
+                "supports", "not_support", "not_support", "not_support")
+            docs.append(_doc(identity, case.entity, text, case.entity, case.date, case.date, len(docs)+100))
+            valid.add(identity)
+            truth[text] = (identity, labels)
+            wrong_id = identity + "-date"
+            docs.append(_doc(wrong_id, case.entity, text, case.entity, "2024-01-15", case.date, len(docs)+100))
+            wrong.add(wrong_id)
+        result.append(replace(case, scenario="lexical_opportunity" if positive else "lexical_negative",
+                              ids=frozenset(valid), wrong=frozenset(wrong), truth=truth))
+    encoded = json.dumps([LEXICAL_VERSION, docs, [
+        (c.ordinal, c.scenario, c.question, c.date, sorted(c.ids), sorted(c.wrong), c.truth)
+        for c in result]], sort_keys=True, ensure_ascii=True, separators=(",", ":"))
+    return docs, tuple(result), hashlib.sha256(encoded.encode("ascii")).hexdigest()
+
+
+class _IdentityCountedES(_CountedES):
+    """Capture actual returned IDs per PIT; preserve existing transport checks."""
+    def __init__(self, client, index, known, wrong, counts, violations, rounds):
+        super().__init__(client, index, known, wrong, counts, violations)
+        self.rounds = rounds
+
+    def options(self, **kwargs):
+        return _IdentityCountedES(self.client.options(**kwargs), self.index, self.known,
+                                  self.wrong, self.counts, self.violations, self.rounds)
+
+    def open_point_in_time(self, **kwargs):
+        response = super().open_point_in_time(**kwargs)
+        self.rounds.append(set())
+        return response
+
+    def search(self, **kwargs):
+        response = super().search(**kwargs)
+        self.rounds[-1].update(hit["_id"] for hit in response.body["hits"]["hits"])
+        return response
+
+
+def _identity_delta(first, final, other_final):
+    """Counts only; set difference detects equal-count substitutions."""
+    return {"first": len(first), "final": len(final),
+            "new_after_first": len(final - first),
+            "only_this_arm_final": len(final - other_final)}
+
+
+def _pair_identity_metrics(a, b):
+    """Compare completed arms only, never infer gain from callback counts."""
+    if any(not r.get("complete") for r in (a, b)):
+        return None
+    def counts(x, y):
+        return {
+            "returned_sources": _identity_delta(x["first_sources"], x["final_sources"], y["final_sources"]),
+            "per_target_canonical_pairs": [
+                _identity_delta(first, final, other)
+                for first, final, other in zip(x["first_support"], x["final_support"], y["final_support"])
+            ],
+        }
+    return {"first_source_parity": a["first_sources"] == b["first_sources"],
+            "first_canonical_pair_parity": a["first_support"] == b["first_support"],
+            "final_source_parity": a["final_sources"] == b["final_sources"],
+            "final_canonical_pair_parity": a["final_support"] == b["final_support"],
+            "baseline": counts(a, b), "candidate": counts(b, a)}
+
+
 def _proposal(receipts):
     """Same query-side deterministic policy; no fixture truth or hits."""
     vocabulary = dict(_VOCAB)
@@ -159,7 +239,7 @@ def _proposal(receipts):
     return propose
 
 
-def _arm(client, index, case, known, enabled):
+def _arm(client, index, case, known, enabled, *, identity_receipt=None):
     scope = QueryConstraints(
         question=case.question,
         event_date=DateWindow(case.date, case.date, "day", "explicit_user", case.date),
@@ -169,7 +249,16 @@ def _arm(client, index, case, known, enabled):
                                     max_rounds=4, max_es_calls=24, max_planner_calls=3)
     plans, calls, reviews, violations = [], [0], [], []
     counts = dict(pit_open=0, search=0, pit_close=0)
-    planner = AdaptiveRetrievalPlanner(_proposal(plans), max_rounds=4)
+    proposal = _proposal(plans)
+    def snapshot():
+        return tuple(frozenset(evaluator._support[i]) for i in range(len(evaluator.targets)))
+
+    def propose(prompt, *, system_prompt):
+        if identity_receipt is not None and "first_support" not in identity_receipt:
+            identity_receipt["first_support"] = snapshot()
+        return proposal(prompt, system_prompt=system_prompt)
+
+    planner = AdaptiveRetrievalPlanner(propose if identity_receipt is not None else proposal, max_rounds=4)
     coordinator = AdaptiveRequestCoordinator(
         constraints=scope, term_groups=((case.entity,), *((t,) for t in _CORE)),
         effective_terms=scope.original_core_terms, planner=planner, budget=budget)
@@ -186,7 +275,10 @@ def _arm(client, index, case, known, enabled):
         check_index_access=lambda j, i: j is job and i == index,
         check_single_branch_coverage=lambda j, s, b:
             j is job and s is scope and b == ("CANONICAL_MAIN",))
-    transport = _CountedES(client, index, known, case.wrong, counts, violations)
+    returned = []
+    transport = (_CountedES(client, index, known, case.wrong, counts, violations)
+                 if identity_receipt is None else
+                 _IdentityCountedES(client, index, known, case.wrong, counts, violations, returned))
     target_names = (case.entity, *_ASPECTS)
 
     def semantic(target, passage):
@@ -260,6 +352,17 @@ def _arm(client, index, case, known, enabled):
         support.append({"evidence": len({e for e, _ in pairs}), "sources": len(actual),
                         "evidence_deficit": max(0, 2 - len({e for e, _ in pairs})),
                         "source_deficit": max(0, 1 - len(actual))})
+    if identity_receipt is not None:
+        identity_receipt["complete"] = completed
+        if completed:
+            _require(bool(returned) and len(returned) == len(coordinator.history),
+                     "ordinary_pit_round_mismatch")
+            identity_receipt["first_sources"] = frozenset(returned[0])
+            identity_receipt["final_sources"] = frozenset().union(*returned)
+            identity_receipt["final_support"] = snapshot()
+            if "first_support" not in identity_receipt:
+                _require(len(returned) == 1, "ordinary_pit_round_mismatch")
+                identity_receipt["first_support"] = identity_receipt["final_support"]
     projection = None
     if completed and progress["termination"] == "SUFFICIENT":
         projection = {(row.doc_id, row.passage.text) for row in result._report_rows}
@@ -281,13 +384,15 @@ def _arm(client, index, case, known, enabled):
             coordinator.history[0] if coordinator.history else None, projection)
 
 
-def run_ordinary_pit_pairs(client):
+def run_ordinary_pit_pairs(client, *, lexical_challenge=False):
     """Create separate frozen synthetic fixture on existing disposable node."""
     info = client.info().body
     _require(info["cluster_name"] == CLUSTER and info["version"]["number"] == SERVER_VERSION
              and client.cluster.health().body["number_of_nodes"] == 1,
              "invalid_controlled_benchmark_scope")
-    docs, cases, digest = generate_ordinary_pit_fixture()
+    version = LEXICAL_VERSION if lexical_challenge else VERSION
+    docs, cases, digest = (generate_ordinary_lexical_fixture() if lexical_challenge
+                           else generate_ordinary_pit_fixture())
     index = "sraf-benchmark-ordinary-pit-" + uuid.uuid4().hex
     mapping = deepcopy(MAPPING[MOCK_INDEX]["mappings"])
     mapping["dynamic"] = "strict"
@@ -314,8 +419,10 @@ def run_ordinary_pit_pairs(client):
         pairs = []
         for case in cases:
             arms = {}
+            identities = {False: {}, True: {}}
             for enabled in ((False, True) if case.ordinal % 2 else (True, False)):
-                arms[enabled] = _arm(client, index, case, known, enabled)
+                arms[enabled] = _arm(client, index, case, known, enabled,
+                                     identity_receipt=identities[enabled] if lexical_challenge else None)
             a, a_first, a_projection = arms[False]
             b, b_first, b_projection = arms[True]
             comparable = a["attempt_state"] == b["attempt_state"] == "returned"
@@ -323,7 +430,13 @@ def run_ordinary_pit_pairs(client):
             _require(a["joint_callbacks"] == 0, "ordinary_pit_baseline_changed")
             if comparable:
                 _require(parity, "ordinary_pit_first_round_mismatch")
+            identity_metrics = _pair_identity_metrics(identities[False], identities[True]) if lexical_challenge else None
+            if lexical_challenge and comparable:
+                _require(identity_metrics is not None and identity_metrics["first_source_parity"]
+                         and identity_metrics["first_canonical_pair_parity"],
+                         "ordinary_pit_first_round_mismatch")
             pairs.append({"case": case.ordinal, "scenario": case.scenario,
+                          **({"identity_metrics": identity_metrics} if lexical_challenge else {}),
                           "baseline": a, "candidate": b, "comparable": comparable,
                           "first_round_parity": parity,
                           "first_replan_changed": (
@@ -335,7 +448,7 @@ def run_ordinary_pit_pairs(client):
                           "exact_report_projection_parity": a_projection == b_projection
                               if a_projection is not None and b_projection is not None else None})
         _require(client.count(index=index).body["count"] == len(docs), "final_count_mismatch")
-        return {"schema": VERSION, "corpus_digest": digest, "documents": len(docs),
+        return {"schema": version, "corpus_digest": digest, "documents": len(docs),
                 "scope": "real_es_synthetic_multipassage_controlled_callbacks",
                 "actual_llm": False, "production_data": False, "same_read_only_index": True,
                 "cases": pairs, "comparable_pairs": sum(p["comparable"] for p in pairs),

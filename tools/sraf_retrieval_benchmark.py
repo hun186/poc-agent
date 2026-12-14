@@ -322,10 +322,11 @@ def run(documents, seed, top_k, *, multi_round=False, suite="original", worker_p
                 gap_pair = run_initial_gap_pairs(client, index, docs, cases)
             if cooperative_gap_pair:
                 cooperative_gap = run_initial_gap_pairs(client, index, docs, cases, cooperative=True)
-        ordinary_pit = None
+        ordinary_pit = ordinary_lexical = None
         if ordinary_pit_pair:
             from tools.sraf_benchmark_ordinary_pit import run_ordinary_pit_pairs
             ordinary_pit = run_ordinary_pit_pairs(client)
+            ordinary_lexical = run_ordinary_pit_pairs(client, lexical_challenge=True)
         _require(client.count(index=index).body["count"] == documents, "final_count_mismatch")
     return {"schema": "sraf_retrieval_benchmark_query_diagnostics_v1",
             "corpus_version": CHALLENGE_VERSION if suite == "challenge" else VERSION,
@@ -338,7 +339,8 @@ def run(documents, seed, top_k, *, multi_round=False, suite="original", worker_p
                 "controlled_cooperative_multiround": cooperative_paired} if multi_round else {}),
             **({"controlled_worker_pair": worker} if worker_pair else {}),
             **({"targeted_handoff_rebuild": handoff} if handoff_rebuild else {}),
-            **({"controlled_ordinary_pit_pair": ordinary_pit} if ordinary_pit_pair else {}),
+            **({"controlled_ordinary_pit_pair": ordinary_pit,
+                "controlled_ordinary_lexical_pair": ordinary_lexical} if ordinary_pit_pair else {}),
             **({"controlled_initial_gap_pair": gap_pair} if initial_gap_pair else {}),
             **({"controlled_cooperative_gap_pair": cooperative_gap} if cooperative_gap_pair else {}),
             **({"controlled_prepared_worker": prepared} if prepared_worker else {}),
@@ -463,6 +465,15 @@ def main(argv=None):
         print(json.dumps(report, sort_keys=True))
         if args.ordinary_pit_pair:
             paired = report["controlled_ordinary_pit_pair"]
+            lexical = report["controlled_ordinary_lexical_pair"]
+            if (not lexical["all_attempts_comparable"]
+                    or {p["scenario"] for p in lexical["cases"]} != {"lexical_opportunity", "lexical_negative"}
+                    or len(lexical["cases"]) != 2
+                    or not all(p["identity_metrics"] is not None
+                               and p["identity_metrics"]["first_source_parity"]
+                               and p["identity_metrics"]["first_canonical_pair_parity"]
+                               for p in lexical["cases"])):
+                return 2
             sufficient = [p for p in paired["cases"] if p["scenario"] == "sufficient"]
             if (not paired["all_attempts_comparable"] or not paired["joint_exercised"]
                     or not paired["guided_replans"]

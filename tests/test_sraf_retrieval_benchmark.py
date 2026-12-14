@@ -776,3 +776,41 @@ def test_ordinary_pit_pair_same_planner_uses_only_observed_hint():
     payload["ordinary_gain_advisory_read_only"]["preferred_missing_aspects"] = ["政策"]
     with pytest.raises(ValueError, match="ordinary_pit_hint_mismatch"):
         propose()
+
+
+def test_ordinary_lexical_fixture_keeps_v1_and_has_distinct_positive_negative_truth():
+    from tools.sraf_benchmark_ordinary_pit import (
+        generate_ordinary_pit_fixture, generate_ordinary_lexical_fixture,
+    )
+    original, _, digest = generate_ordinary_pit_fixture()
+    docs, cases, lexical_digest = generate_ordinary_lexical_fixture()
+    assert digest == "89124e0cf158074988e9cb2b414b4f1f7870c836eb25a5b3683e8dc4b489166a"
+    assert (docs, cases, lexical_digest) == generate_ordinary_lexical_fixture()
+    assert lexical_digest != digest
+    assert len({d["uuid"] for d in docs}) == len(docs)
+    assert all(d in original for d in docs if not d["uuid"].startswith("ordinary-lexical-"))
+    assert [c.scenario for c in cases] == ["lexical_opportunity", "lexical_negative"]
+    for case in cases:
+        new = [(t, labels) for t, (identity, labels) in case.truth.items()
+               if identity.startswith("ordinary-lexical-")]
+        assert len(new) == 2
+        assert all("政策" not in t and "出口管制" not in t for t, _ in new)
+        assert all((labels[3] == "supports") == (case.scenario == "lexical_opportunity")
+                   for _, labels in new)
+        assert len([i for i in case.wrong if i.startswith("ordinary-lexical-")]) == 2
+
+
+def test_ordinary_lexical_identity_metrics_distinguish_equal_count_substitution():
+    from tools.sraf_benchmark_ordinary_pit import _pair_identity_metrics
+    def arm(second):
+        return {"complete": True, "first_sources": frozenset({"a"}),
+                "final_sources": frozenset({"a", second}),
+                "first_support": (frozenset({("e1", "a")}),),
+                "final_support": (frozenset({("e1", "a"), ("e2", second)}),)}
+    result = _pair_identity_metrics(arm("b"), arm("c"))
+    assert result["first_source_parity"] and result["first_canonical_pair_parity"]
+    assert not result["final_source_parity"] and not result["final_canonical_pair_parity"]
+    assert result["candidate"]["returned_sources"] == {
+        "first": 1, "final": 2, "new_after_first": 1, "only_this_arm_final": 1}
+    assert result["candidate"]["per_target_canonical_pairs"][0]["only_this_arm_final"] == 1
+    assert _pair_identity_metrics(arm("b"), {"complete": False}) is None
