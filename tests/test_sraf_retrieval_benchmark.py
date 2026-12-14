@@ -892,3 +892,42 @@ def test_lexical_facet_semantic_pair_uses_actual_binding_and_rejects_negative(mo
             assert result["new_rejected_pairs"] >= 2
         with pytest.raises(PrivateSemanticBindingError):
             _lexical_facet_semantic_pair(case, hits, "fixture", max_checks=1)
+
+
+
+def test_offline_verdict_key_binds_exact_private_inputs():
+    from dataclasses import replace
+    from agent.adaptive_retrieval.evidence_ledger import PrivateCanonicalEvidence
+    from agent.adaptive_retrieval.coverage_evaluator import CoverageTarget
+    from tools.sraf_benchmark_ordinary_pit import _offline_verdict_key
+    scope = object()
+    target = CoverageTarget("aspect", "出口管制")
+    passage = PrivateCanonicalEvidence(text="fixture", date_iso="2025-11-11",
+                                       matched_event_times=(), event_ids=("E1",))
+    pair = ("e", "s")
+    key = _offline_verdict_key(scope, target, passage, pair)
+    assert key != _offline_verdict_key(object(), target, passage, pair)
+    assert key != _offline_verdict_key(scope, CoverageTarget("aspect", "政策"), passage, pair)
+    assert key != _offline_verdict_key(scope, target, replace(passage, text="changed"), pair)
+    assert key != _offline_verdict_key(scope, target, replace(passage, date_iso="2025-11-12"), pair)
+    assert key != _offline_verdict_key(scope, target, replace(passage, event_ids=("E2",)), pair)
+    assert key != _offline_verdict_key(scope, target, passage, ("e", "other"))
+
+
+def test_offline_facet_reuse_matches_full_grant_and_counts_rechecks(monkeypatch):
+    from tools.sraf_benchmark_ordinary_pit import (
+        _ENV, _lexical_facet_semantic_pair, generate_ordinary_lexical_fixture,
+    )
+    for key, value in _ENV.items():
+        monkeypatch.setenv(key, value)
+    docs, cases, _ = generate_ordinary_lexical_fixture()
+    for case in cases:
+        hits = [{"_id": d["uuid"], "_index": "fixture", "_source": d}
+                for d in docs if d["uuid"] in case.ids]
+        result = _lexical_facet_semantic_pair(case, hits, "fixture")
+        reuse = result["verdict_reuse"]
+        assert reuse["full_witness_identity_parity"] and reuse["full_canonical_pair_parity"]
+        assert reuse["binding_callbacks"] == result["variants"]["entity_export_facet"]["scalar_callbacks"]
+        assert reuse["binding_callbacks"] == reuse["fresh_controlled_verdicts"] + reuse["reused_controlled_verdicts"]
+        assert reuse["reused_controlled_verdicts"] > 0
+        assert reuse["original_plus_full_facet_controlled_verdicts"] - reuse["original_plus_reuse_facet_controlled_verdicts"] == reuse["reused_controlled_verdicts"]

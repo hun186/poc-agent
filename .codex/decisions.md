@@ -191,4 +191,7 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 
 - Exact previous decisions: `.codex/archive/decisions.md-20261215-pr803-pre-compaction.md` at archive commit `8e5e3fcf625c6de76b66cd8bac032750359a028b`; original blob and decoded content verified before active compaction. Earlier archive links and all detailed historical receipts remain in that exact archive.
 
-- #806: pause optional replanning; first isolate date/topic and grouped-alias versus facet admission on frozen hits using existing builder, no semantic grant or commit. Only potential candidate gain, never production authorization.
+
+- #808 confirms bounded dual entity/facet synthetic approvals, no baseline loss. Preserve strict evidence; experiment only with request-local exact verdict reuse in benchmark, never assume live model verdict equivalence or skip authority checks.
+
+- Archive-first compaction: exact `.codex/archive/decisions.md-20261215-pr808-pre-compaction.md` at `1ce6a0598e21e5da42d5748cdf55f0970494209b`, original blob `0eee25be80a5ae258a5530ae74b9c993c743b259`; independently fetched and exact SHA/content verified. Superseded #804–#808 candidate receipts summarized; all earlier constraints and unresolved work retained above.
