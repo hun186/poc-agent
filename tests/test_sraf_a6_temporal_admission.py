@@ -440,3 +440,111 @@ def test_ordinary_gain_advice_respects_actual_parent_budget_and_rejects_bad_rece
     assert parent2.admit("round")
     assert advise_ordinary_next_search(obs, budget=parent2,
                                        completed_rounds=1).reason == "defer_budget_or_round"
+
+
+def test_bound_ordinary_gain_review_uses_current_invocation_once():
+    import json
+    from agent.adaptive_retrieval.arc_ordinary_gain_coordinator import review_and_advise_ordinary
+    from agent.adaptive_retrieval.request_budget import RequestAdmissionBudget
+
+    raw = _hit([
+        _citation("美國 政策 出口管制 完整事件一", "E1"),
+        _citation("美國 政策 出口管制 完整事件二", "E1"),
+        _citation("美國 政策 出口管制 完整事件三", "E1"),
+        _citation("美國 政策 已充分面向", "E1"),
+        _citation("美國 出口管制 當日增補", "E1"),
+    ], uuid="SYNTHETIC-BOUND", docid="bound-private-source")
+    hits, _ = parse_es_hits([raw], query_for_snippet="美國 政策 出口管制",
+                            config=EvidenceBuildConfig())
+    start = end = "2023-08-24"
+    for mode in ("positive", "zero", "revoked", "late_revoke", "changed",
+                 "advanced", "generation", "strategy", "expired", "wrong_arc",
+                 "wrong_round", "denied", "partial", "margin_lost",
+                 "completion_margin"):
+        groups = [{"美國"}, {"政策"}, {"出口管制"}]
+        counts = StrictSliceCounts()
+        baseline = collect_snippets(hits, date_from=start, date_to=end,
+                                    term_groups=groups, min_groups_required=None,
+                                    arc_counts=counts)
+        assert len(baseline) == 3
+        now = [0.0]
+        parent = RequestAdmissionBudget(total_seconds=180,
+                                        generation_reserve_seconds=60,
+                                        clock=lambda: now[0])
+        assert parent.admit("round")
+        deadline = time.monotonic() + 120
+        arc = ArcRequestBudget(model_deadline_monotonic=deadline)
+        other = ArcRequestBudget(model_deadline_monotonic=deadline)
+        calls, grants = [], []
+
+        def authorize(request):
+            grants.append(request)
+            if mode == "margin_lost":
+                now[0] = 96.0  # 24s left, below parent's admission floor.
+            return (mode != "denied"
+                    and not (mode == "revoked" and len(grants) > 1)
+                    and not (mode == "late_revoke" and len(grants) > 2))
+
+        def assess(request, timeout):
+            calls.append(request)
+            data = json.loads(request.prompt.split("\n", 1)[1])
+            labels = []
+            for item in data["rows"]:
+                support = ("當日增補" in item["text"] and mode != "zero")
+                labels.append({"ordinal": item["ordinal"],
+                               "labels": ["supports",
+                                          "not_support" if support else "supports",
+                                          "supports" if support else "not_support"]})
+            if mode == "changed":
+                groups[1].add("changed")
+            elif mode == "advanced":
+                assert parent.admit("round")
+            elif mode == "generation":
+                assert parent.claim_report_generation(1) > 0
+            elif mode == "strategy":
+                assert parent.claim_next_strategy(1)
+            elif mode == "expired":
+                now[0] = 121.0
+            elif mode == "completion_margin":
+                now[0] = 96.0  # Completion may use the weaker time fence.
+            return json.dumps({"rows": labels[:-1] if mode == "partial" else labels})
+
+        kwargs = dict(parent=parent, arc=arc,
+                      round_number=2 if mode == "wrong_round" else 1,
+                      hits=hits, baseline=baseline, groups=groups, counts=counts,
+                      pressure=CandidatePressure("eq", 1, 1),
+                      question="主題：美國\n請分析政策及出口管制",
+                      date_from=start, date_to=end, index="news_a",
+                      source_ids=("bound-private-source",), axes=(1, 2),
+                      min_evidence=2, min_sources=1, deadline=deadline,
+                      authorize=authorize, assess=assess)
+        with bind_arc_budget((other if mode == "wrong_arc" else arc, 1)):
+            before = parent.snapshot()
+            selection, advice = review_and_advise_ordinary(**kwargs)
+            expected_calls = 0 if mode in (
+                "wrong_arc", "wrong_round", "denied", "margin_lost") else 1
+            assert len(calls) == expected_calls
+            if mode == "positive":
+                assert len(selection) == 4
+                assert advice.reason == "consider_targeted_search"
+                assert advice.target_axes == (2,)
+            elif mode == "zero":
+                assert selection is baseline
+                assert advice.reason == "consider_changed_approach"
+            elif mode == "completion_margin":
+                assert len(selection) == 4
+                assert advice.reason == "defer_budget_or_round"
+            else:
+                assert selection is baseline
+                assert advice.reason == "unobserved"
+            if mode in ("positive", "zero"):
+                assert parent.snapshot() == before
+            # A fresh invocation or a replacement ARC cannot replay a
+            # previously claimed round even if its own model slot is free.
+            if mode not in ("wrong_arc", "wrong_round"):
+                again, replay = review_and_advise_ordinary(**kwargs)
+                assert again is baseline and replay.reason == "unobserved"
+                with bind_arc_budget((other, 1)):
+                    again, replay = review_and_advise_ordinary(**dict(kwargs, arc=other))
+                    assert again is baseline and replay.reason == "unobserved"
+                assert len(calls) == expected_calls
