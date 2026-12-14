@@ -1136,3 +1136,119 @@ def test_private_ordinary_pit_replay_binds_actual_owner_receipt(monkeypatch, mod
     assert c.history == () and calls == []
     assert [kind for kind, _ in es.calls] == ["open", "search", "close"]
     assert arc.snapshot()[0].llm_calls == arc.snapshot()[0].es_calls == 0
+
+
+@pytest.mark.parametrize("mode", ["positive", "zero", "deny", "revoke_egress",
+    "mutate_grant", "mutate_assess", "revoke_owner", "margin_lost",
+    "expired", "malformed", "bad_axis", "short_deadline"])
+def test_bound_ordinary_pit_joint_review_uses_real_private_pipeline(monkeypatch, mode):
+    import time
+    from agent.adaptive_retrieval.arc_ordinary_pit_replay import review_bound_ordinary_pit
+    from agent.adaptive_retrieval.contracts import DateWindow, QueryConstraints
+    from agent.adaptive_retrieval.coordinator import AdaptiveRequestCoordinator
+    from agent.adaptive_retrieval.planner import AdaptiveRetrievalPlanner
+    from agent.adaptive_retrieval.request_budget import RequestAdmissionBudget
+    from agent.es.arc_request_budget import ArcRequestBudget, bind_arc_budget
+    from test_sraf_nround_es_pit_adapter import _page
+    from test_sraf_bounded_evidence_rescue import _hit, _citation
+
+    monkeypatch.setenv("SRAF_TOPIC_MATCH_ADAPTIVE", "off")
+    monkeypatch.setenv("SRAF_EVIDENCE_SHARED_SOURCE_BUDGET", "0")
+    monkeypatch.setenv("SRAF_EVIDENCE_RESCUE", "0")
+    date = "2023-08-24"
+    scope = QueryConstraints(
+        question="主題：美國\n請分析政策及出口管制",
+        event_date=DateWindow(date, date, "day", "explicit_user", date),
+        analysis_date=DateWindow(), allowed_indexes=("news_test",),
+        required_entities=("美國",), original_core_terms=("美國", "政策", "出口管制"))
+    now = [0.0]
+    budget = RequestAdmissionBudget(total_seconds=180, generation_reserve_seconds=60,
+                                    clock=lambda: now[0])
+    planner_calls = []
+    c = AdaptiveRequestCoordinator(
+        constraints=scope, term_groups=(("美國",), ("政策",), ("出口管制",)),
+        effective_terms=scope.original_core_terms, budget=budget,
+        planner=AdaptiveRetrievalPlanner(lambda *_a, **_k: planner_calls.append(1)))
+    live = [True]
+    binding = _binding(c, scope, index_policy=lambda *_: live[0])
+    assert c.start()
+    plan = _frozen_plan(c, scope, binding)
+    binding.preflight(plan)
+    raw = _hit([
+        _citation("美國 政策 出口管制 完整事件一", "E1"),
+        _citation("美國 政策 出口管制 完整事件二", "E1"),
+        _citation("美國 政策 出口管制 完整事件三", "E1"),
+        _citation("美國 政策 已充分面向", "E1"),
+        _citation("美國 出口管制 當日增補", "E1"),
+    ], uuid="PRIVATE-PIT-JOINT", index="news_test", docid="private-pit-joint-source")
+    raw["sort"] = [3.0, 100, 1]
+    es = FakeES(_page([raw]))
+    receipt = execute_single_frozen_query(plan=plan, client=es, _ordinary_pit_capture=binding)
+    assert binding.attest(plan, receipt)
+    deadline = time.monotonic() + (10 if mode == "short_deadline" else 120)
+    arc = ArcRequestBudget(model_window_guard=budget.optional_model_window_open)
+    requests, grants = [], []
+
+    def authorize(job, constraints, request):
+        assert job is binding._job and constraints is scope
+        assert request.source_ids == ("private-pit-joint-source",)
+        assert request.index == "news_test"
+        grants.append(request)
+        if mode == "mutate_grant":
+            receipt.hits[0]["_source"]["uuid"] = "CHANGED"
+        if mode == "margin_lost":
+            now[0] = 96.0
+        return mode != "deny" and not (mode == "revoke_egress" and requests)
+
+    def assess(request, timeout):
+        requests.append(request)
+        assert 25 <= timeout <= 120
+        payload = json.loads(request.prompt.split("\n", 1)[1])
+        assert payload["question"] == scope.question
+        assert [x["axis"] for x in payload["facets"]] == [1, 2]
+        assert len(payload["rows"]) == 5
+        assert all(x is request for x in grants)
+        if mode == "mutate_assess":
+            receipt.hits[0]["_source"]["uuid"] = "CHANGED"
+        if mode == "revoke_owner":
+            live[0] = False
+        if mode == "expired":
+            now[0] = 121.0
+        if mode == "malformed":
+            return "{}"
+        rows = []
+        for item in payload["rows"]:
+            support = "當日增補" in item["text"] and mode != "zero"
+            rows.append({"ordinal": item["ordinal"], "labels": [
+                "supports", "not_support" if support else "supports",
+                "supports" if support else "not_support"]})
+        return json.dumps({"rows": rows})
+
+    args = dict(binding=binding, plan=plan, receipt=receipt,
+                query_for_snippet="美國 政策 出口管制", axes=(0, 2) if mode == "bad_axis" else (1, 2),
+                min_evidence=2, min_sources=1, deadline=deadline,
+                authorize=authorize, assess=assess)
+    with bind_arc_budget((arc, 1)):
+        selection, advice = review_bound_ordinary_pit(**args)
+        before = (len(requests), len(grants), arc.snapshot())
+        second, repeated = review_bound_ordinary_pit(**args)
+        assert second is None and repeated.reason == "unobserved"
+        assert (len(requests), len(grants), arc.snapshot()) == before
+    if mode in ("positive", "zero"):
+        assert advice.reason == ("consider_targeted_search" if mode == "positive"
+                                 else "consider_changed_approach")
+        assert advice.target_axes == (2,)
+        assert len(selection) == (4 if mode == "positive" else 3)
+        assert all(r.match_policy == "strict" for r in selection[:3])
+        if mode == "positive":
+            assert selection[-1].weak_evidence and "當日增補" in selection[-1].text
+    else:
+        assert advice.reason == "unobserved"
+        assert selection is None or len(selection) == 3
+    no_model = mode in ("deny", "mutate_grant", "margin_lost", "bad_axis", "short_deadline")
+    assert len(requests) == (0 if no_model else 1)
+    assert arc.snapshot()[0].llm_calls <= 1 and arc.snapshot()[0].es_calls == 0
+    assert arc.snapshot()[0].slices <= 3
+    assert c.history == () and planner_calls == [] and budget.rounds_started == 1
+    assert c.safe_progress()["phase"] == "SEARCHING"
+    assert [kind for kind, _ in es.calls] == ["open", "search", "close"]

@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import os
+import math
+import time
 
 from agent.external_capabilities import requirement_acceptance_active
 from agent.es.arc_ordinary_a6_binding import _fingerprint
@@ -24,6 +26,9 @@ from agent.es.evidence_core.parser import parse_es_hits
 from agent.es.ordinary_scope_receipt import current_ordinary_scope_capture
 from .round_query_execution import CompletedSingleQueryRound, FrozenSingleQueryPlan
 from .worker_scope_binding import WorkerScopeBinding
+from .arc_ordinary_gain_coordinator import review_and_advise_ordinary
+from .arc_ordinary_gain_advisory import OrdinaryGainAdvice
+from agent.es.arc_request_budget import OPTIONAL_MODEL_MIN_REMAINING_SECONDS
 
 
 @dataclass(frozen=True, repr=False)
@@ -141,3 +146,91 @@ def prepare_bound_ordinary_pit_slice(*, binding, plan, receipt, query_for_snippe
     except Exception:
         # Never expose raw receipt, private rows, owner or policy exception.
         return None
+
+
+def review_bound_ordinary_pit(*, binding, plan, receipt, query_for_snippet,
+                              axes, min_evidence, min_sources, deadline,
+                              authorize, assess):
+    """Same-invocation private replay -> existing joint review -> local advice.
+
+    Do not accept a caller-created replay packet. The explicit trusted policy
+    receives the bound job, original constraints and exact model request;
+    it must independently authorize sources/model/destination/TLS and enforce
+    the supplied timeout without retry. The owner gate is not egress authority.
+    The returned selection is local diagnostic/advisory only, never a grant,
+    semantic witness, report row, ledger record or next-round admission.
+    No default runtime caller. No new quota or ES IO.
+    """
+    abstain = OrdinaryGainAdvice("unobserved")
+    try:
+        if (type(deadline) not in (int, float) or not math.isfinite(deadline)
+                or deadline - time.monotonic() < OPTIONAL_MODEL_MIN_REMAINING_SECONDS
+                or not callable(authorize) or not callable(assess)):
+            return None, abstain
+        stage = prepare_bound_ordinary_pit_slice(
+            binding=binding, plan=plan, receipt=receipt,
+            query_for_snippet=query_for_snippet)
+        if type(stage) is not _BoundOrdinaryPITSlice:
+            return None, abstain
+        # Stage is built and consumed inside this call and is never passed
+        # to the external policy/model. The raw PIT digest also catches
+        # mutation of nested input aliases during external callbacks.
+        arc, number = stage.arc, plan.round_number
+        parent = plan.coordinator._budget
+        strategy = plan.coordinator._active_lexical_strategy(number, plan.next_round_plan)
+        window = plan.constraints.event_date
+
+        def local_current(*, admission=False):
+            return (_compatible() and current_arc_budget() == (arc, number)
+                    and deadline - time.monotonic() >= (
+                        OPTIONAL_MODEL_MIN_REMAINING_SECONDS if admission else 0.001)
+                    and arc.model_window_open(admission=admission)
+                    and parent.rounds_started == number
+                    and plan.coordinator._active_lexical_strategy(number, plan.next_round_plan) is strategy
+                    and _fingerprint(receipt.hits) == stage.raw_digest
+                    and tuple(h.get("_id") for h in receipt.hits) == stage.source_ids
+                    and stage.groups == [set(g) for g in strategy.term_groups])
+
+        def current(*, admission=False):
+            try:
+                if not local_current(admission=admission):
+                    return False
+                binding.recheck_semantic_authorization(plan)
+                return local_current(admission=admission)
+            except Exception:
+                return False
+
+        def grant(request):
+            return (current()
+                    and authorize(binding._job, plan.constraints, request) is True
+                    and current())
+
+        def call(request, timeout):
+            # Renew the separate exact-prompt egress grant immediately
+            # before model IO, then recheck the parent margin and owner.
+            if not current(admission=True) or not grant(request) or not current(admission=True):
+                return None
+            snap = parent.snapshot()
+            bounded = min(timeout, deadline - time.monotonic(),
+                          snap.remaining_seconds - snap.generation_reserve_seconds)
+            if bounded < OPTIONAL_MODEL_MIN_REMAINING_SECONDS:
+                return None
+            result = assess(request, bounded)
+            return result if current() else None
+
+        if not current(admission=True):
+            return None, abstain
+        selection, advice = review_and_advise_ordinary(
+            parent=parent, arc=arc, round_number=number, hits=stage.hits,
+            baseline=stage.baseline, groups=stage.groups, counts=stage.counts,
+            pressure=stage.pressure, question=plan.constraints.question,
+            date_from=window.start, date_to=window.end,
+            index=plan.constraints.allowed_indexes[0], source_ids=stage.source_ids,
+            axes=axes, min_evidence=min_evidence, min_sources=min_sources,
+            deadline=deadline, authorize=grant, assess=call,
+            _ordinary_complete_pit_batch=True)
+        if not current():
+            return None, abstain
+        return selection, advice
+    except Exception:
+        return None, abstain

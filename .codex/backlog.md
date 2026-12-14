@@ -151,3 +151,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 
 - #799 merged; actual owner-bound PIT replay candidate, joint producer binding and coordinator-owned next-round adoption remain OPEN; private quality/transport/operational gates unchanged.
 - Exact previous backlog archived in `.codex/archive/backlog.md-20261214-pr800-pre-compaction.md` at `65c68dbc9659466618c74fada3ced207d2e64d3a`, blob `5ab704f5a5e2de4176e9e118fd88fce8dd30dad2`, exact content/sha verified before rewrite.
+
+- #800 merged; same-invocation PIT joint review candidate, coordinator-owned plan/ledger and next-round execution remain OPEN; actual private quality/transport/live acceptance gates unchanged.
