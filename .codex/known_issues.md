@@ -140,3 +140,6 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - Title metadata is not report truth or verified content at list time; no backfill and legacy rows may have no title. New optional sidecar needs disk custody, no automatic deletion.
 
 - Search is literal case-sensitive, not full text; query body could still be logged by deployment, no log suppression guarantee; no cross-mode merged order or performance claims.
+
+## #781 operator evidence (2026-12-14)
+- Reviewer >20% rejection fallback retained 3 weak rows after 2/3 proposed rejected in Shadow; strong/weak is not semantic truth. Repeated question produced different keywords, so not controlled A/B. Year precision overlap and title-only hits require trace diagnosis. Field-selection timeout recovered; Markdown table rendering and OFF1S fd_disappeared remain open. Strict TLS and deep-mode acceptance remain incomplete. Synthetic replay is not model/ES quality validation.
