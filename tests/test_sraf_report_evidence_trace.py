@@ -380,3 +380,40 @@ def test_a9_report_factuality_cli_private_output(tmp_path, capsys):
     out = capsys.readouterr().out
     assert json.loads(out)["result"]["status"] == "NO_FLAGGED_REGRESSION"
     assert "PRIVATE-" not in out and "input_digest" not in out
+
+
+def test_ordinary_report_window_advisory_uses_final_reviewer_rows(monkeypatch):
+    monkeypatch.setenv("SRAF_REPORT_EVIDENCE_REVIEW", "on")
+    monkeypatch.setenv("REPORT_MAX_EVIDENCE_SNIPS", "10")
+    snippets = [_snippet(i) for i in range(1, 11)]
+    annual = {"time_iso": "2023", "time_precision": "year",
+              "date_start": "2023-01-01", "date_end": "2023-12-31",
+              "source": "Event"}
+    for row in snippets:
+        row.update(structured_time_context=True, event_time_candidates=[annual.copy()],
+                   matched_event_time_candidates=[annual.copy()], date_iso="")
+    mod, _ = _stub_report(monkeypatch, snippets)
+    seen = []
+
+    def callback(prompt, **kw):
+        data = json.loads(prompt)
+        if kw.get("stage") == "evidence_review":
+            return json.dumps({"decisions": [
+                {"ref_no": row["ref_no"], "relevant": row["ref_no"] != 1,
+                 "confidence": "high"} for row in data["ev"]
+            ]})
+        seen.append(data)
+        return "Synthetic report"
+
+    monkeypatch.setattr(mod, "call_llm", callback)
+    result = mod.ask_with_report("Synthetic query")
+    assert len(seen) == 1
+    data = seen[0]
+    refs = sorted(row["ref_no"] for row in data["ev"])
+    assert refs == list(range(2, 11))
+    assert data["event_window"] == {
+        "contained": [], "overlap_only": refs, "outside": [], "mixed": [], "unknown": [],
+    }
+    assert all("event_window" not in row for row in data["ev"])
+    assert result["evidence_usage"]["llm_input"] == len(refs)
+    assert len(result["citations"]) == len(refs)
