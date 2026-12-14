@@ -133,3 +133,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - #784 provenance safeguard merged; #781 deterministic query-window advisory candidate pending CI/review. Actual semantic fragment admission, selective repair, fixed-input real model acceptance and deployment remain OPEN.
 
 - #781: #785 merged. Final-row provenance limitations notice candidate pending CI/review. Actual note-level semantic admission, low-evidence repair/stop, private fixed-input model validation and production deployment remain open.
+
+- #786 merged. #781 private report confirmation integration candidate; actual authorized transport binding, fixed-input semantic validation, all-negative bounded repair/stop and real rollout remain OPEN.
