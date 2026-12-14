@@ -587,3 +587,81 @@ def test_private_confirmation_not_forwarded_to_restricted_synthesis(monkeypatch)
         assert "event_window" not in reports[-1]
         assert len(reports[-1]["ev"]) == 3
     assert len(reports) == 2 and not attempts
+
+
+def test_confirmed_no_support_stop_only_for_fully_represented_authorized_rows(monkeypatch, caplog):
+    from agent.utils.report_evidence_review import HighRejectionPilot
+
+    monkeypatch.setenv("SRAF_EVIDENCE_TRACE", "1")
+    monkeypatch.setenv("REPORT_EVIDENCE_REVIEW_MODEL_ID", "primary-fixture")
+    monkeypatch.setenv("SRAF_REPORT_REVIEW_MAX_CALLS", "4")
+    monkeypatch.setenv("SRAF_REPORT_REVIEW_BATCH_ITEMS", "125")
+    for scenario in ("stop", "shadow", "not_granted", "partial_selection",
+                     "truncated", "unlimited_row", "disagree", "revoked",
+                     "incomplete", "default"):
+        caplog.clear()
+        monkeypatch.setenv("SRAF_REPORT_EVIDENCE_REVIEW", "shadow" if scenario == "shadow" else "on")
+        monkeypatch.setenv("REPORT_MAX_EVIDENCE_SNIPS", "2" if scenario == "partial_selection" else "10")
+        monkeypatch.setenv("REPORT_EV_NOTE_CHAR_LIMIT", "5" if scenario == "truncated" else "0")
+        monkeypatch.setenv("REPORT_EV_TITLE_CHAR_LIMIT", "0")
+        monkeypatch.setenv("REPORT_EV_NOTE_TOTAL_BUDGET", "0")
+        snippets = [_snippet(i, weak=True) for i in range(1, 4)]
+        annual = {"time_iso": "2023", "time_precision": "year",
+                  "date_start": "2023-01-01", "date_end": "2023-12-31",
+                  "source": "Event"}
+        for row in snippets:
+            row.update(match_scope="meta", structured_time_context=True,
+                       event_time_candidates=[annual.copy()],
+                       matched_event_time_candidates=[annual.copy()], date_iso="")
+        if scenario == "unlimited_row":
+            snippets[2] = _snippet(3)
+        mod, _ = _stub_report(monkeypatch, snippets, incomplete=scenario == "incomplete")
+        calls, confirmations = [], []
+
+        def primary(prompt, **kw):
+            data = json.loads(prompt)
+            calls.append(kw.get("stage"))
+            if kw.get("stage") == "evidence_review":
+                return json.dumps({"decisions": [
+                    {"ref_no": row["ref_no"], "relevant": False, "confidence": "high"}
+                    for row in data["ev"]
+                ]})
+            return "合成報告"
+
+        def confirm(prompt, **kw):
+            data = json.loads(prompt)
+            confirmations.append(data)
+            return json.dumps({"decisions": [
+                {"ref_no": row["ref_no"],
+                 "relevant": scenario == "disagree" and row["ref_no"] == 1,
+                 "confidence": "high"} for row in data["ev"]
+            ]})
+
+        monkeypatch.setattr(mod, "call_llm", primary)
+        pilot = HighRejectionPilot("independent-fixture", confirm, lambda *_: True,
+                                   lambda *_: not (scenario == "revoked" and confirmations),
+                                   allow_all_negative_stop=scenario != "not_granted")
+        with caplog.at_level(logging.WARNING, logger="sraf.report_evidence_trace"):
+            result = mod.ask_with_report("Synthetic question",
+                    **({} if scenario == "default" else {"_high_rejection_pilot": pilot}))
+        info = result["evidence_usage"]
+        event, = _logs(caplog)
+        if scenario == "stop":
+            assert calls == ["evidence_review"] and len(confirmations) == 1
+            assert info["llm_skipped_confirmed_no_support"] is True
+            assert info["review"]["removed"] == 3 and info["review"]["calls"] == 2
+            assert info["incoming"] == info["compressed"] == 3
+            assert info["llm_input"] == info["prompt_chars"] == 0
+            assert result["citations"] == result["used_uuids"] == []
+            assert result["refno_uuid_map"] == {}
+            assert "不代表指定期間沒有事件" in result["answer"]
+            assert event["report_llm_skipped_confirmed_no_support"] is True
+            assert event["counters"]["llm_input"] == event["counters"]["prompt_chars"] == 0
+        else:
+            assert calls == ["evidence_review", "report"]
+            assert not info.get("llm_skipped_confirmed_no_support")
+            assert info["review"]["removed"] == 0
+            assert len(result["citations"]) == (2 if scenario == "partial_selection" else 3)
+            assert len(confirmations) == (1 if scenario in ("shadow", "disagree", "revoked") else 0)
+            assert not event.get("report_llm_skipped_confirmed_no_support")
+        assert "SENSITIVE-" not in json.dumps(event)

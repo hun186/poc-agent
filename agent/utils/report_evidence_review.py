@@ -67,10 +67,12 @@ class HighRejectionPilot:
     fits_model: Callable[[str, str, str, int], bool] = field(repr=False)
     authorize: Callable[[str, str, str, int], bool] = field(repr=False)
     response_bytes: int = 60000
+    allow_all_negative_stop: bool = False
 
     def __post_init__(self):
         if (type(self.model) is not str or not 1 <= len(self.model) <= 128
                 or self.model != self.model.strip()
+                or type(self.allow_all_negative_stop) is not bool
                 or type(self.response_bytes) is not int
                 or not 256 <= self.response_bytes <= 60000
                 or not all(callable(fn) for fn in
@@ -222,6 +224,7 @@ def review_report_evidence(
     _joint_pilot: JointReviewPilot | None = None,
     _joint_observations: list[JointReviewObservation] | None = None,
     _high_rejection_pilot: HighRejectionPilot | None = None,
+    _allow_all_negative_stop: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Review by ref_no only. Whole-operation fallback avoids partial decisions.
 
@@ -398,12 +401,16 @@ def review_report_evidence(
     if proposed > len(baseline) * MAX_REJECT_RATIO:
         # Preserve the default fallback. An explicit private pilot may spend
         # ONE remaining call from the original wall/call/character budgets.
-        # Never apply an all-negative set here: no-evidence/recall handling is
-        # a separate admission decision. No partial confirmation is applied.
+        # All-negative is separately admitted by the ordinary report boundary
+        # only with explicit capability and complete candidate representation.
+        # Shadow still never applies a rejection. No partial confirmation.
         pilot = _high_rejection_pilot
         if (type(pilot) is not HighRejectionPilot or _joint_pilot is not None
                 or pilot.model == model or pilot.call_llm is call_llm_fn
-                or proposed == len(baseline) or proposed > per_batch
+                or (proposed == len(baseline) and not (
+                    pilot.allow_all_negative_stop is True
+                    and _allow_all_negative_stop is True))
+                or proposed > per_batch
                 or report["calls"] >= max_batches):
             return finish("fallback", "excessive_rejection", anomaly=True)
         try:
