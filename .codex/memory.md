@@ -134,3 +134,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - #785 MERGED 538cba251bee654dd437d4868f2832219d53e8cb; 12/12 Hosted; see decisions for #781.
 
 - #786 MERGED `a62402f61ecf2260661fb6cf10fbfa56b6fa453e`; 10/10 Hosted, 366 report/7 info pytest per Python version, clean 7687417015. #781 private confirmation synthesis candidate: see decisions.
+
+- #787 verified MERGED a43f61e211471b6fa70278a3ccf80a8db6be5d08, 9/9 Hosted, 369 pytest per Python version, clean 7687577161. #781 confirmed no-support stop candidate: explicit private pilot opt-in, complete untruncated all-limited report candidate representation, valid date window, two fully agreeing negative reviews, on mode only. No report call, zero citations/prompt, count-only skip flag; default and uncertain cases unchanged. Synthetic tests submitted, CI/review and live authorization/quality pending.
