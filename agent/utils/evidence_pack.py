@@ -182,6 +182,13 @@ def filter_ev_fields(ev: List[Dict[str, Any]], allow_fields: Set[str]) -> List[D
             row_allow = allow | {"tp", "d", "times"}
         else:
             row_allow = allow
+        # Topic provenance is part of the evidence boundary, not just an
+        # optional debug field. Keep weak markers and metadata-assisted
+        # matches even when a selector requests only note/ref_no.
+        if row.get("scope") in ("meta", "mixed"):
+            row_allow = row_allow | {"scope"}
+        if row.get("weak") is True or row.get("scope") == "meta":
+            row_allow = row_allow | {"weak", "scope"}
         row_order = [k for k in FIELD_ORDER if k in row_allow]
         slim: Dict[str, Any] = {}
 
