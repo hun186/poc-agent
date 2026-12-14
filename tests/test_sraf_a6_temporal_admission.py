@@ -670,3 +670,69 @@ def test_ordinary_gain_guides_actual_budgeted_planner_without_es():
             before = (len(review_calls), len(planner_calls))
             review_and_plan_ordinary(**kwargs)
             assert (len(review_calls), len(planner_calls)) == before
+
+
+def test_ordinary_pit_staging_never_converts_complete_batch_into_exact_total():
+    import pytest
+    from agent.es.arc_request_budget import ArcUnits
+    from agent.es.evidence_core.arc_relax_shadow import prepare_low_volume_pilot
+
+    raw = _hit([
+        _citation("美國 政策 出口管制 完整事件", "E1"),
+        _citation("美國 政策 年度候選", "E2"),
+        _citation("美國 政策 當日增補", "E1"),
+        _citation("美國 出口管制 當日增補", "E1"),
+    ], uuid="SYNTHETIC-PIT-SLICE", docid="pit-slice-one")
+    raw["_source"]["multidim_event_json"][0]["Event"][1].update(
+        time_iso="2023", time_precision="year")
+    outside = _hit([_citation("美國 出口管制 外部來源", "E1")],
+                   uuid="SYNTHETIC-OUTSIDE", docid="pit-slice-two")
+    hits, _ = parse_es_hits([raw, outside], query_for_snippet="美國 政策 出口管制",
+                            config=EvidenceBuildConfig())
+    groups = [{"美國"}, {"政策"}, {"出口管制"}]
+    counts = StrictSliceCounts()
+    baseline = collect_snippets(hits, date_from="2023-08-24", date_to="2023-08-24",
+                                term_groups=groups, min_groups_required=None,
+                                arc_counts=counts)
+    assert len(baseline) == 1 and baseline[0].source_hit_ordinal == 0
+    kwargs = dict(hits=hits, strict=baseline, groups=groups, counts=counts,
+                  pressure=CandidatePressure(returned=len(hits)),
+                  original_question="主題：美國\n請分析政策及出口管制",
+                  date_from="2023-08-24", date_to="2023-08-24", allowed_years=None,
+                  _retained_source_ordinals=frozenset({0}), _ordinary_probe_axes=(1, 2))
+    # Existing ordinary exact-primary-total mode still rejects unknown total.
+    old = ArcRequestBudget()
+    with bind_arc_budget((old, 1)):
+        observation, _, rows, status = prepare_low_volume_pilot(**kwargs)
+        assert rows == () and status == "primary_or_scan_not_exhausted"
+        assert observation["candidate_total"] is None
+    # Private complete returned-slice staging is distinct; no model or IO.
+    arc = ArcRequestBudget()
+    with bind_arc_budget((arc, 1)):
+        observation, _, rows, status = prepare_low_volume_pilot(
+            **kwargs, _ordinary_complete_pit_batch=True)
+        assert status == "pilot_candidate_prepared"
+        assert observation["scope"] == "ordinary_complete_pit_slice_not_corpus_total"
+        assert observation["candidate_total_relation"] == "unknown"
+        assert observation["candidate_total"] is None
+        assert len(rows) == 2
+        assert all(row.source_hit_ordinal == 0 and row.weak_evidence for row in rows)
+        assert all("當日增補" in row.text for row in rows)
+        assert arc.snapshot()[0].llm_calls == arc.snapshot()[0].es_calls == 0
+        assert arc.snapshot()[0].slices == 1
+    # A flag is not a receipt; no mixed mode, fabricated exact total, partial
+    # batch count, zero baseline, missing probe or unbounded source subset.
+    for changes in (
+            {"_complete_pit_batch": True},
+            {"pressure": CandidatePressure("eq", 2, 2)},
+            {"pressure": CandidatePressure(returned=1)},
+            {"strict": []},
+            {"_ordinary_probe_axes": None},
+            {"_ordinary_gap_axes": (2,)},
+            {"_retained_source_ordinals": None}):
+        denied = ArcRequestBudget()
+        with bind_arc_budget((denied, 1)):
+            with pytest.raises(ValueError, match="invalid_ordinary_pit_scope"):
+                prepare_low_volume_pilot(
+                    **dict(kwargs, **changes), _ordinary_complete_pit_batch=True)
+        assert denied.snapshot()[0] == ArcUnits()
