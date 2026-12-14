@@ -548,3 +548,42 @@ def test_private_confirmation_pipeline_denied_scopes_preserve_legacy_fallback(mo
         review = result["evidence_usage"]["review"]
         assert review["status"] == "fallback"
         assert review["removed"] == 0 and review["calls"] == 1
+
+
+def test_private_confirmation_not_forwarded_to_restricted_synthesis(monkeypatch):
+    import time
+    from agent.utils.report_evidence_review import HighRejectionPilot
+
+    monkeypatch.setenv("SRAF_REPORT_EVIDENCE_REVIEW", "on")
+    monkeypatch.setenv("REPORT_MAX_EVIDENCE_SNIPS", "10")
+    mod, _ = _stub_report(monkeypatch, [])
+    attempts, reports = [], []
+
+    def forbidden(*args, **kwargs):
+        attempts.append(True)
+        raise AssertionError("unexpected confirmation capability use")
+
+    pilot = HighRejectionPilot("independent-fixture", forbidden, forbidden, forbidden)
+
+    def synthesis(prompt, **kwargs):
+        reports.append(json.loads(prompt))
+        return "合成受限報告"
+
+    for frozen in (True, False):
+        payload = {
+            "question": "Synthetic question",
+            "evidence_snippets": [_snippet(i) for i in range(1, 4)],
+            "time_range": {"date_from": "2023-08-24", "date_to": "2023-08-24"},
+            "stats": {},
+        }
+        result = mod._generate_report_from_payload(
+            payload, "Synthetic question", "Synthetic question", {},
+            time.perf_counter(), report_call=synthesis,
+            _a9_frozen_replay=frozen, nround_progress=None if frozen else {},
+            _high_rejection_pilot=pilot,
+        )
+        assert result["evidence_usage"]["review"]["calls"] == 0
+        assert len(result["citations"]) == 3
+        assert "event_window" not in reports[-1]
+        assert len(reports[-1]["ev"]) == 3
+    assert len(reports) == 2 and not attempts
