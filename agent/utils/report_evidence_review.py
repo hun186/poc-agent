@@ -50,6 +50,31 @@ JOINT_SYSTEM_PROMPT = SYSTEM_PROMPT.replace(
 """
 
 
+# Candidate: a second, separately authorized callback may confirm an excessive
+# rejection proposal. No default transport, public option or automatic caller.
+HIGH_REJECTION_PROMPT = SYSTEM_PROMPT + """
+這是獨立複查。逐段重新判定，不得假設前一次判定正確。
+日期不確定、背景、反例或間接支持皆應保留；只有明確完全無關才高信心否決。
+"""
+
+@dataclass(frozen=True, repr=False)
+class HighRejectionPilot:
+    """Private composition only; the trusted caller must verify independence."""
+    model: str
+    call_llm: Callable[..., str] = field(repr=False)
+    fits_model: Callable[[str, str, str, int], bool] = field(repr=False)
+    authorize: Callable[[str, str, str, int], bool] = field(repr=False)
+    response_bytes: int = 60000
+
+    def __post_init__(self):
+        if (type(self.model) is not str or not 1 <= len(self.model) <= 128
+                or self.model != self.model.strip()
+                or type(self.response_bytes) is not int
+                or not 256 <= self.response_bytes <= 60000
+                or not all(callable(fn) for fn in
+                           (self.call_llm, self.fits_model, self.authorize))):
+            raise ValueError("invalid_high_rejection_pilot")
+
 @dataclass(frozen=True, repr=False)
 class JointReviewPilot:
     """Explicit trusted test/server composition; never a public Job option."""
@@ -194,6 +219,7 @@ def review_report_evidence(
     timeout_seconds: float = 75.0,
     _joint_pilot: JointReviewPilot | None = None,
     _joint_observations: list[JointReviewObservation] | None = None,
+    _high_rejection_pilot: HighRejectionPilot | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Review by ref_no only. Whole-operation fallback avoids partial decisions.
 
@@ -366,7 +392,61 @@ def review_report_evidence(
     proposed = len(rejected)
     report["proposed_removed"] = proposed
     if proposed > len(baseline) * MAX_REJECT_RATIO:
-        return finish("fallback", "excessive_rejection", anomaly=True)
+        # Preserve the default fallback. An explicit private pilot may spend
+        # ONE remaining call from the original wall/call/character budgets.
+        # Never apply an all-negative set here: no-evidence/recall handling is
+        # a separate admission decision. No partial confirmation is applied.
+        pilot = _high_rejection_pilot
+        if (type(pilot) is not HighRejectionPilot or _joint_pilot is not None
+                or pilot.model == model or pilot.call_llm is call_llm_fn
+                or proposed == len(baseline) or proposed > per_batch
+                or report["calls"] >= max_batches):
+            return finish("fallback", "excessive_rejection", anomaly=True)
+        try:
+            confirmation_prompt = serialized([
+                row for row in prompts if row["ref_no"] in rejected
+            ])
+            # Bound response capacity conservatively; no token claim.
+            needed = max(256, len(_compact({"decisions": [
+                {"ref_no": ref, "relevant": False, "confidence": "medium"}
+                for ref in sorted(rejected)
+            ]}).encode("utf-8")) * 2 + 128)
+            def confirmation_live():
+                return (time.monotonic() - began < MAX_WALL_SECONDS
+                        and pilot.fits_model(pilot.model, confirmation_prompt,
+                                             HIGH_REJECTION_PROMPT,
+                                             pilot.response_bytes) is True
+                        and time.monotonic() - began < MAX_WALL_SECONDS
+                        and pilot.authorize(pilot.model, confirmation_prompt,
+                                            HIGH_REJECTION_PROMPT,
+                                            pilot.response_bytes) is True
+                        and time.monotonic() - began < MAX_WALL_SECONDS)
+            if (len(confirmation_prompt) > char_cap
+                    or needed > pilot.response_bytes or not confirmation_live()):
+                return finish("fallback", "excessive_rejection", anomaly=True)
+            remaining = MAX_WALL_SECONDS - (time.monotonic() - began)
+            if remaining <= 0:
+                return finish("fallback", "excessive_rejection", anomaly=True)
+            report["calls"] += 1
+            report["batches"] += 1
+            report["input_chars"] += len(confirmation_prompt)
+            response = pilot.call_llm(
+                confirmation_prompt, system_prompt=HIGH_REJECTION_PROMPT,
+                extra_params={"options": {"temperature": 0}},
+                timeout=min(remaining, max(0.1, timeout_seconds)),
+                model=pilot.model, stage="evidence_review",
+            )
+            if (not confirmation_live() or type(response) is not str
+                    or len(response.encode("utf-8")) > pilot.response_bytes):
+                return finish("fallback", "excessive_rejection", anomaly=True)
+            # Strict duplicate-key validation for the extra verdict.
+            validated = json.loads(response, object_pairs_hook=_unique_pairs)
+            confirmed = _parse_decisions(_compact(validated), sorted(rejected))
+            if (confirmed != rejected
+                    or time.monotonic() - began >= MAX_WALL_SECONDS):
+                return finish("fallback", "excessive_rejection", anomaly=True)
+        except Exception:
+            return finish("fallback", "excessive_rejection", anomaly=True)
     if selected_mode == "shadow":
         if joint:
             if (time.monotonic() - began >= MAX_WALL_SECONDS
@@ -382,6 +462,11 @@ def review_report_evidence(
                       anomaly=proposed > len(baseline) * ANOMALY_REJECT_RATIO)
 
     kept = [row for row in baseline if row["ref_no"] not in rejected]
+    # Commit only while the independently confirmed high-rejection proposal
+    # still fits the original wall budget, including local response parsing.
+    if (proposed > len(baseline) * MAX_REJECT_RATIO
+            and time.monotonic() - began >= MAX_WALL_SECONDS):
+        return finish("fallback", "excessive_rejection", anomaly=True)
     report["after"] = len(kept)
     report["removed"] = proposed
     report["status"] = "applied"
