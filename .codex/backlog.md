@@ -143,17 +143,8 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 
 - #795 merged. Next private ordinary gain advisory candidate: fixed reasons for confirmed remaining gaps, changed approach on no observed gain, uncertain/unobserved and reviewed floors; read-only existing parent budget/time checks. Trusted coordinator must bind receipt to current request/round; no planner integration, new ES call, semantic admission, stop decision or deployment. Independent quality, private canonical bridge, actual model transport and full loop remain OPEN.
 
-- Private bound ordinary gain coordinator: same-invocation joint producer and local receipt, ordered exact frozen input, parent/ARC identity and current round, one nonrefundable observation attempt per parent round, final authorization and clock/round/strategy/report checks. No new model slot, planner/ES execution, public route, stop authority or production adoption. Trusted parent/child ownership and canonical source selection remain caller obligations; advice can become stale. Synthetic regression submitted; Hosted CI and formal review pending.
+- #797–#803 merged: private owner-bound ordinary PIT replay/joint review and coordinator-owned next-round advice; actual disposable ES paired benchmark confirms three changed replans but no final coverage gain, +9 joint callbacks, one on already sufficient first round. Private real canonical caller, actual transport/model egress, quality/cost, production and operational acceptance remain OPEN. Full prior history and archive references preserved in exact archive below.
 
-- #797 merged. Next #781 guided planner candidate uses independent request-wide history and exact-prompt grants; actual canonical caller, owner/transport authorization, ES execution, quality and full paired E2E remain OPEN.
+- [ ] Candidate: omit optional ordinary joint review when complete current grant alone meets all exact target evidence/source minima; preserve owner/receipt/deadline/commit and default fallback. Unit/integration and real paired acceptance CI/formal review pending; expect sufficient case 0 optional calls, exact report projection parity and guidance still exercised in insufficient cases. Next consider cumulative sufficiency, repeat no-gain/uncertain suppression only with measured comparable quality/cost; no automatic production activation.
 
-- #798 merged; separate ordinary PIT returned-slice staging candidate; receipt/owner binding, coordinator adoption, actual ES and full E2E remain OPEN.
-
-- #799 merged; actual owner-bound PIT replay candidate, joint producer binding and coordinator-owned next-round adoption remain OPEN; private quality/transport/operational gates unchanged.
-- Exact previous backlog archived in `.codex/archive/backlog.md-20261214-pr800-pre-compaction.md` at `65c68dbc9659466618c74fada3ced207d2e64d3a`, blob `5ab704f5a5e2de4176e9e118fd88fce8dd30dad2`, exact content/sha verified before rewrite.
-
-- #800 merged; same-invocation PIT joint review candidate, coordinator-owned plan/ledger and next-round execution remain OPEN; actual private quality/transport/live acceptance gates unchanged.
-
-- #801 merged; private coordinator-owned PIT pilot candidate with actual existing next-round executor. CI/review, authorized real model/ES paired quality/cost, production policy and runtime remain OPEN.
-
-- #802 merged; real disposable ES ordinary PIT A/B benchmark candidate. Verify fresh CI/review, measured hint execution, insufficient and parity cases; actual private model cost, quality, avoidable review and production gates OPEN.
+- Exact previous backlog: `.codex/archive/backlog.md-20261215-pr803-pre-compaction.md` at archive commit `8e5e3fcf625c6de76b66cd8bac032750359a028b`; original blob and decoded content verified before active compaction. Earlier archive links and all detailed historical receipts remain in that exact archive.

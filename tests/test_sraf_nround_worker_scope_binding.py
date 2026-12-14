@@ -1281,6 +1281,7 @@ def test_ordinary_pit_pilot_executes_coordinator_owned_next_round(monkeypatch, m
     budget = RequestAdmissionBudget(total_seconds=180, generation_reserve_seconds=60,
                                     clock=lambda: 0.0)
     planner_calls, grants, reviews, checkpoints = [], [], [], []
+    review_authorizations = []
     active = [True]
 
     def planner_call(prompt, *, system_prompt):
@@ -1339,6 +1340,7 @@ def test_ordinary_pit_pilot_executes_coordinator_owned_next_round(monkeypatch, m
     es = FakeES(_page([first]), _page([second]))
 
     def review_grant(job, constraints, request):
+        review_authorizations.append(request)
         assert job is binding._job and constraints is scope
         assert request.source_ids == ("private-pit-loop-a",)
         return mode != "review_denied"
@@ -1402,6 +1404,10 @@ def test_ordinary_pit_pilot_executes_coordinator_owned_next_round(monkeypatch, m
     elif mode == "first_sufficient":
         assert result.progress["termination"] == "SUFFICIENT"
         assert len(result.rounds) == 1 and planner_calls == [] and grants == []
+        assert reviews == [] and review_authorizations == []
+        assert len(es.searches) == 1 and binding.safe_audit()["rounds_attested"] == 1
+        assert c.history[0].coverage_sufficient
+        assert len(result._report_rows) == 3
     else:
         assert len(result.rounds) == 1 and len(es.searches) == 1
         assert not result.progress["ready_for_external_report_generation"]

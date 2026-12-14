@@ -463,8 +463,14 @@ def main(argv=None):
         print(json.dumps(report, sort_keys=True))
         if args.ordinary_pit_pair:
             paired = report["controlled_ordinary_pit_pair"]
+            sufficient = [p for p in paired["cases"] if p["scenario"] == "sufficient"]
             if (not paired["all_attempts_comparable"] or not paired["joint_exercised"]
-                    or not paired["guided_replans"]):
+                    or not paired["guided_replans"]
+                    or any(p["unneeded_first_sufficient_joint"] for p in paired["cases"])
+                    or len(sufficient) != 1
+                    or not sufficient[0]["baseline"]["first_round_sufficient"]
+                    or not sufficient[0]["candidate"]["first_round_sufficient"]
+                    or sufficient[0]["exact_report_projection_parity"] is not True):
                 return 2
         if args.multi_round and not all(report[key]["all_attempts_comparable"] for key in (
                 "controlled_multiround", "controlled_cooperative_multiround")):
