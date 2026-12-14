@@ -155,3 +155,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - Private bound ordinary gain coordinator: same-invocation joint producer and local receipt, ordered exact frozen input, parent/ARC identity and current round, one nonrefundable observation attempt per parent round, final authorization and clock/round/strategy/report checks. No new model slot, planner/ES execution, public route, stop authority or production adoption. Trusted parent/child ownership and canonical source selection remain caller obligations; advice can become stale. Synthetic regression submitted; Hosted CI and formal review pending.
 
 - #797 merged. Next #781 guided planner candidate uses independent request-wide history and exact-prompt grants; actual canonical caller, owner/transport authorization, ES execution, quality and full paired E2E remain OPEN.
+
+- #798 merged; separate ordinary PIT returned-slice staging candidate; receipt/owner binding, coordinator adoption, actual ES and full E2E remain OPEN.

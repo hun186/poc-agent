@@ -331,7 +331,8 @@ def prepare_low_volume_pilot(hits, strict, groups, *, counts, pressure,
                              original_question, date_from, date_to, allowed_years,
                              _complete_pit_batch: bool = False, _facet_plan=None,
                              _retained_source_ordinals=None, _ordinary_gap_axes=None,
-                             _ordinary_probe_axes=None):
+                             _ordinary_probe_axes=None,
+                             _ordinary_complete_pit_batch: bool = False):
     """Private candidate preparation, not authorization or a live selection.
 
     Return the existing counterfactual counts and identities plus a narrower
@@ -340,10 +341,25 @@ def prepare_low_volume_pilot(hits, strict, groups, *, counts, pressure,
     plan with complete aspect mapping and independent candidate sources,
     can replace the legacy zero fallback in a complete PIT batch.
     Ordinary/offline zero behavior is unchanged. Linked event dates remain mandatory.
+    The separate ordinary PIT staging option requires an externally verified
+    complete returned batch, unknown corpus total, a nonempty strict baseline
+    and speculative probe axes. It does not accept a deep plan or attest the PIT,
+    and its candidates are not admitted Evidence. No runtime caller yet.
     Reject inconsistent proposals rather than change the candidate order.
     No caller may treat this as rollout permission.
     """
     identities, rows = [], []
+    if type(_ordinary_complete_pit_batch) is not bool:
+        raise ValueError("invalid_ordinary_pit_scope")
+    if _ordinary_complete_pit_batch and (
+            _complete_pit_batch is not False or _facet_plan is not None
+            or _retained_source_ordinals is None or not strict
+            or _ordinary_probe_axes is None or _ordinary_gap_axes is not None
+            or type(pressure) is not CandidatePressure
+            or pressure.relation != "unknown" or pressure.total is not None
+            or type(pressure.returned) is not int
+            or not 1 <= pressure.returned == len(hits) <= MAX_HITS):
+        raise ValueError("invalid_ordinary_pit_scope")
     if _retained_source_ordinals is not None and (
             _complete_pit_batch is not False or _facet_plan is not None
             or type(_retained_source_ordinals) is not frozenset
@@ -395,6 +411,8 @@ def prepare_low_volume_pilot(hits, strict, groups, *, counts, pressure,
         date_to=date_to, allowed_years=allowed_years,
         _offline_candidates=identities, _private_candidate_rows=rows,
         _facet_plan=_facet_plan, _retained_source_ordinals=_retained_source_ordinals)
+    if _ordinary_complete_pit_batch:
+        observation["scope"] = "ordinary_complete_pit_slice_not_corpus_total"
     if observation["status"] != "observed_relaxation":
         return observation, identities, (), "no_observation"
     if (not strict and not zero_takeover) or (_facet_plan is None and len(strict) >= TARGET_STRICT):
@@ -403,7 +421,7 @@ def prepare_low_volume_pilot(hits, strict, groups, *, counts, pressure,
     # exact ES corpus total. Keep that scope separate from ordinary replay.
     exhausted = (
         pressure.relation == "unknown" and pressure.total is None
-        if _complete_pit_batch is True else
+        if _complete_pit_batch is True or _ordinary_complete_pit_batch else
         pressure.relation == "eq" and type(pressure.total) is int
         and pressure.total == pressure.returned
     )
