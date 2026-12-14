@@ -71,6 +71,9 @@ class RequestAdmissionBudget:
         self._report_generation_claimed = False
         self._optional_es_last_round = 0
         self._optional_es_used = 0
+        # Private request-local observation attempt, not a resource grant.
+        self._ordinary_gain_round = 0
+        self._ordinary_gain_arc = None
 
     def _read_time(self) -> float:
         value = self._clock()
@@ -244,6 +247,48 @@ class RequestAdmissionBudget:
             self._optional_es_last_round = round_number
             self._optional_es_used += 1
             return True
+
+    def _ordinary_gain_current_locked(self, arc, round_number, *, admission):
+        try:
+            now = self._read_time()
+        except Exception:
+            return False
+        from agent.es.arc_request_budget import OPTIONAL_MODEL_MIN_REMAINING_SECONDS
+        remaining = self._retrieval_end - now
+        return (now >= self._start and self._used["round"] == round_number
+                and self._strategy_claimed_after < round_number
+                and not self._report_generation_claimed
+                and (self._ordinary_gain_arc is None or self._ordinary_gain_arc is arc)
+                and (remaining >= OPTIONAL_MODEL_MIN_REMAINING_SECONDS
+                     if admission else remaining > 0))
+
+    def _claim_ordinary_gain_review(self, arc, round_number):
+        """One private observation attempt per round; no IO or resource grant.
+
+        Bind to the same request-owned ARC object for subsequent rounds.
+        Failed review attempts are not replayed. Never call the ARC child
+        under this lock; its optional model reservation remains independent.
+        """
+        from agent.es.arc_request_budget import ArcRequestBudget
+        if (type(arc) is not ArcRequestBudget or type(round_number) is not int
+                or round_number < 1):
+            return False
+        with self._lock:
+            if (self._ordinary_gain_round >= round_number
+                    or not self._ordinary_gain_current_locked(
+                        arc, round_number, admission=True)):
+                return False
+            self._ordinary_gain_arc = arc
+            self._ordinary_gain_round = round_number
+            return True
+
+    def _ordinary_gain_review_current(self, arc, round_number, *, admission=False):
+        """Check the same claimed attempt remains current, without spending."""
+        with self._lock:
+            return (self._ordinary_gain_arc is arc
+                    and self._ordinary_gain_round == round_number
+                    and self._ordinary_gain_current_locked(
+                        arc, round_number, admission=admission))
 
     def optional_model_window_open(self, *, admission: bool = True) -> bool:
         """Read-only ARC time fence, using the original request clock.
