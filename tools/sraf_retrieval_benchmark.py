@@ -472,6 +472,12 @@ def main(argv=None):
                     or not all(p["identity_metrics"] is not None
                                and p["identity_metrics"]["first_source_parity"]
                                and p["identity_metrics"]["first_canonical_pair_parity"]
+                               and p["group_counterfactual"]["baseline"] is not None
+                               and p["group_counterfactual"]["baseline"] ==
+                                   p["group_counterfactual"]["candidate"]
+                               and set(p["group_counterfactual"]["baseline"]["variants"]) ==
+                                   {"original", "grouped_aliases", "entity_export_facet"}
+                               and p["group_counterfactual"]["baseline"]["ledger_committed"] is False
                                for p in lexical["cases"])):
                 return 2
             sufficient = [p for p in paired["cases"] if p["scenario"] == "sufficient"]

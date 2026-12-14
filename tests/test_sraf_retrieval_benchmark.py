@@ -831,3 +831,39 @@ def test_lexical_stage_counts_distinguish_parser_loss_and_semantic_rejection():
         "assessed_not_approved": 1,
     }
     assert all(value == 0 for value in _stage_counts(set(), {a}, {a}, {a}, {a}, {"s1"}).values())
+
+
+def test_lexical_group_variants_preserve_anchor_and_distinguish_missing_axis():
+    from agent.es.evidence_core.topic_match import match_topic
+    from tools.sraf_benchmark_ordinary_pit import _lexical_group_variants
+    groups = dict(_lexical_group_variants("青岬區"))
+    text = "青岬區出口許可：設備申請遭駁回。"
+    assert not match_topic(text, "", "", groups["original"])[0]
+    assert not match_topic(text, "", "", groups["grouped_aliases"])[0]
+    assert match_topic(text, "", "", groups["entity_export_facet"])[0]
+    assert match_topic("青岬區出口許可課程預告", "", "", groups["entity_export_facet"])[0]
+    assert not match_topic("別區出口許可", "", "", groups["entity_export_facet"])[0]
+
+
+def test_lexical_group_counterfactual_uses_existing_builder_without_commit(monkeypatch):
+    from tools.sraf_benchmark_ordinary_pit import (
+        _ENV, _lexical_group_counterfactual, generate_ordinary_lexical_fixture,
+    )
+    for key, value in _ENV.items():
+        monkeypatch.setenv(key, value)
+    docs, cases, _ = generate_ordinary_lexical_fixture()
+    for case in cases:
+        # Unit-only synthetic source rows; hosted benchmark uses actual PIT hits.
+        hits = [{"_id": d["uuid"], "_index": "fixture", "_source": d}
+                for d in docs if d["uuid"] in case.ids]
+        result = _lexical_group_counterfactual(case, hits, "fixture")
+        assert result["ledger_committed"] is False
+        assert result["actual_provider_calls"] == 0
+        for variant in result["variants"].values():
+            assert variant["lexical_positive"]["canonical"] <= variant["lexical_positive"]["authored"]
+            assert variant["lexical_negative"]["canonical"] <= variant["lexical_negative"]["authored"]
+        expected = "lexical_positive" if case.scenario == "lexical_opportunity" else "lexical_negative"
+        assert result["variants"]["original"][expected]["date_eligible"] == 2
+        assert result["variants"]["original"][expected]["strict_topic_eligible"] == 0
+        assert result["variants"]["grouped_aliases"][expected]["strict_topic_eligible"] == 0
+        assert result["variants"]["entity_export_facet"][expected]["strict_topic_eligible"] == 2

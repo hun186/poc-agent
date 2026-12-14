@@ -19,7 +19,7 @@ from elasticsearch import helpers
 from agent.adaptive_retrieval.contracts import DateWindow, QueryConstraints
 from agent.adaptive_retrieval.coordinator import AdaptiveRequestCoordinator
 from agent.adaptive_retrieval.coverage_evaluator import RequestWideCoverageEvaluator
-from agent.adaptive_retrieval.evidence_ledger import _digest
+from agent.adaptive_retrieval.evidence_ledger import _digest, _project_built_evidence
 from agent.adaptive_retrieval.planner import AdaptiveRetrievalPlanner
 from agent.adaptive_retrieval.request_budget import RequestAdmissionBudget
 from agent.adaptive_retrieval.trusted_execution_loop import (
@@ -27,7 +27,10 @@ from agent.adaptive_retrieval.trusted_execution_loop import (
 )
 from agent.adaptive_retrieval.worker_scope_binding import WorkerScopeBinding
 from agent.es.mock_es_client import MAPPING, MOCK_INDEX
+from agent.es.evidence_core.builder import build_hits_and_evidence
 from agent.es.evidence_core.models import EvidenceBuildConfig
+from agent.es.evidence_core.snippet import build_evidence_snippet
+from agent.es.evidence_core.topic_match import match_topic
 from agent.es.evidence_core.parser import parse_es_hits
 from api.services.report_job_store import ReportJob
 from tools.sraf_benchmark_corpus import _doc
@@ -280,6 +283,99 @@ def _lexical_stage_diagnostic(case, result, index, target_names, semantic_receip
             "parser_replayed_after_timing": True, "targets": targets}
 
 
+def _lexical_group_variants(entity):
+    """Frozen query-side hypotheses; independent of authored truth and hits."""
+    vocabulary = dict(_VOCAB)
+    export = {"出口管制", *vocabulary["出口管制"]}
+    return (
+        ("original", [{entity}, {"政策"}, {"出口管制"}]),
+        ("grouped_aliases", [{entity}, {"政策", *vocabulary["政策"]}, export]),
+        ("entity_export_facet", [{entity}, set(export)]),
+    )
+
+
+def _lexical_group_counterfactual(case, hits, index):
+    """Replay the existing builder/projection on the SAME first-round hits.
+
+    No coordinator, semantic callback, witness, ledger commit, or report
+    handoff. Independent labels describe potential assessment candidates,
+    not approved evidence. Output contains counts only.
+    """
+    truth = {(identity, text): labels for text, (identity, labels) in case.truth.items()}
+    lexical = {key for key in truth if key[0].startswith("ordinary-lexical-")}
+    positives = {key for key in lexical if truth[key][3] == "supports"}
+    negatives = {key for key in lexical if truth[key][3] == "not_support"}
+    _require(len(lexical) == 2 and positives | negatives == lexical
+             and not positives & negatives, "ordinary_pit_truth_violation")
+    _require(all(h["_index"] == index and h["_id"] in case.ids
+                 for h in hits), "ordinary_pit_source_violation")
+    parsed, _ = parse_es_hits(deepcopy(hits), query_for_snippet=case.question,
+                              config=EvidenceBuildConfig())
+    dated = {}
+    for doc in parsed:
+        ordinal = doc.source_hit_ordinal
+        _require(0 <= ordinal < len(hits), "ordinary_pit_source_violation")
+        for citation in doc.citations:
+            key = (hits[ordinal]["_id"], citation.text)
+            row = build_evidence_snippet(doc, citation, date_from=case.date, date_to=case.date)
+            if row is not None:
+                dated[key] = (row, doc)
+    variants, original = {}, None
+    for name, groups in _lexical_group_variants(case.entity):
+        strict = {key for key, (row, doc) in dated.items()
+                  if match_topic(row.text, doc.subject, doc.article_title, groups)[0]}
+        _, rows, _ = build_hits_and_evidence(
+            deepcopy(hits), date_from=case.date, date_to=case.date,
+            effective_terms=sorted(set().union(*groups)), term_groups=groups,
+            query_for_snippet=case.question, original_question=case.question,
+            include_source_hit_ordinal=True)
+        built = set()
+        for row in rows:
+            ordinal = row.get("__sraf_source_hit_ordinal")
+            _require(type(ordinal) is int and 0 <= ordinal < len(hits),
+                     "ordinary_pit_source_violation")
+            built.add((hits[ordinal]["_id"], row["text"]))
+        # Existing canonical projection, explicitly incomplete/uncommittable.
+        private = {}
+        observation = _project_built_evidence(
+            hits, rows, date_from=case.date, date_to=case.date,
+            complete=False, private_evidence=private)
+        sources = {_digest((index, hit["_id"])): hit["_id"] for hit in hits}
+        canonical = {(sources[pair[1]], passage.text) for pair, passage in private.items()}
+        _require(not observation.complete and canonical <= built
+                 and all(p.date_iso == case.date for p in private.values())
+                 and all(source in case.ids for source, _ in canonical),
+                 "ordinary_pit_truth_violation")
+        if original is None:
+            original = canonical
+        variants[name] = {
+            "all_builder_source_text_pairs": len(built),
+            "all_canonical_source_text_pairs": len(canonical),
+            "canonical_added_vs_original": len(canonical - original),
+            "canonical_removed_vs_original": len(original - canonical),
+            "lexical_positive": {
+                "authored": len(positives), "date_eligible": len(positives & dated.keys()),
+                "strict_topic_eligible": len(positives & strict),
+                "builder": len(positives & built), "canonical": len(positives & canonical),
+            },
+            "lexical_negative": {
+                "authored": len(negatives), "date_eligible": len(negatives & dated.keys()),
+                "strict_topic_eligible": len(negatives & strict),
+                "builder": len(negatives & built), "canonical": len(negatives & canonical),
+            },
+            "canonical_export_truth_positive": sum(
+                truth.get(key, ("", "", "", ""))[3] == "supports" for key in canonical),
+            "canonical_export_truth_negative": sum(
+                truth.get(key, ("", "", "", ""))[3] == "not_support" for key in canonical),
+            "canonical_export_truth_unclassified": sum(
+                truth.get(key, ("", "", "", ""))[3] not in ("supports", "not_support")
+                for key in canonical),
+        }
+    return {"scope": "first_round_fixed_hits_offline_uncommitted",
+            "actual_provider_calls": 0, "ledger_committed": False,
+            "variants": variants}
+
+
 def _proposal(receipts):
     """Same query-side deterministic policy; no fixture truth or hits."""
     vocabulary = dict(_VOCAB)
@@ -443,6 +539,8 @@ def _arm(client, index, case, known, enabled, *, identity_receipt=None):
                 identity_receipt["first_support"] = identity_receipt["final_support"]
             identity_receipt["lexical_stage_diagnostic"] = _lexical_stage_diagnostic(
                 case, result, index, target_names, semantic_receipts, evaluator._support)
+            identity_receipt["group_counterfactual"] = _lexical_group_counterfactual(
+                case, list(result.rounds[0].hits), index)
     projection = None
     if completed and progress["termination"] == "SUFFICIENT":
         projection = {(row.doc_id, row.passage.text) for row in result._report_rows}
@@ -520,6 +618,10 @@ def run_ordinary_pit_pairs(client, *, lexical_challenge=False):
                               "stage_diagnostics": {
                                   "baseline": identities[False].get("lexical_stage_diagnostic"),
                                   "candidate": identities[True].get("lexical_stage_diagnostic"),
+                              },
+                              "group_counterfactual": {
+                                  "baseline": identities[False].get("group_counterfactual"),
+                                  "candidate": identities[True].get("group_counterfactual"),
                               }} if lexical_challenge else {}),
                           "baseline": a, "candidate": b, "comparable": comparable,
                           "first_round_parity": parity,
