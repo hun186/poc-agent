@@ -129,3 +129,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - [ ] Fixed reviewer replay candidate #782: Hosted CI and formal review, then private fixed-input model comparison. [ ] Adaptive high-rejection safeguard with bounded independent recheck; preserve unknown/error fallback. [ ] #393 date precision and title/fragment matching; preserve valid Event without Timeline. [ ] #406/#399/#413/#397 stable lexical inputs, facet repair and low-evidence abstention. [ ] Field selection timeout, Markdown table rendering, OFF1S FD churn. No live deployment or TLS authority.
 
 - #781 progress: #782 synthetic replay and #783 private confirmation MERGED (see memory). Private fixed-input quality and production wiring remain OPEN. P0-C provenance packing/prompt candidate; still need deterministic date/fragment support checks and bounded repair, no blanket coarse-time deletion.
+
+- #784 provenance safeguard merged; #781 deterministic query-window advisory candidate pending CI/review. Actual semantic fragment admission, selective repair, fixed-input real model acceptance and deployment remain OPEN.
