@@ -160,10 +160,7 @@ A new private offline comparator composes the actual legacy fallback worker and 
 
 - Exact previous known_issues: `.codex/archive/known_issues.md-20261215-pr803-pre-compaction.md` at archive commit `8e5e3fcf625c6de76b66cd8bac032750359a028b`; original blob and decoded content verified before active compaction. Earlier archive links and all detailed historical receipts remain in that exact archive.
 
-- Ordinary lexical challenge is controlled synthetic truth on disposable ES; different vocabulary may still return identical complete PIT candidates or fail canonical lexical matching. Identity deltas do not prove actual LLM quality, exhaustive corpus recall, provider costs or production readiness. Candidate not yet executed; Hosted validation required. #804 exact-head verification and branch protection 403 documented in memory and #781.
 
-- #805 evidence indicates first-round ES source recall for fixed lexical fixture but no incremental canonical support; cause not established. Benchmark-only parser replay uses same default config after measured retrieval, actual scalar callback observations on unique authored singleton texts, final source-level support (not exact committed text proof). No general provenance inference, production data, live LLM or runtime relaxation. Pending CI/review.
+- #805–#808 establish lexical admission loss and potential facet recovery only on fixed synthetic data. Actual LLM accuracy, latency, cost, representative quality and production remain open; offline exact verdict reuse is not a live cache or provider savings.
 
-- #806 real ES lexical fixture confirms Parser-to-semantic loss, not yet exact rejection rule. Counterfactual uses fixed query-side groups and independent authored labels, not model output; potential candidates are not approved evidence. Incomplete projection cannot commit. H100/actual LLM/production acceptance still open.
-
-- #807 counterfactual recovers candidates but negative controls also enter. New offline grant comparison uses independent synthetic truth, not actual LLM performance, and full pool replay, not incremental-only cost. No request-wide attestation, commit, live authority or runtime change.
+- Archive-first compaction: exact `.codex/archive/known_issues.md-20261215-pr808-pre-compaction.md` at `1ce6a0598e21e5da42d5748cdf55f0970494209b`, original blob `c70d0db58197212ff393375aa1af4c6c54ae6b9b`; independently fetched and exact SHA/content verified. Superseded #804–#808 candidate receipts summarized; all earlier constraints and unresolved work retained above.

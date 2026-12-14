@@ -377,6 +377,12 @@ def _lexical_group_counterfactual(case, hits, index):
             "variants": variants}
 
 
+def _offline_verdict_key(scope, target, passage, pair):
+    """Exact inputs for one fixed, request-local deterministic fixture only."""
+    return (id(scope), target.kind, target.label, pair, passage.text,
+            passage.date_iso, passage.matched_event_times, passage.event_ids)
+
+
 def _lexical_facet_semantic_pair(case, hits, index, *, max_checks=16):
     """Offline grant comparison on the same complete synthetic PIT hit chain.
 
@@ -396,13 +402,17 @@ def _lexical_facet_semantic_pair(case, hits, index, *, max_checks=16):
     sources = {_digest((index, h["_id"])): h["_id"] for h in hits}
     groups = dict(_lexical_group_variants(case.entity))
     variants, pairs = {}, {}
-    for name in ("original", "entity_export_facet"):
+    baseline_verdicts, witness_sets = {}, {}
+    for name in ("original", "entity_export_facet", "facet_reuse"):
+        group_name = "entity_export_facet" if name == "facet_reuse" else name
         evaluator = RequestWideCoverageEvaluator(
             constraints=scope, target_aspects=("出口管制",),
             min_evidence_per_target=2, min_sources_per_target=1)
         calls, observed = [], {}
+        fresh_checks, reused_checks = 0, 0
 
         def assess_pair(target, passage, pair):
+            nonlocal fresh_checks, reused_checks
             calls.append((target, pair))
             _require(len(calls) <= max_checks and pair[1] in sources
                      and passage.date_iso == case.date, "ordinary_pit_truth_violation")
@@ -410,11 +420,21 @@ def _lexical_facet_semantic_pair(case, hits, index, *, max_checks=16):
             key = (sources[pair[1]], passage.text)
             _require(row is not None and row[0] == key[0]
                      and target in evaluator.targets, "ordinary_pit_truth_violation")
-            position = 0 if target is evaluator.targets[0] else 3
-            verdict = row[1][position] == "supports"
+            _require(any(target is t for t in evaluator.targets),
+                     "ordinary_pit_truth_violation")
             _require(pair not in observed or observed[pair] == key,
                      "ordinary_pit_truth_violation")
             observed[pair] = key
+            cache_key = _offline_verdict_key(scope, target, passage, pair)
+            if name == "facet_reuse" and cache_key in baseline_verdicts:
+                reused_checks += 1
+                return baseline_verdicts[cache_key]
+            fresh_checks += 1
+            position = 0 if target is evaluator.targets[0] else 3
+            verdict = row[1][position] == "supports"
+            if name == "original":
+                _require(cache_key not in baseline_verdicts, "ordinary_pit_truth_violation")
+                baseline_verdicts[cache_key] = verdict
             return verdict
 
         def unused_scalar(*args):
@@ -422,7 +442,7 @@ def _lexical_facet_semantic_pair(case, hits, index, *, max_checks=16):
 
         grant = prepare_private_semantic_grant(
             constraints=scope, evaluator=evaluator, es_hits=deepcopy(hits),
-            term_groups=groups[name], effective_terms=sorted(set().union(*groups[name])),
+            term_groups=groups[group_name], effective_terms=sorted(set().union(*groups[group_name])),
             query_for_snippet=case.question, complete=True, assessor=unused_scalar,
             _pair_assessor=assess_pair, max_semantic_checks=max_checks)
         _require(set(observed) == grant.observation.evidence_source_pairs
@@ -443,11 +463,33 @@ def _lexical_facet_semantic_pair(case, hits, index, *, max_checks=16):
                     if case.truth[txt][1][0] == case.truth[txt][1][3] == "supports"}
         _require(both == expected, "ordinary_pit_truth_violation")
         pairs[name] = (set(observed), both)
+        witness_sets[name] = frozenset((w.target_index, w.evidence_digest, w.source_digest)
+                                       for w in grant.witnesses)
         variants[name] = {
             "canonical_pairs": len(observed), "scalar_callbacks": len(calls),
             "entity_approved": len(approved[0]), "facet_approved": len(approved[1]),
             "both_approved": len(both), "not_both_approved": len(observed) - len(both),
         }
+        if name == "facet_reuse":
+            _require(fresh_checks + reused_checks == len(calls)
+                     and pairs[name] == pairs["entity_export_facet"]
+                     and witness_sets[name] == witness_sets["entity_export_facet"],
+                     "ordinary_pit_truth_violation")
+            reuse_receipt = {
+                "scope": "request_local_deterministic_fixture_not_live_cache",
+                "binding_callbacks": len(calls),
+                "fresh_controlled_verdicts": fresh_checks,
+                "reused_controlled_verdicts": reused_checks,
+                "full_witness_identity_parity": True,
+                "full_canonical_pair_parity": True,
+                "original_plus_full_facet_controlled_verdicts":
+                    variants["original"]["scalar_callbacks"] + variants["entity_export_facet"]["scalar_callbacks"],
+                "original_plus_reuse_facet_controlled_verdicts":
+                    variants["original"]["scalar_callbacks"] + fresh_checks,
+            }
+    # Preserve #808 public benchmark variant names; the third arm is a
+    # separately labelled experiment, never a replacement of the reference.
+    del variants["facet_reuse"]
     base, base_approved = pairs["original"]
     facet, facet_approved = pairs["entity_export_facet"]
     new = facet - base
@@ -455,7 +497,7 @@ def _lexical_facet_semantic_pair(case, hits, index, *, max_checks=16):
         "scope": "fixed_hits_offline_synthetic_private_grants",
         "max_scalar_checks_per_variant": max_checks, "actual_provider_calls": 0,
         "request_wide_attested": False, "ledger_committed": False,
-        "variants": variants,
+        "variants": variants, "verdict_reuse": reuse_receipt,
         "new_candidate_pairs": len(new),
         "new_both_approved_pairs": len(new & facet_approved),
         "new_rejected_pairs": len(new - facet_approved),

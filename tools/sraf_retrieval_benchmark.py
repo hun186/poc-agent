@@ -483,6 +483,8 @@ def main(argv=None):
                                    p["facet_semantic_pair"]["candidate"]
                                and p["facet_semantic_pair"]["baseline"]["ledger_committed"] is False
                                and p["facet_semantic_pair"]["baseline"]["request_wide_attested"] is False
+                               and p["facet_semantic_pair"]["baseline"]["verdict_reuse"]["full_witness_identity_parity"]
+                               and p["facet_semantic_pair"]["baseline"]["verdict_reuse"]["full_canonical_pair_parity"]
                                for p in lexical["cases"])):
                 return 2
             sufficient = [p for p in paired["cases"] if p["scenario"] == "sufficient"]
