@@ -143,3 +143,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 
 ## #781 operator evidence (2026-12-14)
 - Reviewer >20% rejection fallback retained 3 weak rows after 2/3 proposed rejected in Shadow; strong/weak is not semantic truth. Repeated question produced different keywords, so not controlled A/B. Year precision overlap and title-only hits require trace diagnosis. Field-selection timeout recovered; Markdown table rendering and OFF1S fd_disappeared remain open. Strict TLS and deep-mode acceptance remain incomplete. Synthetic replay is not model/ES quality validation.
+
+- #781 private label producer: callback timeout is a transport contract, not hard IO cancellation. The existing round model cap of one prevents separately calling the producer and A6 within that round; do not bypass or raise the cap implicitly. Hosted synthetic tests pending; live provider authorization/quality not tested.
