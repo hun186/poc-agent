@@ -147,3 +147,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - #792 merged. Private ordinary facet label producer candidate consumes existing ARC slot and produces exact-bound complete assessment or abstains; no transport/default activation. A6 same-round second call remains prohibited by existing per-round ceiling. Future combined single-call or explicitly governed budget design, post-addition gain/cost, real model and private authorization remain OPEN.
 
 - #793 merged. Joint ordinary facet review candidate shares one existing ARC model slot between baseline assessment and up to two speculative retained-source candidates. No complete facet coverage guarantee: preselection can miss actual gaps. Independent real model/authorization, bound ordinary call-chain adoption, post-addition gain/cost and retrieval remain OPEN.
+
+- #794 merged. Candidate same-label assigned-facet gain observation is private and count-only, not independent quality, recall or true provider cost. No new search/decision/activation. Independent adjudication, complete candidate coverage, actual provider resource metrics, bound caller and post-addition quality remain OPEN.

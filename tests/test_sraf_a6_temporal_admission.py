@@ -297,10 +297,10 @@ def test_joint_ordinary_facet_review_single_call_selects_only_confirmed_gap():
                                 arc_counts=counts)
     assert len(baseline) == 3
     for mode, calls_expected in (
-            ("gap", 1), ("unknown", 1), ("sufficient", 1),
+            ("gap", 1), ("gap_satisfied", 1), ("unknown", 1), ("sufficient", 1),
             ("candidate_negative", 1), ("partial", 1), ("denied", 0),
             ("revoked", 1), ("changed", 1), ("spent", 0), ("expired", 0)):
-        calls, grants = [], []
+        calls, grants, observations = [], [], []
         deadline = time.monotonic() + (0 if mode == "expired" else 120)
         budget = ArcRequestBudget(model_deadline_monotonic=deadline)
         def authorize(request):
@@ -337,11 +337,12 @@ def test_joint_ordinary_facet_review_single_call_selects_only_confirmed_gap():
                 question="主題：美國\n請分析政策及出口管制",
                 date_from=start, date_to=end, index="news_a",
                 source_ids=("joint-private-source",), axes=(1, 2),
-                min_evidence=2, min_sources=1, deadline=deadline,
-                authorize=authorize, assess=assess)
+                min_evidence=1 if mode == "gap_satisfied" else 2,
+                min_sources=1, deadline=deadline, authorize=authorize,
+                assess=assess, _gain_observations=observations)
             assert len(calls) == calls_expected
             assert budget.snapshot()[0].llm_calls == calls_expected + (mode == "spent")
-            if mode == "gap":
+            if mode in ("gap", "gap_satisfied"):
                 assert len(result) == 4
                 assert all(a is b for a, b in zip(result, baseline))
                 assert result[-1].text == "美國 出口管制 當日增補"
@@ -349,4 +350,30 @@ def test_joint_ordinary_facet_review_single_call_selects_only_confirmed_gap():
                 assert not budget.reserve(1, ArcUnits(llm_calls=1))
             else:
                 assert result is baseline
+            if mode in ("gap", "gap_satisfied", "unknown", "sufficient",
+                        "candidate_negative"):
+                assert len(observations) == 1
+                receipt = observations[0]
+                assert receipt.reserved_model_calls == 1
+                assert receipt.baseline_rows == 3 and receipt.candidate_rows == 2
+                assert receipt.prompt_bytes > 0 and receipt.response_bytes > 0
+                assert receipt.callback_elapsed_seconds >= 0
+                first, second = receipt.facets
+                assert first.before_status == first.after_status == "sufficient"
+                assert first.before_texts == first.after_texts == 3
+                assert first.before_sources == first.after_sources == 1
+                if mode in ("gap", "gap_satisfied"):
+                    assert receipt.added_rows == 1
+                    assert second.before_status == "no_verified_support"
+                    assert second.after_status == (
+                        "sufficient" if mode == "gap_satisfied" else "insufficient")
+                    assert (second.before_texts, second.after_texts) == (0, 1)
+                    assert (second.before_sources, second.after_sources) == (0, 1)
+                else:
+                    assert receipt.added_rows == 0
+                    assert second.before_status == second.after_status
+                    assert second.before_texts == second.after_texts
+                    assert second.before_sources == second.after_sources
+            else:
+                assert observations == []
         groups[1].discard("changed")
