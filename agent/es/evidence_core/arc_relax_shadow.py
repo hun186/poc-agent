@@ -330,7 +330,7 @@ def _compare_low_volume(hits, strict, groups, *, counts, pressure,
 def prepare_low_volume_pilot(hits, strict, groups, *, counts, pressure,
                              original_question, date_from, date_to, allowed_years,
                              _complete_pit_batch: bool = False, _facet_plan=None,
-                             _retained_source_ordinals=None):
+                             _retained_source_ordinals=None, _ordinary_gap_axes=None):
     """Private candidate preparation, not authorization or a live selection.
 
     Return the existing counterfactual counts and identities plus a narrower
@@ -351,6 +351,17 @@ def prepare_low_volume_pilot(hits, strict, groups, *, counts, pressure,
                    for i in _retained_source_ordinals)
             or _retained_source_ordinals != frozenset(e.source_hit_ordinal for e in strict)):
         raise ValueError("invalid_retained_source_scope")
+    if _ordinary_gap_axes is not None:
+        # Explicit, trusted caller-supplied semantic deficits, not lexical
+        # counts or a model-generated permission. Never share deep authority.
+        if (_retained_source_ordinals is None or _facet_plan is not None
+                or not 1 <= len(strict) <= MAX_ROWS
+                or type(_ordinary_gap_axes) is not tuple
+                or not 1 <= len(_ordinary_gap_axes) <= 7
+                or any(type(i) is not int or not 0 <= i < len(groups)
+                       for i in _ordinary_gap_axes)
+                or len(set(_ordinary_gap_axes)) != len(_ordinary_gap_axes)):
+            raise ValueError("invalid_ordinary_gap_axes")
     if _facet_plan is not None and (_complete_pit_batch is not True
                                     or type(_facet_plan) is not FacetRelaxPlan):
         raise ValueError("invalid_deep_facet_relax_plan")
@@ -363,6 +374,14 @@ def prepare_low_volume_pilot(hits, strict, groups, *, counts, pressure,
                      and (_facet_plan.prior_entity_supported or initial_zero))
     if not strict and _facet_plan is not None and not zero_takeover:
         return {"schema": "sraf_arc_relax_shadow_v1", "status": "legacy_zero_baseline"}, [], (), "legacy_zero_or_non_low_baseline"
+    if _ordinary_gap_axes is not None:
+        # Reuse the existing round-robin allocator, but keep the ordinary
+        # transport's two-row cap, even with a large strict baseline.
+        _facet_plan = FacetRelaxPlan(
+            tuple(FacetRelaxTarget(i, n, 1, 0, frozenset())
+                  for n, i in enumerate(_ordinary_gap_axes)),
+            len(strict) + MAX_ADD,
+        )
     observation = _compare_low_volume(
         hits, strict, groups, counts=counts, pressure=pressure,
         original_question=original_question, date_from=date_from,

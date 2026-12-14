@@ -12,7 +12,7 @@ import math
 import time
 
 from agent.es.arc_request_budget import ArcUnits, current_arc_budget
-from .arc_relax_shadow import MAX_ADD, TARGET_STRICT, _identity, prepare_low_volume_pilot
+from .arc_relax_shadow import MAX_ADD, MAX_ROWS, TARGET_STRICT, _identity, prepare_low_volume_pilot
 from .cross_language_alias import alias_matches
 from .models import EvidenceSnippet, HitDoc
 from .question_anchor import derive_explicit_question_anchor
@@ -40,10 +40,13 @@ class OrdinaryA6Batch:
 
 def select_same_round_a6(*, hits, baseline, groups, counts, pressure,
                          question, date_from, date_to, index, source_ids,
-                         deadline, authorize, assess):
+                         deadline, authorize, assess, missing_facet_axes=None):
     """Return baseline unchanged or append only independently approved rows.
 
     baseline must be the trusted caller's actual retained strict selection.
+    Optional missing_facet_axes is a trusted caller's independently established
+    deficit tuple for this exact baseline and group mapping; never infer it
+    from strict keyword co-occurrence. None preserves the low-volume path.
     Never replace zero-strict fallback, change hit retention or promote
     another source: this first core only adds to already retained sources.
     authorize(batch) must independently bind actual source/owner/model/
@@ -53,7 +56,8 @@ def select_same_round_a6(*, hits, baseline, groups, counts, pressure,
     reserves one nonrefundable model call, not a measurement or a grant.
     """
     scope = current_arc_budget()
-    if (type(baseline) is not list or not 1 <= len(baseline) < TARGET_STRICT
+    if (type(baseline) is not list or not 1 <= len(baseline) <= MAX_ROWS
+            or (missing_facet_axes is None and len(baseline) >= TARGET_STRICT)
             or any(type(e) is not EvidenceSnippet or e.match_policy != "strict"
                    for e in baseline)
             or type(hits) is not list or not hits
@@ -87,6 +91,7 @@ def select_same_round_a6(*, hits, baseline, groups, counts, pressure,
             hits, baseline, groups, counts=counts, pressure=pressure,
             original_question=question, date_from=date_from, date_to=date_to,
             allowed_years=None, _retained_source_ordinals=frozenset(retained),
+            _ordinary_gap_axes=missing_facet_axes,
         )
         if (status != "pilot_candidate_prepared" or not 1 <= len(candidates) <= MAX_ADD
                 or list(map(_identity, candidates)) != identities):
