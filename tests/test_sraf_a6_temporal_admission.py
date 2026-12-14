@@ -459,7 +459,8 @@ def test_bound_ordinary_gain_review_uses_current_invocation_once():
     start = end = "2023-08-24"
     for mode in ("positive", "zero", "revoked", "late_revoke", "changed",
                  "advanced", "generation", "strategy", "expired", "wrong_arc",
-                 "wrong_round", "denied", "partial"):
+                 "wrong_round", "denied", "partial", "margin_lost",
+                 "completion_margin"):
         groups = [{"美國"}, {"政策"}, {"出口管制"}]
         counts = StrictSliceCounts()
         baseline = collect_snippets(hits, date_from=start, date_to=end,
@@ -478,13 +479,15 @@ def test_bound_ordinary_gain_review_uses_current_invocation_once():
 
         def authorize(request):
             grants.append(request)
+            if mode == "margin_lost":
+                now[0] = 96.0  # 24s left, below parent's admission floor.
             return (mode != "denied"
                     and not (mode == "revoked" and len(grants) > 1)
                     and not (mode == "late_revoke" and len(grants) > 2))
 
         def assess(request, timeout):
             calls.append(request)
-            data = json.loads(request.prompt.split("\\n", 1)[1])
+            data = json.loads(request.prompt.split("\n", 1)[1])
             labels = []
             for item in data["rows"]:
                 support = ("當日增補" in item["text"] and mode != "zero")
@@ -502,13 +505,15 @@ def test_bound_ordinary_gain_review_uses_current_invocation_once():
                 assert parent.claim_next_strategy(1)
             elif mode == "expired":
                 now[0] = 121.0
+            elif mode == "completion_margin":
+                now[0] = 96.0  # Completion may use the weaker time fence.
             return json.dumps({"rows": labels[:-1] if mode == "partial" else labels})
 
         kwargs = dict(parent=parent, arc=arc,
                       round_number=2 if mode == "wrong_round" else 1,
                       hits=hits, baseline=baseline, groups=groups, counts=counts,
                       pressure=CandidatePressure("eq", 1, 1),
-                      question="主題：美國\\n請分析政策及出口管制",
+                      question="主題：美國\n請分析政策及出口管制",
                       date_from=start, date_to=end, index="news_a",
                       source_ids=("bound-private-source",), axes=(1, 2),
                       min_evidence=2, min_sources=1, deadline=deadline,
@@ -516,7 +521,8 @@ def test_bound_ordinary_gain_review_uses_current_invocation_once():
         with bind_arc_budget((other if mode == "wrong_arc" else arc, 1)):
             before = parent.snapshot()
             selection, advice = review_and_advise_ordinary(**kwargs)
-            expected_calls = 0 if mode in ("wrong_arc", "wrong_round", "denied") else 1
+            expected_calls = 0 if mode in (
+                "wrong_arc", "wrong_round", "denied", "margin_lost") else 1
             assert len(calls) == expected_calls
             if mode == "positive":
                 assert len(selection) == 4
@@ -525,6 +531,9 @@ def test_bound_ordinary_gain_review_uses_current_invocation_once():
             elif mode == "zero":
                 assert selection is baseline
                 assert advice.reason == "consider_changed_approach"
+            elif mode == "completion_margin":
+                assert len(selection) == 4
+                assert advice.reason == "defer_budget_or_round"
             else:
                 assert selection is baseline
                 assert advice.reason == "unobserved"

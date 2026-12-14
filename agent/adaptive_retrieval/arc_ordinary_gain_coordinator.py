@@ -54,12 +54,13 @@ def review_and_advise_ordinary(*, parent, arc, round_number, hits, baseline,
                 or not parent._claim_ordinary_gain_review(arc, round_number)):
             return baseline, abstain
 
-        def current():
-            return (current_arc_budget() == (arc, round_number)
+        def current(*, admission=False):
+            return (freeze() == target
+                    and current_arc_budget() == (arc, round_number)
                     and deadline > time.monotonic()
-                    and arc.model_window_open(admission=False)
-                    and parent._ordinary_gain_review_current(arc, round_number)
-                    and freeze() == target)
+                    and arc.model_window_open(admission=admission)
+                    and parent._ordinary_gain_review_current(
+                        arc, round_number, admission=admission))
 
         request_seen = None
         def guarded_authorize(request):
@@ -75,7 +76,10 @@ def review_and_advise_ordinary(*, parent, arc, round_number, hits, baseline,
             return True
 
         def guarded_assess(request, timeout):
-            if request is not request_seen or not current():
+            # Authorization and preparation may have spent the parent's
+            # admission margin. Recheck before actual IO, even when the
+            # independently supplied ARC clock still has time.
+            if request is not request_seen or not current(admission=True):
                 return None
             return assess(request, timeout)
 
