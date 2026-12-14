@@ -291,6 +291,13 @@ def observe_report_window_relation(rows, date_from, date_to):
         if type(times) is not list or not 1 <= len(times) <= 128:
             groups["unknown"].append(ref)
             continue
+        # Do not grant a positive classification if the compact projection
+        # contradicts its own granularity; preserve the row as unknown.
+        if ((len(times) > 1 and row.get("tp") != "multiple")
+                or (len(times) == 1 and (type(times[0]) is not dict
+                    or row.get("tp") != times[0].get("time_precision")))):
+            groups["unknown"].append(ref)
+            continue
         relations = set()
         for item in times:
             if type(item) is not dict or item.get("source") not in (
