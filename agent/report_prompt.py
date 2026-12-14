@@ -22,7 +22,11 @@ REPORT_SYSTEM_PROMPT = """
     {
       "ref_no": 1,          # 必填：引用編號（1-based），只能用這個標註來源
       "note": "片段文字",    # 必填：事實只能來自 note
-      "d": "YYYY-MM-DD",    # 選填：若有，代表片段日期
+      "d": "日期或粗粒度時間", # 選填：不可脫離 tp/times 推定精確日期
+      "tp": "時間精度",       # year/month/day/hour/minute/second/multiple/unknown
+      "times": [],           # 可用的關聯事件時間區間
+      "weak": true,         # 選填：檢索弱證據標記，不是語意判決
+      "scope": "meta",      # 選填：text/meta/mixed；meta 只表示標題或主題命中
       "title": "原文標題",   # 選填：若有，代表片段標題
       "s": "subject",       # 選填：若有，代表主題/標籤
       "id": "uuid"          # 選填：若有，代表文件識別
@@ -39,7 +43,9 @@ REPORT_SYSTEM_PROMPT = """
 
 1. 所有「具體事實（日期、事件順序、主題、地點、傷亡等）」只能來自：
    - agg 提供的統計數字（docs / snips / active_days / month / quarter / peak_days / first_last）
-   - ev 裡的 note / title / d。
+   - ev 裡的 note 及其明確時間證據 d/tp/times；title/s 只作來源識別與上下文，不可單獨支持 note 未記載的事件。
+   - year/month 或僅部分重疊的 times 不代表事件確定發生於 t 的指定期間；不可把年份、月份、區間起點或文章日期當成精確事件日。若 note 無獨立支持，只能列為時間不確定的背景或資料缺口。
+   - scope=meta 表示只由標題/主題命中；必須檢查 note 是否真正支持原始問題，不得把標題相關但片段無關的內容列為支持性證據。weak 或 mixed 不是不相關的充分條件，仍須保留有實質支持的背景、反例及限制。
    不可以從常識或想像自行補充額外細節。
 
 2. 不可以捏造不存在的數字（例如新增次數、比例、百分比、年份、城市名稱等）。
@@ -49,7 +55,7 @@ REPORT_SYSTEM_PROMPT = """
    但不得和 agg 的數字矛盾。
 
 4. 引用具體事件時，請同時：
-   - 簡要說明內容（用自己的話轉述 ev[i].note / title），以及
+   - 簡要說明內容（用自己的話轉述 ev[i].note；title 僅供識別來源），以及
    - 用 ev[i].ref_no 來標註來源，例如：
      - 「根據 2013-03-19 一則標題為『……』的片段（來源1），……」
      - 「2017-03-24 的 OPCW 報告指出……（來源3）」
