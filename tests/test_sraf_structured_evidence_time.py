@@ -884,3 +884,49 @@ def test_metadata_provenance_survives_selector_failure_but_no_new_fields_invente
     assert result["meta"]["fallback_used"]
     assert result["ev_slim"][0]["scope"] == "mixed"
     assert result["ev_slim"][1]["weak"] is True
+
+
+def test_report_window_relation_uses_structured_intervals_not_publication_date():
+    from agent.es.event_time import observe_report_window_relation
+
+    def interval(value, precision, source="Event"):
+        p = parse_structured_time(value, precision, source)
+        return {"time_iso": p.time_iso, "time_precision": p.precision,
+                "date_start": p.start, "date_end": p.end, "source": p.source}
+
+    inside = interval("2026-11-02", "day")
+    annual = interval("2026", "year")
+    outside = interval("2025-09-19", "day", "Event_Timeline")
+    rows = [
+        {"ref_no": 1, "tp": "year", "times": [annual]},
+        {"ref_no": 2, "tp": "day", "times": [inside]},
+        {"ref_no": 3, "tp": "day", "times": [outside]},
+        {"ref_no": 4, "tp": "multiple", "times": [inside, annual]},
+        {"ref_no": 5, "d": "2026-11-02"},
+        {"ref_no": 6, "tp": "year", "times": [
+            {**annual, "date_end": "2026-11-02"}]},
+        {"ref_no": 7, "tp": "unknown", "times": []},
+        {"ref_no": 8, "tp": "day", "times": [
+            interval("2026-12-13", "day", "evidence_text")]},
+    ]
+    before = json.dumps(rows, sort_keys=True)
+    got = observe_report_window_relation(rows, "2026-11-01", "2026-12-13")
+    assert got == {"contained": [2, 8], "overlap_only": [1], "outside": [3],
+                   "mixed": [4], "unknown": [5, 6, 7]}
+    assert json.dumps(rows, sort_keys=True) == before
+    assert observe_report_window_relation(rows[:1], "2026-01-01", "2026-12-31")["contained"] == [1]
+    assert observe_report_window_relation(rows[:1], None, "2026-12-13")["overlap_only"] == [1]
+    assert observe_report_window_relation(rows[:1], "2026-11-01", None)["overlap_only"] == [1]
+
+
+def test_report_window_relation_abstains_for_invalid_window_or_duplicate_reference():
+    from agent.es.event_time import observe_report_window_relation
+
+    rows = [{"ref_no": 1, "tp": "unknown", "times": []}]
+    for start, end in [(None, None), ("2026-02-30", None),
+                       ("2026-12-14", "2026-12-13"), ("2026", None),
+                       (True, "2026-12-13")]:
+        assert observe_report_window_relation(rows, start, end) is None
+    assert observe_report_window_relation(rows * 2, "2026-01-01", None) is None
+    assert observe_report_window_relation([{"ref_no": True}], "2026-01-01", None) is None
+    assert observe_report_window_relation(rows * 501, "2026-01-01", None) is None
