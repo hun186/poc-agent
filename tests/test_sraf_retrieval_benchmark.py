@@ -814,3 +814,20 @@ def test_ordinary_lexical_identity_metrics_distinguish_equal_count_substitution(
         "first": 1, "final": 2, "new_after_first": 1, "only_this_arm_final": 1}
     assert result["candidate"]["per_target_canonical_pairs"][0]["only_this_arm_final"] == 1
     assert _pair_identity_metrics(arm("b"), {"complete": False}) is None
+
+
+
+def test_lexical_stage_counts_distinguish_parser_loss_and_semantic_rejection():
+    from tools.sraf_benchmark_ordinary_pit import _stage_counts
+    a, b, c, d = (("s1", "t1"), ("s2", "t2"), ("s3", "t3"), ("s4", "t4"))
+    result = _stage_counts({a, b, c, d}, {a, b, c, d}, {b, c, d}, {c, d}, {d}, {"s4"})
+    assert result == {
+        "authored": 4, "returned_exact_source_text": 4,
+        "parser_replay_exact_source_text": 3,
+        "actual_semantic_exact_text_assessed": 2,
+        "actual_semantic_exact_text_approved": 1,
+        "final_supported_authored_sources": 1,
+        "returned_not_parsed": 1, "parsed_not_assessed": 1,
+        "assessed_not_approved": 1,
+    }
+    assert all(value == 0 for value in _stage_counts(set(), {a}, {a}, {a}, {a}, {"s1"}).values())
