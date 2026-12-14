@@ -190,3 +190,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - Private same-invocation ordinary PIT review candidate: actual owner-attested receipt -> bounded strict canonical replay -> existing joint baseline/speculative candidate review -> local count advice. Distinct unknown-total staging, no caller-supplied replay packet, raw digest, owner/phase/lexical/time rechecks, separate exact model request grant renewed before one bounded callback. No extra ES, new quota, report/ledger mutation, coordinator plan adoption, default runtime caller or live authorization. Synthetic CI/review pending.
 
 - Private ordinary PIT pilot uses existing coordinator/ledger/planner/PIT, only independently missing mapped facets, no local Evidence promotion; owner and separate prompt grants, raw mutation stops, default off. No new quota or live authorization.
+
+- Benchmark ordinary PIT pilot separately on versioned multi-passage fixture; identical budgets/oracles, count-only output, no forced quality gain or provider usage inference.

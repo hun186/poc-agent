@@ -148,7 +148,8 @@ def _complete(response):
 def run(documents, seed, top_k, *, multi_round=False, suite="original", worker_pair=False,
         worker_min_support=2, ordinary_worker=False, prepared_worker=False, natural_admission_worker=False,
         natural_stress_worker=False, natural_multifacet_worker=False, natural_matched_worker=False,
-        natural_http_worker=False, handoff_rebuild=False, initial_gap_pair=False, cooperative_gap_pair=False):
+        natural_http_worker=False, handoff_rebuild=False, initial_gap_pair=False, cooperative_gap_pair=False,
+        ordinary_pit_pair=False):
     # Only explicit worker_pair imports the controlled report path; never
     # use application ES configuration for this benchmark.
     from elasticsearch import Elasticsearch, helpers
@@ -321,6 +322,10 @@ def run(documents, seed, top_k, *, multi_round=False, suite="original", worker_p
                 gap_pair = run_initial_gap_pairs(client, index, docs, cases)
             if cooperative_gap_pair:
                 cooperative_gap = run_initial_gap_pairs(client, index, docs, cases, cooperative=True)
+        ordinary_pit = None
+        if ordinary_pit_pair:
+            from tools.sraf_benchmark_ordinary_pit import run_ordinary_pit_pairs
+            ordinary_pit = run_ordinary_pit_pairs(client)
         _require(client.count(index=index).body["count"] == documents, "final_count_mismatch")
     return {"schema": "sraf_retrieval_benchmark_query_diagnostics_v1",
             "corpus_version": CHALLENGE_VERSION if suite == "challenge" else VERSION,
@@ -333,6 +338,7 @@ def run(documents, seed, top_k, *, multi_round=False, suite="original", worker_p
                 "controlled_cooperative_multiround": cooperative_paired} if multi_round else {}),
             **({"controlled_worker_pair": worker} if worker_pair else {}),
             **({"targeted_handoff_rebuild": handoff} if handoff_rebuild else {}),
+            **({"controlled_ordinary_pit_pair": ordinary_pit} if ordinary_pit_pair else {}),
             **({"controlled_initial_gap_pair": gap_pair} if initial_gap_pair else {}),
             **({"controlled_cooperative_gap_pair": cooperative_gap} if cooperative_gap_pair else {}),
             **({"controlled_prepared_worker": prepared} if prepared_worker else {}),
@@ -357,6 +363,7 @@ _DIAGNOSTIC_MODULES = frozenset((
     "tools/sraf_benchmark_ordinary_worker.py",
     "tools/sraf_benchmark_handoff.py",
     "tools/sraf_benchmark_initial_gap.py",
+    "tools/sraf_benchmark_ordinary_pit.py",
     "agent/adaptive_retrieval/arc_deep_pair_batch.py",
     "agent/adaptive_retrieval/arc_deep_pair_journal.py",
     "agent/adaptive_retrieval/arc_deep_paired_eval.py",
@@ -414,6 +421,8 @@ def main(argv=None):
                         help="real ES controlled initial-gap priority pairs")
     parser.add_argument("--cooperative-gap-pair", action="store_true",
                         help="compare initial prior within existing cooperative lexical strategy")
+    parser.add_argument("--ordinary-pit-pair", action="store_true",
+                        help="real ES separate synthetic multi-passage ordinary-loop pairs")
     args = parser.parse_args(argv)
     if args.handoff_rebuild and not 1 <= args.top_k <= 32:
         parser.error("--handoff-rebuild requires --top-k between 1 and 32")
@@ -449,8 +458,14 @@ def main(argv=None):
                      natural_multifacet_worker=args.natural_multifacet_worker,
                      natural_matched_worker=args.natural_matched_worker,
                      natural_http_worker=args.natural_http_worker, handoff_rebuild=args.handoff_rebuild,
-                     initial_gap_pair=args.initial_gap_pair, cooperative_gap_pair=args.cooperative_gap_pair)
+                     initial_gap_pair=args.initial_gap_pair, cooperative_gap_pair=args.cooperative_gap_pair,
+                     ordinary_pit_pair=args.ordinary_pit_pair)
         print(json.dumps(report, sort_keys=True))
+        if args.ordinary_pit_pair:
+            paired = report["controlled_ordinary_pit_pair"]
+            if (not paired["all_attempts_comparable"] or not paired["joint_exercised"]
+                    or not paired["guided_replans"]):
+                return 2
         if args.multi_round and not all(report[key]["all_attempts_comparable"] for key in (
                 "controlled_multiround", "controlled_cooperative_multiround")):
             return 2
@@ -488,7 +503,11 @@ def main(argv=None):
                               "handoff_benchmark_no_evidence", "handoff_benchmark_parity",
                               "handoff_benchmark_missing_not_rejected", "handoff_benchmark_canonical_projection",
                               "gap_pair_deficit_binding", "gap_pair_execution", "gap_pair_projection",
-                              "gap_pair_first_round_mismatch"
+                              "gap_pair_first_round_mismatch", "ordinary_pit_fixture_duplicate",
+                              "ordinary_pit_hint_mismatch", "ordinary_pit_joint_mismatch",
+                              "ordinary_pit_source_violation", "ordinary_pit_round_mismatch",
+                              "ordinary_pit_truth_violation", "ordinary_pit_baseline_changed",
+                              "ordinary_pit_first_round_mismatch"
                           } else "see_isolated_test_contract",
                           "source_locations": _safe_failure_locations(exc)}), file=sys.stderr)
         return 2

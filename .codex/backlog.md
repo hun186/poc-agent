@@ -155,3 +155,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - #800 merged; same-invocation PIT joint review candidate, coordinator-owned plan/ledger and next-round execution remain OPEN; actual private quality/transport/live acceptance gates unchanged.
 
 - #801 merged; private coordinator-owned PIT pilot candidate with actual existing next-round executor. CI/review, authorized real model/ES paired quality/cost, production policy and runtime remain OPEN.
+
+- #802 merged; real disposable ES ordinary PIT A/B benchmark candidate. Verify fresh CI/review, measured hint execution, insufficient and parity cases; actual private model cost, quality, avoidable review and production gates OPEN.

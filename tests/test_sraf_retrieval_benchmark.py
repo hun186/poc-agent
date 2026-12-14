@@ -730,3 +730,49 @@ def test_cooperative_gap_pair_cli_is_explicit(monkeypatch, capsys):
     assert [(o["initial_gap_pair"], o["cooperative_gap_pair"]) for o in observed] == [
         (False, False), (False, True)]
     capsys.readouterr()
+
+
+def test_ordinary_pit_multipassage_fixture_is_separate_and_truth_is_outside_index():
+    from tools.sraf_benchmark_ordinary_pit import generate_ordinary_pit_fixture, SCENARIOS
+    docs, cases, digest = generate_ordinary_pit_fixture()
+    assert (docs, cases, digest) == generate_ordinary_pit_fixture()
+    assert tuple(c.scenario for c in cases) == SCENARIOS
+    by_id = {d["uuid"]: d for d in docs}
+    assert len(by_id) == len(docs)
+    for c in cases:
+        assert c.question.startswith("主題：" + c.entity + "\n")
+        assert not c.ids & c.wrong
+        for identity in c.ids | c.wrong:
+            block = by_id[identity]["multidim_event_json"][0]
+            assert block["article_date_iso"] == c.date
+            assert (block["Event"][0]["time_iso"] == c.date) == (identity in c.ids)
+            assert 1 <= len(block["evidence_snippets"]) <= 3
+            for snippet in block["evidence_snippets"]:
+                assert set(snippet) == {"text", "source_id", "paragraph_id", "event_ids"}
+                assert snippet["source_id"] == identity
+                if identity in c.ids:
+                    assert c.truth[snippet["text"]][0] == identity
+        assert any(len(by_id[i]["multidim_event_json"][0]["evidence_snippets"]) > 1
+                   for i in c.ids)
+
+
+def test_ordinary_pit_pair_same_planner_uses_only_observed_hint():
+    import json
+    from tools.sraf_benchmark_ordinary_pit import _proposal
+    receipts = []
+    call = _proposal(receipts)
+    history = [{"search_terms": ["政策", "出口管制"], "missing_aspects": ["附帶影響", "出口管制"]}]
+    payload = {"prior_rounds": history}
+    def propose():
+        return json.loads(call("data\n" + json.dumps(payload), system_prompt="test"))
+    assert propose()["target_aspects"] == ["附帶影響"]
+    payload["ordinary_gain_advisory_read_only"] = {
+        "scope": "retained_slice_not_request_wide", "preferred_missing_aspects": ["出口管制"],
+        "goal": "focus_remaining_support"}
+    assert propose()["optional_terms"] == ["出口許可"]
+    payload["ordinary_gain_advisory_read_only"]["goal"] = "try_alternative_terms"
+    assert propose()["optional_terms"] == ["貿易限制"]
+    assert [r["chosen_position"] for r in receipts] == [0, 1, 1]
+    payload["ordinary_gain_advisory_read_only"]["preferred_missing_aspects"] = ["政策"]
+    with pytest.raises(ValueError, match="ordinary_pit_hint_mismatch"):
+        propose()

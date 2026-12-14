@@ -1,0 +1,351 @@
+"""Real disposable ES ordinary-loop pairs; deterministic synthetic oracles.
+
+Separate small multi-passage corpus. Existing corpus/benchmarks unchanged.
+No provider calls, production endpoints, live data, new authority or positive
+efficacy requirement. Both arms use the same actual trusted-loop executor.
+"""
+from __future__ import annotations
+
+from copy import deepcopy
+from dataclasses import dataclass, field
+import hashlib
+import json
+import os
+from time import monotonic
+import uuid
+
+from elasticsearch import helpers
+
+from agent.adaptive_retrieval.contracts import DateWindow, QueryConstraints
+from agent.adaptive_retrieval.coordinator import AdaptiveRequestCoordinator
+from agent.adaptive_retrieval.coverage_evaluator import RequestWideCoverageEvaluator
+from agent.adaptive_retrieval.evidence_ledger import _digest
+from agent.adaptive_retrieval.planner import AdaptiveRetrievalPlanner
+from agent.adaptive_retrieval.request_budget import RequestAdmissionBudget
+from agent.adaptive_retrieval.trusted_execution_loop import (
+    TrustedNroundExecutionError, _OrdinaryPITPilot, run_trusted_nround,
+)
+from agent.adaptive_retrieval.worker_scope_binding import WorkerScopeBinding
+from agent.es.mock_es_client import MAPPING, MOCK_INDEX
+from api.services.report_job_store import ReportJob
+from tools.sraf_benchmark_corpus import _doc
+from tools.sraf_benchmark_worker_pair import _CountedES
+from tools.sraf_retrieval_benchmark import CLUSTER, SERVER_VERSION, _require
+
+
+VERSION = "sraf-ordinary-pit-multipassage-v1"
+SCENARIOS = ("positive", "zero", "uncertain", "sufficient", "sparse")
+_CORE = ("政策", "出口管制")
+_ASPECTS = ("附帶影響", *_CORE)
+_VOCAB = (("附帶影響", ("供應鏈影響", "產業調整")),
+          ("政策", ("行政措施", "政策修訂")),
+          ("出口管制", ("出口許可", "貿易限制")))
+_ENV = {"SRAF_ARC_MODE": "off", "SRAF_EVIDENCE_RESCUE": "0",
+        "SRAF_TOPIC_MATCH_ADAPTIVE": "off", "SRAF_EVIDENCE_SHARED_SOURCE_BUDGET": "0",
+        "SRAF_ARC_GROUP_FREQUENCY": "off", "SRAF_ARC_DEEP_FREQUENCY": "off",
+        "SRAF_ARC_REVIEW_DEEP": "off", "SRAF_STRUCTURED_FIELD_EXPANSION": "off"}
+
+
+@dataclass(frozen=True, repr=False)
+class _Case:
+    ordinal: int
+    scenario: str
+    entity: str
+    date: str
+    question: str
+    ids: frozenset[str]
+    wrong: frozenset[str]
+    # Separate authored exact text truth; never indexed or passed to planner.
+    truth: dict = field(repr=False)
+
+
+def generate_ordinary_pit_fixture():
+    docs, cases = [], []
+    for ordinal, scenario in enumerate(SCENARIOS, 1):
+        entity = ("青岬區", "白杉區", "星湖區", "石泉區", "霧林區")[ordinal - 1]
+        date = f"2025-11-{ordinal + 10:02d}"
+        question = f"主題：{entity}\n分析政策、出口管制及附帶影響"
+        truth, ids, wrong = {}, set(), set()
+        strict_labels = ("supports", "supports" if scenario == "sufficient" else "not_support",
+                         "supports", "supports" if scenario == "sufficient" else
+                         "uncertain" if scenario == "uncertain" else "not_support")
+        # Truth order is entity, other effect, policy, export control.
+        # At most three passages per document: match the existing inner_hits
+        # cap rather than manufacture coverage beyond actual parser input.
+        strict = [(f"{entity}政策與出口管制：公告行政流程第{i}項。", strict_labels)
+                  for i in range(1, 4)]
+        if scenario == "sufficient":
+            strict = [(f"{entity}政策與出口管制：核准第{i}批出口許可，供應鏈延遲。", strict_labels)
+                      for i in range(1, 4)]
+        candidate = (
+            f"{entity}出口管制：設備出口須先取得許可。",
+            ("supports", "not_support", "not_support", "supports"))
+        if scenario in ("zero", "uncertain"):
+            candidate = (
+                f"{entity}出口管制：只提及課程名稱，實際措施未確認。",
+                ("supports", "not_support", "not_support",
+                 "uncertain" if scenario == "uncertain" else "not_support"))
+        policy = (f"{entity}政策：公布行政流程補充說明。",
+                  ("supports", "not_support", "supports", "not_support"))
+
+        def add(rows, event_date, *, wrong_date=False):
+            identity = f"ordinary-pit-{ordinal}-{len(ids) + len(wrong) + 1}"
+            texts = [text for text, _ in rows]
+            doc = _doc(identity, entity, " ".join(texts), entity, event_date, date, len(docs))
+            block = doc["multidim_event_json"][0]
+            block["evidence_snippets"] = [
+                {"event_ids": ["E1"], "source_id": identity,
+                 "paragraph_id": f"P{i}", "text": text}
+                for i, text in enumerate(texts, 1)]
+            docs.append(doc)
+            if wrong_date:
+                wrong.add(identity)
+            else:
+                ids.add(identity)
+                for text, labels in rows:
+                    _require(text not in truth, "ordinary_pit_fixture_duplicate")
+                    truth[text] = (identity, labels)
+
+        if scenario == "sparse":
+            add([strict[0], candidate], date)
+        else:
+            add([strict[0], strict[1], candidate], date)
+            add([strict[2], policy], date)
+        # Same subject and two axes, but no strict retained passage: never
+        # admit this source through same-source ordinary A6 relaxation.
+        outside = (f"{entity}出口管制：外部來源另有出口許可公告。",
+                   ("supports", "not_support", "not_support", "supports"))
+        add([outside], date)
+        # Article date matches; event date does not. Do not label as truth.
+        add([strict[0]], "2024-01-15", wrong_date=True)
+        cases.append(_Case(ordinal, scenario, entity, date, question,
+                           frozenset(ids), frozenset(wrong), truth))
+    encoded = json.dumps([VERSION, docs, [
+        (c.ordinal, c.scenario, c.question, c.date, sorted(c.ids), sorted(c.wrong), c.truth)
+        for c in cases]], sort_keys=True, ensure_ascii=True, separators=(",", ":"))
+    return docs, tuple(cases), hashlib.sha256(encoded.encode("ascii")).hexdigest()
+
+
+def _proposal(receipts):
+    """Same query-side deterministic policy; no fixture truth or hits."""
+    vocabulary = dict(_VOCAB)
+
+    def propose(prompt, *, system_prompt):
+        payload = json.loads(prompt.split("\n", 1)[1])
+        missing = payload["prior_rounds"][-1]["missing_aspects"]
+        seen = {term.casefold() for row in payload["prior_rounds"] for term in row["search_terms"]}
+        hint = payload.get("ordinary_gain_advisory_read_only")
+        order = list(missing)
+        goal = None
+        if hint is not None:
+            preferred = hint["preferred_missing_aspects"]
+            _require(hint["scope"] == "retained_slice_not_request_wide"
+                     and all(t in missing for t in preferred), "ordinary_pit_hint_mismatch")
+            order = [*preferred, *(t for t in missing if t not in preferred)]
+            goal = hint["goal"]
+        for target in order:
+            terms = vocabulary.get(target, ())
+            if goal == "try_alternative_terms":
+                terms = tuple(reversed(terms))
+            for term in terms:
+                if term.casefold() not in seen:
+                    receipts.append({"hint": goal, "chosen_position": missing.index(target),
+                                     "alternative_position": vocabulary[target].index(term)})
+                    return json.dumps({"action": "search", "reason_code": "COVERAGE_GAP",
+                                       "optional_terms": [term], "target_aspects": [target]})
+        receipts.append({"hint": goal, "chosen_position": None, "alternative_position": None})
+        return json.dumps({"action": "stop", "reason_code": "NO_EXPECTED_GAIN",
+                           "optional_terms": [], "target_aspects": []})
+    return propose
+
+
+def _arm(client, index, case, known, enabled):
+    scope = QueryConstraints(
+        question=case.question,
+        event_date=DateWindow(case.date, case.date, "day", "explicit_user", case.date),
+        analysis_date=DateWindow(), allowed_indexes=(index,),
+        required_entities=(case.entity,), original_core_terms=(case.entity, *_CORE))
+    budget = RequestAdmissionBudget(total_seconds=180, generation_reserve_seconds=60,
+                                    max_rounds=4, max_es_calls=24, max_planner_calls=3)
+    plans, calls, reviews, violations = [], [0], [], []
+    counts = dict(pit_open=0, search=0, pit_close=0)
+    planner = AdaptiveRetrievalPlanner(_proposal(plans), max_rounds=4)
+    coordinator = AdaptiveRequestCoordinator(
+        constraints=scope, term_groups=((case.entity,), *((t,) for t in _CORE)),
+        effective_terms=scope.original_core_terms, planner=planner, budget=budget)
+    evaluator = RequestWideCoverageEvaluator(
+        constraints=scope, target_aspects=_ASPECTS, min_evidence_per_target=2,
+        min_sources_per_target=1)
+    job = ReportJob(job_id=f"synthetic-pit-pair-{case.ordinal}", status="running",
+                    prompt=scope.question, filename="synthetic.docx", session_id="synthetic",
+                    model="SRA-Structured Retrieval Agent", options={}, metadata={},
+                    idempotency_key=None, request_hash="a"*64,
+                    owner_kind="api_key", owner_id="synthetic-benchmark")
+    binding = WorkerScopeBinding(
+        job=job, constraints=scope, coordinator=coordinator, authorized_indexes=(index,),
+        check_index_access=lambda j, i: j is job and i == index,
+        check_single_branch_coverage=lambda j, s, b:
+            j is job and s is scope and b == ("CANONICAL_MAIN",))
+    transport = _CountedES(client, index, known, case.wrong, counts, violations)
+    target_names = (case.entity, *_ASPECTS)
+
+    def semantic(target, passage):
+        calls[0] += 1
+        row = case.truth.get(passage.text)
+        return (row is not None and passage.date_iso == case.date
+                and target.label in target_names
+                and row[1][target_names.index(target.label)] == "supports")
+
+    def authorize_review(j, s, request):
+        return (j is job and s is scope and request.index == index
+                and bool(request.source_ids) and set(request.source_ids) <= case.ids)
+
+    def joint(request, timeout):
+        started = monotonic()
+        record = {"returned": False, "rows": None, "elapsed_ms": None}
+        reviews.append(record)
+        try:
+            payload = json.loads(request.prompt.split("\n", 1)[1])
+            _require(payload["question"] == scope.question
+                     and payload["date_from"] == payload["date_to"] == case.date
+                     and [f["axis"] for f in payload["facets"]] == [1, 2]
+                     and timeout >= 25, "ordinary_pit_joint_mismatch")
+            labels = []
+            for row in payload["rows"]:
+                truth = case.truth.get(row["text"])
+                _require(truth is not None and truth[0] in request.source_ids,
+                         "ordinary_pit_joint_mismatch")
+                values = truth[1]
+                labels.append({"ordinal": row["ordinal"], "labels": [values[0], values[2], values[3]]})
+            record["rows"] = len(labels)
+            record["returned"] = True
+            return json.dumps({"rows": labels})
+        finally:
+            record["elapsed_ms"] = round((monotonic() - started) * 1000, 3)
+
+    def authorize_plan(j, s, history, prompt, system):
+        return j is job and s is scope and bool(history) and history[-1] is coordinator.history[-1]
+
+    start = monotonic()
+    result = None
+    try:
+        result = run_trusted_nround(
+            coordinator=coordinator, constraints=scope, evaluator=evaluator,
+            authorized_indexes=(index,), es_client=transport,
+            semantic_assessor=semantic, attest_whole_query_scope=None,
+            job_scope_binding=binding, query_for_snippet=scope.question, max_rounds=4,
+            _ordinary_pit_pilot=_OrdinaryPITPilot(
+                ((1, "政策"), (2, "出口管制")), start + 120, authorize_review,
+                joint, authorize_plan) if enabled else None)
+    except TrustedNroundExecutionError:
+        # Keep raised attempts in the denominator, not a zero-cost or
+        # comparable completed arm.
+        pass
+    elapsed = round((monotonic() - start) * 1000, 3)
+    _require(not violations, "ordinary_pit_source_violation")
+    progress = coordinator.safe_progress()
+    completed = result is not None
+    if completed:
+        _require(len(result.rounds) == counts["pit_open"] == counts["pit_close"]
+                 and counts["pit_open"] + counts["search"] ==
+                     24 - budget.snapshot().remaining_es_calls
+                 and all(r.request_wide and not r.result_incomplete for r in coordinator.history),
+                 "ordinary_pit_round_mismatch")
+    support = []
+    for position, pairs in evaluator._support.items():
+        allowed = {_digest((index, identity)) for identity, labels in case.truth.values()
+                   if labels[position] == "supports"}
+        actual = {source for _, source in pairs}
+        _require(actual <= allowed, "ordinary_pit_truth_violation")
+        support.append({"evidence": len({e for e, _ in pairs}), "sources": len(actual),
+                        "evidence_deficit": max(0, 2 - len({e for e, _ in pairs})),
+                        "source_deficit": max(0, 1 - len(actual))})
+    projection = None
+    if completed and progress["termination"] == "SUFFICIENT":
+        projection = {(row.doc_id, row.passage.text) for row in result._report_rows}
+        _require(all(text in case.truth and case.truth[text][0] == identity
+                     and "supports" in case.truth[text][1] for identity, text in projection),
+                 "ordinary_pit_truth_violation")
+    return ({"attempt_state": "returned" if completed else "raised",
+             "termination": progress["termination"], "completed_rounds": len(coordinator.history),
+             "es_sdk_attempts": sum(counts.values()), **counts,
+             "planner_callbacks": len(plans), "canonical_semantic_callbacks": calls[0],
+             "joint_callbacks": len(reviews), "joint_returned": sum(r["returned"] for r in reviews),
+             "joint_rows": sum(r["rows"] or 0 for r in reviews),
+             "joint_elapsed_ms": round(sum(r["elapsed_ms"] or 0 for r in reviews), 3),
+             "first_round_sufficient": bool(coordinator.history and coordinator.history[0].coverage_sufficient),
+             "first_replan": plans[0] if plans else None,
+             "per_target_support": support if completed else None,
+             "elapsed_ms": elapsed, "provider_llm_calls": None, "provider_tokens": None,
+             "report_rows": len(projection) if projection is not None else None},
+            coordinator.history[0] if coordinator.history else None, projection)
+
+
+def run_ordinary_pit_pairs(client):
+    """Create separate frozen synthetic fixture on existing disposable node."""
+    info = client.info().body
+    _require(info["cluster_name"] == CLUSTER and info["version"]["number"] == SERVER_VERSION
+             and client.cluster.health().body["number_of_nodes"] == 1,
+             "invalid_controlled_benchmark_scope")
+    docs, cases, digest = generate_ordinary_pit_fixture()
+    index = "sraf-benchmark-ordinary-pit-" + uuid.uuid4().hex
+    mapping = deepcopy(MAPPING[MOCK_INDEX]["mappings"])
+    mapping["dynamic"] = "strict"
+    _require(client.indices.create(index=index, mappings=mapping,
+             settings={"number_of_shards": 1, "number_of_replicas": 0}).body["acknowledged"] is True,
+             "index_create_failed")
+    known = {d["uuid"] for d in docs}
+    indexed, errors = helpers.bulk(client, ({"_op_type": "create", "_index": index,
+        "_id": d["uuid"], "_source": d} for d in docs), raise_on_error=True)
+    _require(indexed == len(docs) and not errors, "incomplete_bulk_index")
+    client.indices.refresh(index=index)
+    _require(client.indices.put_settings(index=index, settings={"index.blocks.write": True})
+             .body["acknowledged"] is True, "write_block_not_confirmed")
+    _require(client.indices.get_settings(index=index).body[index]["settings"]["index"]["blocks"]["write"]
+             == "true", "benchmark_index_not_readonly")
+    readback = client.mget(index=index, ids=sorted(known)).body["docs"]
+    expected = {d["uuid"]: d for d in docs}
+    _require(len(readback) == len(docs) and all(
+        d.get("found") is True and d["_source"] == expected.get(d["_id"]) for d in readback),
+        "ground_truth_readback_failed")
+    old = {key: os.environ.get(key) for key in _ENV}
+    os.environ.update(_ENV)
+    try:
+        pairs = []
+        for case in cases:
+            arms = {}
+            for enabled in ((False, True) if case.ordinal % 2 else (True, False)):
+                arms[enabled] = _arm(client, index, case, known, enabled)
+            a, a_first, a_projection = arms[False]
+            b, b_first, b_projection = arms[True]
+            comparable = a["attempt_state"] == b["attempt_state"] == "returned"
+            parity = a_first is not None and a_first == b_first
+            _require(a["joint_callbacks"] == 0, "ordinary_pit_baseline_changed")
+            if comparable:
+                _require(parity, "ordinary_pit_first_round_mismatch")
+            pairs.append({"case": case.ordinal, "scenario": case.scenario,
+                          "baseline": a, "candidate": b, "comparable": comparable,
+                          "first_round_parity": parity,
+                          "first_replan_changed": (
+                              (a["first_replan"]["chosen_position"], a["first_replan"]["alternative_position"])
+                              != (b["first_replan"]["chosen_position"], b["first_replan"]["alternative_position"])
+                              if a["first_replan"] is not None and b["first_replan"] is not None else None),
+                          "unneeded_first_sufficient_joint": (
+                              b["joint_callbacks"] if b["first_round_sufficient"] else 0),
+                          "exact_report_projection_parity": a_projection == b_projection
+                              if a_projection is not None and b_projection is not None else None})
+        _require(client.count(index=index).body["count"] == len(docs), "final_count_mismatch")
+        return {"schema": VERSION, "corpus_digest": digest, "documents": len(docs),
+                "scope": "real_es_synthetic_multipassage_controlled_callbacks",
+                "actual_llm": False, "production_data": False, "same_read_only_index": True,
+                "cases": pairs, "comparable_pairs": sum(p["comparable"] for p in pairs),
+                "all_attempts_comparable": all(p["comparable"] for p in pairs),
+                "joint_exercised": sum(p["candidate"]["joint_returned"] > 0 for p in pairs),
+                "guided_replans": sum(bool(p["candidate"]["first_replan"] and
+                                            p["candidate"]["first_replan"]["hint"]) for p in pairs)}
+    finally:
+        for key, value in old.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
