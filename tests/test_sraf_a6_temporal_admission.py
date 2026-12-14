@@ -211,3 +211,63 @@ def test_exact_ordinary_facet_assessment_distinguishes_unknown_and_gaps():
             assert attempts[0].passages[0].facet_axis == 2
         else:
             assert result is baseline
+
+def test_private_ordinary_facet_producer_one_slot_and_fail_closed():
+    import json
+    from agent.es.arc_request_budget import ArcUnits
+    from agent.es.evidence_core.arc_ordinary_facet_deficit import evaluate_ordinary_facets
+    from agent.es.evidence_core.arc_ordinary_facet_label_producer import (
+        produce_ordinary_facet_assessment)
+    raw = _hit([_citation("美國 政策 出口管制 事件", "E1")],
+               uuid="SYNTHETIC-D", docid="private-source-1")
+    groups = [{"美國"}, {"政策"}, {"出口管制"}]
+    start = end = "2023-08-24"
+    hits, _ = parse_es_hits([raw], query_for_snippet="美國 政策 出口管制",
+                            config=EvidenceBuildConfig())
+    baseline = collect_snippets(hits, date_from=start, date_to=end,
+                                term_groups=groups, min_groups_required=None,
+                                arc_counts=StrictSliceCounts())
+    assert len(baseline) == 1
+    params = dict(baseline=baseline, groups=groups,
+                  question="主題：美國\n請分析政策及出口管制",
+                  date_from=start, date_to=end, index="news_a",
+                  source_ids=("private-source-1",))
+    good = json.dumps({"rows": [{"ordinal": 1,
+                               "labels": ["supports", "supports", "not_support"]}]})
+    for mode, expected_calls in (("valid", 1), ("denied", 0), ("revoked", 1),
+                                  ("invalid", 1), ("duplicate", 1), ("partial", 1),
+                                  ("error", 1), ("expired", 0), ("spent", 0),
+                                  ("mutated", 1)):
+        calls, grants = [], []
+        deadline = time.monotonic() + (0 if mode == "expired" else 120)
+        budget = ArcRequestBudget(model_deadline_monotonic=deadline)
+        def authorize(request):
+            grants.append(request)
+            return mode != "denied" and not (mode == "revoked" and len(grants) > 1)
+        def assess(request, timeout):
+            calls.append(request)
+            assert request.source_ids == ("private-source-1",)
+            assert "private-source-1" not in request.prompt
+            assert 0 < timeout <= 120
+            if mode == "error":
+                raise RuntimeError("private synthetic error")
+            if mode == "mutated":
+                groups[1].add("changed")
+            return {"invalid": "{}", "duplicate": '{"rows":[],"rows":[]}',
+                    "partial": '{"rows":[]}'}.get(mode, good)
+        with bind_arc_budget((budget, 1)):
+            if mode == "spent":
+                assert budget.reserve(1, ArcUnits(llm_calls=1))
+            result = produce_ordinary_facet_assessment(
+                **params, axes=(1, 2), min_evidence=1, min_sources=1,
+                deadline=deadline, authorize=authorize, assess=assess)
+            assert len(calls) == expected_calls
+            assert budget.snapshot()[0].llm_calls == expected_calls + (mode == "spent")
+            if mode == "valid":
+                assert evaluate_ordinary_facets(result, **params) == (
+                    (1, "sufficient"), (2, "no_verified_support"))
+                assert grants == [calls[0], calls[0]]
+                assert not budget.reserve(1, ArcUnits(llm_calls=1))
+            else:
+                assert result is None
+        groups[1].discard("changed")

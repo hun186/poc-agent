@@ -169,3 +169,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - Optional initial title projection insert-only with exact snapshot digest, no prompt or BLOB list reads; fallback filename/ID, no new runtime activation.
 
 - Metadata-only history search uses literal parameterized SQL before pagination and existing title validation; no corpus index or provider call.
+
+- Private ordinary facet label producer candidate: one immutable request with exact baseline digest, separate source authorization scope, bounded text-only prompt and strict ordered JSON label matrix. Recheck authorization, exact input and shared time fence before/after; nonrefundable existing ARC call reservation. No transport or production caller; no second A6 call in the same round. Actual model adapter and composed gain evaluation separate.
