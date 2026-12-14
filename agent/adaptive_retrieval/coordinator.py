@@ -535,7 +535,7 @@ class AdaptiveRequestCoordinator:
                 return
             self._arc_hint = replace(self._arc_hint, feedback=feedback)
 
-    def plan_next_round(self) -> NextRoundAdmission:
+    def plan_next_round(self, *, _ordinary_hint_builder=None) -> NextRoundAdmission:
         """Return a guarded strategy, not an ES query or executable job."""
         with self._lock:
             if self._phase != "ASSESSED":
@@ -596,11 +596,23 @@ class AdaptiveRequestCoordinator:
                     replace(hint, prior_strategy_hints=()) if type(hint) is DeepPlannerHint else hint)
             self._phase = "PLANNING"
         try:
+            ordinary_hint = None
+            if _ordinary_hint_builder is not None:
+                from .arc_ordinary_planner_hint import _OrdinaryPlannerHint
+                if (not callable(_ordinary_hint_builder)
+                        or self._cooperative_requested or hint is not None
+                        or reconsideration is not None or self._planner._arc_deep_hint_enabled):
+                    raise ValueError("incompatible_ordinary_hint")
+                ordinary_hint = _ordinary_hint_builder(history)
+                if (type(ordinary_hint) is not _OrdinaryPlannerHint
+                        or ordinary_hint.payload_for(self._constraints, history) is None):
+                    raise ValueError("untrusted_ordinary_hint")
             admission = propose_budgeted_next_round(
                 constraints=self._constraints, history=history,
                 budget=self._budget, planner=self._planner,
                 **({"_executed_lexical": executed} if self._cooperative_requested else {}),
                 **({"_arc_hint": hint} if hint is not None else {}),
+                **({"_ordinary_gain_hint": ordinary_hint} if ordinary_hint is not None else {}),
                 **({"_arc_stagnation_reconsideration": reconsideration}
                    if reconsideration is not None else {}),
             )
