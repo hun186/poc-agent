@@ -836,3 +836,51 @@ def test_arc_a3b_incomplete_responses_never_become_zero(failure):
     result = parse_frequency_response(r, group_count=2)
     assert result["status"] == "incomplete"
     assert result["eligible_documents"] is None and result["groups"] == []
+
+
+@pytest.mark.parametrize("mode", ["rules", "llm", "hybrid"])
+def test_low_precision_metadata_only_evidence_keeps_provenance_through_packing(mode):
+    # Synthetic regression matching the operator's 0 strong / 3 weak shape.
+    # Do not erase year overlap from retrieval; do not promote it to a day.
+    hit = _hit([_event(when="2026", precision="year")], [],
+               [_snippet(["E1"], text="另議題年度預算")], article="2025-09-19")
+    evidence = _evidence(hit, "2026-11-01", "2026-12-13")
+    assert len(evidence) == 1 and evidence[0]["date_iso"] == ""
+    evidence[0].update(match_scope="meta", weak_evidence=True)
+    compact = compress_evidence(evidence)
+    before = json.dumps(compact, sort_keys=True)
+    packed = pack_ev_for_llm(
+        compact, "指定時段事件", mode=mode,
+        call_llm_fn=lambda *a, **kw: '{"fields":["note","ref_no"]}',
+    )["ev_slim"]
+    assert len(packed) == 1
+    row = packed[0]
+    assert row["note"] == "另議題年度預算"
+    assert row["ref_no"] == compact[0]["ref_no"]
+    assert row["weak"] is True and row["scope"] == "meta"
+    assert row["d"] == "2026" and row["tp"] == "year"
+    assert row["times"][0]["date_start"] == "2026-01-01"
+    assert row["times"][0]["date_end"] == "2026-12-31"
+    assert json.dumps(compact, sort_keys=True) == before
+
+
+def test_metadata_provenance_survives_selector_failure_but_no_new_fields_invented():
+    from agent.utils.evidence_pack import filter_ev_fields
+
+    rows = [
+        {"ref_no": 1, "note": "context", "scope": "mixed", "weak": False},
+        {"ref_no": 2, "note": "context", "scope": "meta", "weak": True},
+        {"ref_no": 3, "note": "legacy"},
+    ]
+    minimal = filter_ev_fields(rows, {"ref_no", "note"})
+    assert minimal[0]["scope"] == "mixed" and "weak" not in minimal[0]
+    assert minimal[1]["scope"] == "meta" and minimal[1]["weak"] is True
+    assert minimal[2] == rows[2]
+
+    def timeout(*a, **kw):
+        raise TimeoutError("synthetic")
+
+    result = pack_ev_for_llm(rows, "事件", mode="hybrid", call_llm_fn=timeout)
+    assert result["meta"]["fallback_used"]
+    assert result["ev_slim"][0]["scope"] == "mixed"
+    assert result["ev_slim"][1]["weak"] is True

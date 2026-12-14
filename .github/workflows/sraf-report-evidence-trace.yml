@@ -4,6 +4,9 @@ on:
   pull_request:
     paths:
       - 'agent/report_agent.py'
+      - 'agent/report_prompt.py'
+      - 'agent/utils/evidence_pack.py'
+      - 'tests/test_sraf_structured_evidence_time.py'
       - 'sra_api/core/presenters/evidence_usage.py'
       - 'sra_api/core/presenters/nround_progress.py'
       - 'sra_api/core/presenters/sections.py'

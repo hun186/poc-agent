@@ -187,3 +187,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 
 ## #781 high rejection confirmation (candidate)
 - Keep >20% guard default; only an explicitly composed private callback with distinct model/callback identity, independent caller authorization and exact payload capacity, before/after checks, one remaining original call and wall/character budgets, can confirm the entire proposed subset. No partial commit or all-negative deletion; do not use weak flags or zero aggregate documents as authority. Shadow never deletes. On is candidate-only; no production composition or new permission. Different identifiers do not attest provider independence; real fixed-input labels and scope checks remain mandatory.
+
+- #781 P0-C: keep structured interval-overlap recall (including Event without Timeline). Preserve existing weak/meta/mixed provenance through selector; report/reviewer must not promote metadata alone or coarse time overlap to an in-window event. Prompt/packing safeguard only, not deterministic semantic adjudication or live acceptance. No automatic deletion, new public API or external transport.
