@@ -445,3 +445,65 @@ def test_high_rejection_no_extra_call_without_admission_or_for_all_negative():
         assert kept == rows and meta["removed"] == 0
         assert meta["status"] == "fallback" and meta["calls"] == 1
         assert not attempts
+
+
+def test_high_rejection_confirmation_deadline_after_callbacks(monkeypatch):
+    from agent.utils import report_evidence_review as review
+
+    for mode in ("on", "shadow"):
+        for expiry in ("pre_fit", "pre_auth", "model", "post_fit", "post_auth", "parse", "exact"):
+            clock = [0.0]
+            calls = []
+            gates = {"fit": 0, "auth": 0}
+            rows = _rows(3)
+            pristine = copy.deepcopy(rows)
+            original_parse = review._parse_decisions
+
+            def parse(raw, refs):
+                result = original_parse(raw, refs)
+                if expiry == "parse" and refs == [1, 2]:
+                    clock[0] = 241.0
+                return result
+
+            def primary(p, **kw):
+                return _response(p, reject={1, 2})
+
+            def confirm(p, **kw):
+                calls.append(1)
+                clock[0] = 241.0 if expiry == "model" else 239.0
+                return _response(p, reject={1, 2})
+
+            def fits(*_):
+                gates["fit"] += 1
+                if (expiry == "pre_fit" and gates["fit"] == 1
+                        or expiry == "post_fit" and gates["fit"] == 2):
+                    clock[0] = 241.0
+                return True
+
+            def authorize(*_):
+                gates["auth"] += 1
+                if expiry == "exact" and gates["auth"] == 2:
+                    clock[0] = 240.0
+                if (expiry == "pre_auth" and gates["auth"] == 1
+                        or expiry == "post_auth" and gates["auth"] == 2):
+                    clock[0] = 241.0
+                return True
+
+            with monkeypatch.context() as patch:
+                patch.setattr(review.time, "monotonic", lambda: clock[0])
+                patch.setattr(review, "_parse_decisions", parse)
+                pilot = review.HighRejectionPilot("independent", confirm, fits, authorize)
+                kept, meta = review.review_report_evidence(
+                    "original", rows, mode=mode, model="primary",
+                    call_llm_fn=primary, _high_rejection_pilot=pilot,
+                )
+            assert rows == pristine and kept == rows
+            assert all(a is b for a, b in zip(kept, rows))
+            assert meta["status"] == "fallback" and meta["removed"] == 0
+            assert meta["reason"] == "excessive_rejection"
+            expected = 0 if expiry.startswith("pre_") else 1
+            assert len(calls) == expected and meta["calls"] == 1 + expected
+            if expiry == "pre_fit":
+                assert gates["auth"] == 0
+            if expiry == "post_fit":
+                assert gates["auth"] == 1
