@@ -1252,3 +1252,158 @@ def test_bound_ordinary_pit_joint_review_uses_real_private_pipeline(monkeypatch,
     assert c.history == () and planner_calls == [] and budget.rounds_started == 1
     assert c.safe_progress()["phase"] == "SEARCHING"
     assert [kind for kind, _ in es.calls] == ["open", "search", "close"]
+
+
+@pytest.mark.parametrize("mode", ["positive", "zero", "other_gap", "review_denied",
+    "plan_denied", "plan_revoked", "owner_revoked", "cancel_plan", "raw_mutation",
+    "first_sufficient", "round_cap", "default", "bad_mapping"])
+def test_ordinary_pit_pilot_executes_coordinator_owned_next_round(monkeypatch, mode):
+    import time
+    from agent.adaptive_retrieval.contracts import DateWindow, QueryConstraints
+    from agent.adaptive_retrieval.coordinator import AdaptiveRequestCoordinator
+    from agent.adaptive_retrieval.coverage_evaluator import RequestWideCoverageEvaluator
+    from agent.adaptive_retrieval.planner import AdaptiveRetrievalPlanner
+    from agent.adaptive_retrieval.request_budget import RequestAdmissionBudget
+    from agent.adaptive_retrieval.trusted_execution_loop import _OrdinaryPITPilot
+    from test_sraf_nround_es_pit_adapter import _page
+    from test_sraf_bounded_evidence_rescue import _hit, _citation
+
+    monkeypatch.setenv("SRAF_TOPIC_MATCH_ADAPTIVE", "off")
+    monkeypatch.setenv("SRAF_EVIDENCE_SHARED_SOURCE_BUDGET", "0")
+    monkeypatch.setenv("SRAF_EVIDENCE_RESCUE", "0")
+    monkeypatch.setenv("SRAF_ARC_MODE", "off")
+    date = "2023-08-24"
+    scope = QueryConstraints(
+        question="主題：美國\n請分析政策及出口管制",
+        event_date=DateWindow(date, date, "day", "explicit_user", date),
+        analysis_date=DateWindow(), allowed_indexes=("news_test",),
+        required_entities=("美國",), original_core_terms=("美國", "政策", "出口管制"))
+    budget = RequestAdmissionBudget(total_seconds=180, generation_reserve_seconds=60,
+                                    clock=lambda: 0.0)
+    planner_calls, grants, reviews, checkpoints = [], [], [], []
+    active = [True]
+
+    def planner_call(prompt, *, system_prompt):
+        planner_calls.append(prompt)
+        payload = json.loads(prompt.split("\n", 1)[1])
+        hint = payload.get("ordinary_gain_advisory_read_only")
+        if mode in ("default", "review_denied"):
+            assert hint is None
+        else:
+            assert hint["scope"] == "retained_slice_not_request_wide"
+            assert hint["preferred_missing_aspects"] == ["出口管制"]
+            assert hint["goal"] == ("try_alternative_terms" if mode == "zero"
+                                    else "focus_remaining_support")
+            assert payload["prior_rounds"][0]["missing_aspects"] == ["出口管制", "其他缺口"]
+            assert payload["prior_rounds"][0]["verified_evidence"] == 3
+        assert "PRIVATE-PIT" not in prompt and "當日增補" not in prompt
+        if mode == "owner_revoked":
+            active[0] = False
+        if mode == "cancel_plan":
+            c.cancel()
+        return json.dumps({"action": "search", "reason_code": "COVERAGE_GAP",
+                           "optional_terms": ["出口許可"],
+                           "target_aspects": ["其他缺口" if mode == "other_gap" else "出口管制"]})
+
+    c = AdaptiveRequestCoordinator(
+        constraints=scope, term_groups=(("美國",), ("政策",), ("出口管制",)),
+        effective_terms=scope.original_core_terms, budget=budget,
+        planner=AdaptiveRetrievalPlanner(planner_call))
+    ev = RequestWideCoverageEvaluator(
+        constraints=scope, target_aspects=("政策", "出口管制", "其他缺口"),
+        min_evidence_per_target=2, min_sources_per_target=1)
+    binding = _binding(c, scope, index_policy=lambda *_: active[0])
+    first = _hit([
+        _citation("美國 政策 出口管制 完整事件一", "E1"),
+        _citation("美國 政策 出口管制 完整事件二", "E1"),
+        _citation("美國 政策 出口管制 完整事件三", "E1"),
+        _citation("美國 政策 已充分面向", "E1"),
+        _citation("美國 出口管制 當日增補", "E1"),
+    ], uuid="PRIVATE-PIT-A", index="news_test", docid="private-pit-loop-a")
+    second = _hit([
+        _citation("美國 政策 出口管制 第二輪證據一", "E1"),
+        _citation("美國 政策 出口管制 第二輪證據二", "E1"),
+    ], uuid="PRIVATE-PIT-B", index="news_test", docid="private-pit-loop-b")
+    first["sort"] = [3.0, 100, 1]
+    second["sort"] = [3.0, 100, 2]
+    # Keep the actual execution result reference only in a synthetic
+    # mutation negative control, through a wrapper around the real adapter.
+    from agent.adaptive_retrieval import trusted_execution_loop as loop
+    actual_execute = loop.execute_single_frozen_query
+    receipts = []
+    def capture(*args, **kwargs):
+        result = actual_execute(*args, **kwargs)
+        receipts.append(result)
+        return result
+    monkeypatch.setattr(loop, "execute_single_frozen_query", capture)
+    es = FakeES(_page([first]), _page([second]))
+
+    def review_grant(job, constraints, request):
+        assert job is binding._job and constraints is scope
+        assert request.source_ids == ("private-pit-loop-a",)
+        return mode != "review_denied"
+
+    def review(request, timeout):
+        reviews.append(request)
+        if mode == "raw_mutation":
+            receipts[0].hits[0]["_source"]["uuid"] = "CHANGED"
+        payload = json.loads(request.prompt.split("\n", 1)[1])
+        labels = []
+        for row in payload["rows"]:
+            supports = "當日增補" in row["text"] and mode != "zero"
+            labels.append({"ordinal": row["ordinal"], "labels": [
+                "supports", "not_support" if supports else "supports",
+                "supports" if supports else "not_support"]})
+        return json.dumps({"rows": labels})
+
+    def plan_grant(job, constraints, history, prompt, system):
+        assert job is binding._job and constraints is scope
+        assert history[-1] is c.history[-1]
+        grants.append(prompt)
+        return mode != "plan_denied" and not (mode == "plan_revoked" and len(grants) > 1)
+
+    def canonical(target, private):
+        return (mode == "first_sufficient" or "第二輪" in private.text
+                or target.label in ("美國", "政策"))
+
+    pilot = _OrdinaryPITPilot(
+        ((1, "政策"), (2, "未映射")) if mode == "bad_mapping"
+        else ((1, "政策"), (2, "出口管制")),
+        time.monotonic()+120, review_grant, review, plan_grant)
+    args = dict(coordinator=c, constraints=scope, evaluator=ev,
+                authorized_indexes=("news_test",), es_client=es,
+                semantic_assessor=canonical, attest_whole_query_scope=None,
+                job_scope_binding=binding, query_for_snippet="美國 政策 出口管制",
+                max_rounds=1 if mode == "round_cap" else 2,
+                checkpoint_sink=lambda value: checkpoints.append(value) or True,
+                _ordinary_pit_pilot=None if mode == "default" else pilot)
+    if mode in ("raw_mutation", "round_cap", "bad_mapping"):
+        with pytest.raises(TrustedNroundExecutionError):
+            run_trusted_nround(**args)
+        assert len(es.searches) == (0 if mode == "bad_mapping" else 1)
+        assert planner_calls == []
+        if mode == "raw_mutation":
+            assert c.history == () and len(reviews) == 1
+        else:
+            assert reviews == []
+        return
+    result = run_trusted_nround(**args)
+    if mode in ("positive", "zero", "other_gap", "review_denied", "default"):
+        assert result.progress["termination"] == "SUFFICIENT"
+        assert len(result.rounds) == 2 and len(planner_calls) == 1
+        assert budget.rounds_started == 2 and len(es.searches) == 2
+        assert c.history[0].verified_evidence == 3
+        assert c.history[1].newly_verified_evidence == 2
+        assert c.history[0].missing_aspects == ("出口管制", "其他缺口")
+        assert any(x["phase"] == "SEARCHING" and x["round"] == 2 for x in checkpoints)
+        assert binding.safe_audit()["rounds_attested"] == 2
+        assert len(reviews) == (0 if mode in ("review_denied", "default") else 1)
+        assert len(grants) == (0 if mode in ("review_denied", "default") else 2)
+    elif mode == "first_sufficient":
+        assert result.progress["termination"] == "SUFFICIENT"
+        assert len(result.rounds) == 1 and planner_calls == [] and grants == []
+    else:
+        assert len(result.rounds) == 1 and len(es.searches) == 1
+        assert not result.progress["ready_for_external_report_generation"]
+        assert budget.rounds_started == 1
+        assert len(planner_calls) == (0 if mode == "plan_denied" else 1)

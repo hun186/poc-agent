@@ -328,6 +328,27 @@ class WorkerScopeBinding:
                 raise WorkerScopeBindingError("semantic_authorization_not_current")
             self._check_live_policy()
 
+    def recheck_ordinary_planning_authorization(self, plan, record):
+        """Private current completed-round planner owner fence, not egress grant."""
+        def valid():
+            progress = self._coordinator.safe_progress()
+            history = self._coordinator.history
+            return (type(plan) is FrozenSingleQueryPlan
+                    and plan._owner_binding_token is self._binding_token
+                    and plan.constraints is self._constraints
+                    and plan.coordinator is self._coordinator
+                    and self._semantic_plans.get(plan.round_number) is plan
+                    and progress["phase"] == "PLANNING"
+                    and progress["round"] == plan.round_number
+                    and len(history) == plan.round_number and history[-1] is record
+                    and self._coordinator._budget.rounds_started == plan.round_number)
+        with self._lock:
+            if not valid():
+                raise WorkerScopeBindingError("ordinary_planning_not_current")
+            self._check_live_policy()
+            if not valid():
+                raise WorkerScopeBindingError("ordinary_planning_not_current")
+
     def check_optional_review_egress(self, plan, *, index, source_ids, approved) -> bool:
         """Recheck live owner, exact current-round sources and endpoint policy.
 

@@ -27,7 +27,11 @@ import logging
 from dataclasses import dataclass, field
 from copy import deepcopy
 from typing import Any, Callable
-from time import monotonic_ns
+from time import monotonic_ns, monotonic
+import math
+from .arc_ordinary_planner_hint import _OrdinaryPlannerHint
+from .arc_ordinary_pit_replay import review_bound_ordinary_pit
+from agent.es.arc_ordinary_a6_binding import _fingerprint
 
 from .contracts import QueryConstraints
 from .coordinator import AdaptiveRequestCoordinator
@@ -79,6 +83,16 @@ class TrustedNroundExecutionResult:
         }
 
 
+@dataclass(frozen=True, repr=False)
+class _OrdinaryPITPilot:
+    """Explicit private owner-supplied mapping and separate model grants."""
+    axis_aspects: tuple[tuple[int, str], ...]
+    deadline: float
+    authorize_review: Callable = field(repr=False)
+    assess: Callable = field(repr=False)
+    authorize_plan: Callable = field(repr=False)
+
+
 def run_trusted_nround(
     *,
     coordinator: AdaptiveRequestCoordinator,
@@ -103,6 +117,7 @@ def run_trusted_nround(
     _batch_authorize: Callable[..., bool] | None = None,
     _batch_call: Callable[..., str] | None = None,
     _handoff_reuse_targets: Callable[..., frozenset[int]] | None = None,
+    _ordinary_pit_pilot: _OrdinaryPITPilot | None = None,
 ) -> TrustedNroundExecutionResult:
     """Execute bounded real client calls but NEVER claim independent RBAC.
 
@@ -145,6 +160,42 @@ def run_trusted_nround(
             or coordinator.safe_progress()["phase"] != "CREATED"):
         raise TrustedNroundExecutionError("invalid_trusted_nround_context")
 
+    pilot = _ordinary_pit_pilot
+    if pilot is not None:
+        try:
+            mapping = pilot.axis_aspects
+            lexical = coordinator._lexical_strategy
+            groups = [set(g) for g in lexical.term_groups]
+            anchor = derive_explicit_question_anchor(constraints.question, groups)
+            labels = tuple(t.label for t in evaluator.targets if t.kind == "aspect")
+            if (type(pilot) is not _OrdinaryPITPilot
+                    or job_scope_binding is None or _batch_limits is not None
+                    or _observation_capture is not None
+                    or coordinator._cooperative_requested
+                    or coordinator._planner._arc_deep_hint_enabled
+                    or coordinator._arc_deep_evidence_relax_enabled
+                    or coordinator._arc_deep_semantic_reuse_enabled
+                    or coordinator._arc_deep_semantic_rank_enabled
+                    or coordinator._arc_deep_report_tighten_enabled
+                    or constraints.keyword_policy != "flexible"
+                    or len(constraints.allowed_indexes) != 1
+                    or anchor is None
+                    or type(mapping) is not tuple or not 1 <= len(mapping) <= 7
+                    or any(type(pair) is not tuple or len(pair) != 2
+                           or type(pair[0]) is not int or not 0 <= pair[0] < len(groups)
+                           or pair[0] == anchor.axis_index
+                           or type(pair[1]) is not str or labels.count(pair[1]) != 1
+                           for pair in mapping)
+                    or len({a for a, _ in mapping}) != len(mapping)
+                    or len({label for _, label in mapping}) != len(mapping)
+                    or type(pilot.deadline) not in (int, float)
+                    or not math.isfinite(pilot.deadline)
+                    or not all(callable(x) for x in
+                               (pilot.authorize_review, pilot.assess, pilot.authorize_plan))):
+                raise ValueError
+        except Exception:
+            raise TrustedNroundExecutionError("invalid_ordinary_pit_pilot") from None
+
     completed: list[CompletedSingleQueryRound] = []
     report_rows: dict[tuple[str, str], CanonicalReportEvidence] = {}
     report_chars = 0
@@ -181,12 +232,14 @@ def run_trusted_nround(
     frequency_binding = (job_scope_binding if deep_frequency_enabled()
                          and job_scope_binding is not None
                          and job_scope_binding._check_frequency_scope is not None else None)
+    if pilot is not None and (review_binding is not None or frequency_binding is not None):
+        raise TrustedNroundExecutionError("incompatible_ordinary_pit_pilot")
     # Use the parent request's own clock/deadline, never create a fresh
     # relative deadline per round or mix a test clock with wall time.
     arc_budget = ArcRequestBudget(
         model_window_guard=coordinator._budget.optional_model_window_open,
     ) if (
-        arc_shadow_enabled("SRAF_ARC_GROUP_FREQUENCY") or frequency_binding is not None
+        pilot is not None or arc_shadow_enabled("SRAF_ARC_GROUP_FREQUENCY") or frequency_binding is not None
         or review_binding is not None or a6_enabled()
         or (coordinator._planner._arc_deep_hint_enabled is True
             and arc_shadow_enabled("SRAF_ARC_STRATEGY")
@@ -243,11 +296,18 @@ def run_trusted_nround(
             if job_scope_binding is not None:
                 job_scope_binding.preflight(frozen)
             rank_receipts = []
+            ordinary_advice = None
+            ordinary_stamp = None
+            ordinary_attempt = (pilot is not None and frozen.round_number < max_rounds
+                                and coordinator._budget.next_strategy_available(frozen.round_number)
+                                and pilot.deadline - monotonic() >= 25
+                                and coordinator._budget.optional_model_window_open())
             with bind_arc_budget((arc_budget, frozen.round_number) if arc_budget is not None else None):
                 fetched = execute_single_frozen_query(
                     plan=frozen, client=es_client, page_size=page_size,
                     max_pages=max_pages,
                     request_timeout_seconds=request_timeout_seconds,
+                    **({"_ordinary_pit_capture": job_scope_binding} if ordinary_attempt else {}),
                     **({"frequency_binding": frequency_binding,
                         "frequency_receipts": rank_receipts} if frequency_binding is not None else {}),
                 )
@@ -552,6 +612,23 @@ def run_trusted_nround(
                        and batch_assessor is None else {}),
                     **({"deep_rank_frequency": deep_rank_frequency} if deep_rank_frequency is not None else {}),
                 )
+            if ordinary_attempt:
+                # Main canonical grant already obtained, but no ledger commit
+                # yet. Optional review is not a semantic witness. Detect raw
+                # mutation even if the advisory callback itself abstains.
+                ordinary_stamp = _fingerprint(fetched.hits)
+                if ordinary_stamp is not None:
+                    with bind_arc_budget((arc_budget, frozen.round_number)):
+                        _, ordinary_advice = review_bound_ordinary_pit(
+                            binding=job_scope_binding, plan=frozen, receipt=fetched,
+                            query_for_snippet=query_for_snippet,
+                            axes=tuple(a for a, _ in pilot.axis_aspects),
+                            min_evidence=evaluator._min_evidence,
+                            min_sources=evaluator._min_sources, deadline=pilot.deadline,
+                            authorize=pilot.authorize_review, assess=pilot.assess)
+                    job_scope_binding.recheck_semantic_authorization(frozen)
+                    if _fingerprint(fetched.hits) != ordinary_stamp:
+                        raise TrustedNroundExecutionError("ordinary_pit_receipt_mutated")
             try:
                 if review_binding is not None:
                     with bind_arc_budget((arc_budget, frozen.round_number)):
@@ -696,7 +773,46 @@ def run_trusted_nround(
             # round once the narrower operator-level cap is reached.
             if len(completed) >= max_rounds:
                 raise TrustedNroundExecutionError("operator_round_cap_reached")
-            admission = coordinator.plan_next_round()
+            ordinary_builder = None
+            if ordinary_advice is not None and ordinary_stamp is not None:
+                goals = {"consider_targeted_search": "focus_remaining_support",
+                         "consider_changed_approach": "try_alternative_terms"}
+                goal = goals.get(ordinary_advice.reason)
+                mapped = dict(pilot.axis_aspects)
+                targets = tuple(mapped[a] for a in ordinary_advice.target_axes
+                                if a in mapped and mapped[a] in record.missing_aspects)
+                if goal is not None and targets:
+                    def ordinary_builder(history):
+                        if history[-1] is not record:
+                            raise ValueError("ordinary_record_not_current")
+
+                        def current():
+                            return (pilot.deadline - monotonic() >= 0.001
+                                    and coordinator._budget.optional_model_window_open(admission=False)
+                                    and _fingerprint(fetched.hits) == ordinary_stamp
+                                    and coordinator.safe_progress()["phase"] == "PLANNING"
+                                    and coordinator.safe_progress()["round"] == record.number
+                                    and coordinator._budget.rounds_started == record.number
+                                    and not coordinator._planner._arc_deep_hint_enabled
+                                    and not coordinator._planner._cooperative_lexical_enabled)
+
+                        def authorize_prompt(prompt, system):
+                            try:
+                                if not current():
+                                    return False
+                                job_scope_binding.recheck_ordinary_planning_authorization(frozen, record)
+                                if (not current() or pilot.authorize_plan(
+                                        job_scope_binding._job, constraints, history, prompt, system) is not True):
+                                    return False
+                                job_scope_binding.recheck_ordinary_planning_authorization(frozen, record)
+                                return current()
+                            except Exception:
+                                return False
+
+                        return _OrdinaryPlannerHint(constraints, history, targets, goal,
+                                                    authorize_prompt)
+            admission = coordinator.plan_next_round(
+                **({"_ordinary_hint_builder": ordinary_builder} if ordinary_builder is not None else {}))
             # Persist either the new SEARCHING round or terminal planner
             # stop before starting any further PIT request.
             _persist_checkpoint()

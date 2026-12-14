@@ -153,3 +153,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - Exact previous backlog archived in `.codex/archive/backlog.md-20261214-pr800-pre-compaction.md` at `65c68dbc9659466618c74fada3ced207d2e64d3a`, blob `5ab704f5a5e2de4176e9e118fd88fce8dd30dad2`, exact content/sha verified before rewrite.
 
 - #800 merged; same-invocation PIT joint review candidate, coordinator-owned plan/ledger and next-round execution remain OPEN; actual private quality/transport/live acceptance gates unchanged.
+
+- #801 merged; private coordinator-owned PIT pilot candidate with actual existing next-round executor. CI/review, authorized real model/ES paired quality/cost, production policy and runtime remain OPEN.
