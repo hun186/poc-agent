@@ -12,6 +12,7 @@ import json
 import logging
 
 from ..arc_request_budget import ArcUnits, current_arc_budget
+from ..event_time import linked_intervals_contained
 from .arc_tighten_shadow import CandidatePressure
 from .cross_language_alias import alias_matches, _collision_key
 from .question_anchor import derive_explicit_question_anchor
@@ -280,6 +281,15 @@ def _compare_low_volume(hits, strict, groups, *, counts, pressure,
             if (_retained_source_ordinals is not None
                     and e.source_hit_ordinal not in _retained_source_ordinals):
                 continue
+            # Only the private ordinary append-only route tightens temporal
+            # admission. Keep the public shadow/deep and legacy recall paths.
+            # Exclude ambiguous intervals before spending the addition cap.
+            if _retained_source_ordinals is not None and (
+                    not citation.linked_complete
+                    or not e.structured_time_context or not e.event_ids
+                    or not linked_intervals_contained(
+                        e.event_time_candidates, date_from, date_to)):
+                continue
             key = _identity(e)
             if key in seen:
                 continue
@@ -389,6 +399,9 @@ def prepare_low_volume_pilot(hits, strict, groups, *, counts, pressure,
                 and bool(e.matched_event_time_candidates) and bool(e.event_ids))
     if (anchor is None or (not zero_takeover and not any(
             linked(e) and e.match_policy == "strict"
+            and (_retained_source_ordinals is None
+                 or linked_intervals_contained(
+                     e.event_time_candidates, date_from, date_to))
             and e.weak_evidence is False and e.match_scope in ("text", "mixed")
             and alias_matches(anchor.literal, e.text) for e in strict))):
         return observation, identities, (), "no_strict_linked_subject"
