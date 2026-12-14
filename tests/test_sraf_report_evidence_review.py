@@ -507,3 +507,34 @@ def test_high_rejection_confirmation_deadline_after_callbacks(monkeypatch):
                 assert gates["auth"] == 0
             if expiry == "post_fit":
                 assert gates["auth"] == 1
+
+
+def test_review_receives_bounded_scope_and_partial_date_without_treating_them_as_verdict():
+    from agent.utils import report_evidence_review as review
+    rows = _rows(3)
+    rows[0].update(scope="meta", weak=True, d="2026", tp="year",
+                   times=[{"date_start": "2026-01-01", "date_end": "2026-12-31",
+                           "time_precision": "year", "time_iso": "2026", "source": "Event"}])
+    rows[1].update(scope="mixed")
+    rows[2].update(scope="PRIVATE INVALID")
+    before = copy.deepcopy(rows)
+    seen = []
+
+    def callback(p, **kw):
+        payload = json.loads(p)
+        assert payload["ev"][0]["scope"] == "meta"
+        assert payload["ev"][0]["weak"] is True
+        assert payload["ev"][0]["tp"] == "year"
+        assert payload["ev"][0]["times"] == rows[0]["times"]
+        assert payload["ev"][1]["scope"] == "mixed"
+        assert "scope" not in payload["ev"][2]
+        assert "PRIVATE INVALID" not in p
+        seen.append(p)
+        return _response(p)
+
+    kept, meta = review.review_report_evidence(
+        "2026-11-01 to 2026-12-13", rows, mode="shadow",
+        model="synthetic", call_llm_fn=callback)
+    assert len(seen) == meta["calls"] == 1
+    assert meta["status"] == "shadow" and meta["removed"] == 0
+    assert kept == rows == before
