@@ -165,3 +165,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - #805 evidence indicates first-round ES source recall for fixed lexical fixture but no incremental canonical support; cause not established. Benchmark-only parser replay uses same default config after measured retrieval, actual scalar callback observations on unique authored singleton texts, final source-level support (not exact committed text proof). No general provenance inference, production data, live LLM or runtime relaxation. Pending CI/review.
 
 - #806 real ES lexical fixture confirms Parser-to-semantic loss, not yet exact rejection rule. Counterfactual uses fixed query-side groups and independent authored labels, not model output; potential candidates are not approved evidence. Incomplete projection cannot commit. H100/actual LLM/production acceptance still open.
+
+- #807 counterfactual recovers candidates but negative controls also enter. New offline grant comparison uses independent synthetic truth, not actual LLM performance, and full pool replay, not incremental-only cost. No request-wide attestation, commit, live authority or runtime change.

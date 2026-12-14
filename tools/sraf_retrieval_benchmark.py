@@ -478,6 +478,11 @@ def main(argv=None):
                                and set(p["group_counterfactual"]["baseline"]["variants"]) ==
                                    {"original", "grouped_aliases", "entity_export_facet"}
                                and p["group_counterfactual"]["baseline"]["ledger_committed"] is False
+                               and p["facet_semantic_pair"]["baseline"] is not None
+                               and p["facet_semantic_pair"]["baseline"] ==
+                                   p["facet_semantic_pair"]["candidate"]
+                               and p["facet_semantic_pair"]["baseline"]["ledger_committed"] is False
+                               and p["facet_semantic_pair"]["baseline"]["request_wide_attested"] is False
                                for p in lexical["cases"])):
                 return 2
             sufficient = [p for p in paired["cases"] if p["scenario"] == "sufficient"]

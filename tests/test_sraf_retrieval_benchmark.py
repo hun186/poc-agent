@@ -867,3 +867,28 @@ def test_lexical_group_counterfactual_uses_existing_builder_without_commit(monke
         assert result["variants"]["original"][expected]["strict_topic_eligible"] == 0
         assert result["variants"]["grouped_aliases"][expected]["strict_topic_eligible"] == 0
         assert result["variants"]["entity_export_facet"][expected]["strict_topic_eligible"] == 2
+
+
+def test_lexical_facet_semantic_pair_uses_actual_binding_and_rejects_negative(monkeypatch):
+    from agent.adaptive_retrieval.private_semantic_binding import PrivateSemanticBindingError
+    from tools.sraf_benchmark_ordinary_pit import (
+        _ENV, _lexical_facet_semantic_pair, generate_ordinary_lexical_fixture,
+    )
+    for key, value in _ENV.items():
+        monkeypatch.setenv(key, value)
+    docs, cases, _ = generate_ordinary_lexical_fixture()
+    for case in cases:
+        hits = [{"_id": d["uuid"], "_index": "fixture", "_source": d}
+                for d in docs if d["uuid"] in case.ids]
+        result = _lexical_facet_semantic_pair(case, hits, "fixture")
+        assert result["ledger_committed"] is False
+        assert result["request_wide_attested"] is False
+        assert result["actual_provider_calls"] == 0
+        assert result["new_candidate_pairs"] == (
+            result["new_both_approved_pairs"] + result["new_rejected_pairs"])
+        assert all(v["scalar_callbacks"] == v["canonical_pairs"] * 2 <= 16
+                   for v in result["variants"].values())
+        if case.scenario == "lexical_negative":
+            assert result["new_rejected_pairs"] >= 2
+        with pytest.raises(PrivateSemanticBindingError):
+            _lexical_facet_semantic_pair(case, hits, "fixture", max_checks=1)
