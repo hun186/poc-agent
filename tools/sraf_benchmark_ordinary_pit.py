@@ -21,6 +21,7 @@ from agent.adaptive_retrieval.coordinator import AdaptiveRequestCoordinator
 from agent.adaptive_retrieval.coverage_evaluator import RequestWideCoverageEvaluator
 from agent.adaptive_retrieval.evidence_ledger import _digest, _project_built_evidence
 from agent.adaptive_retrieval.planner import AdaptiveRetrievalPlanner
+from agent.adaptive_retrieval.private_semantic_binding import prepare_private_semantic_grant
 from agent.adaptive_retrieval.request_budget import RequestAdmissionBudget
 from agent.adaptive_retrieval.trusted_execution_loop import (
     TrustedNroundExecutionError, _OrdinaryPITPilot, run_trusted_nround,
@@ -376,6 +377,93 @@ def _lexical_group_counterfactual(case, hits, index):
             "variants": variants}
 
 
+def _lexical_facet_semantic_pair(case, hits, index, *, max_checks=16):
+    """Offline grant comparison on the same complete synthetic PIT hit chain.
+
+    Full replay of both variant pools, including baseline rows. Count every
+    scalar callback; no claim of incremental-only provider cost. These
+    synthetic grants never become request-wide attestations or committed
+    witnesses. Both entity and intended facet must independently approve
+    each proposed supplement, not merely one target.
+    """
+    _require(all(h["_index"] == index and h["_id"] in case.ids for h in hits),
+             "ordinary_pit_source_violation")
+    scope = QueryConstraints(
+        question=case.question,
+        event_date=DateWindow(case.date, case.date, "day", "explicit_user", case.date),
+        analysis_date=DateWindow(), allowed_indexes=(index,),
+        required_entities=(case.entity,), original_core_terms=(case.entity, *_CORE))
+    sources = {_digest((index, h["_id"])): h["_id"] for h in hits}
+    groups = dict(_lexical_group_variants(case.entity))
+    variants, pairs = {}, {}
+    for name in ("original", "entity_export_facet"):
+        evaluator = RequestWideCoverageEvaluator(
+            constraints=scope, target_aspects=("出口管制",),
+            min_evidence_per_target=2, min_sources_per_target=1)
+        calls, observed = [], {}
+
+        def assess_pair(target, passage, pair):
+            calls.append((target, pair))
+            _require(len(calls) <= max_checks and pair[1] in sources
+                     and passage.date_iso == case.date, "ordinary_pit_truth_violation")
+            row = case.truth.get(passage.text)
+            key = (sources[pair[1]], passage.text)
+            _require(row is not None and row[0] == key[0]
+                     and target in evaluator.targets, "ordinary_pit_truth_violation")
+            position = 0 if target is evaluator.targets[0] else 3
+            verdict = row[1][position] == "supports"
+            _require(pair not in observed or observed[pair] == key,
+                     "ordinary_pit_truth_violation")
+            observed[pair] = key
+            return verdict
+
+        def unused_scalar(*args):
+            raise AssertionError("expected exact pair assessor")
+
+        grant = prepare_private_semantic_grant(
+            constraints=scope, evaluator=evaluator, es_hits=deepcopy(hits),
+            term_groups=groups[name], effective_terms=sorted(set().union(*groups[name])),
+            query_for_snippet=case.question, complete=True, assessor=unused_scalar,
+            _pair_assessor=assess_pair, max_semantic_checks=max_checks)
+        _require(set(observed) == grant.observation.evidence_source_pairs
+                 and len(calls) == len(observed) * 2
+                 and len(set(calls)) == len(calls)
+                 and all(not v for v in evaluator._support.values())
+                 and evaluator._rounds == 0, "ordinary_pit_truth_violation")
+        approved = [set(), set()]
+        for witness in grant.witnesses:
+            pair = (witness.evidence_digest, witness.source_digest)
+            _require(pair in observed and grant.semantic_verifier(
+                evaluator.targets[witness.target_index], witness), "ordinary_pit_truth_violation")
+            approved[witness.target_index].add(pair)
+        both = approved[0] & approved[1]
+        # Independently verify both soundness and completeness on this fixed
+        # fixture. A missing/rejected verdict cannot be a positive supplement.
+        expected = {p for p, (identity, txt) in observed.items()
+                    if case.truth[txt][1][0] == case.truth[txt][1][3] == "supports"}
+        _require(both == expected, "ordinary_pit_truth_violation")
+        pairs[name] = (set(observed), both)
+        variants[name] = {
+            "canonical_pairs": len(observed), "scalar_callbacks": len(calls),
+            "entity_approved": len(approved[0]), "facet_approved": len(approved[1]),
+            "both_approved": len(both), "not_both_approved": len(observed) - len(both),
+        }
+    base, base_approved = pairs["original"]
+    facet, facet_approved = pairs["entity_export_facet"]
+    new = facet - base
+    return {
+        "scope": "fixed_hits_offline_synthetic_private_grants",
+        "max_scalar_checks_per_variant": max_checks, "actual_provider_calls": 0,
+        "request_wide_attested": False, "ledger_committed": False,
+        "variants": variants,
+        "new_candidate_pairs": len(new),
+        "new_both_approved_pairs": len(new & facet_approved),
+        "new_rejected_pairs": len(new - facet_approved),
+        "baseline_candidate_pairs_absent_from_facet": len(base - facet),
+        "baseline_both_approved_pairs_absent_from_facet": len(base_approved - facet_approved),
+    }
+
+
 def _proposal(receipts):
     """Same query-side deterministic policy; no fixture truth or hits."""
     vocabulary = dict(_VOCAB)
@@ -541,6 +629,8 @@ def _arm(client, index, case, known, enabled, *, identity_receipt=None):
                 case, result, index, target_names, semantic_receipts, evaluator._support)
             identity_receipt["group_counterfactual"] = _lexical_group_counterfactual(
                 case, list(result.rounds[0].hits), index)
+            identity_receipt["facet_semantic_pair"] = _lexical_facet_semantic_pair(
+                case, list(result.rounds[0].hits), index)
     projection = None
     if completed and progress["termination"] == "SUFFICIENT":
         projection = {(row.doc_id, row.passage.text) for row in result._report_rows}
@@ -622,6 +712,10 @@ def run_ordinary_pit_pairs(client, *, lexical_challenge=False):
                               "group_counterfactual": {
                                   "baseline": identities[False].get("group_counterfactual"),
                                   "candidate": identities[True].get("group_counterfactual"),
+                              },
+                              "facet_semantic_pair": {
+                                  "baseline": identities[False].get("facet_semantic_pair"),
+                                  "candidate": identities[True].get("facet_semantic_pair"),
                               }} if lexical_challenge else {}),
                           "baseline": a, "candidate": b, "comparable": comparable,
                           "first_round_parity": parity,

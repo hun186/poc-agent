@@ -154,3 +154,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - [ ] #805 merged, no lexical identity gain. Pause optional guidance expansion; stage diagnostic candidate separates returned exact text, parser replay, actual semantic assessment/approval, final source-level target support for fixed lexical fixture. Do not relax evidence admission until loss stage established. Fresh CI/review; live quality/cost gates remain open.
 
 - [ ] #806 merged; fixed-hit group counterfactual candidate separates date, strict topic, builder and incomplete canonical projection; compare aliases vs isolated entity/export facet and negative truth. No runtime admission change until evidence supports a separately authorized bounded design. CI/review pending.
+
+- [ ] #807 merged. Bounded offline private-grant comparison: same first-round hits, original/facet groups, exact pair-bound synthetic verdicts, entity AND facet approval, equal cap 16, count all callbacks incl baseline replay; no commit. CI/review and real quality pending.
