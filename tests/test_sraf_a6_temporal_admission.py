@@ -93,3 +93,51 @@ def test_zero_strict_pool_does_not_spend_review_on_missing_temporal_facet():
     assert result is not None and len(attempts) == 1
     assert result["review"]["status"] == "coverage_sufficient"
     assert result["production_authorized"] is False
+
+def test_same_round_a6_explicit_gap_with_nonlow_strict_baseline():
+    raw = _hit([
+        _citation("美國 政策 出口管制 完整事件一", "E1"),
+        _citation("美國 政策 出口管制 完整事件二", "E1"),
+        _citation("美國 政策 出口管制 完整事件三", "E1"),
+        _citation("美國 政策 已充分面向", "E1"),
+        _citation("美國 出口管制 年度候選", "E2"),
+        _citation("美國 出口管制 當日增補", "E1"),
+    ], uuid="SYNTHETIC-B", docid="1")
+    raw["_source"]["multidim_event_json"][0]["Event"][1].update(
+        time_iso="2023", time_precision="year")
+    hits, _ = parse_es_hits([raw], query_for_snippet="美國 政策 出口管制",
+                            config=EvidenceBuildConfig())
+    groups = [{"美國"}, {"政策"}, {"出口管制"}]
+    counts = StrictSliceCounts()
+    start = end = "2023-08-24"
+    baseline = collect_snippets(hits, date_from=start, date_to=end,
+                                term_groups=groups, min_groups_required=None,
+                                arc_counts=counts)
+    assert len(baseline) == 3
+    for gaps, decision, expected in (
+            (None, True, 0), ((), True, 0), ((0,), True, 0),
+            ((2, 2), True, 0), ((True,), True, 0), ((9,), True, 0),
+            ((2,), False, 0), ((2,), True, 1)):
+        attempts = []
+        def assess(batch):
+            attempts.append(batch)
+            return tuple((row.ordinal, True, True) for row in batch.passages)
+        deadline = time.monotonic() + 120
+        budget = ArcRequestBudget(model_deadline_monotonic=deadline)
+        with bind_arc_budget((budget, 1)):
+            result = select_same_round_a6(
+                hits=hits, baseline=baseline, groups=groups, counts=counts,
+                pressure=CandidatePressure("eq", 1, 1),
+                question="主題：美國\n請分析政策及出口管制",
+                date_from=start, date_to=end, index="news_a", source_ids=("1",),
+                deadline=deadline, authorize=lambda _: decision, assess=assess,
+                missing_facet_axes=gaps)
+        assert len(attempts) == expected
+        assert budget.snapshot()[0].llm_calls == expected
+        if not expected:
+            assert result is baseline
+        else:
+            assert len(result) == 4
+            assert all(a is b for a, b in zip(result, baseline))
+            assert [(row.facet_axis, row.text) for row in attempts[0].passages] == [
+                (2, "美國 出口管制 當日增補")]
