@@ -417,3 +417,37 @@ def test_ordinary_report_window_advisory_uses_final_reviewer_rows(monkeypatch):
     assert all("event_window" not in row for row in data["ev"])
     assert result["evidence_usage"]["llm_input"] == len(refs)
     assert len(result["citations"]) == len(refs)
+
+
+def test_report_adds_limits_notice_for_all_metadata_or_temporal_limited_rows(monkeypatch):
+    monkeypatch.setenv("SRAF_REPORT_EVIDENCE_REVIEW", "off")
+    monkeypatch.setenv("REPORT_MAX_EVIDENCE_SNIPS", "10")
+    snippets = [_snippet(i, weak=True) for i in range(1, 4)]
+    annual = {"time_iso": "2023", "time_precision": "year",
+              "date_start": "2023-01-01", "date_end": "2023-12-31",
+              "source": "Event"}
+    for row in snippets:
+        row.update(match_scope="meta", structured_time_context=True,
+                   event_time_candidates=[annual.copy()],
+                   matched_event_time_candidates=[annual.copy()], date_iso="")
+    mod, calls = _stub_report(monkeypatch, snippets)
+    result = mod.ask_with_report("Synthetic query")
+    assert len(calls) == 1
+    assert len(calls[0]["ev"]) == len(result["citations"]) == 3
+    assert "⚠️ 證據匹配限制" in result["answer"]
+    assert result["answer"].endswith("合成測試報告")
+    info = result["evidence_usage"]["evidence_limits"]
+    assert info["status"] == "all_rows_limited"
+    assert info["rows"] == info["metadata_only"] == info["temporal_limited"] == info["either_limited"] == 3
+
+
+def test_report_does_not_warn_all_limited_when_other_rows_are_unknown(monkeypatch):
+    monkeypatch.setenv("SRAF_REPORT_EVIDENCE_REVIEW", "off")
+    monkeypatch.setenv("REPORT_MAX_EVIDENCE_SNIPS", "10")
+    snippets = [_snippet(1, weak=True), _snippet(2)]
+    snippets[0]["match_scope"] = "meta"
+    mod, calls = _stub_report(monkeypatch, snippets)
+    result = mod.ask_with_report("Synthetic query")
+    assert len(calls) == 1 and len(calls[0]["ev"]) == 2
+    assert "⚠️ 證據匹配限制" not in result["answer"]
+    assert result["evidence_usage"]["evidence_limits"]["status"] == "measured_only"

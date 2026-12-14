@@ -20,7 +20,10 @@ from agent.utils.report_evidence_trace import emit_report_evidence_trace, count_
 from agent.utils.report_evidence_selection import select_source_diverse_evidence, select_strong_first_evidence
 from agent.utils.report_evidence_review import review_report_evidence
 from agent.utils.report_citation_audit import audit_report_citation_labels, citation_integrity_notice
-from agent.utils.report_evidence_information import assess_report_evidence_information, evidence_information_notice
+from agent.utils.report_evidence_information import (
+    assess_report_evidence_information, evidence_information_notice,
+    assess_report_evidence_limits, evidence_limits_notice,
+)
 from agent.utils.profiler import log_duration, log_total
 from agent.utils.markdown_tables import sanitize_markdown_tables, replace_table_cell_br
 from agent.refiners.query_refiner import refine_question_for_data_agent
@@ -609,7 +612,13 @@ def _generate_report_from_payload(
     # absence of explicit labels does not prove the LLM fabricated facts.
     if citation_labels["status"] == "no_labels":
         label_notice = None
-    notices = [notice for notice in (label_notice, info_notice) if notice]
+    limits_notice = None
+    if not restricted:
+        limits = assess_report_evidence_limits(
+            ev_for_llm, compressed_for_llm.get("event_window"))
+        evidence_usage["evidence_limits"] = limits
+        limits_notice = evidence_limits_notice(limits)
+    notices = [notice for notice in (label_notice, info_notice, limits_notice) if notice]
     if notices:
         report_text = "\n\n".join(notices + [
             report_text if isinstance(report_text, str) else str(report_text)
