@@ -78,6 +78,10 @@ class WorkerScopeBinding:
         self._preflight_plans: dict[int, FrozenSingleQueryPlan] = {}
         # Retain the exact attested PIT plan for each paid semantic phase.
         self._semantic_plans: dict[int, FrozenSingleQueryPlan] = {}
+        # Only explicit private executor capture sets this bounded, current
+        # receipt. No public serialization, persistence or transport grant.
+        self._ordinary_pit_receipt = None
+        self._ordinary_pit_consumed_round = 0
 
     def _check_live_policy(self) -> None:
         try:
@@ -110,6 +114,7 @@ class WorkerScopeBinding:
             # This exact plan, not merely a matching same-round plan, was
             # explicitly authorized before any ES request was issued.
             self._preflight_plans[plan.round_number] = plan
+            self._ordinary_pit_receipt = None
 
     def admit_optional_frequency(self, plan: FrozenSingleQueryPlan, fence) -> bool:
         """Authorize/charge one optional count query, not a canonical page.
@@ -251,6 +256,58 @@ class WorkerScopeBinding:
                     self._review_sources = (plan, self._constraints.allowed_indexes[0],
                                             frozenset(hit["_id"] for hit in receipt.hits))
             return True
+
+    def _record_ordinary_pit_receipt(self, plan, receipt):
+        """Called only by the explicit private executor after complete IO."""
+        from agent.es.arc_ordinary_a6_binding import _fingerprint
+        from agent.es.evidence_core.arc_relax_shadow import MAX_HITS
+        try:
+            if (type(plan) is not FrozenSingleQueryPlan
+                    or type(receipt) is not CompletedSingleQueryRound
+                    or receipt._execution_token is not plan._execution_token
+                    or receipt.round_number != plan.round_number
+                    or receipt.query_plan_complete is not True
+                    or receipt._arc_applied_strategy != "baseline"
+                    or type(receipt.hits) is not tuple
+                    or not 1 <= len(receipt.hits) <= MAX_HITS
+                    or len(self._constraints.allowed_indexes) != 1):
+                return
+            stamp = _fingerprint(receipt.hits)
+            if stamp is None:
+                return
+            with self._lock:
+                if (self._preflight_plans.get(plan.round_number) is not plan
+                        or plan._owner_binding_token is not self._binding_token
+                        or self._ordinary_pit_receipt is not None
+                        or self._coordinator._single_query_claim_token is not plan._execution_token
+                        or self._coordinator.safe_progress()["phase"] != "SEARCHING"
+                        or self._coordinator.safe_progress()["round"] != plan.round_number):
+                    return
+                self._ordinary_pit_receipt = (plan, receipt, stamp)
+        except Exception:
+            # Capture is optional; canonical query success is independent.
+            return
+
+    def _claim_ordinary_pit_replay(self, plan, receipt):
+        """One attempt for the actual owner-attested captured receipt."""
+        with self._lock:
+            captured = self._ordinary_pit_receipt
+            if (type(plan) is not FrozenSingleQueryPlan
+                    or type(receipt) is not CompletedSingleQueryRound
+                    or captured is None or captured[0] is not plan or captured[1] is not receipt
+                    or self._ordinary_pit_consumed_round == plan.round_number
+                    or self._semantic_plans.get(plan.round_number) is not plan
+                    or plan._owner_binding_token is not self._binding_token
+                    or self._coordinator.safe_progress()["phase"] != "SEARCHING"
+                    or self._coordinator.safe_progress()["round"] != plan.round_number):
+                return None
+            self._ordinary_pit_receipt = None
+            self._ordinary_pit_consumed_round = plan.round_number
+            self._check_live_policy()
+            progress = self._coordinator.safe_progress()
+            if progress["phase"] != "SEARCHING" or progress["round"] != plan.round_number:
+                return None
+            return captured[2]
 
     def recheck_semantic_authorization(self, plan: FrozenSingleQueryPlan) -> None:
         """Revalidate current owner/index/branch scope around each paid witness.

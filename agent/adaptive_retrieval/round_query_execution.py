@@ -128,6 +128,7 @@ def execute_single_frozen_query(
     request_timeout_seconds: int = 20,
     frequency_binding: Any = None,
     frequency_receipts: list | None = None,
+    _ordinary_pit_capture=None,
 ) -> CompletedSingleQueryRound:
     """Consume the manifest exactly once via the *real* strict ES PIT adapter.
 
@@ -138,6 +139,13 @@ def execute_single_frozen_query(
     if type(plan) is not FrozenSingleQueryPlan:
         raise RoundQueryPlanError("invalid_frozen_query_plan")
     coordinator = plan.coordinator
+    if _ordinary_pit_capture is not None:
+        # Explicit trusted opt-in, never an authorization by itself.
+        from .worker_scope_binding import WorkerScopeBinding
+        if (type(_ordinary_pit_capture) is not WorkerScopeBinding
+                or _ordinary_pit_capture._coordinator is not coordinator
+                or _ordinary_pit_capture._binding_token is not plan._owner_binding_token):
+            raise RoundQueryPlanError("untrusted_ordinary_pit_capture")
     progress = coordinator.safe_progress()
     if (progress["phase"] != "SEARCHING"
             or progress["round"] != plan.round_number
@@ -210,7 +218,7 @@ def execute_single_frozen_query(
         if (coordinator.safe_progress()["phase"] != "SEARCHING"
                 or coordinator.safe_progress()["round"] != plan.round_number):
             raise ValueError("round_changed_during_query")
-        return CompletedSingleQueryRound(
+        receipt = CompletedSingleQueryRound(
             hits=tuple(result.hits),
             round_number=plan.round_number,
             pages_completed=audit["pages_accepted"],
@@ -218,6 +226,11 @@ def execute_single_frozen_query(
             _execution_token=plan._execution_token,
             _arc_applied_strategy=result._arc_applied_strategy,
         )
+        if _ordinary_pit_capture is not None:
+            # Optional private capture may abstain without changing the
+            # canonical receipt or creating a second ES call.
+            _ordinary_pit_capture._record_ordinary_pit_receipt(plan, receipt)
+        return receipt
     except Exception:
         coordinator.cancel()
         raise RoundQueryPlanError("frozen_query_receipt_unverified") from None
