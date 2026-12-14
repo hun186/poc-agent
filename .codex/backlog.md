@@ -153,3 +153,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - [ ] #808 merged; exact request-local deterministic verdict reuse experiment, compare full canonical and witness identity parity. Next investigate deficit-aware stop only after paired evidence, preserve all external/live gates.
 
 - Archive-first compaction: exact `.codex/archive/backlog.md-20261215-pr808-pre-compaction.md` at `1ce6a0598e21e5da42d5748cdf55f0970494209b`, original blob `32dbc5cd9f3070e41632d806f90a1072057af86c`; independently fetched and exact SHA/content verified. Superseded #804–#808 candidate receipts summarized; all earlier constraints and unresolved work retained above.
+
+- [ ] #809 merged; benchmark-only local facet prefix with source diversity, pair cap, unassessed vs rejected, reference minimum parity and forgone positives. No production early stop or report completeness claim. Fresh CI/review and real LLM gates remain open.

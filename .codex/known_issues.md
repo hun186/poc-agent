@@ -164,3 +164,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - #805–#808 establish lexical admission loss and potential facet recovery only on fixed synthetic data. Actual LLM accuracy, latency, cost, representative quality and production remain open; offline exact verdict reuse is not a live cache or provider savings.
 
 - Archive-first compaction: exact `.codex/archive/known_issues.md-20261215-pr808-pre-compaction.md` at `1ce6a0598e21e5da42d5748cdf55f0970494209b`, original blob `c70d0db58197212ff393375aa1af4c6c54ae6b9b`; independently fetched and exact SHA/content verified. Superseded #804–#808 candidate receipts summarized; all earlier constraints and unresolved work retained above.
+
+- #809 controlled verdict reuse preserves exact witness identity, not real provider equivalence. New prefix replay intentionally may omit valid evidence after local facet minimum; report quality and request-wide coverage are not established. No production early stop or deployment.

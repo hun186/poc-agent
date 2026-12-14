@@ -383,6 +383,82 @@ def _offline_verdict_key(scope, target, passage, pair):
             passage.date_iso, passage.matched_event_times, passage.event_ids)
 
 
+def _offline_facet_prefix(baseline, candidates, assess, *, min_evidence, min_sources, max_pairs):
+    """Offline candidate-only schedule; never commits or grants a witness.
+
+    Prioritize distinct sources without reading unseen truth. Two checks per
+    attempted pair, supplied by the caller. Unseen rows remain unassessed.
+    """
+    _require(type(min_evidence) is int and 1 <= min_evidence <= 20
+             and type(min_sources) is int and 1 <= min_sources <= 10
+             and type(max_pairs) is int and 0 <= max_pairs <= 8,
+             "ordinary_pit_truth_violation")
+    accepted, pending = set(baseline), set(candidates) - set(baseline)
+    tested, rejected = set(), set()
+
+    def sufficient():
+        return (len({e for e, _ in accepted}) >= min_evidence
+                and len({s for _, s in accepted}) >= min_sources)
+
+    while pending and not sufficient() and len(tested) < max_pairs:
+        seen_sources = {s for _, s in accepted}
+        pair = min(pending, key=lambda p: (p[1] in seen_sources, p))
+        verdict = assess(pair)
+        _require(type(verdict) is bool, "ordinary_pit_truth_violation")
+        pending.remove(pair)
+        tested.add(pair)
+        (accepted if verdict else rejected).add(pair)
+    return accepted, tested, rejected, pending, (
+        "MINIMUM_MET" if sufficient() else "PAIR_CAP" if pending else "CANDIDATES_EXHAUSTED")
+
+
+def _offline_facet_stop_receipt(case, observed, baseline_approved, new, exhaustive_approved,
+                               *, min_sources, max_pairs):
+    """Independent controlled prefix replay, compared to full reference grant.
+
+    Only the existing offline grant's exact canonical identities are eligible.
+    The prefix does not inspect full-grant verdicts to choose its next pair.
+    Full reference is used AFTER selection to validate outcome and quantify
+    forgone support. This does not test production semantic or commit paths.
+    """
+    checks = 0
+    def assess(pair):
+        nonlocal checks
+        identity, text = observed[pair]
+        authored_identity, labels = case.truth[text]
+        _require(identity == authored_identity, "ordinary_pit_truth_violation")
+        checks += 2
+        return labels[0] == "supports" and labels[3] == "supports"
+
+    accepted, tested, rejected, pending, reason = _offline_facet_prefix(
+        baseline_approved, new, assess, min_evidence=2,
+        min_sources=min_sources, max_pairs=max_pairs)
+    full = baseline_approved | exhaustive_approved
+    full_sufficient = (len({e for e, _ in full}) >= 2
+                       and len({s for _, s in full}) >= min_sources)
+    _require(accepted == baseline_approved | (tested & exhaustive_approved)
+             and rejected == tested - exhaustive_approved
+             and tested | pending == new and not tested & pending
+             and checks == 2 * len(tested)
+             and checks <= 2 * max_pairs,
+             "ordinary_pit_truth_violation")
+    return {
+        "min_evidence": 2, "min_sources": min_sources, "pair_cap": max_pairs,
+        "termination": reason, "local_facet_minimum_met": reason == "MINIMUM_MET",
+        "exhaustive_local_facet_minimum_met": full_sufficient,
+        "minimum_attainment_parity": (reason == "MINIMUM_MET") == full_sufficient,
+        "new_pairs_available": len(new), "new_pairs_tested": len(tested),
+        "new_pairs_approved": len(tested & exhaustive_approved),
+        "new_pairs_rejected": len(rejected), "new_pairs_unassessed": len(pending),
+        "unassessed_pairs_positive_in_reference": len(pending & exhaustive_approved),
+        "fresh_controlled_checks": checks,
+        "exhaustive_new_pair_controlled_checks": 2 * len(new),
+        "distinct_accepted_sources": len({s for _, s in accepted}),
+        "baseline_support_preserved": baseline_approved <= accepted,
+        "request_wide_attested": False, "ledger_committed": False,
+    }
+
+
 def _lexical_facet_semantic_pair(case, hits, index, *, max_checks=16):
     """Offline grant comparison on the same complete synthetic PIT hit chain.
 
@@ -493,11 +569,26 @@ def _lexical_facet_semantic_pair(case, hits, index, *, max_checks=16):
     base, base_approved = pairs["original"]
     facet, facet_approved = pairs["entity_export_facet"]
     new = facet - base
+    # The last arm's observations exactly match the full reference. Run
+    # separate bounded candidate-only controlled replays, outside the
+    # original timed retrieval and grant callback measurements.
+    stop_receipts = {
+        "one_source": _offline_facet_stop_receipt(
+            case, observed, base_approved, new, facet_approved,
+            min_sources=1, max_pairs=4),
+        "two_sources": _offline_facet_stop_receipt(
+            case, observed, base_approved, new, facet_approved,
+            min_sources=2, max_pairs=4),
+        "one_pair_budget": _offline_facet_stop_receipt(
+            case, observed, base_approved, new, facet_approved,
+            min_sources=2, max_pairs=1),
+    }
     return {
         "scope": "fixed_hits_offline_synthetic_private_grants",
         "max_scalar_checks_per_variant": max_checks, "actual_provider_calls": 0,
         "request_wide_attested": False, "ledger_committed": False,
         "variants": variants, "verdict_reuse": reuse_receipt,
+        "deficit_stop_replay": stop_receipts,
         "new_candidate_pairs": len(new),
         "new_both_approved_pairs": len(new & facet_approved),
         "new_rejected_pairs": len(new - facet_approved),
