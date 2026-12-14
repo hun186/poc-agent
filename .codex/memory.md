@@ -130,3 +130,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - #783 MERGED `434e3195a58eb37f0c3b823f9224ef2761946640` exact HEAD db74437f36562ca1337a764c183b4986ad865773: 5/5 Hosted, 354 pytest each 3.10/3.11, 14 clock arms, formal clean 7686047164, P2 resolved, main verified. No live caller. #781 P0-C candidate preserves weak/meta/mixed and structured time through packing, reviewer fixed scope enums, report/reviewer distinguish note from title and overlap from occurrence. No recall/filter changes. Synthetic CI/review pending, live model quality and temporal admission open.
 
 - #784 MERGED 9fb248b7ef97336b870a43eb1e19b932eb644802; 9/9 Hosted, 359 report + 209 date pytest each Python version, clean 7686190271. #781 window-relation candidate: see decisions; CI/review pending.
+
+- #785 MERGED 538cba251bee654dd437d4868f2832219d53e8cb; 12/12 Hosted; see decisions for #781.
