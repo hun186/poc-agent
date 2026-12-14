@@ -27,6 +27,8 @@ from agent.adaptive_retrieval.trusted_execution_loop import (
 )
 from agent.adaptive_retrieval.worker_scope_binding import WorkerScopeBinding
 from agent.es.mock_es_client import MAPPING, MOCK_INDEX
+from agent.es.evidence_core.models import EvidenceBuildConfig
+from agent.es.evidence_core.parser import parse_es_hits
 from api.services.report_job_store import ReportJob
 from tools.sraf_benchmark_corpus import _doc
 from tools.sraf_benchmark_worker_pair import _CountedES
@@ -206,6 +208,78 @@ def _pair_identity_metrics(a, b):
             "baseline": counts(a, b), "candidate": counts(b, a)}
 
 
+def _stage_counts(expected, returned, parsed, assessed, approved, committed_sources):
+    """Counts for one independent target's exact authored text/source pairs.
+
+    Parser is a separate replay of the same completed raw hits. Assessed and
+    approved are observed actual scalar callbacks, not replayed oracle calls.
+    Final committed metric is explicitly source-level, not exact text identity.
+    """
+    returned = expected & returned
+    parsed = expected & parsed
+    assessed = expected & assessed
+    approved = expected & approved
+    return {
+        "authored": len(expected),
+        "returned_exact_source_text": len(returned),
+        "parser_replay_exact_source_text": len(parsed),
+        "actual_semantic_exact_text_assessed": len(assessed),
+        "actual_semantic_exact_text_approved": len(approved),
+        "final_supported_authored_sources": len({source for source, _ in expected} & committed_sources),
+        "returned_not_parsed": len(returned - parsed),
+        "parsed_not_assessed": len(parsed - assessed),
+        "assessed_not_approved": len(assessed - approved),
+    }
+
+
+def _lexical_stage_diagnostic(case, result, index, target_names, semantic_receipts, support):
+    # Only the fixed synthetic fixture's newly authored singleton sources.
+    # Do not confuse same text in a wrong-date document with an eligible hit.
+    lexical = {(identity, text): labels for text, (identity, labels) in case.truth.items()
+               if identity.startswith("ordinary-lexical-")}
+    returned, parsed = set(), set()
+    for round_result in result.rounds:
+        hits = list(round_result.hits)
+        for hit in hits:
+            for block in hit["_source"]["multidim_event_json"]:
+                for snippet in block["evidence_snippets"]:
+                    returned.add((hit["_id"], snippet["text"]))
+        # _ENV forces shared source budget off, matching the builder's
+        # default EvidenceBuildConfig. This replay is outside timed retrieval.
+        out, _ = parse_es_hits(deepcopy(hits), query_for_snippet=case.question,
+                               config=EvidenceBuildConfig())
+        for doc in out:
+            _require(0 <= doc.source_hit_ordinal < len(hits), "ordinary_pit_source_violation")
+            for citation in doc.citations:
+                parsed.add((hits[doc.source_hit_ordinal]["_id"], citation.text))
+    # Single-source unique text in this fixture, not a generic provenance
+    # inference; validate the exact fixture binding before attributing callbacks.
+    _require(len(lexical) == 2 and len({t for _, t in lexical}) == len(lexical)
+             and len({i for i, _ in lexical}) == len(lexical), "ordinary_pit_truth_violation")
+    targets = []
+    for position, label in enumerate(target_names):
+        assessed, approved = set(), set()
+        for identity, text in lexical:
+            verdicts = semantic_receipts.get((label, text), set())
+            if verdicts:
+                assessed.add((identity, text))
+            if True in verdicts:
+                approved.add((identity, text))
+        committed = {identity for identity, _ in lexical
+                     if _digest((index, identity)) in {s for _, s in support[position]}}
+        positive = {key for key, labels in lexical.items() if labels[position] == "supports"}
+        negative = {key for key, labels in lexical.items() if labels[position] == "not_support"}
+        _require(not (approved & negative) and not ({i for i, _ in negative} & committed),
+                 "ordinary_pit_truth_violation")
+        targets.append({
+            "target_position": position,
+            "positive": _stage_counts(positive, returned, parsed, assessed, approved, committed),
+            "negative": _stage_counts(negative, returned, parsed, assessed, approved, committed),
+        })
+    return {"scope": "synthetic_exact_text_actual_callbacks_parser_replay",
+            "parser_replayed_after_timing": True, "targets": targets}
+
+
 def _proposal(receipts):
     """Same query-side deterministic policy; no fixture truth or hits."""
     vocabulary = dict(_VOCAB)
@@ -280,13 +354,17 @@ def _arm(client, index, case, known, enabled, *, identity_receipt=None):
                  if identity_receipt is None else
                  _IdentityCountedES(client, index, known, case.wrong, counts, violations, returned))
     target_names = (case.entity, *_ASPECTS)
+    semantic_receipts = {}
 
     def semantic(target, passage):
         calls[0] += 1
         row = case.truth.get(passage.text)
-        return (row is not None and passage.date_iso == case.date
-                and target.label in target_names
-                and row[1][target_names.index(target.label)] == "supports")
+        verdict = (row is not None and passage.date_iso == case.date
+                   and target.label in target_names
+                   and row[1][target_names.index(target.label)] == "supports")
+        if identity_receipt is not None:
+            semantic_receipts.setdefault((target.label, passage.text), set()).add(verdict)
+        return verdict
 
     def authorize_review(j, s, request):
         return (j is job and s is scope and request.index == index
@@ -363,6 +441,8 @@ def _arm(client, index, case, known, enabled, *, identity_receipt=None):
             if "first_support" not in identity_receipt:
                 _require(len(returned) == 1, "ordinary_pit_round_mismatch")
                 identity_receipt["first_support"] = identity_receipt["final_support"]
+            identity_receipt["lexical_stage_diagnostic"] = _lexical_stage_diagnostic(
+                case, result, index, target_names, semantic_receipts, evaluator._support)
     projection = None
     if completed and progress["termination"] == "SUFFICIENT":
         projection = {(row.doc_id, row.passage.text) for row in result._report_rows}
@@ -436,7 +516,11 @@ def run_ordinary_pit_pairs(client, *, lexical_challenge=False):
                          and identity_metrics["first_canonical_pair_parity"],
                          "ordinary_pit_first_round_mismatch")
             pairs.append({"case": case.ordinal, "scenario": case.scenario,
-                          **({"identity_metrics": identity_metrics} if lexical_challenge else {}),
+                          **({"identity_metrics": identity_metrics,
+                              "stage_diagnostics": {
+                                  "baseline": identities[False].get("lexical_stage_diagnostic"),
+                                  "candidate": identities[True].get("lexical_stage_diagnostic"),
+                              }} if lexical_challenge else {}),
                           "baseline": a, "candidate": b, "comparable": comparable,
                           "first_round_parity": parity,
                           "first_replan_changed": (
