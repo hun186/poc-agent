@@ -137,3 +137,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - #786 merged. #781 private report confirmation integration candidate; actual authorized transport binding, fixed-input semantic validation, all-negative bounded repair/stop and real rollout remain OPEN.
 
 - #787 merged. #781 explicit confirmed all-negative stop candidate pending CI/review. Bounded facet repair, actual independent model authorization, real fixed-input quality and rollout remain OPEN; no inference of corpus completeness or absence of events.
+
+- #788 merged. #781 A6 temporal pre-admission candidate pending CI/review. Existing same-round private A6 and frozen zero review reuse current candidate pools; no new ordinary live zero takeover, query retry or deployment grant. Actual facet repair/live fixed-input quality and endpoint policy still OPEN.
