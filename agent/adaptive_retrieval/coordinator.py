@@ -24,6 +24,7 @@ from .evidence_ledger import (
     _es_source_keys,
 )
 from .next_round_gate import NextRoundAdmission, propose_budgeted_next_round
+from .arc_ordinary_planner_hint import _OrdinaryPlannerHint
 from .initial_gap_priority import InitialGapPriority
 from .planner import BoundNextRoundPlan, _validate_cooperative_lexical, _ExecutedLexical
 from .planner import AdaptiveRetrievalPlanner
@@ -598,7 +599,6 @@ class AdaptiveRequestCoordinator:
         try:
             ordinary_hint = None
             if _ordinary_hint_builder is not None:
-                from .arc_ordinary_planner_hint import _OrdinaryPlannerHint
                 if (not callable(_ordinary_hint_builder)
                         or self._cooperative_requested or hint is not None
                         or reconsideration is not None or self._planner._arc_deep_hint_enabled):
