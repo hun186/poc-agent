@@ -1,0 +1,95 @@
+"""Synthetic ordinary A6 admission regressions. No live ES/LLM or rollout."""
+import time
+
+from agent.es.arc_request_budget import ArcRequestBudget, bind_arc_budget
+from agent.es.evidence_core.arc_ordinary_a6_selection import select_same_round_a6
+from agent.es.evidence_core.arc_ordinary_zero_pool import diagnose_zero_pool
+from agent.es.evidence_core.arc_ordinary_zero_execution import run_zero_review
+from agent.es.evidence_core.arc_relax_shadow import StrictSliceCounts
+from agent.es.evidence_core.arc_tighten_shadow import CandidatePressure
+from agent.es.evidence_core.builder import collect_snippets
+from agent.es.evidence_core.models import EvidenceBuildConfig
+from agent.es.evidence_core.parser import parse_es_hits
+from agent.es.event_time import linked_intervals_contained
+from test_sraf_bounded_evidence_rescue import _hit, _citation
+from test_sraf_a9_zero_strict_report_pair import _case
+
+
+def test_linked_interval_admission_is_conservative_not_day_only():
+    year = {"time_iso": "2023", "time_precision": "year",
+            "date_start": "2023-01-01", "date_end": "2023-12-31", "source": "Event"}
+    day = {"time_iso": "2023-08-24", "time_precision": "day",
+           "date_start": "2023-08-24", "date_end": "2023-08-24", "source": "Event_Timeline"}
+    assert linked_intervals_contained([day], "2023-08-24", "2023-08-24")
+    assert not linked_intervals_contained([year], "2023-08-24", "2023-08-24")
+    assert not linked_intervals_contained([day, year], "2023-08-24", "2023-08-24")
+    assert linked_intervals_contained([day, year], "2023-01-01", "2023-12-31")
+    assert not linked_intervals_contained([day], None, "2023-08-24")
+    assert not linked_intervals_contained([dict(day, source="evidence_text")],
+                                          "2023-08-24", "2023-08-24")
+    assert not linked_intervals_contained([dict(day, date_end="2023-08-25")],
+                                          "2023-08-24", "2023-08-24")
+    assert not linked_intervals_contained([], "2023-08-24", "2023-08-24")
+
+
+def test_same_round_a6_filters_before_cap_and_preserves_strict_baseline():
+    raw = _hit([
+        _citation("美國 政策 出口管制 完整事件", "E1"),
+        _citation("美國 政策 年度候選", "E2"),
+        _citation("美國 政策 當日增補", "E1"),
+        _citation("美國 出口管制 當日增補", "E1"),
+    ], uuid="SYNTHETIC-A", docid="1")
+    raw["_source"]["multidim_event_json"][0]["Event"][1].update(
+        time_iso="2023", time_precision="year")
+    hits, _ = parse_es_hits([raw], query_for_snippet="美國 政策 出口管制",
+                            config=EvidenceBuildConfig())
+    groups = [{"美國"}, {"政策"}, {"出口管制"}]
+    start = end = "2023-08-24"
+    counts = StrictSliceCounts()
+    baseline = collect_snippets(hits, date_from=start, date_to=end,
+                                term_groups=groups, min_groups_required=None,
+                                arc_counts=counts)
+    assert len(baseline) == 1
+    attempts = []
+    def assess(batch):
+        attempts.append(batch)
+        return tuple((row.ordinal, True, True) for row in batch.passages)
+    deadline = time.monotonic() + 120
+    budget = ArcRequestBudget(model_deadline_monotonic=deadline)
+    with bind_arc_budget((budget, 1)):
+        result = select_same_round_a6(
+            hits=hits, baseline=baseline, groups=groups, counts=counts,
+            pressure=CandidatePressure("eq", 1, 1),
+            question="主題：美國\n請分析政策及出口管制",
+            date_from=start, date_to=end, index="news_a", source_ids=("1",),
+            deadline=deadline, authorize=lambda _: True, assess=assess)
+    assert len(attempts) == 1
+    assert len(result) == 3 and result[0] is baseline[0]
+    assert {row.text for row in attempts[0].passages} == {
+        "美國 政策 當日增補", "美國 出口管制 當日增補"}
+    assert budget.snapshot()[0].llm_calls == 1
+
+
+def test_zero_strict_pool_does_not_spend_review_on_missing_temporal_facet():
+    case = _case()
+    event = case["response"]["hits"]["hits"][1]["_source"]["multidim_event_json"][0]["Event"][0]
+    event.update(time_iso="2023", time_precision="year")
+    diagnosis = diagnose_zero_pool(case)
+    assert diagnosis["status"] == "pool_insufficient"
+    assert diagnosis["candidate_rows"] == 1
+    assert diagnosis["missing_facets"] == 1
+    attempts = []
+    def assess(batch):
+        attempts.append(batch)
+        return tuple((r.ordinal, True, True) for r in batch.passages)
+    result = run_zero_review(case, authorize=lambda **_: True, assess=assess,
+                             deadline=time.monotonic() + 120)
+    assert result is None and not attempts
+    # Coarse precision is valid when the entire interval fits the question.
+    case["date_from"], case["date_to"] = "2023-01-01", "2023-12-31"
+    assert diagnose_zero_pool(case)["status"] == "pool_eligible_for_future_review"
+    result = run_zero_review(case, authorize=lambda **_: True, assess=assess,
+                             deadline=time.monotonic() + 120)
+    assert result is not None and len(attempts) == 1
+    assert result["review"]["status"] == "coverage_sufficient"
+    assert result["production_authorized"] is False
