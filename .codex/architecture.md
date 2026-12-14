@@ -169,3 +169,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - Optional initial title projection insert-only with exact snapshot digest, no prompt or BLOB list reads; fallback filename/ID, no new runtime activation.
 
 - Metadata-only history search uses literal parameterized SQL before pagination and existing title validation; no corpus index or provider call.
+
+- Explicit startup initial archive policy: standalone default off, bounded common new-write cap, no migration or eviction; existing owner/session checks and single database transaction remain.

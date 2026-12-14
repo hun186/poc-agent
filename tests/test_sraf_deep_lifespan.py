@@ -759,3 +759,41 @@ def test_actual_adaptive_startup_rejects_unverified_manifest(tmp_path, monkeypat
             pytest.fail("unverified adaptive startup")
     assert app.state.deep_scope_policy is None
     assert not (tmp_path / "lifespan.sqlite").exists()
+
+
+@pytest.mark.parametrize("flag,expected", [("0", False), ("1", True)])
+def test_initial_retention_real_lifespan_independent_of_deep(tmp_path, monkeypatch, flag, expected):
+    app, _ = prepare(tmp_path, monkeypatch)
+    monkeypatch.setenv("SRAF_DEEP_REPORT_ENABLED", "0")
+    monkeypatch.setenv("SRAF_ORDINARY_INITIAL_RETENTION_ENABLED", flag)
+    monkeypatch.setenv("SRAF_INITIAL_ARCHIVE_MAX_MIB", "64")
+    with TestClient(app):
+        assert app.state._ordinary_retention_pilot is expected
+        assert app.state.deep_scope_policy is None
+        assert app.state.report_job_store._initial_archive_limit() == 64 * 1024 * 1024
+    assert app.state._ordinary_retention_pilot is False
+    monkeypatch.delenv("SRAF_ORDINARY_INITIAL_RETENTION_ENABLED")
+    monkeypatch.delenv("SRAF_INITIAL_ARCHIVE_MAX_MIB")
+    with TestClient(app):
+        assert app.state._ordinary_retention_pilot is False
+        assert app.state.report_job_store._initial_archive_limit() == 512 * 1024 * 1024
+
+
+@pytest.mark.parametrize("key,value", [
+    ("SRAF_ORDINARY_INITIAL_RETENTION_ENABLED", "yes"),
+    ("SRAF_INITIAL_ARCHIVE_MAX_MIB", "0"),
+    ("SRAF_INITIAL_ARCHIVE_MAX_MIB", "513"),
+    ("SRAF_INITIAL_ARCHIVE_MAX_MIB", "1.5"),
+    ("SRAF_INITIAL_ARCHIVE_MAX_MIB", " 64"),
+])
+def test_invalid_initial_retention_config_fails_before_database(tmp_path, monkeypatch, key, value):
+    app, _ = prepare(tmp_path, monkeypatch)
+    monkeypatch.setenv("SRAF_DEEP_REPORT_ENABLED", "0")
+    monkeypatch.delenv("SRAF_ORDINARY_INITIAL_RETENTION_ENABLED", raising=False)
+    monkeypatch.delenv("SRAF_INITIAL_ARCHIVE_MAX_MIB", raising=False)
+    monkeypatch.setenv(key, value)
+    with pytest.raises(ValueError, match="initial_retention_(flag|capacity)_invalid"):
+        with TestClient(app):
+            pytest.fail("invalid retention configuration started")
+    assert app.state._ordinary_retention_pilot is False
+    assert not (tmp_path / "lifespan.sqlite").exists()

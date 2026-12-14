@@ -140,3 +140,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - Title metadata is not report truth or verified content at list time; no backfill and legacy rows may have no title. New optional sidecar needs disk custody, no automatic deletion.
 
 - Search is literal case-sensitive, not full text; query body could still be logged by deployment, no log suppression guarantee; no cross-mode merged order or performance claims.
+
+- Archive cap is logical snapshot bytes only, not database/WAL/backup disk quota; all writers require same config, existing data can exceed lowered ceiling. Retention depends on exact persisted scoped turn, no legacy backfill or real adapter acceptance.

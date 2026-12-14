@@ -184,3 +184,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - Title projection derives only explicit heading or labelled core terms from verified archive, optional read scopes and no prompt exposure. No auto migration or extra provider calls.
 
 - Read-only POST search to avoid keyword in URL, scope-fenced metadata only, exact title validation before pagination; no silent old-backend fallback.
+
+- Initial retention opt-in independent of deep runtime; lower-only logical capacity, no deletion and no unscoped archive. After candidate acceptance return to ARC mainline, keep actual deployment separate.

@@ -200,9 +200,19 @@ class ReportJob:
 
 
 class ReportJobStore:
-    def __init__(self, db_path: str | Path, busy_timeout_ms: int = 5000):
+    def __init__(self, db_path: str | Path, busy_timeout_ms: int = 5000, *,
+                 initial_archive_total_bytes: int | None = None):
+        if (initial_archive_total_bytes is not None and
+                (type(initial_archive_total_bytes) is not int or
+                 not 1 <= initial_archive_total_bytes <= _INITIAL_ARCHIVE_TOTAL_BYTES)):
+            raise ValueError("initial_retention_capacity_invalid")
         self.db_path = Path(db_path)
         self.busy_timeout_ms = busy_timeout_ms
+        self._configured_initial_archive_total_bytes = initial_archive_total_bytes
+
+    def _initial_archive_limit(self):
+        cap = self._configured_initial_archive_total_bytes
+        return _INITIAL_ARCHIVE_TOTAL_BYTES if cap is None else min(cap, _INITIAL_ARCHIVE_TOTAL_BYTES)
 
     def _connect(self) -> sqlite3.Connection:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -444,7 +454,8 @@ class ReportJobStore:
             if initial_report_ref is not None:
                 self._register_initial_report_ref(con, job_id, initial_report_ref)
                 if initial_report_ref._snapshot_json is not None:
-                    self._register_initial_snapshot(con, job_id, initial_report_ref)
+                    self._register_initial_snapshot(con, job_id, initial_report_ref,
+                                                    max_total_bytes=self._initial_archive_limit())
             if handoff_archive is not None:
                 self._register_handoff_archive(con, job_id, initial_report_ref, handoff_archive)
             return self.get(job_id, connection=con), True
@@ -625,7 +636,7 @@ class ReportJobStore:
                     return report_id
                 count = con.execute(f"SELECT COUNT(*) FROM {_ORDINARY_ARCHIVE}").fetchone()[0]
                 if (count >= _ORDINARY_ARCHIVE_MAX_ROWS or
-                        self._initial_archive_bytes(con) + len(ref._snapshot_json) > _INITIAL_ARCHIVE_TOTAL_BYTES):
+                        self._initial_archive_bytes(con) + len(ref._snapshot_json) > self._initial_archive_limit()):
                     return None
                 con.execute(f"INSERT INTO {_ORDINARY_ARCHIVE} VALUES (?,?,?,?,?,?,?,?)",
                             (report_id, owner_id, owner_binding, ref.session_id, ref.turn_id,
@@ -742,14 +753,15 @@ class ReportJobStore:
                 con.close()
 
     @staticmethod
-    def _register_initial_snapshot(con, job_id, ref):
+    def _register_initial_snapshot(con, job_id, ref, *, max_total_bytes=None):
         raw = ref._snapshot_json
         out = _decode_initial_snapshot(ref, raw)
         if out is None:
             raise ValueError("initial_archive_snapshot_unverified")
         ReportJobStore._check_initial_archive_schema(con, create=True)
         used = ReportJobStore._initial_archive_bytes(con)
-        if used + len(raw) > _INITIAL_ARCHIVE_TOTAL_BYTES:
+        cap = _INITIAL_ARCHIVE_TOTAL_BYTES if max_total_bytes is None else min(max_total_bytes, _INITIAL_ARCHIVE_TOTAL_BYTES)
+        if used + len(raw) > cap:
             return  # preserve reference, do not evict or claim archived
         con.execute(f"INSERT INTO {_INITIAL_ARCHIVE} VALUES (?,?)", (job_id, raw))
         ReportJobStore._register_initial_title(con, job_id, ref, out)
