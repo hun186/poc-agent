@@ -6,6 +6,7 @@ import os
 from .data_agent import run_data_agent
 from agent.arc_ordinary_resource_metrics import measure_ordinary_report
 from agent.es.ordinary_scope_receipt import current_ordinary_scope_capture
+from agent.es.event_time import observe_report_window_relation
 #from .tools_es import ESSearchNews, ESTimeline, ESFetchDocById
 #from .tools_stats import AggregateMonthQuarter
 from agent.llm_utils.ollama_client import call_llm  # 你既有的封裝
@@ -504,6 +505,14 @@ def _generate_report_from_payload(
         }
     
     payload["related_articles"] = list(related_map.values())
+
+    # Deterministic advisory over the exact post-review ordinary report rows.
+    # Keep row identity/citations and restricted replay contracts unchanged.
+    if not restricted:
+        window_relation = observe_report_window_relation(
+            compressed_for_llm["ev"], *compressed_for_llm["t"])
+        if window_relation is not None:
+            compressed_for_llm["event_window"] = window_relation
 
     # === 給 LLM 的 JSON ===
     user_prompt = json.dumps(
