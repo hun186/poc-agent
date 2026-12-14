@@ -141,3 +141,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - #788 merged. #781 A6 temporal pre-admission candidate pending CI/review. Existing same-round private A6 and frozen zero review reuse current candidate pools; no new ordinary live zero takeover, query retry or deployment grant. Actual facet repair/live fixed-input quality and endpoint policy still OPEN.
 
 - #789 merged. #781 private ordinary explicit facet gap candidate: same retained primary pool only, bounded 2 additions, independent deficit producer and real quality/authorized integration still OPEN. No claim that missing axes are detected automatically or that absent evidence implies absence of events.
+
+- #781 next private facet assessment candidate (stacked after #791): exact canonical retained baseline/group/source/scope binding and full independent semantic labels; only confirmed insufficient/no verified support axes may target existing A6, unknown abstains. Actual trusted semantic label producer/authorization, representative real private quality, post-addition reassessment and new retrieval remain OPEN.

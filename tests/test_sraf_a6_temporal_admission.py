@@ -141,3 +141,73 @@ def test_same_round_a6_explicit_gap_with_nonlow_strict_baseline():
             assert all(a is b for a, b in zip(result, baseline))
             assert [(row.facet_axis, row.text) for row in attempts[0].passages] == [
                 (2, "美國 出口管制 當日增補")]
+
+
+
+def test_exact_ordinary_facet_assessment_distinguishes_unknown_and_gaps():
+    from dataclasses import replace
+    from agent.es.evidence_core.arc_ordinary_facet_deficit import (
+        OrdinaryFacetAssessment, make_ordinary_facet_input, evaluate_ordinary_facets)
+    raw = _hit([
+        _citation("美國 政策 出口管制 完整事件一", "E1"),
+        _citation("美國 政策 出口管制 完整事件二", "E1"),
+        _citation("美國 政策 出口管制 完整事件三", "E1"),
+        _citation("美國 出口管制 當日增補", "E1"),
+    ], uuid="SYNTHETIC-C", docid="1")
+    hits, _ = parse_es_hits([raw], query_for_snippet="美國 政策 出口管制",
+                            config=EvidenceBuildConfig())
+    groups = [{"美國"}, {"政策"}, {"出口管制"}]
+    start = end = "2023-08-24"
+    counts = StrictSliceCounts()
+    baseline = collect_snippets(hits, date_from=start, date_to=end,
+                                term_groups=groups, min_groups_required=None,
+                                arc_counts=counts)
+    assert len(baseline) == 3
+    params = dict(baseline=baseline, groups=groups,
+                  question="主題：美國\n請分析政策及出口管制",
+                  date_from=start, date_to=end, index="news_a", source_ids=("1",))
+    target = make_ordinary_facet_input(**params, axes=(1, 2),
+                                       min_evidence=2, min_sources=1)
+    assert target is not None
+    assessment = OrdinaryFacetAssessment(target, (
+        ("supports", "supports", "not_support"),
+        ("supports", "supports", "not_support"),
+        ("supports", "uncertain", "not_support")))
+    assert evaluate_ordinary_facets(assessment, **params) == (
+        (1, "sufficient"), (2, "no_verified_support"))
+    unknown = replace(assessment, labels=assessment.labels[:-1] + (
+        ("supports", "uncertain", "uncertain"),))
+    assert evaluate_ordinary_facets(unknown, **params) == (
+        (1, "sufficient"), (2, "unknown"))
+    partial = replace(assessment, labels=assessment.labels[:-1] + (
+        ("supports", "uncertain", "supports"),))
+    assert evaluate_ordinary_facets(partial, **params) == (
+        (1, "sufficient"), (2, "insufficient"))
+    for changed in (dict(params, baseline=list(reversed(baseline))),
+                    dict(params, groups=[groups[0], groups[2], groups[1]]),
+                    dict(params, source_ids=("2",)),
+                    dict(params, date_to="2023-08-25"),
+                    dict(params, question=params["question"] + "。")):
+        assert evaluate_ordinary_facets(assessment, **changed) is None
+    assert evaluate_ordinary_facets(replace(assessment, labels=assessment.labels[:-1]),
+                                    **params) is None
+    for supplied, expected in ((assessment, 1), (unknown, 0), (partial, 1),
+                               (replace(assessment, labels=()), 0)):
+        attempts = []
+        def assess(batch):
+            attempts.append(batch)
+            return tuple((row.ordinal, True, True) for row in batch.passages)
+        deadline = time.monotonic() + 120
+        budget = ArcRequestBudget(model_deadline_monotonic=deadline)
+        with bind_arc_budget((budget, 1)):
+            result = select_same_round_a6(
+                **params, hits=hits, counts=counts,
+                pressure=CandidatePressure("eq", 1, 1), deadline=deadline,
+                authorize=lambda _: True, assess=assess, facet_assessment=supplied)
+        assert len(attempts) == expected
+        assert budget.snapshot()[0].llm_calls == expected
+        if expected:
+            assert len(result) == 4 and result[:3] == baseline
+            assert attempts[0].passages[0].facet_axis == 2
+        else:
+            assert result is baseline
