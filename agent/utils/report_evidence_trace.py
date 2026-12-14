@@ -40,6 +40,7 @@ def emit_report_evidence_trace(
     picked_identified_sources: int = 0,
     llm_input_identified_sources: int = 0,
     skipped_incomplete: bool = False,
+    skipped_confirmed_no_support: bool = False,
 ) -> None:
     """One invocation per report attempt, before its report LLM request.
 
@@ -76,6 +77,8 @@ def emit_report_evidence_trace(
         "scope": "single_report_pre_llm_not_final_report_or_token_count",
         "trace_id": secrets.token_hex(8),
         "report_llm_skipped_incomplete_search": bool(skipped_incomplete),
+        **({"report_llm_skipped_confirmed_no_support": True}
+           if skipped_confirmed_no_support else {}),
         "counters": counters,
     }
     _LOG.warning("SRAF_REPORT_EVIDENCE_TRACE=%s", json.dumps(
