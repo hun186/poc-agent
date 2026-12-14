@@ -469,6 +469,31 @@ def _generate_report_from_payload(
         and not search_quality and not requirement_acceptance_active()
         else None
     )
+    # Only a fully represented, untruncated, all-limited candidate set can
+    # enter the separately authorized all-negative stop experiment. Counts
+    # alone cannot prove corpus completeness; this is a synthesis decision.
+    allow_all_negative_stop = False
+    if (confirmation_pilot is not None
+            and confirmation_pilot.allow_all_negative_stop
+            and NOTE_CHAR_LIMIT == TITLE_CHAR_LIMIT == NOTE_TOTAL_BUDGET == 0
+            and 0 < len(ev_all) == len(picked_for_llm) == len(ev_compact)
+            == len(compressed_for_llm["ev"])
+            and all(isinstance(row.get("note"), str) and row["note"].strip()
+                    and row["note"].strip() != "…"
+                    for row in compressed_for_llm["ev"])):
+        # Check exact reference and note preservation, not just counts.
+        originals = {row.get("ref_no"): row.get("text", "").strip()
+                     for row in picked_for_llm}
+        final_notes = {row.get("ref_no"): row["note"]
+                       for row in compressed_for_llm["ev"]}
+        window = observe_report_window_relation(
+            compressed_for_llm["ev"], *compressed_for_llm["t"])
+        allow_all_negative_stop = (
+            len(originals) == len(final_notes) == len(ev_all)
+            and originals == final_notes and window is not None
+            and assess_report_evidence_limits(
+                compressed_for_llm["ev"], window)["status"] == "all_rows_limited"
+        )
     reviewed_rows, evidence_review = review_report_evidence(
         original_question, compressed_for_llm["ev"],
         call_llm_fn=call_llm,
@@ -476,7 +501,8 @@ def _generate_report_from_payload(
         **({"mode": "off"} if restricted else {}),
         **({"_joint_pilot": joint_pilot, "_joint_observations": joint_observations}
            if joint_pilot is not None else {}),
-        **({"_high_rejection_pilot": confirmation_pilot}
+        **({"_high_rejection_pilot": confirmation_pilot,
+            "_allow_all_negative_stop": allow_all_negative_stop}
            if confirmation_pilot is not None else {}),
     )
     if joint_pilot is not None:
@@ -496,6 +522,52 @@ def _generate_report_from_payload(
             "before": evidence_review["before"],
             "after": evidence_review["after"],
         }
+
+    if (allow_all_negative_stop and evidence_review["mode"] == "on"
+            and evidence_review["status"] == "applied"
+            and evidence_review["removed"] == compressed_before_review
+            and not compressed_for_llm["ev"]):
+        # No synthesis request is sent. Counts distinguish reviewed rows
+        # from actual LLM input; rejected candidates are not citations.
+        warning = (
+            "本次取得的候選片段均存在已知匹配限制，且兩次獨立覆核一致判定無關。"
+            "目前沒有可供本次報告使用的片段，因此未呼叫報告生成模型。"
+            "這不代表指定期間沒有事件，也不代表資料庫已完整檢索；"
+            "請核對資料範圍或補充檢索。"
+        )
+        usage = {
+            "schema": "sraf_report_evidence_usage_v1",
+            "selection_mode": ("source_diverse" if os.getenv("SRAF_REPORT_DIVERSE_EVIDENCE") == "1" else "strong_first"),
+            "llm_skipped_incomplete": False,
+            "llm_skipped_confirmed_no_support": True,
+            "incoming": len(ev_all), "strong": len(ev_strong), "weak": len(ev_weak),
+            "picked": len(picked_for_llm), "compressed": compressed_before_review,
+            "llm_input": 0, "incoming_identified_sources": count_identified_sources(ev_all),
+            "picked_identified_sources": count_identified_sources(picked_for_llm),
+            "llm_input_identified_sources": 0, "max_for_llm": MAX_EV_FOR_LLM,
+            "prompt_chars": 0, "truncated_notes": 0, "truncated_titles": 0,
+            "review": evidence_review, "topic_adaptive": payload.get("topic_adaptive_audit"),
+        }
+        emit_report_evidence_trace(
+            incoming=usage["incoming"], strong=usage["strong"], weak=usage["weak"],
+            picked=usage["picked"], compressed=usage["compressed"], llm_input=0,
+            max_for_llm=MAX_EV_FOR_LLM, prompt_chars=0,
+            incoming_identified_sources=usage["incoming_identified_sources"],
+            picked_identified_sources=usage["picked_identified_sources"],
+            skipped_confirmed_no_support=True,
+        )
+        result = {
+            "question": original_question or "[未提供使用者提問]",
+            "q": refined_question or original_question, "q0": original_question,
+            "answer": warning, "reasoning": warning,
+            "citations": [], "used_uuids": [], "refno_uuid_map": {},
+            "evidence_usage": usage,
+        }
+        if trace.get("data_agent"):
+            result["data_agent"] = trace["data_agent"]
+        log_total("[report] ask_with_report[TOTAL]", t_total_start,
+                  extra={"confirmed_no_support": True, "report_llm_skipped": True})
+        return result
 
     # === related_articles：建議只列出 LLM 有用到的這些 doc ===
     ev_full = payload.get("evidence_snippets") or []
