@@ -147,3 +147,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - #781 private label producer: callback timeout is a transport contract, not hard IO cancellation. The existing round model cap of one prevents separately calling the producer and A6 within that round; do not bypass or raise the cap implicitly. Hosted synthetic tests pending; live provider authorization/quality not tested.
 
 - Joint facet candidate preselects at most two hypotheses before semantic labels; may miss other gaps or spend a call without additions. Same-call labels are not independent post-addition quality validation. No real provider timeout/authorization proof; synthetic CI/review pending.
+
+- Same-call gain observation is a proxy conditional on model labels and bounded preselection. It does not measure independent factual novelty, corpus recall, provider tokens/GPU or authorize extra retrieval. Missing observation must not be interpreted as zero gain. Hosted synthetic CI/review pending.

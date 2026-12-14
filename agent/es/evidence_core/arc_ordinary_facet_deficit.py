@@ -116,6 +116,21 @@ def evaluate_ordinary_facets(assessment, *, baseline, groups, question,
                    or any(type(v) is not str or v not in _LABELS for v in row)
                    for row in labels)):
         return None
+    return tuple((axis, _facet_status(target, texts, sources, unknown))
+                 for axis, texts, sources, unknown in
+                 _ordinary_facet_support(target, baseline, labels, date_from, date_to))
+
+
+def _facet_status(target, texts, sources, unknown):
+    if len(texts) >= target.min_evidence and len(sources) >= target.min_sources:
+        return "sufficient"
+    if unknown:
+        return "unknown"
+    return "insufficient" if texts else "no_verified_support"
+
+
+def _ordinary_facet_support(target, baseline, labels, date_from, date_to):
+    """Private shared accounting after exact input and matrix validation."""
     result = []
     for col, axis in enumerate(target.axes, 1):
         texts, sources = set(), set()
@@ -136,13 +151,5 @@ def evaluate_ordinary_facets(assessment, *, baseline, groups, question,
                 continue
             texts.add(text)
             sources.add(row.source_hit_ordinal)
-        if len(texts) >= target.min_evidence and len(sources) >= target.min_sources:
-            status = "sufficient"
-        elif unknown:
-            status = "unknown"
-        elif texts:
-            status = "insufficient"
-        else:
-            status = "no_verified_support"
-        result.append((axis, status))
+        result.append((axis, texts, sources, unknown))
     return tuple(result)

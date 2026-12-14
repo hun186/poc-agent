@@ -18,7 +18,7 @@ from agent.es.arc_request_budget import (
 )
 from .arc_ordinary_facet_deficit import (
     OrdinaryFacetAssessment, OrdinaryFacetInput, evaluate_ordinary_facets,
-    make_ordinary_facet_input,
+    make_ordinary_facet_input, _ordinary_facet_support, _facet_status,
 )
 from .arc_ordinary_facet_label_producer import (
     MAX_PROMPT_BYTES, _parse_labels,
@@ -41,20 +41,48 @@ class OrdinaryJointFacetRequest:
     prompt: str = field(repr=False)
 
 
+@dataclass(frozen=True)
+class OrdinaryFacetGain:
+    """Count-only assigned-facet proxy, not independent semantic quality."""
+    before_status: str
+    after_status: str
+    before_texts: int
+    after_texts: int
+    before_sources: int
+    after_sources: int
+
+
+@dataclass(frozen=True)
+class OrdinaryJointGainObservation:
+    """Completed authorized review only; absent means unobserved, not zero."""
+    facets: tuple[OrdinaryFacetGain, ...]
+    baseline_rows: int
+    candidate_rows: int
+    added_rows: int
+    reserved_model_calls: int
+    prompt_bytes: int
+    response_bytes: int
+    callback_elapsed_seconds: float
+
+
 def select_joint_ordinary_facets(*, hits, baseline, groups, counts, pressure,
                                  question, date_from, date_to, index, source_ids,
                                  axes, min_evidence, min_sources, deadline,
-                                 authorize, assess):
+                                 authorize, assess, _gain_observations=None):
     """Preserve baseline on any failure; append at most two novel candidates.
 
     Candidate selection precedes semantic assessment and is bounded by the
     existing allocator. Only confirmed baseline gaps can admit a candidate
     supporting its assigned facet. Unknown and sufficient never authorize
-    additions. No claim of exhaustive facet coverage or causal quality gain.
+    additions. Optional private empty list receives one count-only observation
+    after a complete authorized review, including valid no-addition results.
+    No claim of exhaustive facet coverage or causal quality gain.
     """
     scope = current_arc_budget()
     if (scope is None or type(deadline) not in (int, float)
             or not callable(authorize) or not callable(assess)
+            or (_gain_observations is not None and
+                (type(_gain_observations) is not list or _gain_observations))
             or type(hits) is not list or not 1 <= len(hits) <= MAX_HITS
             or type(source_ids) is not tuple or len(source_ids) != len(hits)
             or any(type(h) is not HitDoc or h.source_hit_ordinal != i
@@ -154,7 +182,9 @@ def select_joint_ordinary_facets(*, hits, baseline, groups, counts, pressure,
         timeout = deadline - time.monotonic()
         if timeout <= 0:
             return baseline
+        started = time.monotonic()
         raw = assess(request, timeout)
+        elapsed = time.monotonic() - started
         if not live(False):
             return baseline
         labels = _parse_labels(raw, rows=n + len(candidates), axes=axes)
@@ -169,16 +199,45 @@ def select_joint_ordinary_facets(*, hits, baseline, groups, counts, pressure,
         missing = {a for a, s in statuses if s in ("insufficient", "no_verified_support")}
         seen = {normalize_for_match(row.text) for row in baseline}
         added = []
+        accepted = []
         for row, axis, label in zip(candidates, assignments, labels[n:]):
             normalized = normalize_for_match(row.text)
             if (axis in missing and label[0] == "supports"
                     and label[1 + axes.index(axis)] == "supports"
                     and normalized and normalized not in seen):
                 added.append(row)
+                accepted.append((axis, row, normalized))
                 seen.add(normalized)
-        if (not added or not live(False) or authorize(request) is not True
+        # Preserve the original no-addition default behavior. For a requested
+        # observation a valid zero-gain review also needs final authorization.
+        if not added and _gain_observations is None:
+            return baseline
+        observation = None
+        if _gain_observations is not None:
+            gains = []
+            for axis, texts, sources, unknown in _ordinary_facet_support(
+                    target, baseline, labels[:n], date_from, date_to):
+                before = (len(texts), len(sources),
+                          _facet_status(target, texts, sources, unknown))
+                for assigned, row, normalized in accepted:
+                    if assigned == axis:
+                        texts.add(normalized)
+                        sources.add(row.source_hit_ordinal)
+                gains.append(OrdinaryFacetGain(
+                    before[2], _facet_status(target, texts, sources, unknown),
+                    before[0], len(texts), before[1], len(sources)))
+            if not math.isfinite(elapsed) or elapsed < 0:
+                return baseline
+            observation = OrdinaryJointGainObservation(
+                tuple(gains), n, len(candidates), len(added), 1,
+                len(prompt.encode("utf-8")), len(raw.encode("utf-8")), elapsed)
+        if (not live(False) or authorize(request) is not True
                 or not bound() or not live(False)):
             return baseline
-        return baseline + added
+        if observation is not None:
+            if _gain_observations:
+                return baseline
+            _gain_observations.append(observation)
+        return baseline + added if added else baseline
     except Exception:
         return baseline
