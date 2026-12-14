@@ -451,3 +451,100 @@ def test_report_does_not_warn_all_limited_when_other_rows_are_unknown(monkeypatc
     assert len(calls) == 1 and len(calls[0]["ev"]) == 2
     assert "⚠️ 證據匹配限制" not in result["answer"]
     assert result["evidence_usage"]["evidence_limits"]["status"] == "measured_only"
+
+
+def test_private_confirmation_ordinary_pipeline_preserves_exact_final_citations(monkeypatch):
+    from agent.utils.report_evidence_review import HighRejectionPilot, HIGH_REJECTION_PROMPT
+
+    for mode, expected in (("off", [1, 2, 3]), ("shadow", [1, 2, 3]), ("on", [3])):
+        monkeypatch.setenv("SRAF_REPORT_EVIDENCE_REVIEW", mode)
+        monkeypatch.setenv("REPORT_EVIDENCE_REVIEW_MODEL_ID", "primary-fixture")
+        monkeypatch.setenv("REPORT_MAX_EVIDENCE_SNIPS", "10")
+        monkeypatch.setenv("SRAF_REPORT_REVIEW_MAX_CALLS", "4")
+        monkeypatch.setenv("SRAF_REPORT_REVIEW_BATCH_ITEMS", "125")
+        mod, _ = _stub_report(monkeypatch, [_snippet(i) for i in range(1, 4)])
+        calls, confirmations, grants = [], [], []
+
+        def primary(prompt, **kw):
+            data = json.loads(prompt)
+            calls.append((kw.get("stage"), data))
+            if kw.get("stage") == "evidence_review":
+                return json.dumps({"decisions": [
+                    {"ref_no": r["ref_no"], "relevant": r["ref_no"] == 3,
+                     "confidence": "high"} for r in data["ev"]
+                ]})
+            return "合成報告（來源3）"
+
+        def confirm(prompt, **kw):
+            data = json.loads(prompt)
+            assert kw["system_prompt"] == HIGH_REJECTION_PROMPT
+            assert kw["model"] == "independent-fixture"
+            confirmations.append(data)
+            return json.dumps({"decisions": [
+                {"ref_no": r["ref_no"], "relevant": False, "confidence": "high"}
+                for r in data["ev"]
+            ]})
+
+        def grant(*args):
+            grants.append(args)
+            return True
+
+        monkeypatch.setattr(mod, "call_llm", primary)
+        pilot = HighRejectionPilot("independent-fixture", confirm, lambda *_: True, grant)
+        result = mod.ask_with_report("Synthetic original question", _high_rejection_pilot=pilot)
+        reports = [data for stage, data in calls if stage == "report"]
+        assert len(reports) == 1
+        assert [row["ref_no"] for row in reports[0]["ev"]] == expected
+        assert len(result["citations"]) == len(expected)
+        assert {str(k) for k in result["refno_uuid_map"]} == {str(i) for i in expected}
+        assert result["evidence_usage"]["llm_input"] == len(expected)
+        review = result["evidence_usage"]["review"]
+        assert review["removed"] == (2 if mode == "on" else 0)
+        assert review["calls"] == (0 if mode == "off" else 2)
+        assert len(confirmations) == (0 if mode == "off" else 1)
+        assert len(grants) == (0 if mode == "off" else 2)
+        if confirmations:
+            assert confirmations[0]["q0"] == "Synthetic original question"
+            assert [r["ref_no"] for r in confirmations[0]["ev"]] == [1, 2]
+
+
+def test_private_confirmation_pipeline_denied_scopes_preserve_legacy_fallback(monkeypatch):
+    from contextlib import nullcontext
+    from agent.external_capabilities import requirement_acceptance_scope
+    from agent.utils.report_evidence_review import HighRejectionPilot
+
+    monkeypatch.setenv("SRAF_REPORT_EVIDENCE_REVIEW", "on")
+    monkeypatch.setenv("REPORT_EVIDENCE_REVIEW_MODEL_ID", "primary-fixture")
+    monkeypatch.setenv("REPORT_MAX_EVIDENCE_SNIPS", "10")
+    for scope in ("absent", "incomplete", "operator_e2e", "revoked", "all_negative"):
+        mod, _ = _stub_report(monkeypatch, [_snippet(i) for i in range(1, 4)],
+                              incomplete=scope == "incomplete")
+        reports, attempts = [], []
+
+        def primary(prompt, **kw):
+            data = json.loads(prompt)
+            if kw.get("stage") == "evidence_review":
+                return json.dumps({"decisions": [
+                    {"ref_no": r["ref_no"],
+                     "relevant": scope != "all_negative" and r["ref_no"] == 3,
+                     "confidence": "high"} for r in data["ev"]
+                ]})
+            reports.append(data)
+            return "合成報告"
+
+        def confirm(prompt, **kw):
+            attempts.append(prompt)
+            raise AssertionError("unexpected independent model call")
+
+        monkeypatch.setattr(mod, "call_llm", primary)
+        pilot = HighRejectionPilot("independent-fixture", confirm,
+                                   lambda *_: True, lambda *_: scope != "revoked")
+        context = requirement_acceptance_scope() if scope == "operator_e2e" else nullcontext()
+        with context:
+            result = mod.ask_with_report("Synthetic question",
+                        **({} if scope == "absent" else {"_high_rejection_pilot": pilot}))
+        assert not attempts
+        assert len(reports) == 1 and len(reports[0]["ev"]) == len(result["citations"]) == 3
+        review = result["evidence_usage"]["review"]
+        assert review["status"] == "fallback"
+        assert review["removed"] == 0 and review["calls"] == 1
