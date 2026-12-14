@@ -17,6 +17,7 @@ from .planner import (
     _cooperative_history_keys,
 )
 from .request_budget import RequestAdmissionBudget
+from .arc_ordinary_planner_hint import _OrdinaryPlannerHint
 from .arc_deep_planner_hint import (DeepPlannerHint, candidate_expansion_advised,
                                     pressure_query_mode_for_targets, source_only_pressure_positions,
                                     pressure_query_targets_missing)
@@ -70,6 +71,7 @@ def propose_budgeted_next_round(
     _arc_hint=None,
     _arc_stagnation_reconsideration=None,
     _executed_lexical=None,
+    _ordinary_gain_hint=None,
 ) -> NextRoundAdmission:
     """Charge planner admission BEFORE its callable; never submit ES here.
 
@@ -112,6 +114,12 @@ def propose_budgeted_next_round(
     if len(history) >= planner.max_rounds:
         return stop("ROUND_BUDGET_EXHAUSTED")
     cooperative = planner._cooperative_lexical_enabled is True
+    if (_ordinary_gain_hint is not None
+            and (type(_ordinary_gain_hint) is not _OrdinaryPlannerHint
+                 or _ordinary_gain_hint.payload_for(constraints, history) is None
+                 or _arc_hint is not None or _arc_stagnation_reconsideration is not None
+                 or _executed_lexical is not None or cooperative)):
+        return stop("UNTRUSTED_NEXT_ROUND_SCOPE")
     if cooperative:
         try:
             _cooperative_history_keys(_executed_lexical, history)
@@ -145,11 +153,20 @@ def propose_budgeted_next_round(
         constraints=constraints, history=history, budget=snapshot,
         **({"_executed_lexical": _executed_lexical} if cooperative else {}),
         **({"_arc_hint": _arc_hint} if _arc_hint is not None else {}),
+        **({"_ordinary_gain_hint": _ordinary_gain_hint}
+           if _ordinary_gain_hint is not None else {}),
         **({"_arc_stagnation_reconsideration": _arc_stagnation_reconsideration}
            if _arc_stagnation_reconsideration is not None else {}),
     )
     if not decision.should_search:
         return stop(decision.reason_code)
+    if (_ordinary_gain_hint is not None
+            and (_ordinary_gain_hint.payload_for(constraints, history) is None
+                 or any(history[-1].missing_aspects.count(t) != 1
+                        for t in decision.target_aspects)
+                 or budget.rounds_started != len(history)
+                 or not budget.optional_model_window_open(admission=False))):
+        return stop("UNTRUSTED_NEXT_ROUND_SCOPE")
     if rescue:
         # Recheck the original pre-claim snapshot for eligibility; the
         # already-spent planner slot is nonrefundable. Recheck the live
