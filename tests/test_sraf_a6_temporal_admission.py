@@ -275,6 +275,8 @@ def test_private_ordinary_facet_producer_one_slot_and_fail_closed():
 def test_joint_ordinary_facet_review_single_call_selects_only_confirmed_gap():
     import json
     from agent.es.arc_request_budget import ArcUnits
+    from agent.adaptive_retrieval.arc_ordinary_gain_advisory import advise_ordinary_next_search
+    from agent.adaptive_retrieval.request_budget import RequestAdmissionBudget
     from agent.es.evidence_core.arc_ordinary_joint_facet import select_joint_ordinary_facets
 
     raw = _hit([
@@ -354,6 +356,7 @@ def test_joint_ordinary_facet_review_single_call_selects_only_confirmed_gap():
                         "candidate_negative"):
                 assert len(observations) == 1
                 receipt = observations[0]
+                assert receipt.axes == (1, 2)
                 assert receipt.reserved_model_calls == 1
                 assert receipt.baseline_rows == 3 and receipt.candidate_rows == 2
                 assert receipt.prompt_bytes > 0 and receipt.response_bytes > 0
@@ -376,4 +379,64 @@ def test_joint_ordinary_facet_review_single_call_selects_only_confirmed_gap():
                     assert second.before_sources == second.after_sources
             else:
                 assert observations == []
+            parent = RequestAdmissionBudget(total_seconds=180,
+                                            generation_reserve_seconds=60,
+                                            clock=lambda: 0.0)
+            assert parent.admit("round")
+            before = parent.snapshot()
+            advice = advise_ordinary_next_search(
+                observations[0] if observations else None,
+                budget=parent, completed_rounds=1)
+            expected = {"gap": "consider_targeted_search",
+                        "gap_satisfied": "reviewed_facets_at_floor",
+                        "unknown": "review_uncertain",
+                        "sufficient": "reviewed_facets_at_floor",
+                        "candidate_negative": "consider_changed_approach"}
+            assert advice.reason == expected.get(mode, "unobserved")
+            assert advice.target_axes == ((2,) if mode in ("gap", "candidate_negative") else ())
+            assert advice.uncertain_axes == ((2,) if mode == "unknown" else ())
+            assert parent.snapshot() == before
         groups[1].discard("changed")
+
+
+def test_ordinary_gain_advice_respects_actual_parent_budget_and_rejects_bad_receipts():
+    from dataclasses import replace
+    from agent.adaptive_retrieval.arc_ordinary_gain_advisory import advise_ordinary_next_search
+    from agent.adaptive_retrieval.request_budget import RequestAdmissionBudget
+    from agent.es.evidence_core.arc_ordinary_joint_facet import (
+        OrdinaryFacetGain, OrdinaryJointGainObservation)
+    gain = OrdinaryFacetGain("no_verified_support", "insufficient", 0, 1, 0, 1)
+    zero = OrdinaryFacetGain("no_verified_support", "no_verified_support", 0, 0, 0, 0)
+    obs = OrdinaryJointGainObservation((zero, gain), 3, 2, 1, 1,
+                                       1000, 200, 40.0, (1, 2), 2, 1)
+    now = [0.0]
+    parent = RequestAdmissionBudget(total_seconds=120, generation_reserve_seconds=30,
+                                    max_rounds=2, clock=lambda: now[0])
+    def advise(value=obs, completed=1):
+        return advise_ordinary_next_search(value, budget=parent,
+                                           completed_rounds=completed)
+    assert advise().reason == "defer_budget_or_round"
+    assert parent.admit("round")
+    before = parent.snapshot()
+    assert advise().target_axes == (2, 1)
+    assert advise().reason == "consider_targeted_search"
+    assert parent.snapshot() == before
+    assert advise(completed=2).reason == "defer_budget_or_round"
+    for bad in (replace(obs, added_rows=0), replace(obs, axes=(2, 2)),
+                replace(obs, callback_elapsed_seconds=float("nan")),
+                replace(obs, reserved_model_calls=True),
+                replace(obs, facets=(zero, replace(gain, after_status="unknown"))),
+                replace(obs, facets=(zero, replace(gain, after_sources=2)))):
+        assert advise(bad).reason == "invalid_observation"
+    now[0] = 60.0  # 30 retrieval seconds, less than observed callback margin.
+    assert advise().reason == "defer_time_margin"
+    now[0] = 66.0  # 24 seconds, below the existing optional model fence.
+    assert advise().reason == "defer_budget_or_round"
+    now[0] = 70.0
+    assert parent.claim_report_generation(1) > 0
+    assert advise().reason == "defer_budget_or_round"
+    parent2 = RequestAdmissionBudget(total_seconds=120, generation_reserve_seconds=30,
+                                     max_rounds=1, clock=lambda: 0.0)
+    assert parent2.admit("round")
+    assert advise_ordinary_next_search(obs, budget=parent2,
+                                       completed_rounds=1).reason == "defer_budget_or_round"

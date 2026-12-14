@@ -149,3 +149,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - Joint facet candidate preselects at most two hypotheses before semantic labels; may miss other gaps or spend a call without additions. Same-call labels are not independent post-addition quality validation. No real provider timeout/authorization proof; synthetic CI/review pending.
 
 - Same-call gain observation is a proxy conditional on model labels and bounded preselection. It does not measure independent factual novelty, corpus recall, provider tokens/GPU or authorize extra retrieval. Missing observation must not be interpreted as zero gain. Hosted synthetic CI/review pending.
+
+- Ordinary joint gain advisory is not a request/round identity attestation or sufficient-report gate. No gain from bounded preselection cannot justify declaring no corpus support or terminating a report. Callback elapsed is not next-round ETA/provider cost; budget readbacks can become stale. No execution without independent actual admissions and grants. Synthetic CI/review pending.
