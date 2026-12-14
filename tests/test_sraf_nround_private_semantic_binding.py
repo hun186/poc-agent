@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -29,11 +30,12 @@ def scope():
     )
 
 
-def make_grant(*, hits=None, validator=None, max_semantic_checks=512):
+def make_grant(*, hits=None, validator=None, max_semantic_checks=512,
+               min_evidence=1, min_sources=1):
     original = scope()
     evaluator = RequestWideCoverageEvaluator(
         constraints=original, target_aspects=("政策影響",),
-        min_evidence_per_target=1, min_sources_per_target=1,
+        min_evidence_per_target=min_evidence, min_sources_per_target=min_sources,
     )
     called = []
 
@@ -606,3 +608,28 @@ def test_staged_batch_round_shares_caps_and_reauthorizes_all_waves(case):
     else:
         state.finish()
         assert grants.count(tuple(row[0] for row in rows[:2])) == 4
+
+@pytest.mark.parametrize("mode", ["sufficient", "evidence_gap", "source_gap",
+    "facet_gap", "duplicate", "unbound", "foreign", "incomplete"])
+def test_current_grant_skip_proof_is_conservative_and_readonly(mode):
+    grant, evaluator, called = make_grant(
+        min_evidence=3 if mode == "evidence_gap" else 2,
+        min_sources=2 if mode == "source_gap" else 1,
+        validator=(lambda target, _: target.kind == "entity") if mode == "facet_gap" else None)
+    if mode == "duplicate":
+        one_each = tuple(next(w for w in grant.witnesses if w.target_index == i)
+                         for i in range(len(evaluator.targets)))
+        grant = replace(grant, witnesses=one_each + one_each)
+    if mode == "unbound":
+        invalid = replace(grant.witnesses[0], source_digest="0" * 64)
+        grant = replace(grant, witnesses=grant.witnesses + (invalid,))
+    if mode == "foreign":
+        evaluator = RequestWideCoverageEvaluator(
+            constraints=scope(), target_aspects=("政策影響",),
+            min_evidence_per_target=2, min_sources_per_target=1)
+    if mode == "incomplete":
+        grant = replace(grant, observation=replace(grant.observation, complete=False))
+    before = (len(called), evaluator._rounds, evaluator._last,
+              {i: set(pairs) for i, pairs in evaluator._support.items()})
+    assert grant._sufficient_from_current_grant(evaluator) is (mode == "sufficient")
+    assert before == (len(called), evaluator._rounds, evaluator._last, evaluator._support)

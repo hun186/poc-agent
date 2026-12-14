@@ -618,14 +618,20 @@ def run_trusted_nround(
                 # mutation even if the advisory callback itself abstains.
                 ordinary_stamp = _fingerprint(fetched.hits)
                 if ordinary_stamp is not None:
-                    with bind_arc_budget((arc_budget, frozen.round_number)):
-                        _, ordinary_advice = review_bound_ordinary_pit(
-                            binding=job_scope_binding, plan=frozen, receipt=fetched,
-                            query_for_snippet=query_for_snippet,
-                            axes=tuple(a for a, _ in pilot.axis_aspects),
-                            min_evidence=evaluator._min_evidence,
-                            min_sources=evaluator._min_sources, deadline=pilot.deadline,
-                            authorize=pilot.authorize_review, assess=pilot.assess)
+                    # The existing grant can already prove every target's
+                    # evidence/source minimum from this round alone. In that
+                    # case a local planning advisory cannot be needed; omit
+                    # only the optional joint review. Keep the owner and raw
+                    # receipt checks and the independent canonical commit.
+                    if not grant._sufficient_from_current_grant(evaluator):
+                        with bind_arc_budget((arc_budget, frozen.round_number)):
+                            _, ordinary_advice = review_bound_ordinary_pit(
+                                binding=job_scope_binding, plan=frozen, receipt=fetched,
+                                query_for_snippet=query_for_snippet,
+                                axes=tuple(a for a, _ in pilot.axis_aspects),
+                                min_evidence=evaluator._min_evidence,
+                                min_sources=evaluator._min_sources, deadline=pilot.deadline,
+                                authorize=pilot.authorize_review, assess=pilot.assess)
                     job_scope_binding.recheck_semantic_authorization(frozen)
                     if _fingerprint(fetched.hits) != ordinary_stamp:
                         raise TrustedNroundExecutionError("ordinary_pit_receipt_mutated")

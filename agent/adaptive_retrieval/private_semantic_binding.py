@@ -60,6 +60,36 @@ class CanonicalSemanticGrant:
         return (witness.target_index, witness.evidence_digest,
                 witness.source_digest) in self._approved
 
+    def _sufficient_from_current_grant(
+        self, evaluator: RequestWideCoverageEvaluator,
+    ) -> bool:
+        """Conservative private proof to omit optional work, never to commit.
+
+        Only current canonical approved witnesses count. Prior-round support
+        is deliberately ignored: false means keep the existing optional path,
+        not that request-wide coverage is insufficient. The coordinator still
+        independently replays the canonical observation and commits coverage.
+        No assessor, provider, ledger mutation or new authorization here.
+        """
+        if (type(evaluator) is not RequestWideCoverageEvaluator
+                or self.observation.complete is not True
+                or len(self.targets) != len(evaluator.targets)
+                or not all(a is b for a, b in zip(self.targets, evaluator.targets))):
+            return False
+        evidence = [set() for _ in self.targets]
+        sources = [set() for _ in self.targets]
+        for witness in self.witnesses:
+            if (type(witness) is not EvidenceFacetWitness
+                    or not 0 <= witness.target_index < len(self.targets)
+                    or (witness.evidence_digest, witness.source_digest)
+                    not in self.observation.evidence_source_pairs
+                    or not self.semantic_verifier(self.targets[witness.target_index], witness)):
+                return False
+            evidence[witness.target_index].add(witness.evidence_digest)
+            sources[witness.target_index].add(witness.source_digest)
+        return all(len(e) >= evaluator._min_evidence and len(s) >= evaluator._min_sources
+                   for e, s in zip(evidence, sources))
+
     def safe_audit(self) -> dict[str, int | bool | str]:
         return {
             "schema": "sraf_nround_private_semantic_binding_v1",
