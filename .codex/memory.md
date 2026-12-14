@@ -132,3 +132,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - #784 MERGED 9fb248b7ef97336b870a43eb1e19b932eb644802; 9/9 Hosted, 359 report + 209 date pytest each Python version, clean 7686190271. #781 window-relation candidate: see decisions; CI/review pending.
 
 - #785 MERGED 538cba251bee654dd437d4868f2832219d53e8cb; 12/12 Hosted; see decisions for #781.
+
+- #786 MERGED `a62402f61ecf2260661fb6cf10fbfa56b6fa453e`; 10/10 Hosted, 366 report/7 info pytest per Python version, clean 7687417015. #781 private confirmation synthesis candidate: see decisions.
