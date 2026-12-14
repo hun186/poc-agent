@@ -548,3 +548,125 @@ def test_bound_ordinary_gain_review_uses_current_invocation_once():
                     again, replay = review_and_advise_ordinary(**dict(kwargs, arc=other))
                     assert again is baseline and replay.reason == "unobserved"
                 assert len(calls) == expected_calls
+
+
+def test_ordinary_gain_guides_actual_budgeted_planner_without_es():
+    import json
+    from dataclasses import replace
+    from agent.adaptive_retrieval.arc_ordinary_gain_coordinator import review_and_plan_ordinary
+    from agent.adaptive_retrieval.contracts import DateWindow, QueryConstraints, RoundEvidenceSummary
+    from agent.adaptive_retrieval.planner import AdaptiveRetrievalPlanner
+    from agent.adaptive_retrieval.request_budget import RequestAdmissionBudget
+
+    raw = _hit([
+        _citation("美國 政策 出口管制 完整事件一", "E1"),
+        _citation("美國 政策 出口管制 完整事件二", "E1"),
+        _citation("美國 政策 出口管制 完整事件三", "E1"),
+        _citation("美國 政策 已充分面向", "E1"),
+        _citation("美國 出口管制 當日增補", "E1"),
+    ], uuid="SYNTHETIC-PLAN", docid="private-plan-source")
+    hits, _ = parse_es_hits([raw], query_for_snippet="美國 政策 出口管制",
+                            config=EvidenceBuildConfig())
+    question = "主題：美國\n請分析政策及出口管制"
+    start = end = "2023-08-24"
+    for mode in ("positive", "zero", "other_gap", "locked", "incomplete", "nonwide",
+                 "sufficient", "wrong_scope", "unmapped", "denied_plan",
+                 "revoked_plan", "bad_target", "stale_plan"):
+        groups = [{"美國"}, {"政策"}, {"出口管制"}]
+        counts = StrictSliceCounts()
+        baseline = collect_snippets(hits, date_from=start, date_to=end,
+                                    term_groups=groups, min_groups_required=None,
+                                    arc_counts=counts)
+        assert len(baseline) == 3
+        now = [0.0]
+        parent = RequestAdmissionBudget(total_seconds=180,
+                                        generation_reserve_seconds=60,
+                                        clock=lambda: now[0])
+        assert parent.admit("round")
+        deadline = time.monotonic() + 120
+        arc = ArcRequestBudget(model_deadline_monotonic=deadline)
+        constraints = QueryConstraints(
+            question=question, event_date=DateWindow(start, end, "day", "explicit_user", start),
+            analysis_date=DateWindow(), allowed_indexes=("news_a",),
+            required_entities=("美國",), original_core_terms=("美國", "政策", "出口管制"),
+            keyword_policy="user_locked" if mode == "locked" else "flexible")
+        if mode == "wrong_scope":
+            constraints = replace(constraints, allowed_indexes=("news_b",))
+        # Independent fixture representing a completed request-wide ledger;
+        # the bridge never constructs this from the local semantic counts.
+        history = (RoundEvidenceSummary(
+            number=1, search_terms=("美國", "政策", "出口管制"),
+            verified_evidence=3, newly_verified_evidence=3, known_sources=1,
+            missing_aspects=("出口管制", "其他缺口"),
+            coverage_sufficient=mode == "sufficient", result_incomplete=mode == "incomplete",
+            request_wide=mode != "nonwide"),)
+        review_calls, planner_calls, grants = [], [], []
+
+        def assess(request, timeout):
+            review_calls.append(request)
+            payload = json.loads(request.prompt.split("\n", 1)[1])
+            labels = []
+            for item in payload["rows"]:
+                support = "當日增補" in item["text"] and mode != "zero"
+                labels.append({"ordinal": item["ordinal"], "labels": [
+                    "supports", "not_support" if support else "supports",
+                    "supports" if support else "not_support"]})
+            return json.dumps({"rows": labels})
+
+        def authorize_plan(scope, records, prompt, system):
+            assert scope is constraints and records is history
+            grants.append(prompt)
+            return mode != "denied_plan" and not (
+                mode == "revoked_plan" and len(grants) > 1)
+
+        def llm(prompt, *, system_prompt):
+            planner_calls.append(prompt)
+            payload = json.loads(prompt.split("\n", 1)[1])
+            hint = payload["ordinary_gain_advisory_read_only"]
+            assert hint["scope"] == "retained_slice_not_request_wide"
+            assert hint["preferred_missing_aspects"] == ["出口管制"]
+            assert hint["goal"] == ("try_alternative_terms" if mode == "zero"
+                                    else "focus_remaining_support")
+            assert payload["prior_rounds"][0]["verified_evidence"] == 3
+            assert payload["prior_rounds"][0]["missing_aspects"] == ["出口管制", "其他缺口"]
+            assert "private-plan-source" not in prompt and "當日增補" not in prompt
+            if mode == "stale_plan":
+                now[0] = 121.0
+            return json.dumps({"action": "search", "reason_code": "COVERAGE_GAP",
+                               "optional_terms": ["出口許可"],
+                               "target_aspects": ["無關面向" if mode == "bad_target"
+                                                  else "其他缺口" if mode == "other_gap"
+                                                  else "出口管制"]})
+
+        planner = AdaptiveRetrievalPlanner(llm)
+        kwargs = dict(constraints=constraints, history=history, planner=planner,
+                      axis_aspects=("政策", "未對應") if mode == "unmapped" else ("政策", "出口管制"),
+                      authorize_plan=authorize_plan, parent=parent, arc=arc, round_number=1,
+                      hits=hits, baseline=baseline, groups=groups, counts=counts,
+                      pressure=CandidatePressure("eq", 1, 1), question=question,
+                      date_from=start, date_to=end, index="news_a",
+                      source_ids=("private-plan-source",), axes=(1, 2),
+                      min_evidence=2, min_sources=1, deadline=deadline,
+                      authorize=lambda _: True, assess=assess)
+        with bind_arc_budget((arc, 1)):
+            selection, advice, admission = review_and_plan_ordinary(**kwargs)
+            early = mode in ("locked", "incomplete", "nonwide", "sufficient", "wrong_scope")
+            assert len(review_calls) == (0 if early else 1)
+            assert len(planner_calls) == (0 if early or mode in ("unmapped", "denied_plan") else 1)
+            if early or mode == "unmapped":
+                assert admission is None and parent.rounds_started == 1
+            elif mode in ("positive", "zero", "other_gap"):
+                assert admission.approved and admission.round_number == 2
+                assert admission.plan.constraints is constraints
+                assert parent.rounds_started == 2 and len(grants) == 2
+                assert admission.plan.target_aspects == (
+                    ("其他缺口",) if mode == "other_gap" else ("出口管制",))
+            else:
+                assert admission is not None and not admission.approved
+                assert parent.rounds_started == 1
+            assert len(selection) == (3 if early or mode == "zero" else 4)
+            assert parent.snapshot().remaining_es_calls == (0 if mode == "stale_plan" else 24)
+            # No second review or planner on the same parent round.
+            before = (len(review_calls), len(planner_calls))
+            review_and_plan_ordinary(**kwargs)
+            assert (len(review_calls), len(planner_calls)) == before

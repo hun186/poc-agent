@@ -136,3 +136,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 
 ## Archived History (2026-12-14 PR #797)
 - Exact full prior architecture: `.codex/archive/architecture.md-20261214-pr797-pre-compaction.md`, archive commit `ecd0cc3bf297307b47ee6922afdc685b92ef60ca`, original and archived blob `f8c0fdc31bd9020cd5150ee76f6a311ddd72afa2`. Exact decoded content and blob verified at pinned refs before active rewrite. Earlier archive links, unresolved authority/deployment/quality gates and current interfaces retained. Candidate correction: recheck both existing ARC and parent admission margins immediately before model callback; completion uses the weaker positive-time fence. No new quota, transport or live activation.
+
+- Private #781 ordinary guided planner candidate: actual same-invocation review/advice feeds existing gate and planner only with separately trusted complete request-wide ledger, original scope, ordered facet mapping, and exact prompt grants. Only current missing aspects; no new quota, ES IO, production caller, cooperative/deep hint mixing or stop override. Synthetic regression and exact-head CI/review pending.

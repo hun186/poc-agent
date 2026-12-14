@@ -20,6 +20,7 @@ from .arc_deep_planner_hint import (DeepPlannerHint, DeepRoundFeedback, hint_sco
                                     history_switch_scope_enabled, history_pressure_cost_preference,
                                     history_pressure_cost_comparison, verified_semantic_stagnation)
 from .arc_deep_resource_metrics import measured_planner_callback
+from .arc_ordinary_planner_hint import _OrdinaryPlannerHint
 from .contracts import (
     BudgetSnapshot, QueryConstraints, RoundEvidenceSummary, _bounded_text,
 )
@@ -645,6 +646,7 @@ class AdaptiveRetrievalPlanner:
         _arc_hint: DeepPlannerHint | None = None,
         _arc_stagnation_reconsideration: str | None = None,
         _executed_lexical=None,
+        _ordinary_gain_hint=None,
     ) -> PlannerDecision:
         if type(constraints) is not QueryConstraints or type(budget) is not BudgetSnapshot:
             raise ValueError("invalid_adaptive_context")
@@ -656,6 +658,12 @@ class AdaptiveRetrievalPlanner:
         if any(not entry.request_wide for entry in history):
             return _stop("REQUEST_LEVEL_ASSESSMENT_REQUIRED")
         latest = history[-1]
+        if (_ordinary_gain_hint is not None
+                and (type(_ordinary_gain_hint) is not _OrdinaryPlannerHint
+                     or _ordinary_gain_hint.payload_for(constraints, history) is None
+                     or _arc_hint is not None or _arc_stagnation_reconsideration is not None
+                     or _executed_lexical is not None or self._cooperative_lexical_enabled)):
+            return _stop("UNTRUSTED_NEXT_ROUND_SCOPE")
         if latest.result_incomplete:
             return _stop("SAME_PLAN_SEARCH_INCOMPLETE")
         if latest.coverage_sufficient:
@@ -786,9 +794,26 @@ class AdaptiveRetrievalPlanner:
                     if len(augmented) <= 10000:
                         serialized = augmented
                 prompt = prefix + "\n" + serialized
-            output = measured_planner_callback(self, prompt,
-                system_prompt=(_COOPERATIVE_SYSTEM if cooperative else
-                               _FACET_TERMS_SYSTEM if facet_contract else ADAPTIVE_PLANNER_SYSTEM))
+            system = (_COOPERATIVE_SYSTEM if cooperative else
+                      _FACET_TERMS_SYSTEM if facet_contract else ADAPTIVE_PLANNER_SYSTEM)
+            if _ordinary_gain_hint is not None:
+                guidance = _ordinary_gain_hint.payload_for(constraints, history)
+                if guidance is None or cooperative or hint is not None:
+                    return _stop("UNTRUSTED_NEXT_ROUND_SCOPE")
+                prefix, raw_payload = prompt.split("\n", 1)
+                payload = json.loads(raw_payload)
+                payload["ordinary_gain_advisory_read_only"] = guidance
+                augmented = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+                if len(augmented) > 10000:
+                    return _stop("PLANNER_FAILED_CLOSED")
+                prompt = prefix + "\n" + augmented
+                if _ordinary_gain_hint.authorize_prompt(prompt, system) is not True:
+                    return _stop("UNTRUSTED_NEXT_ROUND_SCOPE")
+            output = measured_planner_callback(self, prompt, system_prompt=system)
+            if (_ordinary_gain_hint is not None
+                    and (_ordinary_gain_hint.payload_for(constraints, history) is None
+                         or _ordinary_gain_hint.authorize_prompt(prompt, system) is not True)):
+                return _stop("UNTRUSTED_NEXT_ROUND_SCOPE")
             if cooperative != (self._cooperative_lexical_enabled is True):
                 return _stop("PLANNER_FAILED_CLOSED")
             prior = {
@@ -798,6 +823,10 @@ class AdaptiveRetrievalPlanner:
                                           _facet_latest=latest if facet_contract else None,
                                           _cooperative_latest=latest if cooperative else None,
                                           _cooperative_keys=cooperative_keys)
+            if (_ordinary_gain_hint is not None and decision.should_search
+                    and any(latest.missing_aspects.count(t) != 1
+                            for t in decision.target_aspects)):
+                return _stop("UNTRUSTED_NEXT_ROUND_SCOPE")
             if (rescue and decision.should_search
                     and not self.semantic_stall_rescue_allowed(
                         constraints=constraints, history=history, budget=budget, hint=_arc_hint)):
