@@ -1077,3 +1077,62 @@ def test_deep_a6_final_owner_and_replay_fence_preserves_generation_reserve(monke
         assert not c.safe_progress()["ready_for_external_report_generation"]
         assert ev.safe_audit()["round"] == 0
     assert len(checks) == 11 and len(es.searches) == 1 and not planners
+
+
+@pytest.mark.parametrize("mode", ["valid", "uncaptured", "unattested", "forged",
+                                  "mutated", "wrong_owner", "wrong_arc",
+                                  "revoked", "budget", "capped"])
+def test_private_ordinary_pit_replay_binds_actual_owner_receipt(monkeypatch, mode):
+    from agent.adaptive_retrieval.arc_ordinary_pit_replay import prepare_bound_ordinary_pit_slice
+    from agent.es.arc_request_budget import ArcRequestBudget, ArcUnits, bind_arc_budget
+    from agent.es.evidence_core.arc_relax_shadow import MAX_HITS, MAX_ROWS, MAX_CHARS
+
+    monkeypatch.setenv("SRAF_TOPIC_MATCH_ADAPTIVE", "off")
+    monkeypatch.setenv("SRAF_EVIDENCE_SHARED_SOURCE_BUDGET", "0")
+    monkeypatch.setenv("SRAF_EVIDENCE_RESCUE", "0")
+    c, scope, _, budget, calls, _ = _setup()
+    allowed = [True]
+    binding = _binding(c, scope, index_policy=lambda *_: allowed[0])
+    assert c.start()
+    plan = _frozen_plan(c, scope, binding)
+    binding.preflight(plan)
+    es = FakeES(_verified_page("A", count=9 if mode == "capped" else 2))
+    receipt = execute_single_frozen_query(
+        plan=plan, client=es,
+        **({} if mode == "uncaptured" else {"_ordinary_pit_capture": binding}))
+    if mode != "unattested":
+        assert binding.attest(plan, receipt)
+    if mode == "mutated":
+        receipt.hits[0]["_source"]["uuid"] = "CHANGED"
+    use_receipt = replace(receipt) if mode == "forged" else receipt
+    assert mode != "forged" or use_receipt is not receipt
+    other = _binding(c, scope, job=_job(scope, owner_id="OTHER_OWNER"))
+    if mode == "revoked":
+        allowed[0] = False
+    arc = ArcRequestBudget(**(
+        {} if mode == "wrong_arc" else {"model_window_guard": budget.optional_model_window_open}))
+    if mode == "budget":
+        assert arc.reserve(1, ArcUnits(slices=3))
+    before = arc.snapshot()[0]
+    args = dict(binding=other if mode == "wrong_owner" else binding,
+                plan=plan, receipt=use_receipt, query_for_snippet="甲軸乙軸丙軸")
+    with bind_arc_budget((arc, 1)):
+        stage = prepare_bound_ordinary_pit_slice(**args)
+        if mode == "valid":
+            assert stage is not None and stage.receipt is receipt and stage.plan is plan
+            assert stage.source_ids == (receipt.hits[0]["_id"],)
+            assert stage.pressure.relation == "unknown" and stage.pressure.total is None
+            assert len(stage.baseline) == 2
+            assert all(row.match_policy == "strict" for row in stage.baseline)
+            assert stage.counts.inspected == 2
+            assert arc.snapshot()[0] == ArcUnits(
+                slices=2, hits=2*MAX_HITS, rows=2*MAX_ROWS, chars=2*MAX_CHARS)
+            assert prepare_bound_ordinary_pit_slice(**args) is None
+        else:
+            assert stage is None
+            if mode != "capped":
+                assert arc.snapshot()[0] == before
+    assert c.safe_progress()["phase"] == "SEARCHING"
+    assert c.history == () and calls == []
+    assert [kind for kind, _ in es.calls] == ["open", "search", "close"]
+    assert arc.snapshot()[0].llm_calls == arc.snapshot()[0].es_calls == 0
