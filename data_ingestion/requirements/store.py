@@ -30,6 +30,8 @@ DOMAIN_ERRORS = {
     "stale_source_version", "requirement_input_conflict", "source_config_invalid",
     "requirement_product_owned_source",
     "source_config_secret_or_executable_rejected",
+    "sql_refresh_source_invalid", "sql_refresh_base_required",
+    "sql_refresh_empty", "sql_refresh_invalid_rows", "sql_refresh_removal_requires_review",
 }
 
 
@@ -509,6 +511,54 @@ class RequirementStore:
             _guard_low_level=True,
         )
 
+    def guarded_refresh_candidate(
+        self, source, version, acquired, candidate, actor, *, expected_base_snapshot_id: str,
+    ):
+        """Only existing, enabled, non-Product authoritative SQL sources."""
+        if not expected_base_snapshot_id:
+            raise ValueError("sql_refresh_base_required")
+        if not candidate.rows:
+            raise ValueError("sql_refresh_empty")
+        if candidate.has_errors or len(candidate.rows) != len(acquired.rows):
+            raise ValueError("sql_refresh_invalid_rows")
+        if (source.get("source_type") != SourceType.SQL_QUERY.value
+                or source.get("source_mode") != SourceMode.AUTHORITATIVE_SNAPSHOT.value
+                or not source.get("enabled")):
+            raise ValueError("sql_refresh_source_invalid")
+        return self.commit_candidate(
+            source, version, acquired, candidate, actor,
+            expected_base_snapshot_id=expected_base_snapshot_id,
+            expected_profile_version_id=version["profile_version_id"],
+            expected_profile_sha256=version["profile_sha256"],
+            _guard_low_level=True, _sql_refresh=True,
+        )
+
+    def _guard_refresh_source_locked(self, cursor, source):
+        cursor.execute(
+            f"SELECT source_type,source_mode,source_config_json,import_profile_id,enabled "
+            f"FROM {self.t}.[requirement_sources] WITH (UPDLOCK,HOLDLOCK) WHERE source_id=?",
+            source["source_id"],
+        )
+        row = cursor.fetchone()
+        if (row is None or row[0] != SourceType.SQL_QUERY.value
+                or row[1] != SourceMode.AUTHORITATIVE_SNAPSHOT.value
+                or json.loads(row[2]) != source["source_config"]
+                or row[3] != source["import_profile_id"] or not bool(row[4])):
+            raise ValueError("sql_refresh_source_invalid")
+
+    def _guard_refresh_membership_locked(self, cursor, prior_snapshot, candidate):
+        if not prior_snapshot:
+            raise ValueError("sql_refresh_base_required")
+        cursor.execute(
+            f"SELECT r.external_item_id FROM {self.t}.[requirement_snapshot_items] i WITH (HOLDLOCK) "
+            f"JOIN {self.t}.[requirements] r WITH (HOLDLOCK) ON r.requirement_id=i.requirement_id "
+            f"WHERE i.snapshot_id=?",
+            prior_snapshot,
+        )
+        present = {row.external_item_id for row in candidate.rows}
+        if any(row[0] not in present for row in cursor.fetchall()):
+            raise ValueError("sql_refresh_removal_requires_review")
+
     # Commit deliberately re-runs comparison while holding update locks.
     def commit_candidate(
         self,
@@ -524,7 +574,12 @@ class RequirementStore:
         expected_profile_version_id: str | None = None,
         expected_profile_sha256: str | None = None,
         _guard_low_level: bool = False,
+        _sql_refresh: bool = False,
     ) -> dict[str, Any]:
+        if _sql_refresh and (not _guard_low_level or not expected_base_snapshot_id
+                             or not expected_profile_version_id or not expected_profile_sha256
+                             or not candidate.rows or candidate.has_errors):
+            raise ValueError("sql_refresh_invalid_rows")
         if candidate.has_errors:
             if expected_base_snapshot_id is not None:
                 # CAS and the failed-import audit must commit atomically. Releasing
@@ -658,6 +713,9 @@ class RequirementStore:
             set_id, prior_snapshot = (setrow[0], setrow[1]) if setrow else (_id("set"), None)
             if expected_base_snapshot_id is not None and prior_snapshot != expected_base_snapshot_id:
                 raise ValueError("requirement_input_conflict")
+            if _sql_refresh:
+                self._guard_refresh_source_locked(c, source)
+                self._guard_refresh_membership_locked(c, prior_snapshot, candidate)
             if not setrow:
                 c.execute(
                     f"INSERT INTO {self.t}.[requirement_sets] VALUES (?,?,?,NULL,?)",
