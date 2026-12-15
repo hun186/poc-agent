@@ -132,3 +132,5 @@
 - #831 VERIFIED MERGED cb491fbd0e72d16085128861572ce41f2d3b2f5b, 7/7 workflows 9/9 checks, 421 Product passes, CLEAN 7740536130, receipt 7740634095. #813 reviewed disable/rename candidate: explicit current Set/name/active state, existing Product guard, superuser stop future claims without cancelling batches; db_operator rename only disabled/no-due. Audit and no retry; no live mutation. Tests submitted; CI/review pending.
 
 - #813 bounded batch monitor candidate: scoped authenticated summary and item pages reuse existing store reads (include_items=False), explicit field projection, no private paths/raw artifact hashes, separate batch/requirement paging, state/deadline/recovery visibility. No automatic polling/recovery or artifact verification; API/DOM tests pending CI/review/live.
+
+- #813 recovery triage candidate: existing persisted states/error categories mapped conservatively to read-only operator guidance, explicit original item identity and unknown/manual fallback; no retry/reset/cancel authority, no artifact proof. API/DOM regression pending CI/review/live; actual terminal recovery mechanism not implemented.

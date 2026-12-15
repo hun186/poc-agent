@@ -162,3 +162,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - #813 maintenance uses locked schedule identity/Set/name/active state and existing Product fence/audit. Disable clears future due only, not batches; rename disabled/no-due only.
 
 - #813 monitor uses existing batch identity and paged item store, explicit safe projections and no unbounded items on summary; no runtime mutation or file authority.
+
+- #813 recovery guidance is an advisory projection of stored batch/item state only; existing fenced reconciler retains authority for unfinished work; terminal states not reopened.

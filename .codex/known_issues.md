@@ -147,3 +147,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - #813 stop future claims does not cancel already materialized work; due time may advance between review and disable. No live SQL locking, browser or Worker acceptance. Legacy API unchanged.
 
 - #813 batch monitor displays durable API states, not worker heartbeat, file verification or atomic batch/item snapshot. No automatic recovery or cancellation; real browser/SQL remains pending.
+
+- #813 recovery triage not actual retry, reset, live diagnosis or Worker health. Future schedule policy (seen vs successful checkpoint) is not recovery of original batch. Manual terminal recovery remains independently gated.

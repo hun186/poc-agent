@@ -297,6 +297,59 @@ _ITEM_MONITOR_FIELDS = (
 )
 
 
+def _operator_item_triage(item: dict[str, Any]) -> str:
+    """Conservative read-only guidance, never a retry or reset authorization."""
+    state, selection, error = (item.get(k) for k in ("execution_state", "selection_status", "error_code"))
+    if selection == "skipped" and state == "not_selected":
+        if item.get("expired_at_selection") is True and item.get("selection_reason") == "expired_at_selection":
+            return "deadline_review"
+        if item.get("expired_at_selection") is False and item.get("selection_reason") in ("unchanged_since_success", "unchanged_since_seen"):
+            return "policy_skip"
+        return "manual_evidence_review"
+    if selection != "selected":
+        return "manual_evidence_review"
+    if state == "completed":
+        if (item.get("artifact_evidence_recorded") is True and item.get("remote_job_state") == "completed"
+                and item.get("artifact_reconciled_at") is not None and not error):
+            return "artifact_recorded"
+        return "manual_evidence_review"
+    if state == "expired" and item.get("expired_before_handoff") is True:
+        return "deadline_review"
+    if state in ("failed", "recovery_required"):
+        if error in ("authentication_failed", "authorization_failed"):
+            return "authorization_review"
+        if error in ("semantic_conflict", "internal_contract_violation"):
+            return "identity_contract_review"
+        if error in ("artifact_invalid", "artifact_publication_failed"):
+            return "artifact_review"
+        if error == "deadline_exceeded":
+            return "deadline_review"
+        if error in ("transport_ambiguous", "remote_unavailable", "reconciliation_unknown"):
+            return "original_handoff_review"
+        if error == "remote_execution_failed":
+            return "remote_failure_review"
+        if error == "persistence_failed":
+            return "persistence_review"
+        return "manual_evidence_review"
+    if state in ("handoff_pending", "submitting", "pending", "running", "reconciling"):
+        # This row may still be owned by the existing fenced Worker.
+        return "observe_existing_work"
+    return "manual_evidence_review"
+
+
+def _operator_batch_triage(row: dict[str, Any]) -> str:
+    state = row.get("state")
+    if state == "blocked_no_snapshot":
+        return "snapshot_review"
+    if state == "completed_with_failures":
+        return "inspect_failed_items"
+    if state == "completed":
+        return "inspect_recorded_results"
+    if state in ("handoff_pending", "running"):
+        return "observe_existing_work"
+    return "manual_evidence_review"
+
+
 def _monitor_run(store, schedule_id, batch_run_id):
     row = store.get_batch_run(schedule_id=schedule_id, batch_run_id=batch_run_id, include_items=False)
     if row["schedule_id"] != schedule_id or row["batch_run_id"] != batch_run_id:
@@ -309,7 +362,8 @@ def get_run_monitor_summary(schedule_id: str, batch_run_id: str,
                             service=Depends(schedule_service), user: AuthUser = Depends(current_user)):
     try:
         row = _monitor_run(service.store, schedule_id, batch_run_id)
-        return {key: row.get(key) for key in _RUN_MONITOR_FIELDS}
+        return {**{key: row.get(key) for key in _RUN_MONITOR_FIELDS},
+                "operator_triage": _operator_batch_triage(row)}
     except KeyError:
         raise HTTPException(404, detail={"code": "batch_run_not_found"}) from None
     except Exception:
@@ -335,6 +389,7 @@ def list_run_monitor_items(schedule_id: str, batch_run_id: str,
                 row.get("artifact_relative_path") and isinstance(digest, str)
                 and len(digest) == 64 and all(ch in "0123456789abcdef" for ch in digest)
             )
+            item["operator_triage"] = _operator_item_triage(item)
             items.append(item)
         return {"schedule_id": schedule_id, "batch_run_id": batch_run_id,
                 "items": items, "limit": limit, "offset": offset}
