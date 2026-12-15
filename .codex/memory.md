@@ -108,3 +108,5 @@
 - Exact pre-compaction decisions: `.codex/archive/decisions.md-20261215-pr822-pre-compaction.md` at archive commit `8f9acf6d9e5063ec85665ff661130efa9b6cc296`, blob `59b5822a5d564180a63bd68052a52cb90ab97322`; decoded text and Git blob equality independently verified before rewrite. Earlier archive links and full receipts remain inside this exact archive.
 
 - Previous archive chain includes 9e971d52f40ce267608ac594b4e01bd527daedf4, 21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7 and #803/#808/#809 archives; exact complete paths and receipts retained in snapshots above.
+
+- #823 P1 correction HEAD df676541362bb4a687f4d23f50cbe3dfdc8a9485: 7/7 Hosted workflows PASS, formal receipt 6348387767 found P2 4927294451 (disabled newly created sources hidden after uncertain response). New correction lists all authoritative SQL sources including disabled/unknown with name/ID/Profile/status and separately enforces strictly enabled first-import handoff in both controls and handler. Simulated lost-response regression added; no automatic retry/deduplication, API/RBAC change, approval, enablement, schedule or live SQL. Fresh exact-head CI and review required.

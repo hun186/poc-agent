@@ -11,12 +11,16 @@ vm.runInNewContext(script,{document:{getElementById:$,createElement:node},window
 const fire=(id,event='click')=>$(id).handlers[event]();
 const p={profile_id:'prof',name:'<script>name</script>',enabled:false};
 const s={source_id:'src',name:'source',enabled:true,source_type:'sql_query',source_mode:'authoritative_snapshot'};
-async function load(){replies.push({items:[p]},{items:[s,{...s,source_id:'off',enabled:false}]});await fire('sqlProvisionLoad');}
+async function load(extra=[]){replies.push({items:[p]},{items:[s,{...s,source_id:'off',enabled:false},...extra]});await fire('sqlProvisionLoad');}
 (async()=>{
  assert.equal(calls.length,0);await fire('sqlProvisionCreateProfile');assert.equal(calls.length,0);
  $('authToken').value='test-a';fire('authToken','input');await load();
  assert.match($('sqlProvisionProfile').children[1].textContent,/<script>/);
- assert.equal($('sqlProvisionSource').children.length,2);
+ assert.equal($('sqlProvisionSource').children.length,3);
+ assert.match($('sqlProvisionSource').children[2].textContent,/停用/);
+ $('sqlProvisionSource').value='off';fire('sqlProvisionSource','change');
+ assert.equal($('sqlProvisionUseSource').disabled,true);fire('sqlProvisionUseSource');
+ assert.equal($('sqlSourceId').value,'');
  $('sqlProvisionSource').value='src';fire('sqlProvisionSource','change');fire('sqlProvisionUseSource');
  assert.equal($('sqlSourceId').value,'src');assert.equal($('sqlSourceId').dispatched,'input');
  $('sqlProvisionProfileName').value='new';consent=false;await fire('sqlProvisionCreateProfile');assert.equal(calls.length,2);
@@ -31,6 +35,25 @@ async function load(){replies.push({items:[p]},{items:[s,{...s,source_id:'off',e
  const n2=calls.length;await fire('sqlProvisionCreateSource');assert.equal(calls.length,n2);
  $('sqlProvisionQuery').value='reviewed';replies.push({source_id:'newsrc',enabled:false,import_profile_id:'prof',source_type:'sql_query'});await fire('sqlProvisionCreateSource');
  assert.deepEqual(JSON.parse(calls.at(-1).options.body),{name:'new source',source_type:'sql_query',source_mode:'authoritative_snapshot',source_config:{connection_ref:'upstream',query_ref:'reviewed'},import_profile_id:'prof',enabled:false});
+ // A committed create may lose its HTTP response. Do not automatically retry; the
+ // freshly read disabled source must remain visible, but cannot enter first import.
+ await load();$('sqlProvisionProfile').value='prof';$('sqlProvisionSourceName').value='lost response';
+ replies.push(Promise.reject(new Error('response lost')));await fire('sqlProvisionCreateSource');
+ assert.match($('sqlProvisionStatus').textContent,/無法確認建立結果/);
+ assert.equal($('sqlProvisionCreateSource').disabled,true);
+ const lostCount=calls.length;await fire('sqlProvisionCreateSource');assert.equal(calls.length,lostCount);
+ const committed={...s,source_id:'committed',name:'lost response',import_profile_id:'prof',enabled:false};
+ await load([committed,{...s,source_id:'unknown',enabled:null},{...s,source_id:'other',source_type:'excel'}]);
+ assert.equal(calls.length,lostCount+2);
+ const found=$('sqlProvisionSource').children.find(x=>x.value==='committed');
+ assert.ok(found);assert.match(found.textContent,/lost response \/ committed \/ Profile: prof（停用）/);
+ assert.equal($('sqlProvisionSource').children.some(x=>x.value==='other'),false);
+ for(const id of ['committed','unknown']){
+  $('sqlProvisionSource').value=id;fire('sqlProvisionSource','change');assert.equal($('sqlProvisionUseSource').disabled,true);
+  fire('sqlProvisionUseSource');assert.equal($('sqlSourceId').value,'src');
+ }
+ $('sqlProvisionSource').value='src';fire('sqlProvisionSource','change');assert.equal($('sqlProvisionUseSource').disabled,false);
+ fire('sqlProvisionUseSource');assert.equal($('sqlSourceId').value,'src');
  await load();$('sqlProvisionProfileName').value='retry';replies.push(403);await fire('sqlProvisionCreateProfile');assert.equal($('sqlProvisionCreateProfile').disabled,true);
  const n3=calls.length;await fire('sqlProvisionCreateProfile');assert.equal(calls.length,n3);
  let resolve;replies.push(new Promise(r=>resolve=r));const pending=fire('sqlProvisionLoad');

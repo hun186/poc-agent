@@ -87,14 +87,14 @@
   let generation = 0, busy = false, loadedToken = null, profiles = [], sources = [];
   const token = () => field('authToken');
   const hasProfile = id => profiles.some(p => p.profile_id === id);
-  const hasSource = id => sources.some(s => s.source_id === id);
+  const hasEnabledSource = id => sources.some(s => s.source_id === id && s.enabled === true);
   function controls() {
     const ready = !busy && loadedToken !== null && loadedToken === token();
     $('sqlProvisionLoad').disabled = busy;
     $('sqlProvisionCreateProfile').disabled = !ready;
     $('sqlProvisionDraft').disabled = !ready || !hasProfile(field('sqlProvisionProfile'));
     $('sqlProvisionCreateSource').disabled = !ready || !hasProfile(field('sqlProvisionProfile'));
-    $('sqlProvisionUseSource').disabled = !ready || !hasSource(field('sqlProvisionSource'));
+    $('sqlProvisionUseSource').disabled = !ready || !hasEnabledSource(field('sqlProvisionSource'));
   }
   function options(id, rows, key, label) {
     const target = $(id);
@@ -148,12 +148,14 @@
       const s = await request(sourcesPath, auth, 'GET');
       if (!current(rev, auth)) return;
       profiles = validList(p, 'profile_id');
-      sources = validList(s, 'source_id').filter(x => x.enabled === true &&
+      sources = validList(s, 'source_id').filter(x =>
         x.source_type === 'sql_query' && x.source_mode === 'authoritative_snapshot');
       options('sqlProvisionProfile', profiles, 'profile_id', x => String(x.name ?? '') + ' / ' + x.profile_id + (x.enabled === true ? '（啟用）' : '（停用）'));
-      options('sqlProvisionSource', sources, 'source_id', x => String(x.name ?? '') + ' / ' + x.source_id);
+      options('sqlProvisionSource', sources, 'source_id', x => String(x.name ?? '') + ' / ' + x.source_id +
+        (safeId(x.import_profile_id) ? ' / Profile: ' + x.import_profile_id : '') +
+        (x.enabled === true ? '（啟用）' : x.enabled === false ? '（停用）' : '（狀態未知）'));
       loadedToken = auth;
-      status('清單已讀取；請明確選擇操作。');
+      status('清單已讀取（含停用 SQL 來源）；如前次建立結果不明，請先比對名稱、ID 及 Profile，確認後再操作。');
     } catch (_) {
       if (current(rev, auth)) { clearLists(); status('無法讀取清單，未送出任何建立操作。'); }
     } finally { busy = false; controls(); }
@@ -204,7 +206,7 @@
   $('sqlProvisionSource').addEventListener('change', controls);
   $('sqlProvisionUseSource').addEventListener('click', () => {
     const id = field('sqlProvisionSource');
-    if (busy || !loadedToken || loadedToken !== token() || !hasSource(id)) return;
+    if (busy || !loadedToken || loadedToken !== token() || !hasEnabledSource(id)) return;
     $('sqlSourceId').value = id;
     $('sqlSourceId').dispatchEvent(new Event('input'));
     status('已帶入來源 ID，請使用下方預覽。');
