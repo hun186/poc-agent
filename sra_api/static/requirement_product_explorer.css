@@ -17,3 +17,5 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid #6baa
 .preview-diagnostics{max-height:320px;overflow:auto;overflow-wrap:anywhere;font-size:.85rem;background:#f8fafc;padding:8px 12px;border-radius:8px}
 .preview-diagnostics p{margin:6px 0}
 #previewResult h3{font-size:1rem;margin:15px 0 8px}
+
+.panel .sql-confirm{display:flex;align-items:center;gap:8px;font-weight:400;margin:0}.panel .sql-confirm input[type=checkbox]{width:auto;max-width:none;margin:0;flex:none}#sqlSetupMessage{overflow-wrap:anywhere;color:#365471}

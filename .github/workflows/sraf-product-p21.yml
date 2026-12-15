@@ -37,6 +37,8 @@ on:
       - 'sra_api/static/requirement_product_explorer.css'
       - 'sra_api/static/requirement_product_explorer.js'
       - 'sra_api/static/requirement_product_preview.js'
+      - 'sra_api/static/requirement_sql_setup.js'
+      - 'tests/requirement_sql_setup_flow.cjs'
       - 'tests/requirement_product_preview_flow.cjs'
       - 'sra_api/static/editor.html'
       - 'sra_api/static/editor_bootstrap.js'
@@ -76,5 +78,5 @@ jobs:
         run: python -m pytest -q tests/test_requirement_sql_refresh.py tests/test_requirement_import_service.py tests/test_requirement_store.py tests/test_requirement_sql_first_import.py tests/test_requirement_api.py
       - name: Test exact refresh claim and existing schedule transaction behavior
         run: python -m pytest -q tests/test_requirement_refreshed_claim.py tests/test_requirement_schedule_transactions.py tests/test_requirement_schedule_worker.py tests/test_requirement_sql_refresh_worker.py
-      - name: Test read-only Product browser route and simulated UI behavior
+      - name: Test Product browser and explicit SQL first import UI
         run: python -m pytest -q tests/test_requirement_product_explorer_static.py
