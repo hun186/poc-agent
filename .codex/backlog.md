@@ -149,3 +149,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - Exact pre-enablement backlog archived at `.codex/archive/backlog.md-20261215-pr824-pre-enablement.md`, commit `36d3952c5e98a1f02f19d9f6cae144d2582a7cc1`, original blob `36b60d2b8cdc542c5ea9d1628c34c4dd1c89fa6b`; independent SHA/content equality before rewrite. Prior historical receipts and archive links retained.
 
 - #813 next guarded SQL schedule draft creation candidate; exact-head CI/review pending. Version creation (daily/weekly/monthly/interval), reviewed approval and guarded enablement remain separate. Per-turn PR cap 10 per owner; preserve gates.
+
+- #813 recurrence draft candidate prepared; exact-head CI/review pending, subsequent approval/enablement separate.

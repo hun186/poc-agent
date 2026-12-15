@@ -168,3 +168,32 @@ def test_reviewed_sql_schedule_draft_api_roles_and_exact_input(monkeypatch):
     def stale(**kwargs): raise ValueError("schedule_draft_set_changed")
     monkeypatch.setattr(service.store,"create_reviewed_sql_schedule_draft",stale)
     assert client.post(path,json=body).status_code == 409
+
+def test_reviewed_schedule_version_draft_api_roles_and_recurrence(monkeypatch):
+    path="/v1/requirement-schedules/s/versions/drafts"
+    body={"timezone":"Asia/Taipei","recurrence":{"kind":"daily","local_time":"08:00:00"},
+          "run_policy":"all_active","model":"m","requirement_set_id":"set",
+          "expected_active_version_id":None,"latest_version_number":0}
+    assert TestClient(app()).post(path,json=body).status_code==401
+    assert TestClient(app("data_reader")).post(path,json=body).status_code==403
+    value=app("db_operator");service=value.dependency_overrides[schedule_service]()
+    calls=[]
+    def create(**kwargs):
+        calls.append(kwargs)
+        return {"status":"draft"}
+    monkeypatch.setattr(service.store,"guarded_create_reviewed_draft_version",create,raising=False)
+    client=TestClient(value)
+    for recurrence in (body["recurrence"],{"kind":"weekly","weekdays":[1,5],"local_time":"08:00:00"},
+                       {"kind":"monthly","day":31,"local_time":"08:00:00","invalid_day":"last_day"},
+                       {"kind":"interval","every":3,"unit":"hours","anchor_at":"2027-01-01T08:00:00+08:00"}):
+        assert client.post(path,json={**body,"recurrence":recurrence}).status_code==201
+        assert calls[-1]["config"].recurrence.as_dict()==recurrence
+        assert calls[-1]["latest_version_number"]==0 and calls[-1]["expected_active_version_id"] is None
+    assert client.post(path,json={**body,"enabled":True}).status_code==422
+    assert client.post(path,json={**body,"latest_version_number":True}).status_code==422
+    assert client.post(path,json={k:v for k,v in body.items() if k!="expected_active_version_id"}).status_code==422
+    assert client.post(path,json={**body,"recurrence":{"kind":"weekly","weekdays":[],"local_time":"08:00:00"}}).status_code==400
+    assert len(calls)==4
+    def stale(**kw):raise ValueError("schedule_draft_version_changed")
+    monkeypatch.setattr(service.store,"guarded_create_reviewed_draft_version",stale)
+    assert client.post(path,json=body).status_code==409

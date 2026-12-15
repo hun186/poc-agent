@@ -15,6 +15,7 @@
   <script src="/static/requirement_sql_profile_review.js" defer></script>
   <script src="/static/requirement_schedule_inventory.js" defer></script>
   <script src="/static/requirement_schedule_draft.js" defer></script>
+  <script src="/static/requirement_schedule_version_draft.js" defer></script>
   <script src="/static/excel_global_nav.js?v=20261118-deep-links" defer></script>
 </head>
 <body>
@@ -152,6 +153,34 @@
       <button id="scheduleDraftCreate" type="button" disabled>建立排程草稿</button>
       <p id="scheduleDraftMessage" role="status" aria-live="polite">尚未讀取。</p>
       <p class="hint">Product 所有或保留中的來源將由後端拒絕。若快照改變或結果不明，先重新讀取排程清單，確認未建立重複草稿；不自動重送。快照只用於本次建立核對，不永久凍結後續排程的資料更新。</p>
+    </section>
+    <section class="panel" aria-labelledby="scheduleVersionDraftTitle">
+      <h2 id="scheduleVersionDraftTitle">建立排程週期版本草稿（db_operator）</h2>
+      <p class="hint">讀取停用排程並選擇實際版本基準，設定週期、時區、模型及要項選取策略。只新增草稿，不變更 Active Version、不啟用、不執行。</p>
+      <button id="svDraftLoad" type="button">讀取停用排程</button>
+      <div class="pager"><button id="svDraftPrev" type="button" disabled>上一頁</button><span id="svDraftPage">第 1 頁</span><button id="svDraftNext" type="button" disabled>下一頁</button></div>
+      <label for="svDraftSchedule">選擇排程</label><select id="svDraftSchedule"><option value="">請先讀取</option></select>
+      <button id="svDraftRead" type="button" disabled>核對排程與現有版本</button>
+      <pre id="svDraftBasis" class="preview-diagnostics"></pre>
+      <label for="svDraftTimezone">IANA 時區</label><input id="svDraftTimezone" value="Asia/Taipei" maxlength="128" autocomplete="off" disabled>
+      <label for="svDraftKind">週期</label><select id="svDraftKind" disabled><option value="daily">每日</option><option value="weekly">每週</option><option value="monthly">每月</option><option value="interval">固定間隔</option></select>
+      <div id="svDraftLocal"><label for="svDraftTime">當地時間</label><input id="svDraftTime" type="time" value="08:00" step="1" disabled></div>
+      <div id="svDraftWeekly" hidden><p>每週執行日</p>
+        <label><input id="svDraftDay1" type="checkbox" disabled>一</label><label><input id="svDraftDay2" type="checkbox" disabled>二</label>
+        <label><input id="svDraftDay3" type="checkbox" disabled>三</label><label><input id="svDraftDay4" type="checkbox" disabled>四</label>
+        <label><input id="svDraftDay5" type="checkbox" disabled>五</label><label><input id="svDraftDay6" type="checkbox" disabled>六</label>
+        <label><input id="svDraftDay7" type="checkbox" disabled>日</label></div>
+      <div id="svDraftMonthly" hidden><label for="svDraftMonthDay">每月第幾日</label><input id="svDraftMonthDay" type="number" min="1" max="31" value="1" disabled><p class="hint">當月沒有指定日期時使用該月最後一天。</p></div>
+      <div id="svDraftInterval" hidden><label for="svDraftEvery">每隔</label><input id="svDraftEvery" type="number" min="1" max="10080" value="1" disabled>
+        <label for="svDraftUnit">單位</label><select id="svDraftUnit" disabled><option value="minutes">分鐘</option><option value="hours">小時</option><option value="days">天</option></select>
+        <label for="svDraftAnchor">基準時間（ISO 8601，含時區偏移）</label><input id="svDraftAnchor" placeholder="2027-01-01T08:00:00+08:00" maxlength="25" disabled></div>
+      <label for="svDraftPolicy">要項選取策略</label><select id="svDraftPolicy" disabled><option value="all_active">所有有效要項</option><option value="new_or_changed">新增或變更</option><option value="changed_only">僅變更</option></select>
+      <label for="svDraftModel">已設定模型名稱</label><input id="svDraftModel" maxlength="240" autocomplete="off" disabled>
+      <pre id="svDraftPreview" class="preview-diagnostics"></pre>
+      <label class="sql-confirm"><input id="svDraftConfirm" type="checkbox" disabled> 已核對設定，只建立版本草稿</label>
+      <button id="svDraftCreate" type="button" disabled>建立週期版本草稿</button>
+      <p id="svDraftMessage" role="status" aria-live="polite">尚未讀取。</p>
+      <p class="hint">後端仍驗證時區、週期及實際版本基準，拒絕 Product 排程或已啟用排程。模型名稱不代表模型服務實測通過。送出後必須重新讀取，失敗或回應遺失不自動重送。</p>
     </section>
     <section class="panel" aria-labelledby="scheduleInventoryTitle">
       <h2 id="scheduleInventoryTitle">自動排程管理：排程及執行狀態（唯讀）</h2>

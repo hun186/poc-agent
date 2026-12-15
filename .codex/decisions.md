@@ -142,3 +142,5 @@
 - #813 schedule UI first exposes explicit read-only inventory/versions/batches using existing scheduler, not parallel scheduling machinery. Exact persisted version content read through existing digest validator; no auto polling or writes. Next independent draft and guarded activation steps; preserve Product ownership boundaries.
 
 - Owner 2026-12-15 increases per-turn PR cap to 10; do not force 10 or bypass any exact-head, review, external/live or deployment gate. #813 separate reviewed SQL schedule draft path binds Set/source/active snapshot, rejects Product ownership/reservation, disabled only; no legacy API change or execution.
+
+- #813 reviewed recurrence draft: disabled schedule, exact Set/active/latest version state and Product guard, existing four recurrence modes and canonical digest, separate confirmation; no approval or activation.

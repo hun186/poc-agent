@@ -58,6 +58,7 @@ def _safe_error(exc: Exception) -> Exception:
         "requirement_task_update_incomplete", "requirement_task_version_invalid",
         "requirement_product_owned_schedule",
         "requirement_product_owned_source", "schedule_draft_set_changed", "schedule_draft_set_ineligible",
+        "schedule_draft_version_changed",
         "requirement_product_input_incomplete",
         "sql_refresh_occurrence_conflict",
     }: return exc
@@ -2573,6 +2574,18 @@ class ScheduleStore:
             guard_low_level=True,
         )
 
+    def guarded_create_reviewed_draft_version(
+        self, *, schedule_id: str, config: ScheduleVersionCreate, actor: str,
+        requirement_set_id: str, expected_active_version_id: str | None, latest_version_number: int,
+    ) -> dict[str, Any]:
+        if type(latest_version_number) is not int or latest_version_number < 0:
+            raise ValueError("schedule_draft_version_changed")
+        return self._create_version(
+            schedule_id=schedule_id, config=config, actor=actor,
+            schedule_version_id=None, guard_low_level=True,
+            _reviewed_draft=(requirement_set_id, expected_active_version_id, latest_version_number),
+        )
+
     def _create_version(
         self,
         *,
@@ -2581,6 +2594,7 @@ class ScheduleStore:
         actor: str,
         schedule_version_id: str | None,
         guard_low_level: bool,
+        _reviewed_draft: tuple[str, str | None, int] | None = None,
     ) -> dict[str, Any]:
         # Enforce domain invariants even for callers which bypass FastAPI validation.
         config = ScheduleVersionCreate(
@@ -2598,12 +2612,23 @@ class ScheduleStore:
             c = connection.cursor()
             if guard_low_level:
                 self._guard_low_level_schedule_mutation_locked(c, schedule_id)
-            c.execute(
-                f"SELECT schedule_id FROM {self.t}.[requirement_schedules] WITH (UPDLOCK,HOLDLOCK) WHERE schedule_id=?",
-                schedule_id,
-            )
-            if c.fetchone() is None:
-                raise KeyError("schedule_not_found")
+            if _reviewed_draft is not None:
+                c.execute(
+                    f"SELECT schedule_id,requirement_set_id,enabled,active_version_id FROM {self.t}.[requirement_schedules] "
+                    f"WITH (UPDLOCK,HOLDLOCK) WHERE schedule_id=?", schedule_id,
+                )
+                row = c.fetchone()
+                if row is None or row[0] != schedule_id:
+                    raise KeyError("schedule_not_found")
+                if row[1] != _reviewed_draft[0] or row[2] != False or row[3] != _reviewed_draft[1]:
+                    raise ValueError("schedule_draft_version_changed")
+            else:
+                c.execute(
+                    f"SELECT schedule_id FROM {self.t}.[requirement_schedules] WITH (UPDLOCK,HOLDLOCK) WHERE schedule_id=?",
+                    schedule_id,
+                )
+                if c.fetchone() is None:
+                    raise KeyError("schedule_not_found")
             if schedule_version_id is not None:
                 c.execute(
                     f"SELECT schedule_version_id,schedule_id,version_number,timezone,recurrence_json,run_policy,model,config_sha256,status,created_by,created_at FROM {self.t}.[requirement_schedule_versions] WITH (UPDLOCK,HOLDLOCK) WHERE schedule_version_id=?",
@@ -2636,6 +2661,8 @@ class ScheduleStore:
                     schedule_id,
                 )
                 number = int(c.fetchone()[0])
+                if _reviewed_draft is not None and number != _reviewed_draft[2] + 1:
+                    raise ValueError("schedule_draft_version_changed")
                 c.execute(
                     f"INSERT INTO {self.t}.[requirement_schedule_versions](schedule_version_id,schedule_id,version_number,timezone,recurrence_json,run_policy,model,config_sha256,status,created_by,created_at) VALUES (?,?,?,?,?,?,?,?,'draft',?,?)",
                     vid, schedule_id, number, config.timezone, encoded,

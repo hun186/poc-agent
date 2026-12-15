@@ -148,3 +148,39 @@ def test_reviewed_sql_schedule_draft_rejects_without_writes(rows,code):
         store.create_reviewed_sql_schedule_draft(name="n",requirement_set_id="set",source_id="src",snapshot_id="snap",actor="u")
     assert connection.commits == 0 and connection.rollbacks == 1 and connection.closed
     assert not any("INSERT INTO" in sql for sql,_ in connection.cursor_value.calls)
+
+def test_reviewed_version_draft_locks_basis_and_only_inserts_draft(monkeypatch):
+    from tests.requirement_test_support import ScriptedConnection, ScriptedRegistry
+    from requirement_scheduler.models import RecurrenceSpec, RunPolicy, ScheduleVersionCreate
+    conn=ScriptedConnection(one=[None,None,("s","set",False,None),(1,)])
+    store=ScheduleStore(ScriptedRegistry(conn),"control")
+    monkeypatch.setattr(store,"_drain_best_effort",lambda:None)
+    config=ScheduleVersionCreate("Asia/Taipei",RecurrenceSpec.validate({"kind":"daily","local_time":"08:00:00"}),RunPolicy.ALL_ACTIVE,"m")
+    result=store.guarded_create_reviewed_draft_version(schedule_id="s",config=config,actor="u",
+        requirement_set_id="set",expected_active_version_id=None,latest_version_number=0)
+    assert result["status"]=="draft" and result["version_number"]==1
+    calls=conn.cursor_value.calls
+    assert "requirement_product_tasks" in calls[0][0] and "requirement_product_requests" in calls[1][0]
+    assert "UPDLOCK,HOLDLOCK" in calls[2][0] and "UPDLOCK,HOLDLOCK" in calls[3][0]
+    assert "requirement_schedule_versions" in calls[4][0] and "'draft'" in calls[4][0]
+    assert not any("UPDATE " in sql or "requirement_batch_runs" in sql for sql,_ in calls)
+    assert conn.commits==1 and conn.rollbacks==0
+
+
+@pytest.mark.parametrize("rows,code",[
+    ([("task",)],"requirement_product_owned_schedule"),
+    ([None,None,("s","set",True,None)],"schedule_draft_version_changed"),
+    ([None,None,("s","other",False,None)],"schedule_draft_version_changed"),
+    ([None,None,("s","set",False,"active")],"schedule_draft_version_changed"),
+    ([None,None,("s","set",False,None),(2,)],"schedule_draft_version_changed"),
+])
+def test_reviewed_version_draft_rejects_stale_or_owned_basis(rows,code):
+    from tests.requirement_test_support import ScriptedConnection, ScriptedRegistry
+    from requirement_scheduler.models import RecurrenceSpec, RunPolicy, ScheduleVersionCreate
+    conn=ScriptedConnection(one=rows);store=ScheduleStore(ScriptedRegistry(conn),"control")
+    config=ScheduleVersionCreate("Asia/Taipei",RecurrenceSpec.validate({"kind":"daily","local_time":"08:00:00"}),RunPolicy.ALL_ACTIVE,"m")
+    with pytest.raises(ValueError,match=code):
+        store.guarded_create_reviewed_draft_version(schedule_id="s",config=config,actor="u",requirement_set_id="set",
+            expected_active_version_id=None,latest_version_number=0)
+    assert conn.commits==0 and conn.rollbacks==1
+    assert not any("INSERT INTO" in sql for sql,_ in conn.cursor_value.calls)
