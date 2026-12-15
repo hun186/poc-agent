@@ -378,3 +378,41 @@ def test_reviewed_enable_requires_current_worker_mode_on_both_reads_and_writes(m
     ready[0]=False
     assert client.post(path+"/enable-reviewed",json=body).status_code==409
     assert calls==["review"]
+
+def test_batch_detail_real_store_projection_exposes_persisted_actor_and_policy():
+    from requirement_scheduler.store import ScheduleStore
+    from tests.requirement_test_support import ScriptedConnection, ScriptedRegistry
+
+    class Connection(ScriptedConnection):
+        def execute(self, sql, *params):
+            # Simulate DB-API projection: a field only exists if the actual
+            # production SELECT requested it. Exercise real store + route.
+            self.calls.append((sql,params))
+            columns=sql.split("SELECT ",1)[1].split(" FROM ",1)[0].split(",")
+            self.description=[(name,) for name in columns]
+            if ".[requirement_batch_runs]" in sql:
+                assert params==("s","b")
+                row={"schedule_id":"s","batch_run_id":"b","state":"completed",
+                     "created_by":"requirement-schedule-worker","run_policy":"all_active"}
+                self.many=[[tuple(row.get(name) for name in columns)]]
+            else:
+                assert params==("b",)
+                self.many=[[]]
+            return self
+        def __init__(self):
+            super().__init__()
+            self.calls=[]
+        def cursor(self):return self
+        def fetchall(self):return self.many.pop(0)
+
+    # Each read uses a separate DB connection as in production.
+    conn=Connection();items=Connection()
+    value=app("data_reader")
+    store=ScheduleStore(ScriptedRegistry(conn,items),"control")
+    value.dependency_overrides[schedule_service]=lambda:ScheduleService(store)
+    result=TestClient(value).get("/v1/requirement-schedules/s/runs/b")
+    assert result.status_code==200
+    assert result.json()["created_by"]=="requirement-schedule-worker"
+    assert result.json()["run_policy"]=="all_active"
+    assert result.json()["items"]==[]
+    assert conn.closed and items.closed and conn.commits==items.commits==0
