@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Upl
 from api.routers.editor_dependencies import authorize_role, current_user, require_db_operator, require_superuser
 from api.services.auth_store import ROLE_SUPERUSER, AuthUser
 from api.services.editor_audit import append_audit_event
-from .requirement_models import ProfileCreate, ProfilePatch, ProfileVersionCreate, SourceCreate, SourcePatch, SqlFirstImportBody, ReviewedSqlProfileApprovalBody
+from .requirement_models import ProfileCreate, ProfilePatch, ProfileVersionCreate, SourceCreate, SourcePatch, SqlFirstImportBody, ReviewedSqlProfileApprovalBody, ReviewedSqlSourceEnableBody
 from data_ingestion.requirements.store import reviewed_sql_profile_document
 
 router = APIRouter(tags=["requirements"])
@@ -154,6 +154,39 @@ def enable_reviewed_sql_profile_version(profile_id: str, profile_version_id: str
         raise _sql_profile_review_error(exc) from exc
     _audit("requirement.profile.enabled", user, profile_id=profile_id,
            profile_version_id=profile_version_id)
+    return result
+
+
+def _sql_source_enable_error(exc: Exception) -> HTTPException:
+    code = exc.args[0] if len(exc.args) == 1 else None
+    if isinstance(code, str):
+        if code == "source_not_found":
+            return HTTPException(404, detail={"code": code})
+        if code in {"sql_source_enable_changed", "sql_source_enable_ineligible",
+                    "sql_source_registry_invalid", "requirement_product_owned_source"}:
+            return HTTPException(409, detail={"code": code})
+    return HTTPException(500, detail={"code": "persistence_error"})
+
+
+@router.get("/v1/requirement-sources/{source_id}/enable-review")
+def review_sql_source_enablement(source_id: str, service=Depends(requirement_service),
+                                 user: AuthUser = Depends(require_superuser)):
+    try:
+        return service.store.review_sql_source_enable(source_id)
+    except Exception as exc:
+        raise _sql_source_enable_error(exc) from exc
+
+
+@router.post("/v1/requirement-sources/{source_id}/enable-reviewed")
+def enable_reviewed_sql_source(source_id: str, payload: ReviewedSqlSourceEnableBody,
+                               service=Depends(requirement_service),
+                               user: AuthUser = Depends(require_superuser)):
+    try:
+        result = service.store.enable_reviewed_sql_source(source_id, payload.review_sha256, user.username)
+    except Exception as exc:
+        raise _sql_source_enable_error(exc) from exc
+    _audit("requirement.source.enabled", user, source_id=source_id,
+           profile_version_id=result["profile_version_id"])
     return result
 
 

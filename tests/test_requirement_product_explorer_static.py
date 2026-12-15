@@ -178,6 +178,8 @@ def test_sql_profile_review_ui_exact_version_and_simulated_flow():
     script = STATIC / "requirement_sql_profile_review.js"
     js = script.read_text(encoding="utf-8")
     assert 'src="/static/requirement_sql_profile_review.js"' in html
+    assert 'id="sqlProvisionEnableSource" type="button" disabled' in html
+    assert 'id="sqlProvisionEnableConfirm" type="checkbox" disabled' in html
     assert 'id="sqlReviewApprove" type="button" disabled' in html
     assert 'id="sqlReviewConfirm" type="checkbox" disabled' in html
     assert 'id="sqlReviewEnable" type="button" disabled' in html

@@ -136,3 +136,5 @@
 - #813 first approval: superuser actual document read and canonical digest; lock version then profile, require draft and disabled/no active, set exact active version only. No legacy approval change, source/Profile enablement or schedule coupling. Readback after uncertain result, no blind retry.
 
 - #813 split Profile/source enablement to keep independently reviewed operations; Profile enable only approved exact Active Version with recomputed canonical digest and locked disabled state, separate explicit confirmation and no retry. Source configuration, Product ownership, registry reference checks and schedule effects remain separate. Do not claim universal enforcement over legacy APIs.
+
+- #813 first source enable restricted to disabled authoritative SQL with absent Set, exact active approved enabled Profile, canonical review digest and existing Product ownership guard; deterministic named registry validation is not upstream execution or credential/SQL content attestation. Independent explicit confirmation, reread after attempt, no retry/import/schedule.

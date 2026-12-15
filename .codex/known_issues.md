@@ -131,3 +131,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - Reviewed first approval is not activation: strict live control DB concurrency/rollback, actual browser and authorization acceptance remain open. Existing legacy approval is not a digest-bound gate; new endpoint does not replace it.
 
 - #813 reviewed Profile enablement synthetic tests are not live SQL transaction/locking or real browser acceptance. Profile may be used by other existing sources once enabled; the operation does not itself change any source/schedule or execute imports/reports. Legacy superuser APIs remain unchanged; exact review is not enforced across all legacy routes.
+
+- #813 first source enable review binds persisted ref names, not contents of private registry or query SQL, external configuration changes, actual TLS/SELECT-only permissions or live availability. No existing Set permitted; existing Product fence conditional on configured schedule schema. Synthetic tests do not establish SQL lock/concurrency or real browser acceptance. Legacy APIs unchanged.

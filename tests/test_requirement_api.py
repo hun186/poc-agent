@@ -223,3 +223,35 @@ def test_enable_reviewed_sql_profile_api_requires_superuser_and_exact_digest(mon
         raise ValueError("sql_profile_review_changed")
     monkeypatch.setattr(service.store, "enable_reviewed_sql_profile", reject)
     assert client.post(path, json={"profile_sha256": digest}).status_code == 409
+
+def test_reviewed_sql_source_enable_api_rbac_and_digest(monkeypatch):
+    path = "/v1/requirement-sources/s"
+    digest = "a"*64
+    for role in ("db_operator", "data_reader"):
+        client = TestClient(app(role))
+        assert client.get(path + "/enable-review").status_code == 403
+        assert client.post(path + "/enable-reviewed", json={"review_sha256": digest}).status_code == 403
+    value = app()
+    service = value.dependency_overrides[requirement_service]()
+    calls = []
+    review = {"source_id":"s", "profile_version_id":"pv", "review_sha256":digest, "enabled":False}
+    monkeypatch.setattr(service.store, "review_sql_source_enable", lambda s: review, raising=False)
+    def enable(s, sha, actor):
+        calls.append((s, sha, actor))
+        return {**review, "enabled":True}
+    monkeypatch.setattr(service.store, "enable_reviewed_sql_source", enable, raising=False)
+    client = TestClient(value)
+    assert client.get(path + "/enable-review").json() == review
+    assert client.post(path + "/enable-reviewed", json={"review_sha256":digest,"enabled":True}).status_code == 422
+    assert client.post(path + "/enable-reviewed", json={"review_sha256":"bad"}).status_code == 422
+    assert not calls
+    assert client.post(path + "/enable-reviewed", json={"review_sha256":digest}).json()["enabled"] is True
+    assert calls == [("s",digest,"u")]
+    def reject(*args):
+        raise ValueError("sql_source_registry_invalid")
+    monkeypatch.setattr(service.store, "enable_reviewed_sql_source", reject)
+    assert client.post(path + "/enable-reviewed", json={"review_sha256":digest}).status_code == 409
+    def hidden(*args):
+        raise RuntimeError("private driver details")
+    monkeypatch.setattr(service.store, "review_sql_source_enable", hidden)
+    assert client.get(path + "/enable-review").json() == {"detail":{"code":"persistence_error"}}
