@@ -13,6 +13,7 @@
   <script src="/static/requirement_sql_setup.js" defer></script>
   <script src="/static/requirement_sql_provision.js" defer></script>
   <script src="/static/requirement_sql_profile_review.js" defer></script>
+  <script src="/static/requirement_schedule_inventory.js" defer></script>
   <script src="/static/excel_global_nav.js?v=20261118-deep-links" defer></script>
 </head>
 <body>
@@ -136,6 +137,31 @@
         <p class="hint">此操作寫入 SRAF 控制資料庫，不寫入上游 SQL，不建立或啟用排程。若來源已變更或已有快照，伺服器會拒絕。失敗或連線中斷後先查核快照及匯入紀錄，不自動重送。</p>
       </div>
       <dl id="sqlCommitResult" class="detail-grid" hidden></dl>
+    </section>
+    <section class="panel" aria-labelledby="scheduleInventoryTitle">
+      <h2 id="scheduleInventoryTitle">自動排程管理：排程及執行狀態（唯讀）</h2>
+      <p class="hint">此區讀取既有低階排程（含非 Product 任務排程）。只呈現伺服器回報的狀態，不代表 Worker 正常，不建立、修改、核准或啟用排程。</p>
+      <label for="scheduleFilterEnabled">啟用狀態</label>
+      <select id="scheduleFilterEnabled"><option value="">全部</option><option value="true">已啟用</option><option value="false">停用</option></select>
+      <label for="scheduleFilterSet">Requirement Set ID（選填）</label>
+      <input id="scheduleFilterSet" maxlength="64" autocomplete="off" spellcheck="false">
+      <button id="scheduleLoad" type="button">讀取排程清單</button>
+      <p id="scheduleMessage" role="status" aria-live="polite">尚未讀取排程。</p>
+      <div class="scroll"><table><thead><tr><th>名稱／ID</th><th>Set ID</th><th>啟用狀態</th><th>Active Version</th><th>下次執行（API 時間）</th><th>操作</th></tr></thead><tbody id="scheduleRows"></tbody></table></div>
+      <div class="pager"><button id="schedulePrev" type="button" disabled>上一頁</button><span id="schedulePage">第 1 頁</span><button id="scheduleNext" type="button" disabled>下一頁</button></div>
+      <div id="scheduleDetails" hidden>
+        <h3>所選排程與版本</h3>
+        <pre id="scheduleMetadata" class="preview-diagnostics"></pre>
+        <label for="scheduleVersion">已保存版本（含草稿）</label>
+        <select id="scheduleVersion"><option value="">請選擇</option></select>
+        <button id="scheduleReadVersion" type="button" disabled>讀取實際版本設定</button>
+        <pre id="scheduleVersionDetail" class="preview-diagnostics"></pre>
+        <h3>所選排程執行批次</h3>
+        <button id="scheduleLoadRuns" type="button" disabled>讀取批次狀態</button>
+        <div class="scroll"><table><thead><tr><th>批次 ID</th><th>狀態</th><th>觸發／排程時間</th><th>選取／略過</th><th>成功／失敗</th><th>錯誤分類</th></tr></thead><tbody id="scheduleRunRows"></tbody></table></div>
+        <div class="pager"><button id="scheduleRunPrev" type="button" disabled>上一頁</button><span id="scheduleRunPage">第 1 頁</span><button id="scheduleRunNext" type="button" disabled>下一頁</button></div>
+      </div>
+      <p class="hint">每頁最多 20 筆，不推算總筆數，不自動輪詢。日期保留 API 原始時區表示；詳細版本與批次為分次查詢，不是原子快照。</p>
     </section>
     <section class="panel">
       <h2>任務</h2>

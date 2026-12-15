@@ -133,3 +133,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - #813 reviewed Profile enablement synthetic tests are not live SQL transaction/locking or real browser acceptance. Profile may be used by other existing sources once enabled; the operation does not itself change any source/schedule or execute imports/reports. Legacy superuser APIs remain unchanged; exact review is not enforced across all legacy routes.
 
 - #813 first source enable review binds persisted ref names, not contents of private registry or query SQL, external configuration changes, actual TLS/SELECT-only permissions or live availability. No existing Set permitted; existing Product fence conditional on configured schedule schema. Synthetic tests do not establish SQL lock/concurrency or real browser acceptance. Legacy APIs unchanged.
+
+- #813 schedule inventory shows API state, not runtime health, exact transactional multi-resource snapshot, timezone conversion, or actual browser/SQL acceptance. Version metadata list is existing unpaged API; schedule/run pages bounded. Draft/approval/enablement and independent live SQL/Worker/Word gates remain open.

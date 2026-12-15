@@ -148,3 +148,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - #813 separate Profile enablement candidate uses existing superuser identity and control SQL store; version/Profile lock order as approval, actual mapping/digest and approved active disabled state validated under transaction, Profile metadata update only. No source, import, scheduler or worker mutation.
 
 - #813 first source enablement uses existing control store and registry, Product guard then source/Profile/Set lock checks; review rolls back read transaction, enable recomputes review and changes only source flag. No actual upstream connection or schedule write; registry content/TLS/permissions not attested.
+
+- #813 schedule management inventory reuses low-level scheduler store and authenticated routes; exact version GET delegates existing canonical config validation, explicit bounded list/run pages and separate version reads. Product and low-level reads remain distinct; no new engine, mutation or authority.
