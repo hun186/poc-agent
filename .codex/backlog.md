@@ -165,4 +165,4 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 
 - #813 private upstream config candidate: validate exact-head CI/review, actual Demo SELECT and bounded refresh before schedule binding remain open.
 
-- #813 draft Web provisioning candidate: exact-head CI/review pending; separately implement reviewed exact-version superuser approval and enablement, then schedule UI and FULL_LIVE SQL/Worker/Word, strict TLS/SELECT-only identity, real browser. Archive-first active compaction remains open.
+- #813 draft Web provisioning candidate: exact-head CI/review pending; separately implement reviewed exact-version superuser approval and enablement, then schedule UI and FULL_LIVE SQL/Worker/Word, strict TLS/SELECT-only identity, real browser. Archive-first active compaction completed in 9ae218fff6e8d4b0afcd99ca502962aa0c1c7e91; fresh exact-head CI and review of the compaction remain open.
