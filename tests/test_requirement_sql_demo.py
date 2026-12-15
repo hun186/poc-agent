@@ -59,7 +59,7 @@ def test_demo_sql_and_business_excel_normalize_identically():
             return registry["queries"][ref]
 
         def open_named_connection(self, ref):
-            assert ref == "requirement_demo"
+            assert ref == "requirement_upstream"
             return connection
 
     sql_profile = ImportProfileDocument.model_validate(sql_doc)
@@ -82,4 +82,4 @@ def test_demo_sql_and_business_excel_normalize_identically():
     assert a.execution_content_hash == b.execution_content_hash
     assert a.source_updated_at.hour == 1
     assert not source["enabled"]
-    assert "password" not in registry["connections"]["requirement_demo"]
+    assert "password" not in registry["connections"]["requirement_upstream"]

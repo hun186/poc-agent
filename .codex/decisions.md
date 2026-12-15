@@ -200,3 +200,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - #810: minimum-only stop is not a production recommendation; maintain bounded exhaustive reference, separately measure omitted facts/quality with authorized actual models before rollout. Consolidate matched policy receipts instead of adding speculative runtime mechanisms.
 
 - Reuse existing private citation review/evaluation; direct input-bound aggregate path avoids intermediate annotation. No rollout from offline screen or synthetic tradeoffs.
+
+- #813 upstream source configuration is independent of control registry; explicit opt-in, fixed ITEMNO and eight columns, validated table identifiers, no generated SQL from API input, collision rejection, no implicit activation.

@@ -43,6 +43,8 @@ Environment-backed secrets remain the safer managed-deployment option. Never com
 credentials. Resolved credentials belong only in runtime secret configuration—never in
 source/profile/audit/API payloads.
 
+Optional single upstream business source: see [SQL demo source](requirement-sql-demo.md). Set REQUIREMENT_SOURCE_CONFIG_FILE to the private six-field JSON. It adds fixed named SELECT references in memory without changing the control registry or opening a connection at load. This is a distinct input of analysis requirements, not the SQL-to-ES ingestion configuration.
+
 ## Sources, review, and import
 
 * `manual_upload` accepts `.xlsx`, `.csv`, or `.json`; filename is display metadata only.

@@ -4,6 +4,10 @@ on:
   pull_request:
     paths:
       - 'tests/test_requirement_product_api.py'
+      - 'data_ingestion/requirements/connections.py'
+      - 'tests/test_requirement_private_source.py'
+      - 'tests/test_requirement_sql_demo.py'
+      - 'config/requirements/**'
       - 'sra_api/routers/requirement_tasks.py'
       - 'sra_api/services/requirement_product_service.py'
       - 'sra_api/middleware/product_preview_body_limit.py'
@@ -45,5 +49,7 @@ jobs:
         run: python -m compileall -q tests/test_requirement_product_api.py
       - name: Test P2.1 API and Preview request boundaries
         run: python -m pytest -q tests/test_requirement_product_api.py
+      - name: Test upstream private config and Excel SQL parity (no live SQL)
+        run: python -m pytest -q tests/test_requirement_private_source.py tests/test_requirement_sql_demo.py tests/test_requirement_sql_registry.py tests/test_requirement_source_adapters.py
       - name: Test read-only Product browser route and simulated UI behavior
         run: python -m pytest -q tests/test_requirement_product_explorer_static.py

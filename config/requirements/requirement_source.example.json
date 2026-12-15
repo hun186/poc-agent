@@ -1,0 +1,8 @@
+{
+  "server": "YOUR_SQL_SERVER",
+  "username": "YOUR_READ_ONLY_USERNAME",
+  "password": "YOUR_PASSWORD",
+  "database_name": "YOUR_TEST_DATABASE",
+  "table_name": "dbo.SRAF_Requirement_Demo",
+  "primary_key": "ITEMNO"
+}

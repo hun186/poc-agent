@@ -162,3 +162,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - [ ] #810 merged. Consolidate measured policy tradeoffs, prepare authorized representative real-model/independent report quality evaluation; do not expand runtime pilot or enable minimum-only stop on synthetic evidence. CI/review pending.
 
 - [ ] #811 merged. Reuse existing citation-union review and resource screen via direct bound evaluate; actual authorized paired runs, independent omitted-fact/report-quality review and H100 remain open. No new runtime.
+
+- #813 private upstream config candidate: validate exact-head CI/review, actual Demo SELECT and bounded refresh before schedule binding remain open.
