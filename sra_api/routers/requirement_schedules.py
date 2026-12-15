@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import os
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -9,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from api.routers.editor_dependencies import authorize_role, current_user, require_db_operator, require_superuser
 from api.services.auth_store import ROLE_DB_OPERATOR, ROLE_SUPERUSER, AuthUser
 from requirement_scheduler.models import RecurrenceSpec, RunPolicy, ScheduleVersionCreate, TriggerIdentity
+from requirement_scheduler.schedule_worker import parse_sql_refresh_enabled
 
 router = APIRouter(tags=["requirement-schedules"])
 
@@ -146,11 +148,25 @@ def create_reviewed_sql_draft(payload: ReviewedSqlScheduleDraftBody,
         raise _error(exc) from exc
 
 
+def _require_local_sql_refresh_configuration() -> None:
+    """Local API configuration fence, not attestation of another process."""
+    try:
+        enabled = parse_sql_refresh_enabled()
+    except ValueError:
+        raise HTTPException(409, detail={"code": "schedule_refresh_config_invalid"}) from None
+    if not enabled:
+        raise HTTPException(409, detail={"code": "schedule_refresh_not_configured"})
+    if not os.getenv("REQUIREMENT_SOURCE_CONFIG_FILE", "").strip():
+        raise HTTPException(409, detail={"code": "schedule_refresh_config_invalid"})
+
+
 @router.get("/v1/requirement-schedules/{schedule_id}/enable-review")
 def review_sql_schedule_enable(schedule_id: str, service=Depends(schedule_service),
                                user: AuthUser = Depends(require_superuser)):
+    _require_local_sql_refresh_configuration()
     try:
-        return service.store.review_sql_schedule_enable(schedule_id)
+        review = service.store.review_sql_schedule_enable(schedule_id)
+        return {**review, "api_refresh_configured": True}
     except Exception as exc:
         raise _error(exc) from exc
 
@@ -158,6 +174,7 @@ def review_sql_schedule_enable(schedule_id: str, service=Depends(schedule_servic
 @router.post("/v1/requirement-schedules/{schedule_id}/enable-reviewed")
 def enable_reviewed_sql_schedule(schedule_id: str, payload: ReviewedSqlScheduleEnableBody,
                                  service=Depends(schedule_service), user: AuthUser = Depends(require_superuser)):
+    _require_local_sql_refresh_configuration()
     try:
         return service.store.guarded_enable_reviewed_sql_schedule(
             schedule_id=schedule_id, review_sha256=payload.review_sha256, actor=user.username,

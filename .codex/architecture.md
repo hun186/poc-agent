@@ -166,3 +166,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - #813 recovery guidance is an advisory projection of stored batch/item state only; existing fenced reconciler retains authority for unfinished work; terminal states not reopened.
 
 - #813 observed SQL batch verifier reuses existing schedule/import/snapshot and operator artifact routes; validates exact expected identities and three actual DOCX bytes, no new server authority or queue.
+
+- #813 reviewed SQL enable adds local API configuration fence using the existing worker flag parser; not a cross-process worker attestation or durable per-schedule refresh fence.

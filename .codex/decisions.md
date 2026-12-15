@@ -156,3 +156,5 @@
 - #813 use read-only recovery triage first; preserve original identities and evidence, no automatic reset/replay or changed-only checkpoint alteration. Actual recovery requires independent safety design/authorization.
 
 - #813 prepare retrospective SQL batch identity/artifact verification using existing authorized reads; do not replace live automatic claim, provenance, source parity or operator approval gates. No actual mutation or retry.
+
+- #813 fail closed at reviewed SQL enable when API refresh pilot configuration absent/invalid; retain legacy default-off behavior and explicitly require independent real Worker consistency. Durable per-schedule freshness enforcement remains a separate design question.

@@ -148,18 +148,6 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 
 - Exact pre-enablement backlog archived at `.codex/archive/backlog.md-20261215-pr824-pre-enablement.md`, commit `36d3952c5e98a1f02f19d9f6cae144d2582a7cc1`, original blob `36b60d2b8cdc542c5ea9d1628c34c4dd1c89fa6b`; independent SHA/content equality before rewrite. Prior historical receipts and archive links retained.
 
-- #813 next guarded SQL schedule draft creation candidate; exact-head CI/review pending. Version creation (daily/weekly/monthly/interval), reviewed approval and guarded enablement remain separate. Per-turn PR cap 10 per owner; preserve gates.
+- #813 #827–#835 merged; Web schedule list/draft/version approval/enable/disable/rename, bounded monitor and failure triage, retrospective SQL batch artifact verifier. Open: actual terminal recovery safety design, strict SQL/TLS/SELECT-only runtime account, homogeneous pilot Worker mode, real browser and authorized three-item FULL_LIVE including freshness/claim/Word/reconciliation, packaging/release/production gates. Cap 10 per turn, preserve #614 HOLD. No actual control mutation or deployment authorization.
 
-- #813 recurrence draft candidate prepared; exact-head CI/review pending, subsequent approval/enablement separate.
-
-- #813 reviewed schedule approval candidate; exact-head CI/review pending. Guarded enablement/disablement and monitoring/live gates remain separate.
-
-- #813 reviewed schedule enable candidate prepared; exact-head CI/review pending, separate stop/monitoring/live acceptance remain open.
-
-- #831 verified merged (7740634095); reviewed disable/rename candidate pending CI/review. Batch monitoring, failure recovery and FULL_LIVE gates remain open.
-
-- #813 bounded batch monitor candidate prepared; CI/review pending. Recovery workflow and FULL_LIVE remain open.
-
-- #813 failure triage candidate; terminal recovery implementation and FULL_LIVE remain open. Existing #614/production gates unchanged.
-
-- #813 SQL observed-batch verifier candidate prepared; exact-head CI/review, real authorized fixture, strict TLS/SELECT-only and FULL_LIVE still pending.
+- #813 reviewed enable local config fence candidate; exact-head CI/review and independent actual Worker configuration and SQL readiness pending.

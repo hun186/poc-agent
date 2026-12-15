@@ -7,13 +7,14 @@ vm.runInNewContext(script,{document:{getElementById:$},window:{addEventListener:
  fetch:async(url,options)=>{calls.push({url,options});assert.equal(options.credentials,'omit');assert.equal(options.redirect,'error');assert.equal(options.cache,'no-store');assert.ok(replies.length);const x=await replies.shift();return {ok:x!==403,status:x===403?403:200,json:async()=>x};}});
 const fire=(id,e='click')=>$(id).handlers[e](),digest='a'.repeat(64);
 const s={schedule_id:'s',requirement_set_id:'set',enabled:false,active_version_id:'v'};
-const review={...s,schedule_version_id:'v',config_sha256:digest,timezone:'Asia/Taipei',recurrence:{kind:'daily',local_time:'08:00:00'},run_policy:'all_active',model:'m',
+const review={...s,api_refresh_configured:true,schedule_version_id:'v',config_sha256:digest,timezone:'Asia/Taipei',recurrence:{kind:'daily',local_time:'08:00:00'},run_policy:'all_active',model:'m',
  source_id:'src',snapshot_id:'snap',source_config:{connection_ref:'upstream',query_ref:'reviewed'},profile_id:'p',profile_version_id:'pv',profile_sha256:digest,review_sha256:digest};
 function select(){$('scheduleMetadata').textContent=JSON.stringify(s);$('scheduleVersion').value='v';fire('scheduleVersion','change');}
 async function read(){replies.push(review);await fire('scheduleEnableRead');}
 (async()=>{
  await fire('scheduleEnableCommit');assert.equal(calls.length,0);$('authToken').value='test-a';fire('authToken','input');select();
  replies.push({...review,schedule_version_id:'other'});await fire('scheduleEnableRead');assert.equal($('scheduleEnableConfirm').disabled,true);
+ replies.push({...review,api_refresh_configured:false});await fire('scheduleEnableRead');assert.equal($('scheduleEnableConfirm').disabled,true);
  await read();assert.match($('scheduleEnableDetail').textContent,/snap/);assert.equal($('scheduleEnableCommit').disabled,true);
  $('scheduleEnableConfirm').checked=true;fire('scheduleEnableConfirm','change');assert.equal($('scheduleEnableCommit').disabled,false);
  $('scheduleVersion').value='other';fire('scheduleVersion','change');let n=calls.length;await fire('scheduleEnableCommit');assert.equal(calls.length,n);

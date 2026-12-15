@@ -13,7 +13,11 @@
  function clear(){review=null;$('scheduleEnableConfirm').checked=false;$('scheduleEnableDetail').textContent='';controls();}
  function reset(){generation++;clear();status('選擇或驗證已變更，請重新審閱。');}
  async function request(url,t,body){const opts={method:body===undefined?'GET':'POST',headers:{Authorization:'Bearer '+t},credentials:'omit',cache:'no-store',redirect:'error'};
-  if(body!==undefined){opts.headers['Content-Type']='application/json';opts.body=JSON.stringify(body);}const r=await fetch(url,opts);if(!r.ok)throw new Error('http_'+r.status);return r.json();}
+  if(body!==undefined){opts.headers['Content-Type']='application/json';opts.body=JSON.stringify(body);}const r=await fetch(url,opts);if(!r.ok){
+   if(r.status===409){let code;try{code=(await r.json())?.detail?.code;}catch(_){}
+    if(['schedule_refresh_not_configured','schedule_refresh_config_invalid'].includes(code))throw new Error(code);}
+   throw new Error('http_'+r.status);
+  }return r.json();}
  async function read(){
   if(busy)return;clear();const q=selection(),t=token(),g=++generation;
   if(!q||!t){status('請先讀取排程並選擇已核准 Active Version。');return;}
@@ -21,7 +25,7 @@
   try{
    const x=await request(base+'/'+encodeURIComponent(q.id)+'/enable-review',t);
    if(!current(g,t)||!same(q,selection()))return;
-   if(!x||x.schedule_id!==q.id||x.requirement_set_id!==q.set||x.schedule_version_id!==q.v||x.enabled!==false||
+   if(!x||x.schedule_id!==q.id||x.requirement_set_id!==q.set||x.schedule_version_id!==q.v||x.enabled!==false||x.api_refresh_configured!==true||
       !safeId(x.source_id)||!safeId(x.snapshot_id)||!safeId(x.profile_id)||!safeId(x.profile_version_id)||
       !sha(x.profile_sha256)||!sha(x.config_sha256)||!sha(x.review_sha256)||
       !x.source_config||Object.keys(x.source_config).length!==2||!ref(x.source_config.connection_ref)||!ref(x.source_config.query_ref)||
@@ -31,9 +35,9 @@
    $('scheduleEnableDetail').textContent=JSON.stringify({schedule_id:x.schedule_id,name:x.name,requirement_set_id:x.requirement_set_id,
       schedule_version_id:x.schedule_version_id,config_sha256:x.config_sha256,timezone:x.timezone,recurrence:x.recurrence,run_policy:x.run_policy,model:x.model,
       source_id:x.source_id,snapshot_id:x.snapshot_id,source_config:x.source_config,profile_id:x.profile_id,profile_version_id:x.profile_version_id,
-      profile_sha256:x.profile_sha256,review_sha256:x.review_sha256},null,2);
-   status('已讀取啟用資格；確認後會啟用自動排程。');
-  }catch(_){if(current(g,t)){clear();status('無法確認啟用資格，請核對 Profile、來源、快照及 Active Version。');}}finally{busy=false;controls();}
+      profile_sha256:x.profile_sha256,review_sha256:x.review_sha256,api_refresh_configured:true},null,2);
+   status('API 更新模式已設定；仍須獨立確認所有實際 Worker 使用相同設定，確認後才啟用。');
+  }catch(e){if(current(g,t)){clear();status(['schedule_refresh_not_configured','schedule_refresh_config_invalid'].includes(e.message)?'API 尚未設定 SQL 自動更新模式，禁止啟用。請由管理者確認所有 Worker 設定。':'無法確認啟用資格，請核對 Profile、來源、快照及 Active Version。');}}finally{busy=false;controls();}
  }
  async function enable(){
   if(!eligible()||!$('scheduleEnableConfirm').checked)return;const x=review,t=x.token,g=++generation;
