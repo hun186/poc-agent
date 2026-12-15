@@ -129,3 +129,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - Exact pre-compaction known_issues: `.codex/archive/known_issues.md-20261215-pr822-pre-compaction.md` at archive commit `8f9acf6d9e5063ec85665ff661130efa9b6cc296`, blob `630ecd67e67e340164a9b2423dd980e26b34e5dd`; decoded text and Git blob equality independently verified before rewrite. Earlier archive links and full receipts remain inside this exact archive.
 
 - Reviewed first approval is not activation: strict live control DB concurrency/rollback, actual browser and authorization acceptance remain open. Existing legacy approval is not a digest-bound gate; new endpoint does not replace it.
+
+- #813 reviewed Profile enablement synthetic tests are not live SQL transaction/locking or real browser acceptance. Profile may be used by other existing sources once enabled; the operation does not itself change any source/schedule or execute imports/reports. Legacy superuser APIs remain unchanged; exact review is not enforced across all legacy routes.

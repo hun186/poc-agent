@@ -144,3 +144,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - Exact previous architecture: `.codex/archive/architecture.md-20261215-pr803-pre-compaction.md` at archive commit `8e5e3fcf625c6de76b66cd8bac032750359a028b`; original blob and decoded content verified before active compaction. Earlier archive links and all detailed historical receipts remain in that exact archive.
 
 - #813 Product Web reviewed SQL Profile approval uses a separate explicit panel and existing control store, not a new queue or identity authority. Actual canonical JSON/digest read and version/profile locked write are separate; no SQL upstream or schedule action.
+
+- #813 separate Profile enablement candidate uses existing superuser identity and control SQL store; version/Profile lock order as approval, actual mapping/digest and approved active disabled state validated under transaction, Profile metadata update only. No source, import, scheduler or worker mutation.

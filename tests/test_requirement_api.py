@@ -198,3 +198,28 @@ def test_reviewed_sql_profile_api_requires_superuser():
         client = TestClient(app(role))
         assert client.get(path + "/review").status_code == 403
         assert client.post(path + "/approve-reviewed", json={"profile_sha256": "a" * 64}).status_code == 403
+
+def test_enable_reviewed_sql_profile_api_requires_superuser_and_exact_digest(monkeypatch):
+    path = "/v1/requirement-import-profiles/p/versions/pv/enable-reviewed"
+    digest = "a" * 64
+    for role in ("db_operator", "data_reader"):
+        assert TestClient(app(role)).post(path, json={"profile_sha256": digest}).status_code == 403
+    value = app()
+    service = value.dependency_overrides[requirement_service]()
+    calls = []
+    def enable(p, v, sha, actor):
+        calls.append((p, v, sha, actor))
+        return {"profile_id": p, "profile_version_id": v, "profile_sha256": sha,
+                "version_number": 1, "status": "approved", "active_version_id": v, "enabled": True}
+    monkeypatch.setattr(service.store, "enable_reviewed_sql_profile", enable, raising=False)
+    client = TestClient(value)
+    assert client.post(path, json={"profile_sha256": digest, "source_id": "s"}).status_code == 422
+    assert client.post(path, json={"profile_sha256": "bad"}).status_code == 422
+    assert not calls
+    result = client.post(path, json={"profile_sha256": digest})
+    assert result.status_code == 200 and result.json()["enabled"] is True
+    assert calls == [("p", "pv", digest, "u")]
+    def reject(*args):
+        raise ValueError("sql_profile_review_changed")
+    monkeypatch.setattr(service.store, "enable_reviewed_sql_profile", reject)
+    assert client.post(path, json={"profile_sha256": digest}).status_code == 409

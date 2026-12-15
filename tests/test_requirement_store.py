@@ -935,3 +935,59 @@ def test_reviewed_sql_profile_approval_rolls_back_on_second_update_failure():
     with pytest.raises(RuntimeError, match="persistence_error"):
         store.approve_reviewed_first_sql_profile("p", "pv", row[6], "admin")
     assert connection.commits == 0 and connection.rollbacks == 1 and connection.closed
+
+def test_enable_reviewed_sql_profile_locks_and_enables_only_profile():
+    row = (*_reviewed_sql_profile_row()[:-1], "approved")
+    connection = ScriptedConnection(one=[row, ("p", False, "pv")])
+    store = RequirementStore(ScriptedRegistry(connection), "control")
+    result = store.enable_reviewed_sql_profile("p", "pv", row[6], "admin")
+    assert result == {"profile_id": "p", "profile_version_id": "pv", "version_number": 1,
+                      "profile_sha256": row[6], "status": "approved",
+                      "active_version_id": "pv", "enabled": True}
+    calls = connection.cursor_value.calls
+    assert len(calls) == 3
+    assert "UPDLOCK,HOLDLOCK" in calls[0][0] and calls[0][1] == ("pv",)
+    assert "UPDLOCK,HOLDLOCK" in calls[1][0] and calls[1][1] == ("p",)
+    assert "SET enabled=1" in calls[2][0] and "active_version_id=?" in calls[2][0]
+    assert calls[2][1][-2:] == ("p", "pv")
+    assert connection.commits == 1 and connection.rollbacks == 0 and connection.closed
+
+
+@pytest.mark.parametrize("field,value,expected", [
+    (0, "other", "profile_version_not_found"),
+    (1, "other", "profile_version_not_found"),
+    (3, "json", "sql_profile_review_ineligible"),
+    (4, "upsert_delta", "sql_profile_review_ineligible"),
+    (5, "{}", "sql_profile_review_changed"),
+    (6, "b" * 64, "sql_profile_review_changed"),
+    (7, "draft", "sql_profile_review_ineligible"),
+    (7, "retired", "sql_profile_review_ineligible"),
+])
+def test_enable_reviewed_sql_profile_rejects_changed_version(field, value, expected):
+    original = (*_reviewed_sql_profile_row()[:-1], "approved")
+    row = list(original)
+    row[field] = value
+    connection = ScriptedConnection(one=[tuple(row)])
+    store = RequirementStore(ScriptedRegistry(connection), "control")
+    with pytest.raises((KeyError, ValueError), match=expected):
+        store.enable_reviewed_sql_profile("p", "pv", original[6], "admin")
+    assert len(connection.cursor_value.calls) == 1
+    assert connection.commits == 0 and connection.rollbacks == 1 and connection.closed
+
+
+@pytest.mark.parametrize("profile,expected", [
+    (None, "profile_not_found"),
+    (("other", False, "pv"), "profile_not_found"),
+    (("p", False, None), "sql_profile_review_changed"),
+    (("p", False, "other"), "sql_profile_review_changed"),
+    (("p", True, "pv"), "sql_profile_review_ineligible"),
+    (("p", None, "pv"), "sql_profile_review_ineligible"),
+])
+def test_enable_reviewed_sql_profile_rejects_ineligible_active_state(profile, expected):
+    row = (*_reviewed_sql_profile_row()[:-1], "approved")
+    connection = ScriptedConnection(one=[row, profile])
+    store = RequirementStore(ScriptedRegistry(connection), "control")
+    with pytest.raises((KeyError, ValueError), match=expected):
+        store.enable_reviewed_sql_profile("p", "pv", row[6], "admin")
+    assert len(connection.cursor_value.calls) == 2
+    assert connection.commits == 0 and connection.rollbacks == 1 and connection.closed

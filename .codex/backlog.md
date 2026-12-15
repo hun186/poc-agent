@@ -122,29 +122,8 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 ## #781 real-machine regression (OPEN)
 - [ ] Fixed reviewer replay candidate #782: Hosted CI and formal review, then private fixed-input model comparison. [ ] Adaptive high-rejection safeguard with bounded independent recheck; preserve unknown/error fallback. [ ] #393 date precision and title/fragment matching; preserve valid Event without Timeline. [ ] #406/#399/#413/#397 stable lexical inputs, facet repair and low-evidence abstention. [ ] Field selection timeout, Markdown table rendering, OFF1S FD churn. No live deployment or TLS authority.
 
-- #781 progress: #782 synthetic replay and #783 private confirmation MERGED (see memory). Private fixed-input quality and production wiring remain OPEN. P0-C provenance packing/prompt candidate; still need deterministic date/fragment support checks and bounded repair, no blanket coarse-time deletion.
+- #781 #782–#795 merged historical steps (exact prior backlog archived below). Preserve private fixed-input quality, actual semantic fragment/date support and note-level admission, bounded selective repair/stop and explicit all-negative confirmation; no blanket coarse-time deletion, corpus completeness inference or new ordinary live zero takeover/retry. Existing same-round retained primary/source pool only, bounded two additions, independent exact baseline/group/source/scope labels with unknown abstention, shared single ARC slot (no second call), count-only assigned-facet gain advisory bound to current request/round. Preselection may miss gaps; no independent quality/recall/provider cost claim, planner/ES execution or deployment from advisory. Actual canonical caller, independently authorized real model/transport and endpoint policy, full coverage, post-addition reassessment/gain/cost, retrieval and rollout remain OPEN.
 
-- #784 provenance safeguard merged; #781 deterministic query-window advisory candidate pending CI/review. Actual semantic fragment admission, selective repair, fixed-input real model acceptance and deployment remain OPEN.
-
-- #781: #785 merged. Final-row provenance limitations notice candidate pending CI/review. Actual note-level semantic admission, low-evidence repair/stop, private fixed-input model validation and production deployment remain open.
-
-- #786 merged. #781 private report confirmation integration candidate; actual authorized transport binding, fixed-input semantic validation, all-negative bounded repair/stop and real rollout remain OPEN.
-
-- #787 merged. #781 explicit confirmed all-negative stop candidate pending CI/review. Bounded facet repair, actual independent model authorization, real fixed-input quality and rollout remain OPEN; no inference of corpus completeness or absence of events.
-
-- #788 merged. #781 A6 temporal pre-admission candidate pending CI/review. Existing same-round private A6 and frozen zero review reuse current candidate pools; no new ordinary live zero takeover, query retry or deployment grant. Actual facet repair/live fixed-input quality and endpoint policy still OPEN.
-
-- #789 merged. #781 private ordinary explicit facet gap candidate: same retained primary pool only, bounded 2 additions, independent deficit producer and real quality/authorized integration still OPEN. No claim that missing axes are detected automatically or that absent evidence implies absence of events.
-
-- #781 next private facet assessment candidate (stacked after #791): exact canonical retained baseline/group/source/scope binding and full independent semantic labels; only confirmed insufficient/no verified support axes may target existing A6, unknown abstains. Actual trusted semantic label producer/authorization, representative real private quality, post-addition reassessment and new retrieval remain OPEN.
-
-- #792 merged. Private ordinary facet label producer candidate consumes existing ARC slot and produces exact-bound complete assessment or abstains; no transport/default activation. A6 same-round second call remains prohibited by existing per-round ceiling. Future combined single-call or explicitly governed budget design, post-addition gain/cost, real model and private authorization remain OPEN.
-
-- #793 merged. Joint ordinary facet review candidate shares one existing ARC model slot between baseline assessment and up to two speculative retained-source candidates. No complete facet coverage guarantee: preselection can miss actual gaps. Independent real model/authorization, bound ordinary call-chain adoption, post-addition gain/cost and retrieval remain OPEN.
-
-- #794 merged. Candidate same-label assigned-facet gain observation is private and count-only, not independent quality, recall or true provider cost. No new search/decision/activation. Independent adjudication, complete candidate coverage, actual provider resource metrics, bound caller and post-addition quality remain OPEN.
-
-- #795 merged. Next private ordinary gain advisory candidate: fixed reasons for confirmed remaining gaps, changed approach on no observed gain, uncertain/unobserved and reviewed floors; read-only existing parent budget/time checks. Trusted coordinator must bind receipt to current request/round; no planner integration, new ES call, semantic admission, stop decision or deployment. Independent quality, private canonical bridge, actual model transport and full loop remain OPEN.
 
 - #797–#803 merged: private owner-bound ordinary PIT replay/joint review and coordinator-owned next-round advice; actual disposable ES paired benchmark confirms three changed replans but no final coverage gain, +9 joint callbacks, one on already sufficient first round. Private real canonical caller, actual transport/model egress, quality/cost, production and operational acceptance remain OPEN. Full prior history and archive references preserved in exact archive below.
 
@@ -163,8 +142,8 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 
 - [ ] #811 merged. Reuse existing citation-union review and resource screen via direct bound evaluate; actual authorized paired runs, independent omitted-fact/report-quality review and H100 remain open. No new runtime.
 
-- #813 private upstream config candidate: validate exact-head CI/review, actual Demo SELECT and bounded refresh before schedule binding remain open.
+- #813 actual three-row demo SQL parity PASS; bounded refresh and snapshot-bound scheduler code merged. Strict production TLS/SELECT-only identity, actual control DB/Worker and schedule E2E remain open.
 
-- #813 draft Web provisioning candidate: exact-head CI/review pending; separately implement reviewed exact-version superuser approval and enablement, then schedule UI and FULL_LIVE SQL/Worker/Word, strict TLS/SELECT-only identity, real browser. Archive-first active compaction completed in 9ae218fff6e8d4b0afcd99ca502962aa0c1c7e91; fresh exact-head CI and review of the compaction remain open.
+- #813 #823 draft provisioning and #824 first reviewed approval verified merged (issue receipt 7732692494). Separate reviewed Profile enablement candidate pending exact-head CI/review; SQL source enablement, schedule UI, FULL_LIVE SQL/Worker/Word, strict TLS/SELECT-only identity and real browser remain open.
 
-- #823 merged; first reviewed SQL Profile approval candidate submitted. Profile/source enablement, scheduling and FULL_LIVE remain open.
+- Exact pre-enablement backlog archived at `.codex/archive/backlog.md-20261215-pr824-pre-enablement.md`, commit `36d3952c5e98a1f02f19d9f6cae144d2582a7cc1`, original blob `36b60d2b8cdc542c5ea9d1628c34c4dd1c89fa6b`; independent SHA/content equality before rewrite. Prior historical receipts and archive links retained.

@@ -180,6 +180,8 @@ def test_sql_profile_review_ui_exact_version_and_simulated_flow():
     assert 'src="/static/requirement_sql_profile_review.js"' in html
     assert 'id="sqlReviewApprove" type="button" disabled' in html
     assert 'id="sqlReviewConfirm" type="checkbox" disabled' in html
+    assert 'id="sqlReviewEnable" type="button" disabled' in html
+    assert 'id="sqlReviewEnableConfirm" type="checkbox" disabled' in html
     assert editor_static_asset("requirement_sql_profile_review.js").media_type == "application/javascript"
     for forbidden in ("innerHTML", "localStorage", "sessionStorage", "document.cookie",
                       "location.search", "eval(", "PATCH", "/v1/requirement-schedules"):

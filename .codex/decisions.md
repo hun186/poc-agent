@@ -134,3 +134,5 @@
 - Exact pre-compaction decisions: `.codex/archive/decisions.md-20261215-pr822-pre-compaction.md` at archive commit `8f9acf6d9e5063ec85665ff661130efa9b6cc296`, blob `59b5822a5d564180a63bd68052a52cb90ab97322`; decoded text and Git blob equality independently verified before rewrite. Earlier archive links and full receipts remain inside this exact archive.
 
 - #813 first approval: superuser actual document read and canonical digest; lock version then profile, require draft and disabled/no active, set exact active version only. No legacy approval change, source/Profile enablement or schedule coupling. Readback after uncertain result, no blind retry.
+
+- #813 split Profile/source enablement to keep independently reviewed operations; Profile enable only approved exact Active Version with recomputed canonical digest and locked disabled state, separate explicit confirmation and no retry. Source configuration, Product ownership, registry reference checks and schedule effects remain separate. Do not claim universal enforcement over legacy APIs.
