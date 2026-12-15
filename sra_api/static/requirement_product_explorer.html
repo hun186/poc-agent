@@ -12,6 +12,7 @@
   <script src="/static/requirement_product_preview.js" defer></script>
   <script src="/static/requirement_sql_setup.js" defer></script>
   <script src="/static/requirement_sql_provision.js" defer></script>
+  <script src="/static/requirement_sql_profile_review.js" defer></script>
   <script src="/static/excel_global_nav.js?v=20261118-deep-links" defer></script>
 </head>
 <body>
@@ -87,6 +88,25 @@
       <p class="hint">建立結果不明時，重新讀取並比對來源名稱、ID、Profile 與狀態；僅已啟用來源可帶入首次匯入。請勿因未收到回應而直接重建。</p>
       <p id="sqlProvisionStatus" role="status" aria-live="polite">尚未讀取清單。</p>
       <p class="hint">每次建立均需確認，完成或失敗後請重新讀取清單查核，不自動重送。核准與啟用仍需既有 superuser 管理流程。</p>
+    </section>
+    <section class="panel" aria-labelledby="sqlProfileReviewTitle">
+      <h2 id="sqlProfileReviewTitle">SQL Profile 首次核准（superuser）</h2>
+      <p class="hint">只核准尚未啟用、尚無 Active Version 的 Profile。請審閱伺服器實際保存的版本全文及雜湊，不會啟用 Profile、來源或排程。</p>
+      <button id="sqlReviewLoad" type="button">讀取 Profile 清單</button>
+      <label for="sqlReviewProfile">選擇 Profile</label>
+      <select id="sqlReviewProfile"><option value="">請先讀取清單</option></select>
+      <button id="sqlReviewVersions" type="button" disabled>讀取版本清單</button>
+      <label for="sqlReviewVersion">選擇 SQL 版本</label>
+      <select id="sqlReviewVersion"><option value="">請先讀取版本</option></select>
+      <button id="sqlReviewRead" type="button" disabled>讀取實際版本內容</button>
+      <p id="sqlReviewStatus" role="status" aria-live="polite">尚未讀取。</p>
+      <div id="sqlReviewDetail" hidden>
+        <pre id="sqlReviewMetadata" class="preview-diagnostics"></pre>
+        <pre id="sqlReviewDocument" class="preview-diagnostics"></pre>
+        <label class="sql-confirm"><input id="sqlReviewConfirm" type="checkbox" disabled> 我已確認這個精確版本的完整映射，只核准、不啟用</label>
+        <button id="sqlReviewApprove" type="button" disabled>核准所審閱版本</button>
+      </div>
+      <p class="hint">每次核准後（含回應遺失）須重新讀取 Profile 與版本狀態；不自動重送。已核准或已啟用 Profile 只能查看，不能從本面板覆寫 Active Version。</p>
     </section>
     <section class="panel" aria-labelledby="sqlSetupTitle">
       <h2 id="sqlSetupTitle">SQL 情報要項首次匯入</h2>
