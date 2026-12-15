@@ -177,3 +177,5 @@
 - #813 CLI check_requirement_demo_source --strict-reader: requires encrypted connection with certificate validation configured, conservative scoped effective-permission metadata, then existing three-row parity. Exit failure before data read on failed metadata. No API change.
 
 - #813 reviewed SQL enable GET/POST additionally requires local_worker_refresh_observed startup observation; 409 schedule_refresh_worker_unverified before store call when absent/off/stale. GET adds boolean; no PID/paths. Existing legacy/disable routes unchanged.
+
+- #813 capture_sql_schedule_baseline CLI emits DISABLED_UNUSED_BASELINE_ONLY receipt; explicit schedule/source/model, repeated reviewed enable and empty runs, pinned demo IDs/no deadline. No API change or activation permission.

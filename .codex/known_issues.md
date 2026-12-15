@@ -157,3 +157,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - #813 strict reader metadata is scoped and point-in-time, cannot prove permissions on every other object/database or indirect execution/impersonation; DBA review and deployed Worker identity mandatory. Conservative extra permissions may block; no actual SQL/TLS acceptance yet.
 
 - #813 same-host startup evidence is not heartbeat, source equality, all-worker inventory or trusted process-code attestation. Reviewed Web enable intentionally limited to managed Linux same-host; unknown/remote/custom blocks. Old mixed worker bypass remains independently gated.
+
+- #813 baseline receipt is a non-atomic read observation, not source-row content parity, trusted package, continuous worker health or FULL_LIVE. Independent strict reader/DBA and rollout gates required.

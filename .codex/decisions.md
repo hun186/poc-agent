@@ -162,3 +162,5 @@
 - #813 strict demo reader probe is opt-in, no unsafe write-test or automatic privilege changes; fixed effective-permission scopes with conservative allowlists and canonical parity. Keep non-strict test compatibility.
 
 - #813 observe actual managed continuous worker initialized mode, not /proc environment or API flag inference; boot/PID/start fence with safe marker, no automatic changes, legacy claims unchanged.
+
+- #813 capture disabled unused demo baseline before any independently authorized enablement, preserve before snapshot/import/config/member identities; no automatic run or activation from verification.
