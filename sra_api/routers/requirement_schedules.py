@@ -19,6 +19,11 @@ class ScheduleCreateBody(BaseModel):
     requirement_set_id: str = Field(min_length=1, max_length=64)
 
 
+class ReviewedSqlScheduleDraftBody(ScheduleCreateBody):
+    source_id: str = Field(min_length=1, max_length=64)
+    snapshot_id: str = Field(min_length=1, max_length=64)
+
+
 class SchedulePatchBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str | None = Field(default=None, min_length=1, max_length=240)
@@ -46,7 +51,7 @@ def schedule_service(request: Request):
 def _error(exc: Exception) -> HTTPException:
     code = str(exc.args[0] if exc.args else exc).strip("'").split(":", 1)[0]
     if isinstance(exc, KeyError): status = 404
-    elif code in {"schedule_enabled", "schedule_version_not_approved", "schedule_version_conflict", "requirement_product_owned_schedule"}: status = 409
+    elif code in {"schedule_enabled", "schedule_version_not_approved", "schedule_version_conflict", "requirement_product_owned_schedule", "requirement_product_owned_source", "schedule_draft_set_changed", "schedule_draft_set_ineligible"}: status = 409
     elif code == "persistence_error": status = 500
     elif isinstance(exc, ValueError): status = 400
     else: status, code = 500, "persistence_error"
@@ -102,6 +107,15 @@ def create_schedule(payload: ScheduleCreateBody, service=Depends(schedule_servic
     try: result = service.store.create_schedule(**payload.model_dump(), actor=user.username)
     except Exception as exc: raise _error(exc) from exc
     return result
+
+
+@router.post("/v1/requirement-schedules/drafts", status_code=201)
+def create_reviewed_sql_draft(payload: ReviewedSqlScheduleDraftBody,
+                              service=Depends(schedule_service), user: AuthUser = Depends(require_db_operator)):
+    try:
+        return service.store.create_reviewed_sql_schedule_draft(**payload.model_dump(), actor=user.username)
+    except Exception as exc:
+        raise _error(exc) from exc
 
 
 @router.patch("/v1/requirement-schedules/{schedule_id}")

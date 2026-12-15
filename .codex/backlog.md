@@ -147,3 +147,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - #813 #823 draft provisioning, #824 first reviewed approval, #825 Profile enablement verified merged (issue receipts 7732692494, 7738759343). #826 first source enablement verified merged (7739985156); schedule inventory candidate pending exact-head CI/review. Draft/approval/activation UI, FULL_LIVE SQL/Worker/Word, strict TLS/SELECT-only identity and real browser remain open.
 
 - Exact pre-enablement backlog archived at `.codex/archive/backlog.md-20261215-pr824-pre-enablement.md`, commit `36d3952c5e98a1f02f19d9f6cae144d2582a7cc1`, original blob `36b60d2b8cdc542c5ea9d1628c34c4dd1c89fa6b`; independent SHA/content equality before rewrite. Prior historical receipts and archive links retained.
+
+- #813 next guarded SQL schedule draft creation candidate; exact-head CI/review pending. Version creation (daily/weekly/monthly/interval), reviewed approval and guarded enablement remain separate. Per-turn PR cap 10 per owner; preserve gates.

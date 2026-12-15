@@ -78,6 +78,7 @@ EDITOR_STATIC_ASSETS: dict[str, str] = {
     "requirement_sql_provision.js": "application/javascript",
     "requirement_sql_profile_review.js": "application/javascript",
     "requirement_schedule_inventory.js": "application/javascript",
+    "requirement_schedule_draft.js": "application/javascript",
     "requirement_product_explorer.css": "text/css",
     "requirement_product_explorer.html": "text/html",
     "excel_to_sql_dashboard_app.js": "application/javascript",

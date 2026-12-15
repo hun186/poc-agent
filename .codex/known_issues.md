@@ -135,3 +135,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - #813 first source enable review binds persisted ref names, not contents of private registry or query SQL, external configuration changes, actual TLS/SELECT-only permissions or live availability. No existing Set permitted; existing Product fence conditional on configured schedule schema. Synthetic tests do not establish SQL lock/concurrency or real browser acceptance. Legacy APIs unchanged.
 
 - #813 schedule inventory shows API state, not runtime health, exact transactional multi-resource snapshot, timezone conversion, or actual browser/SQL acceptance. Version metadata list is existing unpaged API; schedule/run pages bounded. Draft/approval/enablement and independent live SQL/Worker/Word gates remain open.
+
+- #813 draft Set and source lists reuse existing unpaged authenticated APIs; source/snapshot review is not permanent snapshot pin or live readiness. Existing Product ownership check is at creation transaction; later approval/enablement requires independent review. No real SQL/browser acceptance, no automatic retry or duplicate prevention beyond explicit reread.
