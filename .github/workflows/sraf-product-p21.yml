@@ -23,6 +23,8 @@ on:
       - 'sra_api/routers/requirement_schedules.py'
       - 'sra_api/static/requirement_schedule_inventory.js'
       - 'tests/requirement_schedule_inventory_flow.cjs'
+      - 'sra_api/static/requirement_schedule_draft.js'
+      - 'tests/requirement_schedule_draft_flow.cjs'
       - 'tests/test_requirement_schedule_worker.py'
       - 'tests/test_requirement_private_source.py'
       - 'tests/test_requirement_sql_demo.py'

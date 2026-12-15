@@ -145,3 +145,26 @@ def test_read_exact_schedule_version_config_is_authenticated_and_sanitized(monke
         raise RuntimeError("private driver")
     monkeypatch.setattr(service.store,"get_schedule_version_config",failure)
     assert client.get(path).json() == {"detail":{"code":"persistence_error"}}
+
+def test_reviewed_sql_schedule_draft_api_roles_and_exact_input(monkeypatch):
+    path = "/v1/requirement-schedules/drafts"
+    body = {"name":"nightly","requirement_set_id":"set","source_id":"src","snapshot_id":"snap"}
+    assert TestClient(app()).post(path,json=body).status_code == 401
+    assert TestClient(app("data_reader")).post(path,json=body).status_code == 403
+    value = app("db_operator")
+    service = value.dependency_overrides[schedule_service]()
+    calls = []
+    def create(**kwargs):
+        calls.append(kwargs)
+        return {"schedule_id":"s","name":"nightly","requirement_set_id":"set","enabled":False,
+                "active_version_id":None,"next_run_at":None}
+    monkeypatch.setattr(service.store,"create_reviewed_sql_schedule_draft",create,raising=False)
+    client = TestClient(value)
+    assert client.post(path,json={**body,"enabled":True}).status_code == 422
+    assert client.post(path,json={**body,"snapshot_id":""}).status_code == 422
+    assert not calls
+    assert client.post(path,json=body).status_code == 201
+    assert calls == [{**body,"actor":"u"}]
+    def stale(**kwargs): raise ValueError("schedule_draft_set_changed")
+    monkeypatch.setattr(service.store,"create_reviewed_sql_schedule_draft",stale)
+    assert client.post(path,json=body).status_code == 409

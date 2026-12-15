@@ -150,3 +150,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - #813 first source enablement uses existing control store and registry, Product guard then source/Profile/Set lock checks; review rolls back read transaction, enable recomputes review and changes only source flag. No actual upstream connection or schedule write; registry content/TLS/permissions not attested.
 
 - #813 schedule management inventory reuses low-level scheduler store and authenticated routes; exact version GET delegates existing canonical config validation, explicit bounded list/run pages and separate version reads. Product and low-level reads remain distinct; no new engine, mutation or authority.
+
+- #813 SQL schedule draft reuses existing schedule create transaction/audit, adds source ownership and exact Set/snapshot admission for the distinct Web path. No Phase 1B data writes; no active version/next run. Legacy creation unchanged.

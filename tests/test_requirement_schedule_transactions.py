@@ -114,3 +114,37 @@ def test_due_claim_does_not_swallow_unrelated_database_failure():
     loser=RaceConnection(unrelated=True)
     with pytest.raises(RuntimeError,match="persistence_error"):
         ScheduleStore(Registry([loser]),"db").claim_due(now_utc=NOW,actor="worker")
+
+def test_reviewed_sql_schedule_draft_checks_source_snapshot_and_only_creates_disabled_schedule(monkeypatch):
+    from tests.requirement_test_support import ScriptedConnection, ScriptedRegistry
+    connection = ScriptedConnection(one=[None,None,("src","sql_query","authoritative_snapshot",True),
+                                         ("set","src","snap"),("snap","set")])
+    store = ScheduleStore(ScriptedRegistry(connection),"control")
+    monkeypatch.setattr(store,"_drain_best_effort",lambda: None)
+    result = store.create_reviewed_sql_schedule_draft(name="nightly",requirement_set_id="set",
+                                                      source_id="src",snapshot_id="snap",actor="u")
+    assert result["enabled"] is False and result["active_version_id"] is None and result["next_run_at"] is None
+    calls = connection.cursor_value.calls
+    assert "requirement_product_tasks" in calls[0][0] and "requirement_product_requests" in calls[1][0]
+    assert "UPDLOCK,HOLDLOCK" in calls[2][0] and "UPDLOCK,HOLDLOCK" in calls[3][0]
+    assert "requirement_set_snapshots" in calls[4][0]
+    assert "requirement_schedules" in calls[5][0] and "0,NULL,NULL" in calls[5][0]
+    assert not any("requirement_batch_runs" in sql or "requirement_schedule_versions" in sql for sql,_ in calls)
+    assert connection.commits == 1 and connection.rollbacks == 0 and connection.closed
+
+
+@pytest.mark.parametrize("rows,code",[
+    ([("task",)],"requirement_product_owned_source"),
+    ([None,("request",)],"requirement_product_owned_source"),
+    ([None,None,("src","sql_query","authoritative_snapshot",False)],"schedule_draft_set_ineligible"),
+    ([None,None,("src","sql_query","authoritative_snapshot",True),("set","src","other")],"schedule_draft_set_changed"),
+    ([None,None,("src","sql_query","authoritative_snapshot",True),("set","src","snap"),("snap","other")],"schedule_draft_set_changed"),
+])
+def test_reviewed_sql_schedule_draft_rejects_without_writes(rows,code):
+    from tests.requirement_test_support import ScriptedConnection, ScriptedRegistry
+    connection=ScriptedConnection(one=rows)
+    store=ScheduleStore(ScriptedRegistry(connection),"control")
+    with pytest.raises(ValueError,match=code):
+        store.create_reviewed_sql_schedule_draft(name="n",requirement_set_id="set",source_id="src",snapshot_id="snap",actor="u")
+    assert connection.commits == 0 and connection.rollbacks == 1 and connection.closed
+    assert not any("INSERT INTO" in sql for sql,_ in connection.cursor_value.calls)

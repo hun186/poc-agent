@@ -57,6 +57,7 @@ def _safe_error(exc: Exception) -> Exception:
         "requirement_task_conflict", "requirement_task_state_invalid",
         "requirement_task_update_incomplete", "requirement_task_version_invalid",
         "requirement_product_owned_schedule",
+        "requirement_product_owned_source", "schedule_draft_set_changed", "schedule_draft_set_ineligible",
         "requirement_product_input_incomplete",
         "sql_refresh_occurrence_conflict",
     }: return exc
@@ -320,7 +321,53 @@ class ScheduleStore:
             f"UPDATE i SET phase1a_task_id=q.external_item_id FROM {s}.[requirement_batch_run_items] i JOIN {r}.[requirements] q ON q.requirement_id=i.requirement_id WHERE i.selection_status='selected' AND i.phase1a_task_id=i.requirement_id",
         )
 
-    def create_schedule(self, *, name: str, requirement_set_id: str, actor: str, schedule_id: str | None = None) -> dict[str, Any]:
+    def _guard_sql_draft_set_locked(self, cursor, set_id: str, source_id: str, snapshot_id: str) -> None:
+        cursor.execute(
+            f"SELECT TOP 1 task_id FROM {self.t}.[requirement_product_tasks] "
+            f"WITH (UPDLOCK,HOLDLOCK) WHERE source_id=?", source_id,
+        )
+        if cursor.fetchone() is not None:
+            raise ValueError("requirement_product_owned_source")
+        cursor.execute(
+            f"SELECT TOP 1 request_id FROM {self.t}.[requirement_product_requests] "
+            f"WITH (UPDLOCK,HOLDLOCK) WHERE operation='task_create' AND source_id=?", source_id,
+        )
+        if cursor.fetchone() is not None:
+            raise ValueError("requirement_product_owned_source")
+        req = f"[{self.requirement_schema}]"
+        cursor.execute(
+            f"SELECT source_id,source_type,source_mode,enabled FROM {req}.[requirement_sources] "
+            f"WITH (UPDLOCK,HOLDLOCK) WHERE source_id=?", source_id,
+        )
+        source = cursor.fetchone()
+        if source is None or source[0] != source_id or source[1] != "sql_query" or source[2] != "authoritative_snapshot" or source[3] != True:
+            raise ValueError("schedule_draft_set_ineligible")
+        cursor.execute(
+            f"SELECT requirement_set_id,source_id,active_snapshot_id FROM {req}.[requirement_sets] "
+            f"WITH (UPDLOCK,HOLDLOCK) WHERE requirement_set_id=?", set_id,
+        )
+        row = cursor.fetchone()
+        if row is None or row[0] != set_id:
+            raise KeyError("requirement_set_not_found")
+        if row[1] != source_id or row[2] != snapshot_id:
+            raise ValueError("schedule_draft_set_changed")
+        cursor.execute(
+            f"SELECT snapshot_id,requirement_set_id FROM {req}.[requirement_set_snapshots] "
+            f"WITH (HOLDLOCK) WHERE snapshot_id=?", snapshot_id,
+        )
+        snapshot = cursor.fetchone()
+        if snapshot is None or snapshot[0] != snapshot_id or snapshot[1] != set_id:
+            raise ValueError("schedule_draft_set_changed")
+
+    def create_reviewed_sql_schedule_draft(self, *, name: str, requirement_set_id: str,
+                                           source_id: str, snapshot_id: str, actor: str) -> dict[str, Any]:
+        if not source_id or not snapshot_id:
+            raise ValueError("schedule_draft_set_ineligible")
+        return self.create_schedule(name=name, requirement_set_id=requirement_set_id, actor=actor,
+                                    _reviewed_sql_set=(source_id, snapshot_id))
+
+    def create_schedule(self, *, name: str, requirement_set_id: str, actor: str, schedule_id: str | None = None,
+                        _reviewed_sql_set: tuple[str, str] | None = None) -> dict[str, Any]:
         clean_name = name.strip()
         if not clean_name or len(clean_name) > 240:
             raise ValueError("schedule_name_invalid")
@@ -328,13 +375,18 @@ class ScheduleStore:
         connection = self._connect()
         try:
             c = connection.cursor()
-            c.execute(
-                f"SELECT requirement_set_id FROM [{self.requirement_schema}].[requirement_sets] WHERE requirement_set_id=?",
-                requirement_set_id,
-            )
-            row = c.fetchone()
-            if row is None:
-                raise KeyError("requirement_set_not_found")
+            if _reviewed_sql_set is not None:
+                if schedule_id is not None:
+                    raise ValueError("schedule_draft_set_ineligible")
+                self._guard_sql_draft_set_locked(c, requirement_set_id, *_reviewed_sql_set)
+            else:
+                c.execute(
+                    f"SELECT requirement_set_id FROM [{self.requirement_schema}].[requirement_sets] WHERE requirement_set_id=?",
+                    requirement_set_id,
+                )
+                row = c.fetchone()
+                if row is None:
+                    raise KeyError("requirement_set_not_found")
             if schedule_id is not None:
                 c.execute(
                     f"SELECT name,requirement_set_id,enabled,active_version_id,next_run_at,created_by,created_at,updated_by,updated_at "
