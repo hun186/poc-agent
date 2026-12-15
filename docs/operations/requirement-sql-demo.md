@@ -92,3 +92,7 @@ Select the approved Active Version and read a separate superuser enablement revi
 ## Reviewed disable and rename (candidate)
 
 Read current selected schedule and confirm separately. Superuser disable stops future automatic claims by clearing enabled and next_run_at; already materialized, dispatched or running batches are not cancelled. No upstream connectivity required to stop. DB operator rename is limited to disabled/no-due schedules. Both bind Set/name/active version and check Product ownership under existing transaction locks. Due time is deliberately not a disable CAS field because an in-progress claim can advance it. Reread after every attempt; no automatic retry. Modify recurrence using a new draft followed by separate approval and enablement. Legacy routes remain unchanged.
+
+## Bounded batch and requirement monitoring (candidate)
+
+From the schedule batch page select a batch, read its scoped summary and explicitly load requirement execution pages (20 rows in UI). Shows persisted version/snapshot, lifecycle timestamps, selection and execution/remote states, deadline flags, error category and recorded artifact-evidence presence. No full unbounded detail query, file paths, raw artifact hashes or download authority on these routes. Evidence presence is metadata only, not file verification. No automatic poll, retry, recovery or cancellation; separate reads are not atomic.

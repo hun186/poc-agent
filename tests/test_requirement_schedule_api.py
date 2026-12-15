@@ -261,3 +261,37 @@ def test_reviewed_schedule_maintenance_roles_and_distinct_payloads(monkeypatch):
         def stale(**kw):raise ValueError("schedule_maintenance_changed")
         monkeypatch.setattr(service.store,"guarded_reviewed_maintenance",stale)
         assert client.post(path+"/"+operation+"-reviewed",json=payload).status_code==409
+
+def test_bounded_schedule_batch_monitor_is_scoped_and_redacted(monkeypatch):
+    path="/v1/requirement-schedules/s/runs/b"
+    assert TestClient(app()).get(path+"/summary").status_code==401
+    assert TestClient(app()).get(path+"/items").status_code==401
+    value=app("data_reader");store=value.dependency_overrides[schedule_service]().store
+    calls=[]
+    def run(**kw):
+        calls.append(kw)
+        return {"schedule_id":"s","batch_run_id":"b","state":"completed_with_failures","snapshot_id":"snap",
+                "phase1a_output_root_fingerprint":"private","trigger_request_id":"private","items":[{"private":True}]}
+    def items(**kw):
+        calls.append(kw)
+        return [{"run_item_id":"i","requirement_id":"r","requirement_version_id":"v","execution_state":"recovery_required",
+                 "artifact_relative_path":"private/path","artifact_sha256":"a"*64,"remote_job_id":"private"}]
+    monkeypatch.setattr(store,"get_batch_run",run,raising=False)
+    monkeypatch.setattr(store,"list_batch_run_items",items,raising=False)
+    client=TestClient(value)
+    summary=client.get(path+"/summary")
+    assert summary.status_code==200 and summary.json()["snapshot_id"]=="snap"
+    assert "private" not in summary.text and "items" not in summary.json()
+    assert calls[-1]=={"schedule_id":"s","batch_run_id":"b","include_items":False}
+    result=client.get(path+"/items?limit=20&offset=20")
+    assert result.status_code==200 and result.json()["items"][0]["artifact_evidence_recorded"] is True
+    assert "private" not in result.text and "artifact_sha256" not in result.json()["items"][0]
+    assert calls[-1]=={"schedule_id":"s","batch_run_id":"b","limit":20,"offset":20}
+    n=len(calls)
+    assert client.get("/v1/requirement-schedules/other/runs/b/items").status_code==404
+    assert len(calls)==n+1
+    assert client.get(path+"/items?limit=101").status_code==422
+    assert client.get(path+"/items?offset=-1").status_code==422
+    def fail(**kw):raise RuntimeError("private driver")
+    monkeypatch.setattr(store,"list_batch_run_items",fail)
+    assert client.get(path+"/items").json()=={"detail":{"code":"persistence_error"}}

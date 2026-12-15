@@ -281,3 +281,64 @@ def list_runs(schedule_id: str,limit: int=Query(default=50,ge=1,le=100),offset: 
 def get_run(schedule_id: str,batch_run_id: str,service=Depends(schedule_service),user: AuthUser=Depends(current_user)):
     try: return service.store.get_batch_run(schedule_id=schedule_id,batch_run_id=batch_run_id)
     except Exception as exc: raise _error(exc) from exc
+
+_RUN_MONITOR_FIELDS = (
+    "batch_run_id", "schedule_id", "schedule_version_id", "snapshot_id", "trigger_type",
+    "scheduled_for", "state", "selected_count", "skipped_count", "success_count",
+    "failure_count", "error_code", "deadline_elapsed_during_execution",
+    "created_at", "materialized_at", "handoff_started_at", "handed_off_at", "reconciled_at", "completed_at",
+)
+_ITEM_MONITOR_FIELDS = (
+    "run_item_id", "requirement_id", "requirement_version_id", "requirement_version_number",
+    "source_order", "selection_status", "selection_reason", "execution_state",
+    "remote_job_state", "error_code", "expired_at_selection", "expired_before_handoff",
+    "deadline_elapsed_during_execution", "handoff_started_at", "dispatched_at",
+    "remote_completed_at", "artifact_reconciled_at", "completed_at",
+)
+
+
+def _monitor_run(store, schedule_id, batch_run_id):
+    row = store.get_batch_run(schedule_id=schedule_id, batch_run_id=batch_run_id, include_items=False)
+    if row["schedule_id"] != schedule_id or row["batch_run_id"] != batch_run_id:
+        raise KeyError("batch_run_not_found")
+    return row
+
+
+@router.get("/v1/requirement-schedules/{schedule_id}/runs/{batch_run_id}/summary")
+def get_run_monitor_summary(schedule_id: str, batch_run_id: str,
+                            service=Depends(schedule_service), user: AuthUser = Depends(current_user)):
+    try:
+        row = _monitor_run(service.store, schedule_id, batch_run_id)
+        return {key: row.get(key) for key in _RUN_MONITOR_FIELDS}
+    except KeyError:
+        raise HTTPException(404, detail={"code": "batch_run_not_found"}) from None
+    except Exception:
+        raise HTTPException(500, detail={"code": "persistence_error"}) from None
+
+
+@router.get("/v1/requirement-schedules/{schedule_id}/runs/{batch_run_id}/items")
+def list_run_monitor_items(schedule_id: str, batch_run_id: str,
+                           limit: int=Query(default=20, ge=1, le=100), offset: int=Query(default=0, ge=0),
+                           service=Depends(schedule_service), user: AuthUser = Depends(current_user)):
+    try:
+        _monitor_run(service.store, schedule_id, batch_run_id)
+        rows = service.store.list_batch_run_items(schedule_id=schedule_id, batch_run_id=batch_run_id,
+                                                  limit=limit, offset=offset)
+        if len(rows) > limit:
+            raise RuntimeError("persistence_error")
+        items = []
+        for row in rows:
+            item = {key: row.get(key) for key in _ITEM_MONITOR_FIELDS}
+            # Stored evidence presence is not filesystem validation; never return its path.
+            digest = row.get("artifact_sha256")
+            item["artifact_evidence_recorded"] = bool(
+                row.get("artifact_relative_path") and isinstance(digest, str)
+                and len(digest) == 64 and all(ch in "0123456789abcdef" for ch in digest)
+            )
+            items.append(item)
+        return {"schedule_id": schedule_id, "batch_run_id": batch_run_id,
+                "items": items, "limit": limit, "offset": offset}
+    except KeyError:
+        raise HTTPException(404, detail={"code": "batch_run_not_found"}) from None
+    except Exception:
+        raise HTTPException(500, detail={"code": "persistence_error"}) from None

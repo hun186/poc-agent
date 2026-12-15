@@ -9,7 +9,7 @@
   const filters = () => ({enabled: $('scheduleFilterEnabled').value, set: $('scheduleFilterSet').value.trim()});
   const text = x => x === null || x === undefined || x === '' ? '—' : String(x);
   const status = x => { $('scheduleMessage').textContent = x; };
-  let generation = 0, busy = false, auth = null, filter = null, offset = 0, rows = [], selected = null, versions = [], runOffset = 0, runs = [], runLoaded = false;
+  let generation = 0, busy = false, auth = null, filter = null, offset = 0, rows = [], selected = null, versions = [], runOffset = 0, runs = [], runLoaded = false, batch = null, itemOffset = 0, items = [], itemLoaded = false;
   const ready = () => !busy && auth !== null && auth === token();
   const current = (g, t) => g === generation && t === token();
   const versionId = () => $('scheduleVersion').value;
@@ -22,8 +22,19 @@
     $('scheduleLoadRuns').disabled = !ready() || !selected;
     $('scheduleRunPrev').disabled = !ready() || !selected || !runLoaded || runOffset === 0;
     $('scheduleRunNext').disabled = !ready() || !selected || !runLoaded || runs.length < LIMIT;
+    $('scheduleItemLoad').disabled = !ready() || !selected || !batch;
+    $('scheduleItemPrev').disabled = !ready() || !batch || !itemLoaded || itemOffset === 0;
+    $('scheduleItemNext').disabled = !ready() || !batch || !itemLoaded || items.length < LIMIT;
+  }
+  function clearItems() {
+    itemOffset = 0; items = []; itemLoaded = false;
+    $('scheduleItemRows').replaceChildren(); $('scheduleItemPage').textContent = '第 1 頁';
+  }
+  function clearBatch() {
+    batch = null; clearItems(); $('scheduleBatchDetail').hidden = true; $('scheduleBatchSummary').textContent = '';
   }
   function clearRuns() {
+    clearBatch();
     runOffset = 0; runs = []; runLoaded = false;
     $('scheduleRunRows').replaceChildren(); $('scheduleRunPage').textContent = '第 1 頁';
   }
@@ -157,12 +168,53 @@
       table('scheduleRunRows', runs, [x => x.batch_run_id, x => x.state,
         x => text(x.trigger_type) + ' / ' + text(x.scheduled_for),
         x => text(x.selected_count) + ' / ' + text(x.skipped_count),
-        x => text(x.success_count) + ' / ' + text(x.failure_count), x => x.error_code]);
+        x => text(x.success_count) + ' / ' + text(x.failure_count), x => x.error_code], openBatch);
       $('scheduleRunPage').textContent = '第 ' + (runOffset/LIMIT + 1) + ' 頁';
       status('批次狀態已讀取；僅代表 API 回報。');
     } catch (_) { if (current(g,t)) status('無法讀取所選排程批次。'); }
     finally { busy = false; controls(); }
   }
+  async function openBatch(row) {
+    if (!ready() || !selected || !runs.includes(row)) return;
+    const id = selected.schedule_id, bid = row.batch_run_id, t = auth, g = ++generation;
+    clearBatch(); busy = true; controls();
+    try {
+      const x = await request(base + '/' + encodeURIComponent(id) + '/runs/' + encodeURIComponent(bid) + '/summary', t);
+      if (!current(g,t) || !selected || selected.schedule_id !== id) return;
+      if (!x || x.schedule_id !== id || x.batch_run_id !== bid || typeof x.state !== 'string') throw new Error('scope');
+      batch = x;
+      const fields = ['batch_run_id','schedule_id','schedule_version_id','snapshot_id','trigger_type','scheduled_for','state',
+        'selected_count','skipped_count','success_count','failure_count','error_code','deadline_elapsed_during_execution',
+        'created_at','materialized_at','handoff_started_at','handed_off_at','reconciled_at','completed_at'];
+      $('scheduleBatchSummary').textContent = JSON.stringify(Object.fromEntries(fields.map(k => [k,x[k]??null])),null,2);
+      $('scheduleBatchDetail').hidden = false; status('已讀取批次摘要，可另行讀取要項狀態。');
+    } catch (_) { if (current(g,t)) {clearBatch(); status('無法確認批次摘要。');} }
+    finally {busy = false; controls();}
+  }
+  async function loadItems(nextOffset = 0) {
+    if (!ready() || !selected || !batch) return;
+    const id = selected.schedule_id, bid = batch.batch_run_id, t = auth, g = ++generation;
+    clearItems(); busy = true; controls();
+    try {
+      const x = await request(base + '/' + encodeURIComponent(id) + '/runs/' + encodeURIComponent(bid) + '/items?limit=' + LIMIT + '&offset=' + nextOffset,t);
+      if (!current(g,t) || !selected || selected.schedule_id !== id || !batch || batch.batch_run_id !== bid) return;
+      if (!x || x.schedule_id !== id || x.batch_run_id !== bid) throw new Error('scope');
+      const list = pageItems(x,nextOffset,'run_item_id');
+      if (list.some(v => !safeId(v.requirement_id) || !safeId(v.requirement_version_id) || typeof v.artifact_evidence_recorded !== 'boolean')) throw new Error('item');
+      items = list; itemOffset = nextOffset; itemLoaded = true;
+      table('scheduleItemRows',items,[v => v.requirement_id + ' / ' + text(v.requirement_version_number) + ' / ' + v.requirement_version_id,
+        v => text(v.selection_status) + ' / ' + text(v.selection_reason),
+        v => text(v.execution_state) + ' / ' + text(v.remote_job_state),
+        v => text(v.error_code) + (v.expired_at_selection===true?' / 選取時到期':'') + (v.expired_before_handoff===true?' / 派工前到期':'') + (v.deadline_elapsed_during_execution===true?' / 執行中到期':''),
+        v => v.artifact_evidence_recorded?'有紀錄（未驗檔）':'無紀錄']);
+      $('scheduleItemPage').textContent = '第 ' + (itemOffset/LIMIT+1) + ' 頁';
+      status('已讀取要項狀態，未執行復原或重送。');
+    } catch (_) { if (current(g,t)) status('無法讀取此批次要項。'); }
+    finally {busy = false; controls();}
+  }
+  $('scheduleItemLoad').addEventListener('click', () => loadItems());
+  $('scheduleItemPrev').addEventListener('click', () => {if (ready() && batch && itemLoaded && itemOffset>0) return loadItems(itemOffset-LIMIT);});
+  $('scheduleItemNext').addEventListener('click', () => {if (ready() && batch && itemLoaded && items.length===LIMIT) return loadItems(itemOffset+LIMIT);});
   $('scheduleLoad').addEventListener('click', () => loadSchedules());
   $('schedulePrev').addEventListener('click', () => { if (ready() && offset > 0) return loadSchedules(offset-LIMIT); });
   $('scheduleNext').addEventListener('click', () => { if (ready() && rows.length === LIMIT) return loadSchedules(offset+LIMIT); });
