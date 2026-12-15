@@ -139,3 +139,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - #813 draft Set and source lists reuse existing unpaged authenticated APIs; source/snapshot review is not permanent snapshot pin or live readiness. Existing Product ownership check is at creation transaction; later approval/enablement requires independent review. No real SQL/browser acceptance, no automatic retry or duplicate prevention beyond explicit reread.
 
 - #813 recurrence version form supports configured model name but does not test model availability; basis read is not authorization until transaction recheck, no actual browser or control SQL validation. Unpaged existing version metadata list; no automatic retry.
+
+- #813 reviewed schedule approval is not schedule activation or live acceptance. Existing legacy approval remains unchanged; actual control SQL concurrency and browser acceptance pending.

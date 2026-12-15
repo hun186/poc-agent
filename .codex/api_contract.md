@@ -159,3 +159,5 @@
 - #813 candidate POST /v1/requirement-schedules/drafts (db_operator): name, requirement_set_id, source_id, snapshot_id only. Requires disabled draft creation against exact active snapshot of enabled SQL authoritative non-Product source, transaction ownership/reservation and membership rechecks; stale/ineligible/owned 409, missing Set 404. Returns existing schedule metadata; no version/run/activation. Legacy create unchanged.
 
 - #813 candidate POST /v1/requirement-schedules/{schedule_id}/versions/drafts (db_operator): existing ScheduleVersionBody plus requirement_set_id, required expected_active_version_id (nullable), latest_version_number (strict nonnegative integer). Product-owned or changed/active basis 409; existing recurrence validation and draft response; no approval/activation. Legacy unchanged.
+
+- #813 candidate POST /v1/requirement-schedules/{schedule_id}/versions/{schedule_version_id}/approve-reviewed (superuser): config_sha256, required nullable expected_active_version_id only. Disabled/no-due, exact draft/digest/active and Product guard; stale 409. Returns approved identity, digest, enabled=false and next_run_at=null. No activation.

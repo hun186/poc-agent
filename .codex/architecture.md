@@ -154,3 +154,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - #813 SQL schedule draft reuses existing schedule create transaction/audit, adds source ownership and exact Set/snapshot admission for the distinct Web path. No Phase 1B data writes; no active version/next run. Legacy creation unchanged.
 
 - #813 reviewed recurrence draft path adds locked disabled/Set/active/latest CAS to existing guarded version creation. No new recurrence engine or scheduler execution.
+
+- #813 reviewed schedule approval extends existing locked approval helper with disabled/no-due/active and exact draft digest CAS; existing canonical validator and audit unchanged.

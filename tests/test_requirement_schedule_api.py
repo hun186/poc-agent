@@ -197,3 +197,25 @@ def test_reviewed_schedule_version_draft_api_roles_and_recurrence(monkeypatch):
     def stale(**kw):raise ValueError("schedule_draft_version_changed")
     monkeypatch.setattr(service.store,"guarded_create_reviewed_draft_version",stale)
     assert client.post(path,json=body).status_code==409
+
+def test_reviewed_schedule_approval_requires_superuser_and_exact_digest(monkeypatch):
+    path="/v1/requirement-schedules/s/versions/v/approve-reviewed"
+    body={"config_sha256":"a"*64,"expected_active_version_id":None}
+    assert TestClient(app()).post(path,json=body).status_code==401
+    for role in ("data_reader","db_operator"):
+        assert TestClient(app(role)).post(path,json=body).status_code==403
+    value=app("superuser");service=value.dependency_overrides[schedule_service]();calls=[]
+    def approve(**kwargs):
+        calls.append(kwargs)
+        return {"schedule_id":"s","schedule_version_id":"v","status":"approved","enabled":False,"next_run_at":None}
+    monkeypatch.setattr(service.store,"guarded_approve_reviewed_version",approve,raising=False)
+    client=TestClient(value)
+    assert client.post(path,json={**body,"enabled":True}).status_code==422
+    assert client.post(path,json={"config_sha256":"a"*64}).status_code==422
+    assert client.post(path,json={**body,"config_sha256":"bad"}).status_code==422
+    assert not calls
+    assert client.post(path,json=body).status_code==200
+    assert {k:v for k,v in calls[0].items() if k!="now_utc"}=={**body,"schedule_id":"s","schedule_version_id":"v","actor":"u"}
+    def stale(**kwargs):raise ValueError("schedule_approval_changed")
+    monkeypatch.setattr(service.store,"guarded_approve_reviewed_version",stale)
+    assert client.post(path,json=body).status_code==409
