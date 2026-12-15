@@ -984,3 +984,34 @@ def test_offline_facet_stop_reports_forgone_support_and_minimum_parity(monkeypat
             if name != "one_pair_budget":
                 assert stop["minimum_attainment_parity"]
             assert stop["baseline_support_preserved"] and not stop["ledger_committed"]
+
+
+def test_lexical_policy_tradeoffs_counts_cases_once_and_rejects_unmatched(monkeypatch):
+    from copy import deepcopy
+    from tools.sraf_benchmark_ordinary_pit import (
+        _ENV, _lexical_facet_semantic_pair, _lexical_policy_tradeoffs,
+        generate_ordinary_lexical_fixture,
+    )
+    for key, value in _ENV.items():
+        monkeypatch.setenv(key, value)
+    docs, cases, _ = generate_ordinary_lexical_fixture()
+    receipts = []
+    for case in cases:
+        hits = [{"_id": d["uuid"], "_index": "fixture", "_source": d}
+                for d in docs if d["uuid"] in case.ids]
+        result = _lexical_facet_semantic_pair(case, hits, "fixture")
+        receipts.append({"scenario": case.scenario, "comparable": True,
+                         "facet_semantic_pair": {"baseline": result, "candidate": deepcopy(result)}})
+    summary = _lexical_policy_tradeoffs(receipts)
+    assert summary["case_count"] == 2
+    assert not summary["actual_llm_quality_measured"] and not summary["production_ready"]
+    policies = summary["policies"]
+    assert policies["full_replay"]["total_controlled_checks"] == 40
+    assert policies["exact_reuse"]["total_controlled_checks"] == 28
+    assert policies["exact_reuse"]["forgone_reference_positive_pairs"] == 0
+    for key in ("one_source", "two_sources", "one_pair_budget"):
+        row = policies[key]
+        assert row["new_approved_pairs"] + row["forgone_reference_positive_pairs"] == summary["reference_new_positive_pairs"]
+    assert _lexical_policy_tradeoffs(receipts[:1]) is None
+    receipts[0]["facet_semantic_pair"]["candidate"]["new_candidate_pairs"] += 1
+    assert _lexical_policy_tradeoffs(receipts) is None

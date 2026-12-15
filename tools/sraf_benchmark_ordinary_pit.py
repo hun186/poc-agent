@@ -377,6 +377,68 @@ def _lexical_group_counterfactual(case, hits, index):
             "variants": variants}
 
 
+def _lexical_policy_tradeoffs(cases):
+    """Aggregate one matched receipt per case, not both outer PIT arms.
+
+    Arithmetic over already executed controlled experiments. Not a new
+    integrated runtime, provider estimate, report-quality or rollout gate.
+    Refuse incomplete or unequal paired receipts rather than treat as zero.
+    """
+    if (len(cases) != 2 or {p["scenario"] for p in cases} !=
+            {"lexical_opportunity", "lexical_negative"} or
+            not all(p["comparable"] and p["facet_semantic_pair"]["baseline"] is not None
+                    and p["facet_semantic_pair"]["baseline"] ==
+                        p["facet_semantic_pair"]["candidate"] for p in cases)):
+        return None
+    receipts = [p["facet_semantic_pair"]["baseline"] for p in cases]
+    _require(all(not r["ledger_committed"] and not r["request_wide_attested"]
+                 and r["actual_provider_calls"] == 0 for r in receipts),
+             "ordinary_pit_truth_violation")
+    original = sum(r["variants"]["original"]["scalar_callbacks"] for r in receipts)
+    full = sum(r["verdict_reuse"]["original_plus_full_facet_controlled_verdicts"]
+               for r in receipts)
+    reuse = sum(r["verdict_reuse"]["original_plus_reuse_facet_controlled_verdicts"]
+                for r in receipts)
+    available_positive = sum(r["new_both_approved_pairs"] for r in receipts)
+    available_pairs = sum(r["new_candidate_pairs"] for r in receipts)
+    _require(full >= reuse >= original, "ordinary_pit_truth_violation")
+    rows = {
+        "full_replay": {"total_controlled_checks": full, "new_approved_pairs": available_positive,
+                        "new_unassessed_pairs": 0, "forgone_reference_positive_pairs": 0},
+        "exact_reuse": {"total_controlled_checks": reuse, "new_approved_pairs": available_positive,
+                        "new_unassessed_pairs": 0, "forgone_reference_positive_pairs": 0},
+    }
+    for name in ("one_source", "two_sources", "one_pair_budget"):
+        stops = [r["deficit_stop_replay"][name] for r in receipts]
+        tested = sum(s["new_pairs_tested"] for s in stops)
+        approved = sum(s["new_pairs_approved"] for s in stops)
+        unassessed = sum(s["new_pairs_unassessed"] for s in stops)
+        forgone = sum(s["unassessed_pairs_positive_in_reference"] for s in stops)
+        checks = sum(s["fresh_controlled_checks"] for s in stops)
+        _require(tested + unassessed == available_pairs and approved + forgone == available_positive
+                 and checks == 2 * tested
+                 and all(s["baseline_support_preserved"] and not s["ledger_committed"]
+                         and not s["request_wide_attested"] for s in stops),
+                 "ordinary_pit_truth_violation")
+        rows[name] = {
+            "total_controlled_checks": original + checks,
+            "new_approved_pairs": approved, "new_unassessed_pairs": unassessed,
+            "forgone_reference_positive_pairs": forgone,
+            "local_minimum_parity_cases": sum(s["minimum_attainment_parity"] for s in stops),
+            "local_minimum_missed_cases": sum(s["exhaustive_local_facet_minimum_met"]
+                                            and not s["local_facet_minimum_met"] for s in stops),
+        }
+    for row in rows.values():
+        row["controlled_checks_saved_vs_full_replay"] = full - row["total_controlled_checks"]
+    return {"schema": "sraf_lexical_policy_tradeoff_v1",
+            "scope": "arithmetic_over_matched_offline_replays_not_integrated_execution",
+            "case_count": len(receipts), "original_controlled_checks": original,
+            "reference_new_pairs": available_pairs,
+            "reference_new_positive_pairs": available_positive,
+            "actual_provider_calls": 0, "actual_llm_quality_measured": False,
+            "report_quality_measured": False, "production_ready": False, "policies": rows}
+
+
 def _offline_verdict_key(scope, target, passage, pair):
     """Exact inputs for one fixed, request-local deterministic fixture only."""
     return (id(scope), target.kind, target.label, pair, passage.text,
@@ -864,7 +926,9 @@ def run_ordinary_pit_pairs(client, *, lexical_challenge=False):
         return {"schema": version, "corpus_digest": digest, "documents": len(docs),
                 "scope": "real_es_synthetic_multipassage_controlled_callbacks",
                 "actual_llm": False, "production_data": False, "same_read_only_index": True,
-                "cases": pairs, "comparable_pairs": sum(p["comparable"] for p in pairs),
+                "cases": pairs,
+                **({"policy_tradeoffs": _lexical_policy_tradeoffs(pairs)} if lexical_challenge else {}),
+                "comparable_pairs": sum(p["comparable"] for p in pairs),
                 "all_attempts_comparable": all(p["comparable"] for p in pairs),
                 "joint_exercised": sum(p["candidate"]["joint_returned"] > 0 for p in pairs),
                 "guided_replans": sum(bool(p["candidate"]["first_replan"] and

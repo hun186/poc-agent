@@ -193,3 +193,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 
 - #809: exact controlled verdict reuse measured 30% fewer fresh verdicts with full pair/witness parity. Explore bounded local facet prefix, never conflate minimum coverage with exhaustive evidence or full-report quality. No live cache or stop authorization.
 - Exact pre-compaction decisions (including earlier archive links and historical integration references): `.codex/archive/decisions.md-20261215-pr809-pre-compaction.md`, commit `a4831a5006f3726a67b5192b8d725b89aa9a5029`, blob `2283a9b449c4d26d6f18569169f6ebc37eca2dfe`; verified exact SHA and content before rewrite.
+
+- #810: minimum-only stop is not a production recommendation; maintain bounded exhaustive reference, separately measure omitted facts/quality with authorized actual models before rollout. Consolidate matched policy receipts instead of adding speculative runtime mechanisms.
