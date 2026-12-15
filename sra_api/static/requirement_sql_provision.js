@@ -255,7 +255,7 @@
   $('sqlProvisionDraft').addEventListener('click', () => create('draft'));
   $('sqlProvisionCreateSource').addEventListener('click', () => create('source'));
   $('sqlProvisionProfile').addEventListener('change', controls);
-  $('sqlProvisionSource').addEventListener('change', () => { clearSourceReview(); controls(); });
+  $('sqlProvisionSource').addEventListener('change', () => { generation++; clearSourceReview(); controls(); });
   $('sqlProvisionUseSource').addEventListener('click', () => {
     const id = field('sqlProvisionSource');
     if (busy || !loadedToken || loadedToken !== token() || !hasEnabledSource(id)) return;

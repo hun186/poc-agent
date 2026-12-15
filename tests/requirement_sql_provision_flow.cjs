@@ -59,6 +59,11 @@ async function load(extra=[]){replies.push({items:[p]},{items:[s,{...s,source_id
   source_config:{connection_ref:'upstream',query_ref:'reviewed'},profile:template};
  await load([disabled]);$('sqlProvisionSource').value='enable';fire('sqlProvisionSource','change');
  assert.equal($('sqlProvisionEnableSource').disabled,true);
+ let finishReview;replies.push(new Promise(r=>finishReview=r));const inFlight=fire('sqlProvisionReviewSource');
+ $('sqlProvisionSource').value='src';fire('sqlProvisionSource','change');
+ $('sqlProvisionSource').value='enable';fire('sqlProvisionSource','change');
+ finishReview(review);await inFlight;assert.equal($('sqlProvisionEnableDetail').textContent,'');
+ assert.equal($('sqlProvisionEnableConfirm').disabled,true);
  const before=calls.length;await fire('sqlProvisionEnableSource');assert.equal(calls.length,before);
  replies.push(review);await fire('sqlProvisionReviewSource');
  assert.match($('sqlProvisionEnableDetail').textContent,/reviewed/);
