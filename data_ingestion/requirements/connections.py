@@ -130,6 +130,15 @@ class SqlRegistry:
         self._private_source_loaded = False
 
     @classmethod
+    def for_private_source(cls, path: str | Path) -> "SqlRegistry":
+        """Isolated operator read probe; no control database dependency."""
+        connection, query = _private_source_fragment(path)
+        registry = cls({"connections": {_UPSTREAM_CONNECTION: connection},
+                        "queries": {_UPSTREAM_QUERY: query}})
+        registry._private_source_loaded = True
+        return registry
+
+    @classmethod
     def load(cls, path: str | Path) -> "SqlRegistry":
         with Path(path).open(encoding="utf-8") as stream:
             value = json.load(stream)
@@ -216,10 +225,14 @@ class SqlRegistry:
         """Validate all deterministic named-connection settings without connecting."""
         self._connection_string(name)
 
-    def open_named_connection(self, name: str):
-        connection = pyodbc.connect(self._connection_string(name), autocommit=False)
-        connection.add_output_converter(
-            _SQL_SS_TIMESTAMPOFFSET,
-            _decode_datetimeoffset,
-        )
+    def open_named_connection(self, name: str, *, login_timeout: int | None = None):
+        options = {"autocommit": False}
+        if login_timeout is not None:
+            options["timeout"] = login_timeout
+        connection = pyodbc.connect(self._connection_string(name), **options)
+        try:
+            connection.add_output_converter(_SQL_SS_TIMESTAMPOFFSET, _decode_datetimeoffset)
+        except Exception:
+            connection.close()
+            raise
         return connection
