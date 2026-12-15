@@ -8,6 +8,10 @@ on:
       - 'data_ingestion/requirements/service.py'
       - 'data_ingestion/requirements/store.py'
       - 'tests/test_requirement_sql_refresh.py'
+      - 'tests/test_requirement_sql_first_import.py'
+      - 'tests/test_requirement_api.py'
+      - 'sra_api/routers/requirements.py'
+      - 'sra_api/routers/requirement_models.py'
       - 'requirement_scheduler/store.py'
       - 'requirement_scheduler/models.py'
       - 'requirement_scheduler/schedule_worker.py'
@@ -69,7 +73,7 @@ jobs:
       - name: Test upstream private config and Excel SQL parity (no live SQL)
         run: python -m pytest -q tests/test_requirement_private_source.py tests/test_requirement_sql_demo.py tests/test_requirement_demo_seed.py tests/test_requirement_sql_registry.py tests/test_requirement_source_adapters.py tests/test_requirement_demo_source_probe.py
       - name: Test guarded SQL refresh and existing import transactions
-        run: python -m pytest -q tests/test_requirement_sql_refresh.py tests/test_requirement_import_service.py tests/test_requirement_store.py
+        run: python -m pytest -q tests/test_requirement_sql_refresh.py tests/test_requirement_import_service.py tests/test_requirement_store.py tests/test_requirement_sql_first_import.py tests/test_requirement_api.py
       - name: Test exact refresh claim and existing schedule transaction behavior
         run: python -m pytest -q tests/test_requirement_refreshed_claim.py tests/test_requirement_schedule_transactions.py tests/test_requirement_schedule_worker.py tests/test_requirement_sql_refresh_worker.py
       - name: Test read-only Product browser route and simulated UI behavior

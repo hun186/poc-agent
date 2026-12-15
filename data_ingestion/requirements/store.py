@@ -32,6 +32,7 @@ DOMAIN_ERRORS = {
     "source_config_secret_or_executable_rejected",
     "sql_refresh_source_invalid", "sql_refresh_base_required",
     "sql_refresh_empty", "sql_refresh_invalid_rows", "sql_refresh_removal_requires_review",
+    "sql_first_import_already_exists",
 }
 
 
@@ -533,6 +534,22 @@ class RequirementStore:
             _guard_low_level=True, _sql_refresh=True,
         )
 
+    def guarded_first_sql_candidate(self, source, version, acquired, candidate, actor):
+        if (source.get("source_type") != SourceType.SQL_QUERY.value
+                or source.get("source_mode") != SourceMode.AUTHORITATIVE_SNAPSHOT.value
+                or not source.get("enabled")):
+            raise ValueError("sql_refresh_source_invalid")
+        if not candidate.rows:
+            raise ValueError("sql_refresh_empty")
+        if candidate.has_errors or len(candidate.rows) != len(acquired.rows):
+            raise ValueError("sql_refresh_invalid_rows")
+        return self.commit_candidate(
+            source, version, acquired, candidate, actor,
+            expected_profile_version_id=version["profile_version_id"],
+            expected_profile_sha256=version["profile_sha256"],
+            _guard_low_level=True, _sql_first_import=True,
+        )
+
     def _guard_refresh_source_locked(self, cursor, source):
         cursor.execute(
             f"SELECT source_type,source_mode,source_config_json,import_profile_id,enabled "
@@ -575,7 +592,13 @@ class RequirementStore:
         expected_profile_sha256: str | None = None,
         _guard_low_level: bool = False,
         _sql_refresh: bool = False,
+        _sql_first_import: bool = False,
     ) -> dict[str, Any]:
+        if _sql_first_import and (_sql_refresh or not _guard_low_level
+                or not expected_profile_version_id or not expected_profile_sha256
+                or not candidate.rows or candidate.has_errors or import_run_id is not None
+                or expected_base_snapshot_id is not None or snapshot_id is not None):
+            raise ValueError("sql_refresh_invalid_rows")
         if _sql_refresh and (not _guard_low_level or not expected_base_snapshot_id
                              or not expected_profile_version_id or not expected_profile_sha256
                              or not candidate.rows or candidate.has_errors):
@@ -713,6 +736,10 @@ class RequirementStore:
             set_id, prior_snapshot = (setrow[0], setrow[1]) if setrow else (_id("set"), None)
             if expected_base_snapshot_id is not None and prior_snapshot != expected_base_snapshot_id:
                 raise ValueError("requirement_input_conflict")
+            if _sql_first_import:
+                if setrow is not None:
+                    raise ValueError("sql_first_import_already_exists")
+                self._guard_refresh_source_locked(c, source)
             if _sql_refresh:
                 self._guard_refresh_source_locked(c, source)
                 self._guard_refresh_membership_locked(c, prior_snapshot, candidate)
