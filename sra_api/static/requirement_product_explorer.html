@@ -11,6 +11,7 @@
   <script src="/static/requirement_product_explorer.js" defer></script>
   <script src="/static/requirement_product_preview.js" defer></script>
   <script src="/static/requirement_sql_setup.js" defer></script>
+  <script src="/static/requirement_sql_provision.js" defer></script>
   <script src="/static/excel_global_nav.js?v=20261118-deep-links" defer></script>
 </head>
 <body>
@@ -61,6 +62,31 @@
         <h3>錯誤與警告（API 取樣）</h3>
         <div id="previewDiagnostics" class="preview-diagnostics"></div>
       </div>
+    </section>
+    <section class="panel" aria-labelledby="sqlProvisionTitle">
+      <h2 id="sqlProvisionTitle">SQL 來源與 Profile 設定（草稿）</h2>
+      <p class="hint">需具備 db_operator 權限才能建立。此區僅建立停用的 Profile、標準八欄對應草稿與停用來源，不核准、不啟用。資料庫連線及已審查查詢必須先由伺服器管理員設定。</p>
+      <button id="sqlProvisionLoad" type="button">讀取來源及 Profile 清單</button>
+      <label for="sqlProvisionProfileName">新 Profile 名稱</label>
+      <input id="sqlProvisionProfileName" maxlength="240" autocomplete="off">
+      <button id="sqlProvisionCreateProfile" type="button" disabled>建立停用 Profile</button>
+      <label for="sqlProvisionProfile">選擇現有 Profile</label>
+      <select id="sqlProvisionProfile"><option value="">請先讀取清單</option></select>
+      <details><summary>檢視標準 SQL 八欄對應草稿</summary><pre id="sqlProvisionMapping" class="preview-diagnostics"></pre></details>
+      <button id="sqlProvisionDraft" type="button" disabled>建立標準對應草稿版本</button>
+      <label for="sqlProvisionSourceName">新 SQL 來源名稱</label>
+      <input id="sqlProvisionSourceName" maxlength="240" autocomplete="off">
+      <label for="sqlProvisionConnection">已設定連線參照（非帳密）</label>
+      <input id="sqlProvisionConnection" maxlength="128" autocomplete="off" spellcheck="false" placeholder="requirement_upstream">
+      <label for="sqlProvisionQuery">已審查查詢參照（非 SQL 指令）</label>
+      <input id="sqlProvisionQuery" maxlength="128" autocomplete="off" spellcheck="false" placeholder="requirement_upstream_all">
+      <button id="sqlProvisionCreateSource" type="button" disabled>以選定 Profile 建立停用 SQL 來源</button>
+      <label for="sqlProvisionSource">查核 SQL 來源（含停用）</label>
+      <select id="sqlProvisionSource"><option value="">請先讀取清單</option></select>
+      <button id="sqlProvisionUseSource" type="button" disabled>帶入下方首次匯入</button>
+      <p class="hint">建立結果不明時，重新讀取並比對來源名稱、ID、Profile 與狀態；僅已啟用來源可帶入首次匯入。請勿因未收到回應而直接重建。</p>
+      <p id="sqlProvisionStatus" role="status" aria-live="polite">尚未讀取清單。</p>
+      <p class="hint">每次建立均需確認，完成或失敗後請重新讀取清單查核，不自動重送。核准與啟用仍需既有 superuser 管理流程。</p>
     </section>
     <section class="panel" aria-labelledby="sqlSetupTitle">
       <h2 id="sqlSetupTitle">SQL 情報要項首次匯入</h2>

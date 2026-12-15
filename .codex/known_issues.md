@@ -1,7 +1,6 @@
-# Known Issues — SRAF (compacted 2026-12-03)
+# Known Issues — SRAF (compacted 2026-12-15)
 
-
-- #813: no reachable demo SQL connection or formal production upstream schema yet. Demo field types provisional; live read, bounded full-snapshot handling, refresh scheduling and FULL_LIVE E2E pending. No claim of actual SQL execution.
+- #813: see latest SQL demo evidence below; formal production schema, bounded full-snapshot refresh scheduling and FULL_LIVE remain pending.
 - Exact prior active file preserved at `.codex/archive/known_issues.md-20261215-pr812-pre-priority.md` (`0e0239d04bf0e1d6c5db91ddb72b55ffd4f0406b`); verified blob and decoded-content equality.
 ## Current Summary
 - **Merged advanced launcher move #373 (2026-11-08):** a root-level one-click shortcut remains stable, but custom out-of-repository invocations of the three old advanced root script paths will break after the `scripts/diagnostics/` move. Update custom cron/shell integration to the new path before deploying the reviewed new checkout. This is not a Python/LLM/SQL runtime change; hosted synthetic CI cannot inventory private host cron jobs, package pins or operators' local scripts.
@@ -21,8 +20,6 @@
 2. Obtain explicit operator authorization for strict ES/SQL credentials, ES fixture, real model/Agent activity, Requirement/Schedule/Handoff and owner-scoped Report Job/DOCX; record failures and actual final artifacts without assuming `FULL_LIVE`.
 3. Validate browser workflow on real deployment including auth/owner isolation, slow and failed states, exact DOCX and responsive screenshots.
 4. Separately complete OFF-2–5 reproducible dependency closure, signed release/airgap install, upgrade and restored rollback. Never convert CI PASS or local `PASS_PARTIAL` into these gates.
-
-
 
 ## Current ARC / A9 limitations
 - **#614 HOLD:** user explicitly authorized conditional merge after full Auto-Merge Gate AND independent formal security review. Last synchronized HEAD 8a38b6ae369f008cfebe09b8026c71abbd269596 passed 7/7 checks, separate Secret Scan and formal code review; independent security review receipt remains absent, branch behind main. No merge, grant installation or live egress. Do not repeatedly interpret ordinary review/scan as security approval. Synchronize after other work stabilizes, preserve both histories.
@@ -48,10 +45,6 @@
 - Scoped Chat auto admission requires verified bounded natural/explicit grammar, concrete exact ordered indexes/date/core terms, fresh no-context turn, stable unique per-message idempotency token and actual individual SRAF JWT. Missing/duplicate key fails closed, not random request ID/session/prompt hash. Shared service key/raw user header not identity. Private OpenWebUI header forwarding, trusted backend assertion/receiver/nonce/revocation/cross-host TLS, queue/Word performance and owner isolation remain independent. Historical #500/#501 quota and #504 import-order failure require current verification, not stale PASS. Portable runtime loopback not remote identity; SDK construction not live TLS/model probe, ordinary-only does not imply capacity. Private listener only single-process api.run_api, direct uvicorn/serverless not start; RUNNING only socket readiness.
 - Historical candidate labels, superseded pre-merge implementation details and prior per-PR CI/review issues are archived, not evidence of current pending code. Re-evaluate live GitHub if reopening any task. Keep existing contracts; no issue closure implied.
 
-## Archived History
-- Full exact pre-compaction known issues at `.codex/archive/known_issues.md-20261203-a9.md`, original Git blob `c85cacfa40d52df25bdb68a2b11b4808a6c9ac60`. Verified unchanged content before rewrite.
-- Prior `.codex/archive/known_issues.md-20261112-103600.md`, SHA 3a5dec9e56b9999c45c5873d7f593b630f4a6358. See exact archives for specific prior tests and constraints; current code and exact-head gate receipts supersede draft status. No live/private acceptance established by this maintenance.
-
 - Frozen review adapter only accepts completed saved #618/#619 pairs, not failed attempt capture, actual provider cost or full end-to-end latency. Original pair metadata/digest is operator-attested, not a signed receipt. Full resource screen remains incomplete (or blocked by quality); synthesis timing and callback counts are separate, same mode/model suite only. Private file/label restrictions unchanged; no production authority. Hosted verification pending.
 
 - Private report factuality review is human-enumerated claim support against returned citations, not automated factual truth, exhaustive claim inventory, actual inline citation attribution, independent source truth or complete double blinding. Reviewers must enumerate all material claims, assess cited support and required facets; overlapping/omitted or incorrectly labeled claims remain human risks. No claim of production readiness from NO_FLAGGED_REGRESSION. Hosted tests pending.
@@ -64,20 +57,15 @@
 
 - Isolated zero baseline comparator is limited to #625 eligible frozen single-primary cases and declared legacy config; not a claim of actual production configuration, complete snapshot, network sandbox, report factuality or end-to-end latency. Actual paired semantic candidate and full report synthesis remain separate. Hosted verification pending.
 
-
 ## Zero-strict A/B report pair boundary (2026-12-03)
 
 A new private offline comparator composes the actual legacy fallback worker and the ordinary zero-strict semantic callback with existing report synthesis and citation projection. It returns both reports atomically. It does not attest same live Elasticsearch snapshot, actual provider use, complete transport cost, or production authority. Valid insufficient semantic coverage emits the standard no-evidence abstention without a model call; invalid/revoked experiments expose no partial pair. Real private A/B, factuality labels, and independently authorized live transport remain open.
 
-- **Operator E2E dependency drift (#656):** run 47402116420 resolved FastAPI 0.165.1 + OpenTelemetry API 1.46.0; ten existing API tests failed during telemetry get_logger initialization before endpoint assertions. Prior #655 run 47376278454 passed all 83 tests with FastAPI 0.165.1 + OpenTelemetry API 1.45.3. Candidate CI-only constraint restores last known passing API version without disabling telemetry/tests or modifying production requirements. Exact-head rerun pending. Unlocked fresh production installs may encounter the same incompatibility; runtime dependency closure, security suitability and forward upgrade remain unverified.
-
-- #656 CI-only correction VERIFIED MERGED at `d6f5abab637cf2ac763d37a1a10a2f022a751feb` with 83 passed/2 warnings and pip check clean. Production dependency closure remains unverified. Semantic stagnation needs representative private A/B before activation.
+- #656 CI-only OTel API 1.45.3 constraint restored 83 tests/pip check after 1.46.0 telemetry initialization failure; production dependency closure/security/forward upgrade still unverified. Semantic stagnation requires representative private A/B.
 
 - #672 both arms retrieved all18 but semantic sources6; fixed literal topic groups omit original synonym/script prep. Cannot attribute attrition to production Evidence Builder before full shared preparation and report E2E. Deep scope compiler bounded grammar and some latest planner/coordinator flags not connected to AdaptiveJobRuntime; integration gap documented in docs/operations/sraf_intelligent_retrieval_architecture.md. No real provider/production validation.
 
 - P1 integration blocker: existing deep planner transport expects JSON-only planning and request admission currently requires a round before planner call; do not borrow its budget or silently use ordinary TOPIC_LLM_URL for pre-round preparation. Explicit transport seam alone does not verify trusted transport suitability, original CodeAgent parity, immutable scope/term adoption, actual runtime receipts or full report. Those remain open; no live provider tests.
-
-- #675 formal P2 finding: outer JSON validation alone did not reject malformed nested response values. Candidate strict explicit-path validation and regressions submitted; ordinary cleanup retained. Resolution requires exact-head CI and fresh formal review, not the initial passing checks.
 
 - P1 pre-round accounting candidate only. Still need bounded complete lexical result separated from immutable scope, suitable model response transport, independently authorized per-call egress/revocation and deadline checks, and actual Worker composition. No local/live tests; exact-head Hosted CI and independent Code Review pending. Do not infer call cancellation, provider token limits, runtime activation, or any new egress authority.
 
@@ -87,30 +75,13 @@ A new private offline comparator composes the actual legacy fallback worker and 
 
 - #696/#697 isolated ES benchmark intermittent sanitized ValueError: subsequent CI passed; exact root cause unknown. #697 now emits fixed allowlisted source locations/reasons. Batch candidate feedback does not imply provider billing/token measurement or complete A/B/C; scalar-only history/stop and paired capture intentionally abstain for batch mode until adapted. Connector-only changes; Hosted CI is required for executable validation.
 
-- Batch strategy candidate compares count/byte costs, not provider billing, token usage or fixed-snapshot causal quality. Incomplete/revoked, mixed-mode or reuse-only zero-gain observations abstain. Actual hosted CI pending; no live provider or production deployment performed. Legacy paired capture still scalar-only.
-
-- A4 candidate changes only dispatch priority; immutable batch composition and full coverage remain. No early termination within a round, no claimed reduction in total inference work, no live provider quality test. A6 remains incompatible pending coordinated bounded admission. Hosted verification pending.
-
-- A6 candidate uses conservative one-row optional waves with all targets, not mandatory-only differential subwaves. May spend extra calls relative to all-at-once, but shared caps prohibit quota multiplication. Omitted candidates never authorize witnesses or zero-gain inference. Hard egress/recovery failures remain fail-closed. Hosted CI and formal review pending.
-
-- Candidate retrieval execution receipt only covers fully observed successful retrieval; excludes initial preparation, report generation and Word export time, provider tokens and causal quality metrics. Missing/invalid receipt cannot block a valid report and cannot be counted as zero. A4 granular dispatch and detailed fallback reasons remain separate logs. Hosted verification pending.
-
-- Stage timing candidate excludes queue and prior Worker setup; preparation claims are not actual provider calls; final export time is only available after committed Word. Missing optional stage detail is unknown, no provider usage inference. A4 granular fallback and full controlled A/B/C remain open.
-
-- #703 verified; stage receipt excludes queue/earlier setup. Candidate dispatch/fallback detail covers successfully completed batch rounds only, not scalar ranking or failed tasks, and cannot establish causal benefit. Missing optional detail is unknown. Hosted validation pending.
-
-- B/C candidate does not yet execute ordinary A, real preparation/provider models, or incompatible cooperative lexical/pressure composition. Controlled callbacks evaluate retrieval/transport and actual evidence handoff, not report prose quality; expected safe stops are distinguished from execution errors. Exact-head CI pending.
-
-- #705 actual default two-source benchmark completed 12/12 Word jobs but every job stopped after round one; cannot validate cross-round adaptive benefit from those numbers. Four-source stress candidate changes benchmark-only evaluator construction, not production defaults. A and real model quality remain untested.
-
-- Original ordinary A benchmark candidate not yet executable-verified. Fixed CodeAgent search and empty controlled model synonyms (refiner off) are controlled preparation, not actual model behavior. A may produce a warning DOCX without synthesis, and retains its original readiness policy; not equivalent to deep four-source criteria. Connection/DNS guard is a benchmark-only process-local guard, not production egress containment. Exact-head Hosted CI required; no live provider or production deployment.
+- Batch/A4/A6 and receipt boundaries (#698–705): counts/bytes and callback time are not provider billing/tokens/causal quality. A4 reorders immutable full-coverage batches; no early termination. A6 bounded one-row optional waves may cost extra; shared caps, hard egress/recovery failures fail closed, omitted candidates never authorize witnesses or zero-gain inference. Incomplete/revoked/mixed/reuse-only observations abstain. Legacy paired capture scalar-only. Successful retrieval receipt excludes queue/earlier Worker setup, initial preparation, generation/export and failed tasks; claims not provider calls; missing details unknown and cannot block valid report; final export time only after committed Word. A4 granular fallback/scalar ranking remain separate. Controlled B/C and A benchmark callbacks do not prove provider behavior, full lexical/pressure composition or prose quality. #705 12/12 Word jobs all stopped after first round; no cross-round benefit proof. Four-source stress is benchmark-only. Fixed A search/empty synonyms not actual model; warning DOCX without synthesis possible, readiness differs from deep. Process-local benchmark network guard not production egress containment.
 
 - #708 controlled ordinary A executable acceptance verified. Deliberately adversarial synthetic corpora show 395 incorrect out of 411 A report inputs (16 relevant). Do not extrapolate to production. A fixed model boundaries and existing readiness policy differ from B/C four-source minima. B/C semantic recall is not report-input recall; absent report/round observations stay unknown. Compatible C omits original preparation, pressure/candidate expansion and provider context discovery. No actual model quality, cost, provider timings or production acceptance; job log is evidence, no uploaded artifact. Branch protection detail endpoint 403; main branch reports unprotected, rulesets empty, PR mergeable clean; merge and main readback succeeded.
 
 - 2026-12-07 real host: direct CLI listener identity recheck failed in login, diagnostic 3/3 fd_disappeared, 542768 FD entries per full pass. User obtained ordinary Word via normal UI; separate CLI reliability from functional delivery. Date projection/statistical count inconsistencies remain, do not assert report factual quality. Existing strict ownership verification remains; no added retries or trust bypass. OpenWebUI Pipe is non-streaming, response-time link status is not live; first-phase SRAF progress UI remains separate, ETA estimator and actual browser/transport deployment unverified.
 
 - Legacy ordinary API state has throttled/disabled persistence and per-session snapshot eviction; sidecar records only exact observed identity and digest, not lifetime availability or cross-store transaction. Retry must not overwrite original pair. Browser/retention/first-round evidence handoff separate; CI/review pending.
-
 
 - Bounded initial archive candidate only retains new verified paired ordinary reports, not all historic/ordinary-only reports; per-row 8MiB, logical total 512MiB not disk quota, no automatic eviction or backfill. Existing API state remains capped. Availability UI, deletion/retention, backup/migration and actual disk behavior still need acceptance. No byte-identical cross-exporter Word promise.
 
@@ -122,27 +93,9 @@ A new private offline comparator composes the actual legacy fallback worker and 
 
 - #760 pinned GLM interop verified on Python 3.10/3.11, 5/5 each (run 48222769587). Legacy uncapped bypass and TTL reuse without termination evidence demonstrated using actual GLM lease functions and isolated state/clock advance; no actual provider overrun established. Shared authority migration and uncertain-terminal reconciliation tracked in GLM #506; SRAF live integration HOLD.
 
-- #760 original HEAD 04a058c6d6573d62c6ad1dfc2226aabf3e0643f1: 4/5 Hosted workflows PASS, Secret Scan PASS, exact Codex CLEAN 7536755655, zero threads. Dedicated run 48202744059 failed both Python matrices at pinned blob verification (five setup errors each): expected atomic_io.py hash had omitted one zero. Independently verified all six blobs against pinned GLM commit; corrected only erroneous manifest value, added SHA format/path diagnostic and mandatory CI fixture guard. No test weakening or GLM source change; new exact HEAD CI/review pending. No cross-process behavior was observed by failed run.
+- Parked ETA ledger/recovery/observer: protected dedicated connection/path, trusted attempt/model/feature provenance, no hashes-as-anonymization/signatures or API append-only tamper guarantee; exact clock agreement and rounding require real evidence. No automatic recovery/termination inference. Explicit cross-thread SQLite connection held exclusively until joined; filesystem stalls possible, uncertain join withholds terminal telemetry. No runtime numerical ETA.
 
-- ETA ledger candidate requires independently protected dedicated connection/path and trusted provenance; hashes are not anonymization/signatures, direct DB tampering or deletion is not prevented by API append-only semantics. No automatic restart recovery or durable live observation yet.
-
-- Recovery checkpoint clock agreement deliberately exact; real clock sampling/rounding, trusted attempt binding and closure provenance remain unverified. No real automatic recovery yet.
-
-- Exact entry UTC versus monotonic residual may differ by rounding; collect controlled and real clock evidence before changing tolerance. Explicit Worker collection does not authenticate external feature/model identity or permit live access.
-
-- Periodic observer requires caller-provided cross-thread SQLite connection and exclusive custody until joined; in-flight filesystem I/O may stall, unconfirmed join withholds terminal telemetry. No automatic closure inference.
-
-- Paired retention detail cannot infer why content was absent (cap, old record, deletion); missing association not proof no initial existed. No auto deletion or full ordinary-only archive.
-
-- Independent ordinary retention remains private/default off; no legacy unscoped history backfill, public list/download or automatic deletion; exact readback may fail under save throttling. Auth recheck and DB commit not atomic across stores.
-
-- History metadata does not verify archived bytes; only download revalidates exact contents. Offset pagination is not a frozen snapshot across requests; new rows can shift pages. Default retention still off.
-
-- Standalone history UI candidate not a complete unified cross-mode listing; metadata only, no title, exact content verified only during download. Retention remains default off; no legacy backfill or real browser validation.
-
-- Title metadata is not report truth or verified content at list time; no backfill and legacy rows may have no title. New optional sidecar needs disk custody, no automatic deletion.
-
-- Search is literal case-sensitive, not full text; query body could still be logged by deployment, no log suppression guarantee; no cross-mode merged order or performance claims.
+- Paired/ordinary archive and history: missing association does not prove absence or reason; independent retention private/default-off, no legacy backfill/public access/automatic deletion, exact readback may fail with throttled saves and auth/commit not cross-store atomic. Metadata/title is not content verification or truth; selected download revalidates, no title required for legacy. Separate cross-mode lists and non-frozen offset pages, sidecar custody, real browser unverified. Literal case-sensitive metadata search only; body log suppression and production-scale performance unverified.
 
 ## #781 operator evidence (2026-12-14)
 - Reviewer >20% rejection fallback retained 3 weak rows after 2/3 proposed rejected in Shadow; strong/weak is not semantic truth. Repeated question produced different keywords, so not controlled A/B. Year precision overlap and title-only hits require trace diagnosis. Field-selection timeout recovered; Markdown table rendering and OFF1S fd_disappeared remain open. Strict TLS and deep-mode acceptance remain incomplete. Synthetic replay is not model/ES quality validation.
@@ -161,12 +114,7 @@ A new private offline comparator composes the actual legacy fallback worker and 
 
 - Candidate skip only when current complete canonical grant alone meets every target's distinct evidence/source minima. Not a coverage commit or live readiness proof. Cumulative sufficiency still may cause optional redundant work; invalid/partial/revoked/error states and raw mutation must fail closed or retain existing fallback. No live private data, actual provider cost/quality, production switch or deployment acceptance. CI/review pending.
 
-- Exact previous known_issues: `.codex/archive/known_issues.md-20261215-pr803-pre-compaction.md` at archive commit `8e5e3fcf625c6de76b66cd8bac032750359a028b`; original blob and decoded content verified before active compaction. Earlier archive links and all detailed historical receipts remain in that exact archive.
-
-
 - #805–#808 establish lexical admission loss and potential facet recovery only on fixed synthetic data. Actual LLM accuracy, latency, cost, representative quality and production remain open; offline exact verdict reuse is not a live cache or provider savings.
-
-- Archive-first compaction: exact `.codex/archive/known_issues.md-20261215-pr808-pre-compaction.md` at `1ce6a0598e21e5da42d5748cdf55f0970494209b`, original blob `c70d0db58197212ff393375aa1af4c6c54ae6b9b`; independently fetched and exact SHA/content verified. Superseded #804–#808 candidate receipts summarized; all earlier constraints and unresolved work retained above.
 
 - #809 controlled verdict reuse preserves exact witness identity, not real provider equivalence. New prefix replay intentionally may omit valid evidence after local facet minimum; report quality and request-wide coverage are not established. No production early stop or deployment.
 
@@ -174,4 +122,8 @@ A new private offline comparator composes the actual legacy fallback worker and 
 
 - Direct review evaluation only checks saved input/labels and aggregate screen, not actual PIT/prompt/model provenance, full-corpus recall or factuality. Failed attempts need separate all-attempt resource evaluation; no fabricated reports.
 
-- #813 simplified source config supports one upstream table with eight expected columns, simple identifiers and ITEMNO key only. Live ODBC/TLS and schema compatibility pending; config load alone does not prove read-only database permissions.
+- #813 SQL demo: actual three canonical rows seeded/read with explicit demo TLS trust bypass and 0 control writes/0 report executions. That is not production TLS, formal SELECT-only account, control DB transaction or multi-Worker acceptance. One upstream table/eight expected columns/simple identifiers/ITEMNO key; config load alone does not prove permissions. #823 draft-only UI static/simulated regression; real browser, approved profile/source/schedule workflow, full live report/Word and deployment remain open.
+
+## Archived History (2026-12-15)
+
+- Exact pre-compaction known_issues: `.codex/archive/known_issues.md-20261215-pr822-pre-compaction.md` at archive commit `8f9acf6d9e5063ec85665ff661130efa9b6cc296`, blob `630ecd67e67e340164a9b2423dd980e26b34e5dd`; decoded text and Git blob equality independently verified before rewrite. Earlier archive links and full receipts remain inside this exact archive.
