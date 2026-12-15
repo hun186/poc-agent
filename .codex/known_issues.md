@@ -153,3 +153,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - #813 observed-batch verifier uses caller-supplied pre-observation IDs and persisted worker actor marker, not trusted historical attestation, automatic causality, strict TLS/SELECT-only upstream permissions, provider quality or formal FULL_LIVE. Logical materialized_at may precede refresh wall clock; no false transaction-order claim.
 
 - #813 local API refresh flag check does not prove actual Worker identity/config or block old/mixed workers. Independent homogeneous Worker rollout and no stale claims must be verified before any real SQL enable. No auto-restart or environment changes.
+
+- #813 strict reader metadata is scoped and point-in-time, cannot prove permissions on every other object/database or indirect execution/impersonation; DBA review and deployed Worker identity mandatory. Conservative extra permissions may block; no actual SQL/TLS acceptance yet.

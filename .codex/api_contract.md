@@ -173,3 +173,5 @@
 - #813 read-only SQL observed verifier is a CLI consumer of existing authenticated GET APIs, no endpoint or schema change. Strict HTTPS except loopback, no redirect/retry/login; fresh local evidence directory, receipt scope OBSERVED_BATCH_ONLY.
 
 - #813 reviewed enable-review and enable-reviewed require API REQUIREMENT_SCHEDULE_SQL_REFRESH_ENABLED=true and nonempty REQUIREMENT_SOURCE_CONFIG_FILE; 409 schedule_refresh_not_configured or schedule_refresh_config_invalid before store call. GET adds api_refresh_configured=true (local declaration, not digest). Legacy/disable routes unchanged.
+
+- #813 CLI check_requirement_demo_source --strict-reader: requires encrypted connection with certificate validation configured, conservative scoped effective-permission metadata, then existing three-row parity. Exit failure before data read on failed metadata. No API change.
