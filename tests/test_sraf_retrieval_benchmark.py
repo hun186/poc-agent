@@ -931,3 +931,56 @@ def test_offline_facet_reuse_matches_full_grant_and_counts_rechecks(monkeypatch)
         assert reuse["binding_callbacks"] == reuse["fresh_controlled_verdicts"] + reuse["reused_controlled_verdicts"]
         assert reuse["reused_controlled_verdicts"] > 0
         assert reuse["original_plus_full_facet_controlled_verdicts"] - reuse["original_plus_reuse_facet_controlled_verdicts"] == reuse["reused_controlled_verdicts"]
+
+
+def test_offline_facet_prefix_stops_only_on_distinct_minima_or_budget():
+    from tools.sraf_benchmark_ordinary_pit import _offline_facet_prefix
+    a, b, c = ("e1", "s1"), ("e2", "s1"), ("e3", "s2")
+    calls = []
+    def assess(pair):
+        calls.append(pair)
+        return True
+    approved, tested, rejected, pending, reason = _offline_facet_prefix(
+        {a}, {b, c}, assess, min_evidence=2, min_sources=2, max_pairs=2)
+    assert calls == [c] and approved == {a, c}
+    assert tested == {c} and not rejected and pending == {b}
+    assert reason == "MINIMUM_MET"
+    calls.clear()
+    assert _offline_facet_prefix(
+        {a, c}, {b}, assess, min_evidence=2, min_sources=2, max_pairs=1)[-1] == "MINIMUM_MET"
+    assert not calls
+    assert _offline_facet_prefix(
+        {a}, {b}, assess, min_evidence=2, min_sources=2, max_pairs=1)[-1] == "CANDIDATES_EXHAUSTED"
+    assert _offline_facet_prefix(
+        set(), {a, b, c}, assess, min_evidence=2, min_sources=2, max_pairs=1)[-1] == "PAIR_CAP"
+
+
+def test_offline_facet_prefix_negative_and_unassessed_are_distinct():
+    from tools.sraf_benchmark_ordinary_pit import _offline_facet_prefix
+    a, b, c = ("e1", "s1"), ("e2", "s2"), ("e3", "s3")
+    approved, tested, rejected, pending, reason = _offline_facet_prefix(
+        set(), {a, b, c}, lambda pair: False,
+        min_evidence=2, min_sources=1, max_pairs=1)
+    assert not approved and tested == rejected == {a}
+    assert pending == {b, c} and reason == "PAIR_CAP"
+
+
+def test_offline_facet_stop_reports_forgone_support_and_minimum_parity(monkeypatch):
+    from tools.sraf_benchmark_ordinary_pit import (
+        _ENV, _lexical_facet_semantic_pair, generate_ordinary_lexical_fixture,
+    )
+    for key, value in _ENV.items():
+        monkeypatch.setenv(key, value)
+    docs, cases, _ = generate_ordinary_lexical_fixture()
+    for case in cases:
+        hits = [{"_id": d["uuid"], "_index": "fixture", "_source": d}
+                for d in docs if d["uuid"] in case.ids]
+        result = _lexical_facet_semantic_pair(case, hits, "fixture")
+        for name, stop in result["deficit_stop_replay"].items():
+            assert stop["new_pairs_tested"] + stop["new_pairs_unassessed"] == stop["new_pairs_available"]
+            assert stop["new_pairs_rejected"] + stop["new_pairs_approved"] == stop["new_pairs_tested"]
+            assert stop["fresh_controlled_checks"] == 2 * stop["new_pairs_tested"] <= 2 * stop["pair_cap"]
+            assert stop["unassessed_pairs_positive_in_reference"] + stop["new_pairs_approved"] == result["new_both_approved_pairs"]
+            if name != "one_pair_budget":
+                assert stop["minimum_attainment_parity"]
+            assert stop["baseline_support_preserved"] and not stop["ledger_committed"]

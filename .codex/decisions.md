@@ -165,8 +165,6 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 
 - List only owner/generation metadata, no BLOB reads or global totals; existing export and revalidation on selected download. Separate history route before generic Job ID; preserve existing endpoints.
 
-- Historical #401/#402 integration merge retained exact original main and prior branch history; preserve existing retrieval trace, alias and bounded date-safe evidence behavior. Full detailed merge decisions archived.
-- Archive-first compaction: exact full prior backlog/architecture/decisions saved in `.codex/archive/{backlog,architecture,decisions}.md-20261213-ordinary-history-ui.md` at 534b5fe478ed37ab18108c44182f99040ae61d84, readback exact SHA/content (50b69da0e1d50d3c461d2d3b4c1fb6ae3867f15e, 1becfa75ccc5d96d8eb0f70e5fbd1bbb787ef897, 896a77610372b1ab78d8ebf1e74db905ad68bf5b). Preserve earlier archive references and all unresolved gates.
 - Separate archive and Job history pages avoid ambiguous merged pagination; one existing owner-fenced download controller and no new credentials. No fabricated title or availability.
 
 - Title projection derives only explicit heading or labelled core terms from verified archive, optional read scopes and no prompt exposure. No auto migration or extra provider calls.
@@ -184,14 +182,14 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 
 - #781 private ordinary report confirmation composition: #783 typed HighRejectionPilot now candidate private keyword passed from ask_with_report to synthesis, only when ordinary, no capture/joint, no incomplete search, no verified E2E scope. Default no pilot; no request/env/transport binding. Existing reviewer on applies confirmed partial removals to actual final prompt/citations/ref map; shadow preserves; all-negative, revoked/absent, invalid or timed-out remain fallback. Restricted deep/frozen paths retain off review. Integration tests submitted; CI/formal review, independent actual model authorization and private quality/latency acceptance pending. No automatic stop or deployment grant.
 
-- Exact pre-compaction decisions: `.codex/archive/decisions.md-20261214-pr800-pre-compaction.md`, commit `65c68dbc9659466618c74fada3ced207d2e64d3a`, blob `90443ca0f3857021bab867cc10b79f5405921f0a`, exact content/sha checked before rewrite.
 - #800–#802 preserve actual receipt owner/phase/lexical/raw-digest binding, bounded unknown-total strict canonical replay, single-use capture, independent exact model/prompt/source/destination/time grants, existing parent/ARC budgets, advisory only for independently missing mapped facets. No Evidence promotion, new quota, default production caller, deep hint mixing or stop override.
 
 - #803 real disposable ES paired evidence shows changed decisions without final support/round/SDK improvement and extra callbacks. Retain optional private pilot for experiments, do not activate by default. First remove demonstrated wasted review when all targets are already canonically sufficient from the current grant alone. Preserve canonical verifier/ledger/commit and all authorization; do not infer provider quality/cost or broader ineffectiveness from this fixture. No API changes. Subsequent cumulative/zero/uncertain review suppression requires independent paired evidence and regression.
 
-- Exact previous decisions: `.codex/archive/decisions.md-20261215-pr803-pre-compaction.md` at archive commit `8e5e3fcf625c6de76b66cd8bac032750359a028b`; original blob and decoded content verified before active compaction. Earlier archive links and all detailed historical receipts remain in that exact archive.
 
 
 - #808 confirms bounded dual entity/facet synthetic approvals, no baseline loss. Preserve strict evidence; experiment only with request-local exact verdict reuse in benchmark, never assume live model verdict equivalence or skip authority checks.
 
-- Archive-first compaction: exact `.codex/archive/decisions.md-20261215-pr808-pre-compaction.md` at `1ce6a0598e21e5da42d5748cdf55f0970494209b`, original blob `0eee25be80a5ae258a5530ae74b9c993c743b259`; independently fetched and exact SHA/content verified. Superseded #804–#808 candidate receipts summarized; all earlier constraints and unresolved work retained above.
+
+- #809: exact controlled verdict reuse measured 30% fewer fresh verdicts with full pair/witness parity. Explore bounded local facet prefix, never conflate minimum coverage with exhaustive evidence or full-report quality. No live cache or stop authorization.
+- Exact pre-compaction decisions (including earlier archive links and historical integration references): `.codex/archive/decisions.md-20261215-pr809-pre-compaction.md`, commit `a4831a5006f3726a67b5192b8d725b89aa9a5029`, blob `2283a9b449c4d26d6f18569169f6ebc37eca2dfe`; verified exact SHA and content before rewrite.
