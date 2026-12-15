@@ -76,3 +76,7 @@ The new read-only section in /requirement-product reads the existing authenticat
 ## Disabled SQL schedule draft (candidate)
 
 Load the existing Set and source lists and select an enabled authoritative SQL source with an active snapshot. Confirm its Set, snapshot and schedule name. The new guarded draft route binds the reviewed source/snapshot to the Set under SQL locks, rejects Product-owned/reserved sources, and creates only a disabled schedule with no active version or next run. The existing create audit outbox is retained. The snapshot check is an initial review fence, not a permanent pin or runtime readiness guarantee. Reload the schedule inventory after any attempt; no automatic retry, version, approval or execution. Legacy create API is unchanged.
+
+## Schedule recurrence version draft (candidate)
+
+Read a disabled schedule and its saved versions, then set IANA timezone, model, run policy and daily/weekly/monthly/interval recurrence. Monthly missing dates use last_day; interval anchor requires explicit UTC offset. Confirm the payload once. The reviewed draft POST binds Set, active version (including null), disabled state and latest version number under the existing Product ownership and schedule/version locks. It inserts a draft and existing audit outbox only; a changed basis is rejected. No approval, activation, run or model-provider call. Re-read actual saved version after every attempt; existing legacy draft endpoint unchanged.

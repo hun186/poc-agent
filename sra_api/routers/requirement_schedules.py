@@ -37,6 +37,12 @@ class ScheduleVersionBody(BaseModel):
     run_policy: RunPolicy
     model: str = Field(min_length=1, max_length=240)
 
+class ReviewedScheduleVersionBody(ScheduleVersionBody):
+    requirement_set_id: str = Field(min_length=1, max_length=64)
+    expected_active_version_id: str | None = Field(..., min_length=1, max_length=64)
+    latest_version_number: int = Field(ge=0, strict=True)
+
+
 class ManualRunBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     trigger_request_id: str = Field(min_length=1,max_length=128)
@@ -51,7 +57,7 @@ def schedule_service(request: Request):
 def _error(exc: Exception) -> HTTPException:
     code = str(exc.args[0] if exc.args else exc).strip("'").split(":", 1)[0]
     if isinstance(exc, KeyError): status = 404
-    elif code in {"schedule_enabled", "schedule_version_not_approved", "schedule_version_conflict", "requirement_product_owned_schedule", "requirement_product_owned_source", "schedule_draft_set_changed", "schedule_draft_set_ineligible"}: status = 409
+    elif code in {"schedule_enabled", "schedule_version_not_approved", "schedule_version_conflict", "requirement_product_owned_schedule", "requirement_product_owned_source", "schedule_draft_set_changed", "schedule_draft_set_ineligible", "schedule_draft_version_changed"}: status = 409
     elif code == "persistence_error": status = 500
     elif isinstance(exc, ValueError): status = 400
     else: status, code = 500, "persistence_error"
@@ -149,6 +155,21 @@ def create_version(schedule_id: str, payload: ScheduleVersionBody, service=Depen
         )
     except Exception as exc: raise _error(exc) from exc
     return result
+
+
+@router.post("/v1/requirement-schedules/{schedule_id}/versions/drafts", status_code=201)
+def create_reviewed_version_draft(schedule_id: str, payload: ReviewedScheduleVersionBody,
+                                  service=Depends(schedule_service), user: AuthUser = Depends(require_db_operator)):
+    try:
+        config = ScheduleVersionCreate(payload.timezone, RecurrenceSpec.validate(payload.recurrence), payload.run_policy, payload.model)
+        return service.store.guarded_create_reviewed_draft_version(
+            schedule_id=schedule_id, config=config, actor=user.username,
+            requirement_set_id=payload.requirement_set_id,
+            expected_active_version_id=payload.expected_active_version_id,
+            latest_version_number=payload.latest_version_number,
+        )
+    except Exception as exc:
+        raise _error(exc) from exc
 
 
 @router.post("/v1/requirement-schedules/{schedule_id}/versions/{version_number}/approve")
