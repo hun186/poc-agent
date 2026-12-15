@@ -165,3 +165,5 @@
 - #813 candidate superuser GET /v1/requirement-schedules/{schedule_id}/enable-review and POST /enable-reviewed (review_sha256 only). Locked exact approved version/SQL source/Set/active snapshot/Profile/registry refs, disabled/no-due and Product guard; recompute digest and set enabled/next_run_at, no immediate run. Stale/ineligible 409; legacy API unchanged.
 
 - #813 candidate POST /v1/requirement-schedules/{schedule_id}/disable-reviewed (superuser) and /rename-reviewed (db_operator), required requirement_set_id, expected_name, expected_active_version_id (nullable); rename additionally new_name. Stale/owned/state conflict 409; returns disabled metadata. No batch cancellation or recurrence changes; legacy unchanged.
+
+- #813 candidate authenticated GET /v1/requirement-schedules/{schedule_id}/runs/{batch_run_id}/summary and /items?limit=20&offset=0. Validate scope, bounded item page and explicit projections; artifact_evidence_recorded only, no path/hash/remote job ID. Missing 404, sanitized failure 500. Legacy detail unchanged.

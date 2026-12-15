@@ -145,3 +145,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - #813 reviewed enablement is code only; no actual SQL/TLS/SELECT-only or Worker validation. Digest binds named refs, not secret registry contents; later source updates not frozen. No manual run; existing Worker may claim after actual enablement. Disablement and real acceptance separate.
 
 - #813 stop future claims does not cancel already materialized work; due time may advance between review and disable. No live SQL locking, browser or Worker acceptance. Legacy API unchanged.
+
+- #813 batch monitor displays durable API states, not worker heartbeat, file verification or atomic batch/item snapshot. No automatic recovery or cancellation; real browser/SQL remains pending.

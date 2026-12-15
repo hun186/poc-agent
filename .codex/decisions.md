@@ -150,3 +150,5 @@
 - #813 separate schedule enable review binds exact approved version, current SQL source/Set/snapshot/Profile and refs; explicit superuser confirmation, no retry or manual run. Existing legacy APIs unchanged; independent disablement and live gates remain.
 
 - #813 reviewed disable and rename distinct permissions/actions; no cancellation, no need for healthy upstream to disable. Exact Set/name/active state and Product guard; recurrence edits via separate draft/approval.
+
+- #813 scoped batch/item monitor read-only, bounded pages and metadata-only artifact evidence; avoid unbounded legacy run detail and exposing storage paths.
