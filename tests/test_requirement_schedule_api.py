@@ -219,3 +219,26 @@ def test_reviewed_schedule_approval_requires_superuser_and_exact_digest(monkeypa
     def stale(**kwargs):raise ValueError("schedule_approval_changed")
     monkeypatch.setattr(service.store,"guarded_approve_reviewed_version",stale)
     assert client.post(path,json=body).status_code==409
+
+def test_reviewed_schedule_enable_api_roles_and_digest(monkeypatch):
+    path="/v1/requirement-schedules/s";body={"review_sha256":"a"*64}
+    assert TestClient(app()).get(path+"/enable-review").status_code==401
+    for role in ("data_reader","db_operator"):
+        client=TestClient(app(role))
+        assert client.get(path+"/enable-review").status_code==403
+        assert client.post(path+"/enable-reviewed",json=body).status_code==403
+    value=app("superuser");service=value.dependency_overrides[schedule_service]();calls=[]
+    monkeypatch.setattr(service.store,"review_sql_schedule_enable",lambda sid:{"schedule_id":sid,**body},raising=False)
+    def enable(**kw):
+        calls.append(kw);return {"schedule_id":"s","enabled":True}
+    monkeypatch.setattr(service.store,"guarded_enable_reviewed_sql_schedule",enable,raising=False)
+    client=TestClient(value)
+    assert client.get(path+"/enable-review").json()=={"schedule_id":"s",**body}
+    assert client.post(path+"/enable-reviewed",json={**body,"enabled":True}).status_code==422
+    assert client.post(path+"/enable-reviewed",json={"review_sha256":"bad"}).status_code==422
+    assert not calls
+    assert client.post(path+"/enable-reviewed",json=body).status_code==200
+    assert {k:v for k,v in calls[0].items() if k!="now_utc"}=={**body,"schedule_id":"s","actor":"u"}
+    def stale(**kw):raise ValueError("schedule_enable_changed")
+    monkeypatch.setattr(service.store,"guarded_enable_reviewed_sql_schedule",stale)
+    assert client.post(path+"/enable-reviewed",json=body).status_code==409

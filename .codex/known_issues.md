@@ -141,3 +141,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - #813 recurrence version form supports configured model name but does not test model availability; basis read is not authorization until transaction recheck, no actual browser or control SQL validation. Unpaged existing version metadata list; no automatic retry.
 
 - #813 reviewed schedule approval is not schedule activation or live acceptance. Existing legacy approval remains unchanged; actual control SQL concurrency and browser acceptance pending.
+
+- #813 reviewed enablement is code only; no actual SQL/TLS/SELECT-only or Worker validation. Digest binds named refs, not secret registry contents; later source updates not frozen. No manual run; existing Worker may claim after actual enablement. Disablement and real acceptance separate.

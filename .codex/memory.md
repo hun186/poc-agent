@@ -126,3 +126,5 @@
 - #813 schedule recurrence draft candidate: disabled exact schedule/Set/active/latest version basis, Product ownership guard and SQL locks, all four existing recurrence modes, explicit form confirmation and no retry. Reuse canonical config/store/audit; no activation/approval/run or live model call. API/transaction/static/DOM tests submitted; exact-head CI/review/live pending.
 
 - #813 reviewed schedule approval candidate: separate superuser action, exact saved draft ID/config digest and previous active ID, disabled/no-due state and existing Product/schedule/version locks, reuse approval/retirement/audit. No activation/run; UI rereads and consumes confirmation, no retry. API/transaction/static/DOM tests submitted; CI/review/live pending.
+
+- #813 reviewed SQL schedule enable candidate: separate superuser read/digest POST locks approved active config, disabled/no-due, Product ownership, SQL source/Set/active snapshot and approved enabled Profile, named registry settings. Sets enabled/next_run_at/audit only; actual Worker may later claim due. No manual run/upstream connection, live enablement or deployment. Tests submitted; CI/review pending.

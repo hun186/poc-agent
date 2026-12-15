@@ -229,3 +229,57 @@ def test_reviewed_schedule_approval_rejects_changed_or_corrupt_basis(case,code):
         store.guarded_approve_reviewed_version(schedule_id="s",schedule_version_id="v",
             config_sha256=digest,expected_active_version_id=None,actor="u",now_utc=NOW)
     assert conn.commits==0 and conn.rollbacks==1 and not any("UPDATE " in sql for sql,_ in conn.cursor_value.calls)
+
+def _schedule_enable_rows():
+    import json
+    from data_ingestion.requirements.models import ImportProfileDocument
+    from data_ingestion.requirements.hashing import canonical_sha256
+    from tests.requirement_test_support import sample_profile
+    version=_reviewed_approval_version()
+    doc=ImportProfileDocument.model_validate(sample_profile("sql_rows")).model_dump(mode="json")
+    profile=("{}", "p","p",True,"pv","pv","p","sql_rows","authoritative_snapshot",json.dumps(doc),canonical_sha256(doc),"approved")
+    profile=(json.dumps({"connection_ref":"upstream","query_ref":"reviewed"}),*profile[1:])
+    return [None,None,("s","nightly","set",False,"v",None),
+            ("v",version[0],"approved",*version[2:]),("src","snap"),
+            None,None,("src","sql_query","authoritative_snapshot",True),("set","src","snap"),("snap","set"),profile]
+
+
+class _ScheduleEnableRegistry(Registry):
+    def __init__(self,connections,query_connection="upstream"):
+        super().__init__(connections);self.query_connection=query_connection;self.validated=[]
+    def query(self,ref):
+        assert ref=="reviewed";return {"connection_ref":self.query_connection,"sql":"SELECT fixture"}
+    def validate_named_connection(self,ref):self.validated.append(ref)
+
+
+def test_reviewed_schedule_enable_rechecks_digest_and_sets_next_due_only(monkeypatch):
+    from tests.requirement_test_support import ScriptedConnection
+    read=ScriptedConnection(one=_schedule_enable_rows());write=ScriptedConnection(one=_schedule_enable_rows())
+    registry=_ScheduleEnableRegistry([read,write]);store=ScheduleStore(registry,"control")
+    monkeypatch.setattr(store,"_drain_best_effort",lambda:None)
+    review=store.review_sql_schedule_enable("s")
+    assert read.commits==0 and read.rollbacks==1 and review["enabled"] is False
+    result=store.guarded_enable_reviewed_sql_schedule(schedule_id="s",review_sha256=review["review_sha256"],actor="u",now_utc=NOW)
+    assert result["enabled"] is True and result["next_run_at"]>NOW and result["schedule_version_id"]=="v"
+    assert write.commits==1 and write.rollbacks==0 and registry.validated==["upstream","upstream"]
+    calls=write.cursor_value.calls
+    assert "SET enabled=1,next_run_at=?" in calls[-2][0]
+    assert not any("requirement_batch_runs" in sql or "requirement_schedule_versions] SET" in sql for sql,_ in calls)
+
+
+@pytest.mark.parametrize("case,code",[("schedule_owned","requirement_product_owned_schedule"),("enabled","schedule_enable_ineligible"),
+    ("unapproved","schedule_enable_ineligible"),("source_owned","requirement_product_owned_source"),("snapshot_changed","schedule_draft_set_changed"),
+    ("profile_disabled","schedule_enable_ineligible"),("registry","schedule_enable_registry_invalid"),("digest","schedule_enable_changed")])
+def test_reviewed_schedule_enable_rejects_ineligible_or_stale(case,code):
+    from tests.requirement_test_support import ScriptedConnection
+    rows=_schedule_enable_rows()
+    if case=="schedule_owned":rows[0]=("task",)
+    if case=="enabled":rows[2]=(*rows[2][:3],True,*rows[2][4:])
+    if case=="unapproved":rows[3]=(*rows[3][:2],"draft",*rows[3][3:])
+    if case=="source_owned":rows[5]=("task",)
+    if case=="snapshot_changed":rows[8]=("set","src","other")
+    if case=="profile_disabled":rows[10]=(*rows[10][:3],False,*rows[10][4:])
+    conn=ScriptedConnection(one=rows);store=ScheduleStore(_ScheduleEnableRegistry([conn],query_connection="other" if case=="registry" else "upstream"),"control")
+    with pytest.raises(ValueError,match=code):
+        store.guarded_enable_reviewed_sql_schedule(schedule_id="s",review_sha256="a"*64,actor="u",now_utc=NOW)
+    assert conn.commits==0 and conn.rollbacks==1 and not any("UPDATE " in sql for sql,_ in conn.cursor_value.calls)

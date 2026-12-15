@@ -84,3 +84,7 @@ Read a disabled schedule and its saved versions, then set IANA timezone, model, 
 ## Reviewed schedule version approval (candidate)
 
 Choose the draft in schedule inventory and explicitly reread the actual schedule and saved version. The separate superuser approval binds the version identity/digest and previously active version, and rechecks disabled/no-due state, draft status, Product ownership and canonical persisted configuration under the existing lock order. Approval follows existing retirement and audit behavior, leaves schedule disabled with no next run. No automatic activation or execution; reload after every attempt. Legacy approval API remains unchanged.
+
+## Reviewed SQL schedule enablement (candidate)
+
+Select the approved Active Version and read a separate superuser enablement review. The store locks and checks the disabled schedule, exact canonical approved config, non-Product source/Set/active snapshot, enabled authoritative SQL source and active approved SQL Profile, deterministic named registry references, then returns a digest over actual reviewed metadata. The enable POST recomputes this digest under locks and sets enabled/next_run_at using the existing recurrence and audit logic. No manual run or upstream query; once a real operator enables it, the existing Worker may claim due occurrences. Snapshot is not a permanent pin. Real TLS/SELECT-only identity, registry contents, Worker health and browser acceptance are not certified; legacy API unchanged.
