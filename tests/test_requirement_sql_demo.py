@@ -40,8 +40,14 @@ def test_demo_sql_and_business_excel_normalize_identically():
         def execute(self, statement):
             assert statement == query["sql"]
 
-        def fetchall(self):
-            return [values]
+        def __init__(self):
+            self.pending = iter([values])
+
+        def fetchone(self):
+            return next(self.pending, None)
+
+        def close(self):
+            pass
 
     class Connection:
         closed = False
@@ -58,8 +64,8 @@ def test_demo_sql_and_business_excel_normalize_identically():
         def query(self, ref):
             return registry["queries"][ref]
 
-        def open_named_connection(self, ref):
-            assert ref == "requirement_upstream"
+        def open_named_connection(self, ref, *, login_timeout):
+            assert ref == "requirement_upstream" and login_timeout == 10
             return connection
 
     sql_profile = ImportProfileDocument.model_validate(sql_doc)

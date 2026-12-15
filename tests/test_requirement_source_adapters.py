@@ -39,8 +39,58 @@ def test_sql_driver_failure_is_stable_and_connection_closes():
     connection=Connection()
     class Registry:
         def query(self, ref): return {"connection_ref":"safe","sql":"SELECT reviewed"}
-        def open_named_connection(self, ref): return connection
+        def open_named_connection(self, ref, *, login_timeout): return connection
     profile=ImportProfileDocument.model_validate({**sample_profile("json"),"format":"sql_rows"})
     with pytest.raises(RuntimeError, match="^sql_read_error$") as caught:
         acquire_source({"source_type":"sql_query","source_config":{"connection_ref":"safe","query_ref":"reviewed"}},profile,registry=Registry())
     assert "do-not-leak" not in str(caught.value) and connection.closed
+
+
+@pytest.mark.parametrize("headers,rows,max_rows,byte_cap,reason", [
+    (["ITEMNO"], [["A"], ["B"]], 1, 1000, "sql_source_row_limit"),
+    (["ITEMNO"], [["A" * 100]], 10, 20, "sql_source_byte_limit"),
+    (["ITEMNO", "itemno "], [["A", "B"]], 10, 1000, "sql_source_invalid_headers"),
+    ([], [], 10, 1000, "sql_source_invalid_headers"),
+    (["ITEMNO"], [["A"]], 1, 1000, None),
+    (["ITEMNO"], [], 1, 1000, None),
+])
+def test_bounded_sql_read_never_returns_partial(monkeypatch, headers, rows, max_rows, byte_cap, reason):
+    from data_ingestion.requirements import source_adapters as adapters
+    monkeypatch.setattr(adapters, "SQL_MAX_BYTES", byte_cap)
+    class Cursor:
+        description = [(name,) for name in headers]
+        closed = False
+        def __init__(self):
+            self.pending = iter(rows)
+        def execute(self, sql):
+            assert sql == "SELECT reviewed"
+        def fetchone(self):
+            return next(self.pending, None)
+        def close(self):
+            self.closed = True
+    cursor = Cursor()
+    class Connection:
+        closed = False
+        timeout = 0
+        def cursor(self):
+            assert self.timeout == 30
+            return cursor
+        def close(self):
+            self.closed = True
+    connection = Connection()
+    class Registry:
+        def query(self, ref):
+            return {"connection_ref": "safe", "sql": "SELECT reviewed"}
+        def open_named_connection(self, ref, *, login_timeout):
+            assert login_timeout == 10
+            return connection
+    source = {"source_type":"sql_query","source_config":{"connection_ref":"safe","query_ref":"reviewed"}}
+    profile = ImportProfileDocument.model_validate(sample_profile("sql_rows"))
+    if reason:
+        with pytest.raises(adapters.SqlSourceReadError, match="^sql_read_error$") as exc:
+            acquire_source(source, profile, registry=Registry(), max_rows=max_rows)
+        assert exc.value.reason == reason
+    else:
+        result = acquire_source(source, profile, registry=Registry(), max_rows=max_rows)
+        assert len(result.rows) == len(rows)
+    assert cursor.closed and connection.closed
