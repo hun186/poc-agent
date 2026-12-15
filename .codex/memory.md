@@ -128,3 +128,5 @@
 - #813 integration candidate: reviewed enable GET/POST requires local API refresh flag true and nonempty source config; 409 before store call, independent real Worker consistency still mandatory. No change to default-off/legacy claims or actual runtime. API/DOM tests submitted, CI/review pending.
 
 - #813 strict-reader probe candidate extends existing real adapter parity CLI with opt-in strict private TLS policy and bounded read-only effective permission allowlists at server/database/schema/demo object. No DDL/DML test or live call performed here; independent DBA/Worker identity and actual TLS still required. CI/review pending.
+
+- #837 VERIFIED MERGED e6eb03fc38571ae1050a023b8f4fbab9b01b6693, 5/5 workflows, 6/6 checks, 461 Product PASS, CLEAN 7741456003, receipt 7741517026. #813 managed same-host Worker initialized-mode evidence candidate: actual importer startup marker boot/PID/start, existing identity recheck, fail closed reviewed enable GET/POST on missing/off/stale; no heartbeat/other-host or config equality claim, legacy unchanged. CI/review pending.

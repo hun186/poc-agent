@@ -160,3 +160,5 @@
 - #813 fail closed at reviewed SQL enable when API refresh pilot configuration absent/invalid; retain legacy default-off behavior and explicitly require independent real Worker consistency. Durable per-schedule freshness enforcement remains a separate design question.
 
 - #813 strict demo reader probe is opt-in, no unsafe write-test or automatic privilege changes; fixed effective-permission scopes with conservative allowlists and canonical parity. Keep non-strict test compatibility.
+
+- #813 observe actual managed continuous worker initialized mode, not /proc environment or API flag inference; boot/PID/start fence with safe marker, no automatic changes, legacy claims unchanged.

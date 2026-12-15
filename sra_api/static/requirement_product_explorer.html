@@ -218,7 +218,7 @@
         <label class="sql-confirm"><input id="scheduleEnableConfirm" type="checkbox" disabled> 已審閱目前設定，並確認所有 Schedule Worker 的更新模式一致；明確同意啟用自動排程</label>
         <button id="scheduleEnableCommit" type="button" disabled>啟用所審閱排程</button>
         <p id="scheduleEnableMessage" role="status" aria-live="polite">尚未審閱。</p>
-        <p class="hint">API 必須已設定 SQL 自動更新模式；操作前仍須獨立確認所有 Schedule Worker 均已升級並使用相同設定。連線參照驗證並非實際 TLS、SQL 權限或 Worker 健康檢查。送出後請重新讀取排程及下次執行時間；不自動重送。啟用快照不永久固定後續更新。</p>
+        <p class="hint">API 必須已設定 SQL 自動更新模式，並核對本機受管理 Schedule Worker 的實際啟動模式；操作前仍須獨立確認所有其他 Worker 均已升級並使用相同設定。本機觀測不代表 Worker 心跳或跨主機一致性。連線參照驗證並非實際 TLS、SQL 權限或 Worker 健康檢查。送出後請重新讀取排程及下次執行時間；不自動重送。啟用快照不永久固定後續更新。</p>
         <h3>停用或更名所選排程</h3>
         <p class="hint">停用需要 superuser，僅停止後續自動派工；已建立或執行中的批次不取消。更名需要 db_operator 且排程已停用。週期修改請使用獨立版本草稿。</p>
         <button id="scheduleMaintainRead" type="button">重新讀取排程狀態</button>

@@ -175,3 +175,5 @@
 - #813 reviewed enable-review and enable-reviewed require API REQUIREMENT_SCHEDULE_SQL_REFRESH_ENABLED=true and nonempty REQUIREMENT_SOURCE_CONFIG_FILE; 409 schedule_refresh_not_configured or schedule_refresh_config_invalid before store call. GET adds api_refresh_configured=true (local declaration, not digest). Legacy/disable routes unchanged.
 
 - #813 CLI check_requirement_demo_source --strict-reader: requires encrypted connection with certificate validation configured, conservative scoped effective-permission metadata, then existing three-row parity. Exit failure before data read on failed metadata. No API change.
+
+- #813 reviewed SQL enable GET/POST additionally requires local_worker_refresh_observed startup observation; 409 schedule_refresh_worker_unverified before store call when absent/off/stale. GET adds boolean; no PID/paths. Existing legacy/disable routes unchanged.

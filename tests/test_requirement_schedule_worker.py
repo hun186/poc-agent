@@ -399,3 +399,14 @@ def test_schedule_worker_import_graph_excludes_execution_dependencies():
         for imported in imports for prohibited in prohibited_modules
     )
     assert referenced_names.isdisjoint(prohibited_symbols)
+
+def test_continuous_worker_publishes_actual_mode_but_once_does_not(monkeypatch):
+    from types import SimpleNamespace
+    calls=[]
+    monkeypatch.setattr(cli,"publish_refresh_mode",lambda root,sql_refresh:calls.append(sql_refresh))
+    monkeypatch.setattr(cli,"run_schedule_worker",lambda worker:None)
+    for importer in (None,object()):
+        worker=SimpleNamespace(importer=importer,run_once=lambda:None)
+        assert cli.main(["schedule-worker"],schedule_worker_factory=lambda:worker)==0
+        assert cli.main(["schedule-worker","--once"],schedule_worker_factory=lambda:worker)==0
+    assert calls==[False,True]

@@ -221,6 +221,7 @@ def test_reviewed_schedule_approval_requires_superuser_and_exact_digest(monkeypa
     assert client.post(path,json=body).status_code==409
 
 def test_reviewed_schedule_enable_api_roles_and_digest(monkeypatch):
+    monkeypatch.setattr("sra_api.routers.requirement_schedules.local_sql_refresh_worker_observed",lambda root: True)
     monkeypatch.setenv("REQUIREMENT_SCHEDULE_SQL_REFRESH_ENABLED","true")
     monkeypatch.setenv("REQUIREMENT_SOURCE_CONFIG_FILE","fixture.json")
     path="/v1/requirement-schedules/s";body={"review_sha256":"a"*64}
@@ -235,7 +236,7 @@ def test_reviewed_schedule_enable_api_roles_and_digest(monkeypatch):
         calls.append(kw);return {"schedule_id":"s","enabled":True}
     monkeypatch.setattr(service.store,"guarded_enable_reviewed_sql_schedule",enable,raising=False)
     client=TestClient(value)
-    assert client.get(path+"/enable-review").json()=={"schedule_id":"s",**body,"api_refresh_configured":True}
+    assert client.get(path+"/enable-review").json()=={"schedule_id":"s",**body,"api_refresh_configured":True,"local_worker_refresh_observed":True}
     assert client.post(path+"/enable-reviewed",json={**body,"enabled":True}).status_code==422
     assert client.post(path+"/enable-reviewed",json={"review_sha256":"bad"}).status_code==422
     assert not calls
@@ -336,6 +337,7 @@ def test_operator_triage_is_conservative_and_read_only():
     assert _operator_batch_triage({"state":"future_unknown"})=="manual_evidence_review"
 
 def test_reviewed_sql_enable_local_configuration_fence(monkeypatch):
+    monkeypatch.setattr("sra_api.routers.requirement_schedules.local_sql_refresh_worker_observed",lambda root: True)
     path="/v1/requirement-schedules/s";body={"review_sha256":"a"*64}
     value=app("superuser");store=value.dependency_overrides[schedule_service]().store
     calls=[]
@@ -355,5 +357,24 @@ def test_reviewed_sql_enable_local_configuration_fence(monkeypatch):
     monkeypatch.setenv("REQUIREMENT_SOURCE_CONFIG_FILE","fixture.json")
     assert client.get(path+"/enable-review").json()["api_refresh_configured"] is True
     monkeypatch.setenv("REQUIREMENT_SCHEDULE_SQL_REFRESH_ENABLED","false")
+    assert client.post(path+"/enable-reviewed",json=body).status_code==409
+    assert calls==["review"]
+
+def test_reviewed_enable_requires_current_worker_mode_on_both_reads_and_writes(monkeypatch):
+    path="/v1/requirement-schedules/s";body={"review_sha256":"a"*64}
+    monkeypatch.setenv("REQUIREMENT_SCHEDULE_SQL_REFRESH_ENABLED","true")
+    monkeypatch.setenv("REQUIREMENT_SOURCE_CONFIG_FILE","fixture.json")
+    value=app("superuser");store=value.dependency_overrides[schedule_service]().store
+    calls=[];ready=[False]
+    monkeypatch.setattr("sra_api.routers.requirement_schedules.local_sql_refresh_worker_observed",lambda root:ready[0])
+    monkeypatch.setattr(store,"review_sql_schedule_enable",lambda sid:calls.append("review") or body,raising=False)
+    monkeypatch.setattr(store,"guarded_enable_reviewed_sql_schedule",lambda **kw:calls.append("enable") or {"enabled":True},raising=False)
+    client=TestClient(value)
+    for response in (client.get(path+"/enable-review"),client.post(path+"/enable-reviewed",json=body)):
+        assert response.status_code==409 and response.json()=={"detail":{"code":"schedule_refresh_worker_unverified"}}
+    assert not calls
+    ready[0]=True
+    assert client.get(path+"/enable-review").json()["local_worker_refresh_observed"] is True
+    ready[0]=False
     assert client.post(path+"/enable-reviewed",json=body).status_code==409
     assert calls==["review"]

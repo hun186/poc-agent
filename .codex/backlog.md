@@ -153,3 +153,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - #813 reviewed enable local config fence candidate; exact-head CI/review and independent actual Worker configuration and SQL readiness pending.
 
 - #813 strict-reader CLI candidate; actual authorized SQL metadata/TLS/DBA and Worker validation pending, no deployment.
+
+- #813 managed same-host Worker mode candidate; exact-head CI/review and actual all-worker/SQL/Word acceptance pending.
