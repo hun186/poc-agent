@@ -281,11 +281,13 @@ def test_bounded_schedule_batch_monitor_is_scoped_and_redacted(monkeypatch):
     client=TestClient(value)
     summary=client.get(path+"/summary")
     assert summary.status_code==200 and summary.json()["snapshot_id"]=="snap"
+    assert summary.json()["operator_triage"]=="inspect_failed_items"
     assert "private" not in summary.text and "items" not in summary.json()
     assert calls[-1]=={"schedule_id":"s","batch_run_id":"b","include_items":False}
     result=client.get(path+"/items?limit=20&offset=20")
     assert result.status_code==200 and result.json()["items"][0]["artifact_evidence_recorded"] is True
     assert "private" not in result.text and "artifact_sha256" not in result.json()["items"][0]
+    assert result.json()["items"][0]["operator_triage"]=="manual_evidence_review"
     assert calls[-1]=={"schedule_id":"s","batch_run_id":"b","limit":20,"offset":20}
     n=len(calls)
     assert client.get("/v1/requirement-schedules/other/runs/b/items").status_code==404
@@ -295,3 +297,38 @@ def test_bounded_schedule_batch_monitor_is_scoped_and_redacted(monkeypatch):
     def fail(**kw):raise RuntimeError("private driver")
     monkeypatch.setattr(store,"list_batch_run_items",fail)
     assert client.get(path+"/items").json()=={"detail":{"code":"persistence_error"}}
+
+def test_operator_triage_is_conservative_and_read_only():
+    from sra_api.routers.requirement_schedules import _operator_item_triage, _operator_batch_triage
+    selected={"selection_status":"selected"}
+    for state in ("handoff_pending","submitting","pending","running","reconciling"):
+        assert _operator_item_triage({**selected,"execution_state":state})=="observe_existing_work"
+    cases={
+        "authentication_failed":"authorization_review","authorization_failed":"authorization_review",
+        "semantic_conflict":"identity_contract_review","internal_contract_violation":"identity_contract_review",
+        "artifact_invalid":"artifact_review","artifact_publication_failed":"artifact_review",
+        "deadline_exceeded":"deadline_review","transport_ambiguous":"original_handoff_review",
+        "remote_unavailable":"original_handoff_review","reconciliation_unknown":"original_handoff_review",
+        "remote_execution_failed":"remote_failure_review","persistence_failed":"persistence_review",
+        "unknown":"manual_evidence_review",None:"manual_evidence_review",
+    }
+    for state in ("failed","recovery_required"):
+        for error,expected in cases.items():
+            assert _operator_item_triage({**selected,"execution_state":state,"error_code":error})==expected
+    completed={**selected,"execution_state":"completed","remote_job_state":"completed",
+               "artifact_evidence_recorded":True,"artifact_reconciled_at":"2027-01-01","error_code":None}
+    assert _operator_item_triage(completed)=="artifact_recorded"
+    for key in ("remote_job_state","artifact_evidence_recorded","artifact_reconciled_at"):
+        assert _operator_item_triage({**completed,key:None})=="manual_evidence_review"
+    skipped={"selection_status":"skipped","execution_state":"not_selected","expired_at_selection":False}
+    assert _operator_item_triage({**skipped,"selection_reason":"unchanged_since_seen"})=="policy_skip"
+    assert _operator_item_triage({**skipped,"selection_reason":"unchanged_since_success"})=="policy_skip"
+    assert _operator_item_triage({**skipped,"selection_reason":"expired_at_selection","expired_at_selection":True})=="deadline_review"
+    assert _operator_item_triage({**skipped,"selection_reason":"unknown"})=="manual_evidence_review"
+    assert _operator_item_triage({**selected,"execution_state":"expired","expired_before_handoff":True})=="deadline_review"
+    assert _operator_item_triage({"execution_state":"completed"})=="manual_evidence_review"
+    assert _operator_batch_triage({"state":"blocked_no_snapshot"})=="snapshot_review"
+    assert _operator_batch_triage({"state":"completed_with_failures"})=="inspect_failed_items"
+    assert _operator_batch_triage({"state":"completed"})=="inspect_recorded_results"
+    assert _operator_batch_triage({"state":"running"})=="observe_existing_work"
+    assert _operator_batch_triage({"state":"future_unknown"})=="manual_evidence_review"

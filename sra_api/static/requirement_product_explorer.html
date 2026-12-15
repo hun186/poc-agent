@@ -236,10 +236,11 @@
         <div id="scheduleBatchDetail" hidden>
           <h3>所選批次詳細狀態</h3>
           <pre id="scheduleBatchSummary" class="preview-diagnostics"></pre>
+          <p id="scheduleBatchTriage" class="hint" aria-live="polite"></p>
           <button id="scheduleItemLoad" type="button" disabled>讀取情報要項執行狀態</button>
-          <div class="scroll"><table><thead><tr><th>要項／版本</th><th>選取狀態</th><th>執行／遠端狀態</th><th>錯誤／期限</th><th>成果證據紀錄</th></tr></thead><tbody id="scheduleItemRows"></tbody></table></div>
+          <div class="scroll"><table><thead><tr><th>要項／版本</th><th>選取狀態</th><th>執行／遠端狀態</th><th>錯誤／期限</th><th>成果證據紀錄</th><th>處置指引（唯讀）</th></tr></thead><tbody id="scheduleItemRows"></tbody></table></div>
           <div class="pager"><button id="scheduleItemPrev" type="button" disabled>上一頁</button><span id="scheduleItemPage">第 1 頁</span><button id="scheduleItemNext" type="button" disabled>下一頁</button></div>
-          <p class="hint">成果證據紀錄僅代表已保存路徑及有效格式雜湊，不代表檔案仍存在、已驗證或可下載。需復原的項目不會在本區自動重送或重置。</p>
+          <p class="hint">成果證據紀錄僅代表已保存路徑及有效格式雜湊，不代表檔案仍存在、已驗證或可下載。處置指引只根據已保存狀態分類，不授權任何重送、重置或取消。保留 Schedule、Batch、Run Item 及 Requirement Version ID；請先核對原工作及證據，避免重複產製。</p>
         </div>
       </div>
       <p class="hint">每頁最多 20 筆，不推算總筆數，不自動輪詢。日期保留 API 原始時區表示；詳細版本與批次為分次查詢，不是原子快照。</p>

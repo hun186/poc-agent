@@ -159,3 +159,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - #831 verified merged (7740634095); reviewed disable/rename candidate pending CI/review. Batch monitoring, failure recovery and FULL_LIVE gates remain open.
 
 - #813 bounded batch monitor candidate prepared; CI/review pending. Recovery workflow and FULL_LIVE remain open.
+
+- #813 failure triage candidate; terminal recovery implementation and FULL_LIVE remain open. Existing #614/production gates unchanged.
