@@ -1,5 +1,8 @@
 # Architecture and Engineering Decisions — SRAF (compacted 2026-12-14)
 
+
+- #813: retain existing SQL_QUERY adapter and named reviewed registry; source principal SELECT-only, private local registry ignored; demo DDL manual and separate from control store. Preserve authoritative snapshot semantics, no silent stale or partial source on refresh failure. No production activation.
+- Exact prior active file preserved at `.codex/archive/decisions.md-20261215-pr812-pre-priority.md` (`0e0239d04bf0e1d6c5db91ddb72b55ffd4f0406b`); verified blob and decoded-content equality.
 ## Current Summary
 ### Core authority and trust
 

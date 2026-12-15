@@ -1,0 +1,11 @@
+{
+  "name": "Demo SQL requirement source",
+  "source_type": "sql_query",
+  "source_mode": "authoritative_snapshot",
+  "source_config": {
+    "connection_ref": "requirement_demo",
+    "query_ref": "requirement_demo_all"
+  },
+  "import_profile_id": "REPLACE_WITH_APPROVED_SQL_PROFILE_ID",
+  "enabled": false
+}

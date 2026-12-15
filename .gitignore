@@ -210,3 +210,6 @@ REQUIREMENT_E2E_PROVENANCE.json
 
 # Local airgap acceptance evidence (may include private report DOCX)
 /sraf-acceptance-results/
+
+# Deployment-local Requirement SQL registry and credentials
+/config/requirements/private/
