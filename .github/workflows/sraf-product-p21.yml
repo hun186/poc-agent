@@ -39,6 +39,8 @@ on:
       - 'sra_api/static/requirement_product_preview.js'
       - 'sra_api/static/requirement_sql_setup.js'
       - 'tests/requirement_sql_setup_flow.cjs'
+      - 'sra_api/static/requirement_sql_provision.js'
+      - 'tests/requirement_sql_provision_flow.cjs'
       - 'tests/requirement_product_preview_flow.cjs'
       - 'sra_api/static/editor.html'
       - 'sra_api/static/editor_bootstrap.js'
