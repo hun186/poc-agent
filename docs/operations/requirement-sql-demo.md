@@ -17,3 +17,7 @@ This is a test-only upstream source, not the existing Requirement control databa
 - Multi-item unattended FULL_LIVE E2E, recovery, retry policy and separate go-live authorization. ARC remains in maintenance; all #614 and deployment gates retained.
 
 The regression exercises mapping and SQL adapter contract using synthetic DB-API rows; it is not a live SQL test, a deployment, or proof of automated report completion.
+
+## Windows incremental package troubleshooting
+
+SQL scripts use exact reviewed LF bytes, just like shell scripts. Git text normalization can leave a clean status even when an old Windows checkout contains CRLF. Do not disable provenance or accept an arbitrary source difference. For the reported `config/requirements/demo/create_requirement_demo.sql` mismatch, compare raw bytes with the exact reviewed Git blob; restore only when the sole difference is CRLF-to-LF normalization. Existing worktrees may need this once even after the attributes fix. Rebuild the archive after repair; a failed build can leave an older archive at the output path. Robocopy does not honor `.gitignore`: explicitly exclude the private Requirement directory and credential files from staging. Ensure the canonical three-item workbook and seed tool are included regardless of age. No live deployment acceptance is implied.

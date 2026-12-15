@@ -530,3 +530,32 @@ def test_generated_policy_is_shared_with_operator_source_identity():
         assert not is_runtime_provenance_path(path)
     assert not is_generated_non_runtime_path("operator_e2e/requirement_e2e_support.py")
     assert is_runtime_provenance_path("operator_e2e/requirement_e2e_support.py")
+
+
+def test_sql_checkout_uses_exact_lf_even_with_windows_autocrlf(tmp_path):
+    from shared.runtime_provenance import source_equivalence
+    from tools.requirement_e2e_provenance import generate
+
+    repo, _ = _repo(tmp_path)
+    _git(repo, "config", "core.autocrlf", "true")
+    attributes = Path(__file__).resolve().parents[1] / ".gitattributes"
+    (repo / ".gitattributes").write_bytes(attributes.read_bytes())
+    path = "config/requirements/demo/create_requirement_demo.sql"
+    sql = repo / path
+    sql.parent.mkdir(parents=True)
+    expected = b"SELECT 1;\nSELECT 2;\n"
+    sql.write_bytes(expected)
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "SQL script LF policy")
+    reviewed = _git(repo, "rev-parse", "HEAD")
+    sql.unlink()
+    _git(repo, "checkout", reviewed, "--", path)
+    assert sql.read_bytes() == expected
+    output = tmp_path / "provenance.json"
+    generate(repo, reviewed, output)
+    assert next(item["sha256"] for item in json.loads(output.read_text())["runtime_files"]
+                if item["path"] == path) == hashlib.sha256(expected).hexdigest()
+    assert source_equivalence(expected, expected.replace(b"\n", b"\r\n"), path) is None
+    sql.write_bytes(b"SELECT 9;\nSELECT 2;\n")
+    with pytest.raises(RuntimeError, match="runtime_worktree_bytes_differ_from_reviewed_source"):
+        generate(repo, reviewed, output)

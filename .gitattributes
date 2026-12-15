@@ -1,5 +1,7 @@
 # Auto detect text files and perform LF normalization
 * text=auto
 *.sh text eol=lf
+# SQL scripts retain exact reviewed bytes across Windows and Linux checkouts.
+*.sql text eol=lf
 # Project memory is append-only; union merge prevents GitHub web-only conflicts.
 .codex/memory.md merge=union
