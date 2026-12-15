@@ -127,3 +127,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 ## Archived History (2026-12-15)
 
 - Exact pre-compaction known_issues: `.codex/archive/known_issues.md-20261215-pr822-pre-compaction.md` at archive commit `8f9acf6d9e5063ec85665ff661130efa9b6cc296`, blob `630ecd67e67e340164a9b2423dd980e26b34e5dd`; decoded text and Git blob equality independently verified before rewrite. Earlier archive links and full receipts remain inside this exact archive.
+
+- Reviewed first approval is not activation: strict live control DB concurrency/rollback, actual browser and authorization acceptance remain open. Existing legacy approval is not a digest-bound gate; new endpoint does not replace it.

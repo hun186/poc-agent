@@ -64,3 +64,8 @@ class SqlFirstImportBody(BaseModel):
     profile_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     source_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     source_config_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class ReviewedSqlProfileApprovalBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    profile_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")

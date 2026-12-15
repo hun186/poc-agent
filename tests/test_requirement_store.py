@@ -869,3 +869,69 @@ def test_candidate_diagnostic_stale_base_leaves_no_failed_audit_write():
         "import_runs] VALUES" in s or "import_run_rows] VALUES" in s
         for s, _ in connection.cursor_value.calls
     )
+
+
+def _reviewed_sql_profile_row():
+    doc = ImportProfileDocument.model_validate(sample_profile("sql_rows")).model_dump(mode="json")
+    digest = canonical_sha256(doc)
+    return ("pv", "p", 1, "sql_rows", "authoritative_snapshot", json.dumps(doc), digest, "draft")
+
+
+def test_reviewed_first_sql_profile_approval_locks_and_commits_exact_draft():
+    row = _reviewed_sql_profile_row()
+    connection = ScriptedConnection(one=[row, ("p", False, None)])
+    store = RequirementStore(ScriptedRegistry(connection), "control")
+    result = store.approve_reviewed_first_sql_profile("p", "pv", row[6], "admin")
+    assert result == {"profile_id": "p", "profile_version_id": "pv", "version_number": 1,
+                      "profile_sha256": row[6], "status": "approved",
+                      "active_version_id": "pv", "enabled": False}
+    calls = connection.cursor_value.calls
+    assert len(calls) == 4
+    assert "UPDLOCK,HOLDLOCK" in calls[0][0] and calls[0][1] == ("pv",)
+    assert "UPDLOCK,HOLDLOCK" in calls[1][0] and calls[1][1] == ("p",)
+    assert "status='approved'" in calls[2][0] and calls[2][1][-1] == "pv"
+    assert "active_version_id=?" in calls[3][0] and calls[3][1][0] == "pv"
+    assert "enabled=0" in calls[3][0] and "active_version_id IS NULL" in calls[3][0]
+    assert connection.commits == 1 and connection.rollbacks == 0 and connection.closed
+
+
+@pytest.mark.parametrize("field,value,expected", [
+    (0, "other", "profile_version_not_found"),
+    (1, "other", "profile_version_not_found"),
+    (3, "json", "sql_profile_review_ineligible"),
+    (4, "upsert_delta", "sql_profile_review_ineligible"),
+    (5, "{}", "sql_profile_review_changed"),
+    (6, "b" * 64, "sql_profile_review_changed"),
+    (7, "approved", "sql_profile_review_ineligible"),
+    (7, "retired", "sql_profile_review_ineligible"),
+])
+def test_reviewed_sql_profile_approval_rejects_changed_or_ineligible_version(field, value, expected):
+    original = _reviewed_sql_profile_row()
+    row = list(original)
+    row[field] = value
+    connection = ScriptedConnection(one=[tuple(row)])
+    store = RequirementStore(ScriptedRegistry(connection), "control")
+    with pytest.raises((KeyError, ValueError), match=expected):
+        store.approve_reviewed_first_sql_profile("p", "pv", original[6], "admin")
+    assert len(connection.cursor_value.calls) == 1
+    assert connection.commits == 0 and connection.rollbacks == 1 and connection.closed
+
+
+@pytest.mark.parametrize("profile", [("p", True, None), ("p", False, "old"), ("p", True, "old")])
+def test_reviewed_sql_profile_approval_never_replaces_active_or_enables_profile(profile):
+    row = _reviewed_sql_profile_row()
+    connection = ScriptedConnection(one=[row, profile])
+    store = RequirementStore(ScriptedRegistry(connection), "control")
+    with pytest.raises(ValueError, match="sql_profile_review_ineligible"):
+        store.approve_reviewed_first_sql_profile("p", "pv", row[6], "admin")
+    assert len(connection.cursor_value.calls) == 2
+    assert connection.commits == 0 and connection.rollbacks == 1 and connection.closed
+
+
+def test_reviewed_sql_profile_approval_rolls_back_on_second_update_failure():
+    row = _reviewed_sql_profile_row()
+    connection = ScriptedConnection(one=[row, ("p", False, None)], fail_on="SET active_version_id")
+    store = RequirementStore(ScriptedRegistry(connection), "control")
+    with pytest.raises(RuntimeError, match="persistence_error"):
+        store.approve_reviewed_first_sql_profile("p", "pv", row[6], "admin")
+    assert connection.commits == 0 and connection.rollbacks == 1 and connection.closed
