@@ -115,3 +115,18 @@ class ScheduleAuditEvent:
     schedule_version_id: str | None
     payload: dict[str, Any]
     created_at: datetime
+
+
+@dataclass(frozen=True)
+class RefreshedOccurrence:
+    """Internal admission expectation, not a public authorization or freshness proof."""
+    schedule_id: str
+    schedule_version_id: str
+    persisted_due: datetime
+    scheduled_for: datetime
+    source_id: str
+    snapshot_id: str
+    import_run_id: str
+    profile_version_id: str
+    profile_sha256: str
+    source_config_sha256: str
