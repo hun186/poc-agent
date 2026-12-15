@@ -151,3 +151,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - #813 #827–#835 merged; Web schedule list/draft/version approval/enable/disable/rename, bounded monitor and failure triage, retrospective SQL batch artifact verifier. Open: actual terminal recovery safety design, strict SQL/TLS/SELECT-only runtime account, homogeneous pilot Worker mode, real browser and authorized three-item FULL_LIVE including freshness/claim/Word/reconciliation, packaging/release/production gates. Cap 10 per turn, preserve #614 HOLD. No actual control mutation or deployment authorization.
 
 - #813 reviewed enable local config fence candidate; exact-head CI/review and independent actual Worker configuration and SQL readiness pending.
+
+- #813 strict-reader CLI candidate; actual authorized SQL metadata/TLS/DBA and Worker validation pending, no deployment.

@@ -221,6 +221,13 @@ class SqlRegistry:
         parts.extend((f"Encrypt={'yes' if config.get('encrypt', True) else 'no'}", f"TrustServerCertificate={'yes' if config.get('trust_server_certificate', False) else 'no'}"))
         return ";".join(parts)
 
+    def require_private_source_strict_tls(self) -> None:
+        """Require the isolated private source's explicit certificate validation policy."""
+        config = self._document.get("connections", {}).get(_UPSTREAM_CONNECTION, {})
+        if (not self._private_source_loaded or config.get("encrypt") is not True
+                or config.get("trust_server_certificate") is not False):
+            raise ValueError("strict_tls_required")
+
     def validate_named_connection(self, name: str) -> None:
         """Validate all deterministic named-connection settings without connecting."""
         self._connection_string(name)
