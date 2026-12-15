@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
+from .hashing import canonical_sha256
 from .models import ImportProfileDocument, RowDiagnostic, SourceMode
 from .profile import normalize_rows
 from .source_adapters import acquire_source
@@ -165,6 +166,10 @@ class RequirementImportService:
             source, version, acquired, candidate, actor,
             expected_base_snapshot_id=snapshot,
         )
-        if result.get("status") != "committed" or not result.get("snapshot_id"):
+        if (result.get("status") != "committed" or not result.get("snapshot_id")
+                or not result.get("import_run_id")):
             raise RuntimeError("sql_refresh_not_committed")
-        return result
+        return {**result, "source_id": source_id,
+                "profile_version_id": version["profile_version_id"],
+                "profile_sha256": version["profile_sha256"],
+                "source_config_sha256": canonical_sha256(source["source_config"])}

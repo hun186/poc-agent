@@ -24,6 +24,15 @@ class TxConnection:
             self.current=[("internal-1","rv-2",2,9,None,"EXTERNAL-99")]
         elif "SELECT last_seen_requirement_version_id" in sql:
             self.current=self.checkpoints.get(params[1])
+        elif "SELECT execution_state,COUNT(*)" in sql:
+            assert "selection_status='selected'" in sql and "GROUP BY execution_state" in sql
+            counts = {}
+            for item in self.pending_items:
+                if item[1] == params[0] and item[6] == "selected":
+                    counts[item[9]] = counts.get(item[9], 0) + 1
+            self.current = list(counts.items())
+        elif "UPDATE [sra_schedule].[requirement_batch_runs] SET success_count" in sql:
+            self.terminal_update = params
         elif "INSERT INTO [sra_schedule].[requirement_batch_runs]" in sql: self.pending_runs.append(params)
         elif "INSERT INTO [sra_schedule].[requirement_batch_run_items]" in sql: self.pending_items.append(params)
         elif "MERGE [sra_schedule].[requirement_schedule_item_state]" in sql: self.pending_checkpoints[params[1]]=(params[2],params[3])
@@ -57,6 +66,9 @@ def test_changed_only_uses_preupdate_checkpoint_and_no_snapshot_is_blocked():
     unchanged=TxConnection(checkpoints={"internal-1":("rv-2",2,None,None)})
     result=ScheduleStore(Registry([unchanged]),"db").materialize_run(schedule_id="s",trigger=TriggerIdentity("scheduled",NOW),now_utc=NOW,actor="w")
     assert result.run["selected_count"]==0 and result.items[0]["selection_reason"]=="unchanged_since_seen"
+    assert result.run["state"] == "completed"
+    assert unchanged.terminal_update[:4] == (0, 0, "completed", 0)
+    assert unchanged.terminal_update[-1] == result.run["batch_run_id"]
     empty=TxConnection(snapshot=None)
     blocked=ScheduleStore(Registry([empty]),"db").materialize_run(schedule_id="s",trigger=TriggerIdentity("scheduled",NOW),now_utc=NOW,actor="w")
     assert blocked.run["state"]=="blocked_no_snapshot" and blocked.run["phase1a_batch_id"] == "reqrun-" + blocked.run["batch_run_id"]

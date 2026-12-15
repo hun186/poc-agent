@@ -41,7 +41,7 @@ def test_refresh_reads_after_base_capture_and_never_commits_bad_source(monkeypat
             assert calls == ["base", "read"]
             assert kwargs == {"expected_base_snapshot_id": "base"}
             calls.append("commit")
-            return {"status": "committed", "snapshot_id": "fresh"}
+            return {"status": "committed", "snapshot_id": "fresh", "import_run_id": "run-fresh"}
     def read(*args, **kwargs):
         calls.append("read")
         return acquired(rows)
@@ -52,7 +52,10 @@ def test_refresh_reads_after_base_capture_and_never_commits_bad_source(monkeypat
             importer.refresh_sql_source("s", actor="worker")
         assert calls == ["base", "read"]
     else:
-        assert importer.refresh_sql_source("s", actor="worker")["snapshot_id"] == "fresh"
+        result = importer.refresh_sql_source("s", actor="worker")
+        assert result["snapshot_id"] == "fresh" and result["import_run_id"] == "run-fresh"
+        assert result["source_id"] == "s" and result["profile_version_id"] == "pv"
+        assert result["source_config_sha256"] == service.canonical_sha256(SOURCE["source_config"])
         assert calls == ["base", "read", "commit"]
 
 

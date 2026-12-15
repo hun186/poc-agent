@@ -1,0 +1,80 @@
+"""Exact-refresh admission transaction tests, not a live SQL or worker test."""
+from datetime import datetime, timezone, timedelta
+from dataclasses import replace
+import json
+
+import pytest
+
+from data_ingestion.requirements.hashing import canonical_sha256
+from requirement_scheduler.models import RefreshedOccurrence
+from requirement_scheduler.store import ScheduleStore
+from tests.requirement_test_support import ScriptedConnection, ScriptedRegistry
+
+NOW = datetime(2026, 12, 15, tzinfo=timezone.utc)
+CONFIG = {"connection_ref": "upstream", "query_ref": "reviewed"}
+BINDING = RefreshedOccurrence("s", "sv", NOW, NOW, "src", "snap-fresh", "run-fresh",
+                              "pv", "a" * 64, canonical_sha256(CONFIG))
+RECURRENCE = json.dumps({"recurrence": {"kind": "daily", "local_time": "00:00:00"}})
+DUE = ("s", "sv", NOW, "UTC", RECURRENCE, "all_active")
+
+
+def claim(connection, binding=BINDING):
+    return ScheduleStore(ScriptedRegistry(connection), "control").claim_due(
+        now_utc=NOW, actor="worker", expected_refresh=binding)
+
+
+@pytest.mark.parametrize("mode", ["no_due", "wrong_schedule", "wrong_version", "wrong_due",
+                                  "wrong_occurrence", "missing_binding", "config_changed",
+                                  "already_materialized", "snapshot_changed"])
+def test_refreshed_claim_rejects_drift_without_run_or_advance(mode):
+    binding = BINDING
+    due = DUE
+    if mode == "no_due":
+        due = None
+    if mode == "wrong_schedule":
+        binding = replace(binding, schedule_id="other")
+    if mode == "wrong_version":
+        binding = replace(binding, schedule_version_id="other")
+    if mode == "wrong_due":
+        binding = replace(binding, persisted_due=NOW - timedelta(days=1))
+    if mode == "wrong_occurrence":
+        binding = replace(binding, scheduled_for=NOW - timedelta(days=1))
+    config_row = None if mode == "missing_binding" else (json.dumps(
+        {"connection_ref": "changed", "query_ref": "reviewed"} if mode == "config_changed" else CONFIG),)
+    connection = ScriptedConnection(one=[
+        due, None, None, config_row,
+        ("existing",) if mode == "already_materialized" else None,
+        ("newer",) if mode == "snapshot_changed" else ("snap-fresh",),
+    ])
+    with pytest.raises(ValueError, match="^sql_refresh_occurrence_conflict$"):
+        claim(connection, binding)
+    assert connection.commits == 0 and connection.rollbacks == 1 and connection.closed
+    assert all(not sql.lstrip().startswith(("INSERT", "UPDATE", "MERGE", "DELETE"))
+               for sql, _ in connection.cursor_value.calls)
+
+
+def test_refreshed_claim_binds_exact_snapshot_and_existing_version_in_same_transaction():
+    connection = ScriptedConnection(one=[DUE, None, None, (json.dumps(CONFIG),),
+                                         None, ("snap-fresh",), None],
+                                    many=[[("req", "rv", 1, 1, None, "ITEM-1")]])
+    result = claim(connection)
+    assert result["scheduled_for"] == NOW and result["next_run_at"] == NOW + timedelta(days=1)
+    assert connection.commits == 1 and connection.rollbacks == 0
+    calls = connection.cursor_value.calls
+    sql, params = next((s, p) for s, p in calls if "SELECT src.source_config_json" in s)
+    assert params == ("s", "src", "pv", "a" * 64, "snap-fresh", "run-fresh")
+    for marker in ("UPDLOCK,HOLDLOCK", "ir.status='committed'", "src.enabled=1",
+                   "sn.snapshot_id=?", "pv.status='approved'", "ir.rejected_count=0"):
+        assert marker in sql
+    run = next(p for s, p in calls if s.startswith("INSERT") and "[requirement_batch_runs]" in s)
+    assert run[6] == "snap-fresh"
+    item = next(p for s, p in calls if s.startswith("INSERT") and "[requirement_batch_run_items]" in s)
+    assert item[3] == "rv"
+    assert any(s.startswith("UPDATE") and "SET next_run_at" in s for s, _ in calls)
+
+
+def test_refreshed_claim_does_not_bypass_product_ownership():
+    connection = ScriptedConnection(one=[DUE, ("product-task",)])
+    with pytest.raises(ValueError, match="requirement_product_owned_schedule"):
+        claim(connection)
+    assert connection.rollbacks == 1 and connection.commits == 0

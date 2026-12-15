@@ -14,7 +14,9 @@ from .migrations import (
     read_catalog,
     validate_catalog_evidence, validate_schema_name, validation_queries,
 )
-from .models import MaterializedRun, RecurrenceSpec, RunPolicy, ScheduleAuditEvent, ScheduleVersionCreate, TriggerIdentity
+from data_ingestion.requirements.hashing import canonical_sha256
+
+from .models import RefreshedOccurrence, MaterializedRun, RecurrenceSpec, RunPolicy, ScheduleAuditEvent, ScheduleVersionCreate, TriggerIdentity
 from .lease import CONTROL_DOMAIN, LeaseProof, new_lease_token
 from .recurrence import next_occurrence
 from .recurrence import coalesce_latest
@@ -56,6 +58,7 @@ def _safe_error(exc: Exception) -> Exception:
         "requirement_task_update_incomplete", "requirement_task_version_invalid",
         "requirement_product_owned_schedule",
         "requirement_product_input_incomplete",
+        "sql_refresh_occurrence_conflict",
     }: return exc
     return RuntimeError("persistence_error")
 
@@ -2943,7 +2946,7 @@ class ScheduleStore:
         finally:
             connection.close()
 
-    def claim_due(self, *, now_utc: datetime, actor: str):
+    def claim_due(self, *, now_utc: datetime, actor: str, expected_refresh: RefreshedOccurrence | None = None):
         """Claim at most one latest due occurrence and advance it atomically."""
         connection = self._connect()
         race_identity = None
@@ -2951,10 +2954,20 @@ class ScheduleStore:
             c = connection.cursor()
             c.execute(f"SELECT TOP 1 s.schedule_id,s.active_version_id,s.next_run_at,v.timezone,v.recurrence_json,v.run_policy FROM {self.t}.[requirement_schedules] s WITH (UPDLOCK,HOLDLOCK) JOIN {self.t}.[requirement_schedule_versions] v WITH (UPDLOCK,HOLDLOCK) ON v.schedule_version_id=s.active_version_id WHERE s.enabled=1 AND s.next_run_at<=? AND v.status='approved' ORDER BY s.next_run_at,s.schedule_id", now_utc)
             row = c.fetchone()
-            if row is None: connection.commit(); return None
+            if row is None:
+                if expected_refresh is not None:
+                    raise ValueError("sql_refresh_occurrence_conflict")
+                connection.commit(); return None
             schedule_id, version_id, persisted_due, timezone_name, recurrence_json, policy = row
             document = json.loads(recurrence_json); spec = RecurrenceSpec.validate(document.get("recurrence", document))
             latest, following = coalesce_latest(spec, timezone_name, persisted_due, now_utc)
+            if expected_refresh is not None:
+                if (schedule_id, version_id, persisted_due, latest) != (
+                    expected_refresh.schedule_id, expected_refresh.schedule_version_id,
+                    expected_refresh.persisted_due, expected_refresh.scheduled_for,
+                ):
+                    raise ValueError("sql_refresh_occurrence_conflict")
+                self._verify_refresh_binding_locked(c, expected_refresh)
             race_identity = (schedule_id, version_id, latest, following)
             materialized = self._materialize_locked(
                 c,
@@ -2965,13 +2978,14 @@ class ScheduleStore:
                 now_utc,
                 actor,
                 selection_time=latest,
+                **({"expected_snapshot_id": expected_refresh.snapshot_id} if expected_refresh is not None else {}),
             )
             run_id = materialized.run["batch_run_id"]
             c.execute(f"UPDATE {self.t}.[requirement_schedules] SET next_run_at=?,updated_by=?,updated_at=? WHERE schedule_id=? AND active_version_id=?", following, actor, now_utc, schedule_id, version_id); connection.commit()
             return {"batch_run_id": run_id, "schedule_id": schedule_id, "schedule_version_id": version_id, "scheduled_for": latest, "next_run_at": following}
         except Exception as exc:
             connection.rollback()
-            if race_identity is not None and _is_scheduled_occurrence_conflict(exc):
+            if expected_refresh is None and race_identity is not None and _is_scheduled_occurrence_conflict(exc):
                 schedule_id, version_id, latest, following = race_identity
                 read_connection = self._connect()
                 try:
@@ -2990,6 +3004,34 @@ class ScheduleStore:
             raise _safe_error(exc) from exc
         finally: connection.close()
 
+    def _verify_refresh_binding_locked(self, cursor, binding: RefreshedOccurrence) -> None:
+        """Recheck the exact committed import and active source/profile under claim locks."""
+        self._guard_low_level_schedule_mutation_locked(cursor, binding.schedule_id)
+        req = f"[{self.requirement_schema}]"
+        cursor.execute(
+            f"SELECT src.source_config_json FROM {self.t}.[requirement_schedules] sch WITH (HOLDLOCK) "
+            f"JOIN {req}.[requirement_sets] rs WITH (UPDLOCK,HOLDLOCK) ON rs.requirement_set_id=sch.requirement_set_id "
+            f"JOIN {req}.[requirement_sources] src WITH (UPDLOCK,HOLDLOCK) ON src.source_id=rs.source_id "
+            f"JOIN {req}.[import_profiles] p WITH (UPDLOCK,HOLDLOCK) ON p.profile_id=src.import_profile_id "
+            f"JOIN {req}.[import_profile_versions] pv WITH (HOLDLOCK) ON pv.profile_version_id=p.active_version_id AND pv.profile_id=p.profile_id "
+            f"JOIN {req}.[requirement_set_snapshots] sn WITH (HOLDLOCK) ON sn.snapshot_id=rs.active_snapshot_id AND sn.requirement_set_id=rs.requirement_set_id "
+            f"JOIN {req}.[import_runs] ir WITH (HOLDLOCK) ON ir.import_run_id=sn.import_run_id AND ir.source_id=src.source_id "
+            f"WHERE sch.schedule_id=? AND src.source_id=? AND src.enabled=1 "
+            f"AND src.source_type='sql_query' AND src.source_mode='authoritative_snapshot' "
+            f"AND p.enabled=1 AND pv.status='approved' AND pv.format='sql_rows' "
+            f"AND pv.source_mode='authoritative_snapshot' AND pv.profile_version_id=? AND pv.profile_sha256=? "
+            f"AND sn.snapshot_id=? AND sn.import_profile_version_id=pv.profile_version_id "
+            f"AND ir.import_run_id=? AND ir.import_profile_version_id=pv.profile_version_id "
+            f"AND ir.status='committed' AND ir.accepted_count>0 AND ir.row_count=ir.accepted_count AND ir.rejected_count=0 "
+            f"AND NOT EXISTS (SELECT 1 FROM {self.t}.[requirement_product_tasks] pt WITH (UPDLOCK,HOLDLOCK) WHERE pt.source_id=src.source_id) "
+            f"AND NOT EXISTS (SELECT 1 FROM {self.t}.[requirement_product_requests] pr WITH (UPDLOCK,HOLDLOCK) WHERE pr.source_id=src.source_id AND pr.operation='task_create')",
+            binding.schedule_id, binding.source_id, binding.profile_version_id,
+            binding.profile_sha256, binding.snapshot_id, binding.import_run_id,
+        )
+        row = cursor.fetchone()
+        if row is None or canonical_sha256(json.loads(row[0])) != binding.source_config_sha256:
+            raise ValueError("sql_refresh_occurrence_conflict")
+
     def _materialize_locked(
         self,
         c,
@@ -3001,6 +3043,7 @@ class ScheduleStore:
         actor: str,
         *,
         selection_time: datetime | None = None,
+        expected_snapshot_id: str | None = None,
     ) -> MaterializedRun:
         selection_at = selection_time or now_utc
         if selection_at.tzinfo is None:
@@ -3010,9 +3053,13 @@ class ScheduleStore:
         c.execute(f"SELECT batch_run_id FROM {self.t}.[requirement_batch_runs] WITH (UPDLOCK,HOLDLOCK) WHERE schedule_id=? AND {identity_column}=? AND trigger_type=?", schedule_id, identity_value, trigger.trigger_type)
         existing = c.fetchone()
         if existing:
+            if expected_snapshot_id is not None:
+                raise ValueError("sql_refresh_occurrence_conflict")
             return MaterializedRun({"batch_run_id": existing[0], "schedule_id": schedule_id}, ())
         c.execute(f"SELECT active_snapshot_id FROM [{self.requirement_schema}].[requirement_sets] WITH (UPDLOCK,HOLDLOCK) WHERE requirement_set_id=(SELECT requirement_set_id FROM {self.t}.[requirement_schedules] WHERE schedule_id=?)", schedule_id); snapshot_row = c.fetchone()
         snapshot_id = snapshot_row[0] if snapshot_row else None; run_id = _id("br")
+        if expected_snapshot_id is not None and snapshot_id != expected_snapshot_id:
+            raise ValueError("sql_refresh_occurrence_conflict")
         if snapshot_id is None:
             phase1a_batch_id = f"reqrun-{run_id}"
             c.execute(f"INSERT INTO {self.t}.[requirement_batch_runs](batch_run_id,schedule_id,schedule_version_id,trigger_type,trigger_request_id,scheduled_for,snapshot_id,run_policy,phase1a_batch_id,state,selected_count,skipped_count,success_count,failure_count,error_code,error_message,deadline_elapsed_during_execution,created_by,created_at,materialized_at,updated_at) VALUES (?,?,?,?,?,?,NULL,?,?,'blocked_no_snapshot',0,0,0,0,'no_active_snapshot','No active Requirement snapshot',0,?,?,?,?)", run_id, schedule_id, version_id, trigger.trigger_type, trigger.trigger_request_id, trigger.scheduled_for, policy, phase1a_batch_id, actor, now_utc, now_utc, now_utc)
