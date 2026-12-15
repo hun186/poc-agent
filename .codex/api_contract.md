@@ -161,3 +161,5 @@
 - #813 candidate POST /v1/requirement-schedules/{schedule_id}/versions/drafts (db_operator): existing ScheduleVersionBody plus requirement_set_id, required expected_active_version_id (nullable), latest_version_number (strict nonnegative integer). Product-owned or changed/active basis 409; existing recurrence validation and draft response; no approval/activation. Legacy unchanged.
 
 - #813 candidate POST /v1/requirement-schedules/{schedule_id}/versions/{schedule_version_id}/approve-reviewed (superuser): config_sha256, required nullable expected_active_version_id only. Disabled/no-due, exact draft/digest/active and Product guard; stale 409. Returns approved identity, digest, enabled=false and next_run_at=null. No activation.
+
+- #813 candidate superuser GET /v1/requirement-schedules/{schedule_id}/enable-review and POST /enable-reviewed (review_sha256 only). Locked exact approved version/SQL source/Set/active snapshot/Profile/registry refs, disabled/no-due and Product guard; recompute digest and set enabled/next_run_at, no immediate run. Stale/ineligible 409; legacy API unchanged.

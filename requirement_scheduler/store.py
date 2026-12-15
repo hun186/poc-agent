@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import hashlib
 import json
+import re
 from typing import Any
 from uuid import uuid4
 from datetime import timedelta
@@ -15,6 +16,9 @@ from .migrations import (
     validate_catalog_evidence, validate_schema_name, validation_queries,
 )
 from data_ingestion.requirements.hashing import canonical_sha256
+from data_ingestion.requirements.models import ImportProfileDocument
+from data_ingestion.requirements.source_adapters import validate_source_config
+from data_ingestion.requirements.store import reviewed_sql_profile_document
 
 from .models import DueOccurrence, RefreshedOccurrence, MaterializedRun, RecurrenceSpec, RunPolicy, ScheduleAuditEvent, ScheduleVersionCreate, TriggerIdentity
 from .lease import CONTROL_DOMAIN, LeaseProof, new_lease_token
@@ -59,6 +63,7 @@ def _safe_error(exc: Exception) -> Exception:
         "requirement_product_owned_schedule",
         "requirement_product_owned_source", "schedule_draft_set_changed", "schedule_draft_set_ineligible",
         "schedule_draft_version_changed", "schedule_approval_changed",
+        "schedule_enable_changed", "schedule_enable_ineligible", "schedule_enable_registry_invalid",
         "requirement_product_input_incomplete",
         "sql_refresh_occurrence_conflict",
     }: return exc
@@ -2918,6 +2923,115 @@ class ScheduleStore:
             "status": result["status"],
             "version_number": result["version_number"],
         }
+
+    def _review_sql_schedule_enable_locked(self, c, schedule_id: str) -> tuple[dict[str, Any], ScheduleVersionCreate]:
+        self._guard_low_level_schedule_mutation_locked(c, schedule_id)
+        c.execute(
+            f"SELECT schedule_id,name,requirement_set_id,enabled,active_version_id,next_run_at "
+            f"FROM {self.t}.[requirement_schedules] WITH (UPDLOCK,HOLDLOCK) WHERE schedule_id=?",
+            schedule_id,
+        )
+        schedule = c.fetchone()
+        if schedule is None or schedule[0] != schedule_id:
+            raise KeyError("schedule_not_found")
+        if schedule[3] != False or not schedule[4] or schedule[5] is not None:
+            raise ValueError("schedule_enable_ineligible")
+        c.execute(
+            f"SELECT schedule_version_id,version_number,status,timezone,recurrence_json,run_policy,model,config_sha256 "
+            f"FROM {self.t}.[requirement_schedule_versions] WITH (UPDLOCK,HOLDLOCK) "
+            f"WHERE schedule_id=? AND schedule_version_id=?", schedule_id, schedule[4],
+        )
+        version = c.fetchone()
+        if version is None or version[0] != schedule[4] or version[2] != "approved":
+            raise ValueError("schedule_enable_ineligible")
+        config = self._validate_persisted_config(version[3], version[4], version[5], version[6], version[7])
+        req = f"[{self.requirement_schema}]"
+        # Discover identifiers, then use the same locked source/Set fence as draft creation.
+        c.execute(f"SELECT source_id,active_snapshot_id FROM {req}.[requirement_sets] WHERE requirement_set_id=?", schedule[2])
+        identifiers = c.fetchone()
+        if identifiers is None or not identifiers[0] or not identifiers[1]:
+            raise ValueError("schedule_enable_ineligible")
+        source_id, snapshot_id = identifiers
+        self._guard_sql_draft_set_locked(c, schedule[2], source_id, snapshot_id)
+        c.execute(
+            f"SELECT s.source_config_json,s.import_profile_id,p.profile_id,p.enabled,p.active_version_id,"
+            f"v.profile_version_id,v.profile_id,v.format,v.source_mode,v.profile_json,v.profile_sha256,v.status "
+            f"FROM {req}.[requirement_sources] s WITH (UPDLOCK,HOLDLOCK) "
+            f"JOIN {req}.[import_profiles] p WITH (UPDLOCK,HOLDLOCK) ON p.profile_id=s.import_profile_id "
+            f"JOIN {req}.[import_profile_versions] v WITH (UPDLOCK,HOLDLOCK) ON v.profile_version_id=p.active_version_id "
+            f"WHERE s.source_id=?", source_id,
+        )
+        profile = c.fetchone()
+        if (profile is None or profile[1] != profile[2] or profile[3] != True or not profile[4]
+                or profile[4] != profile[5] or profile[6] != profile[2] or profile[7] != "sql_rows"
+                or profile[8] != "authoritative_snapshot" or profile[11] != "approved"):
+            raise ValueError("schedule_enable_ineligible")
+        try:
+            reviewed_sql_profile_document(ImportProfileDocument.model_validate_json(profile[9]), profile[10])
+        except Exception:
+            raise ValueError("schedule_enable_ineligible") from None
+        try:
+            source_config = validate_source_config("sql_query", json.loads(profile[0]))
+            if any(not isinstance(v, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", v) for v in source_config.values()):
+                raise ValueError
+            if source_config["connection_ref"] == self.connection_ref:
+                raise ValueError
+            query = self.registry.query(source_config["query_ref"])
+            if (query.get("connection_ref") != source_config["connection_ref"]
+                    or not isinstance(query.get("sql"), str) or not query["sql"].strip()):
+                raise ValueError
+            self.registry.validate_named_connection(source_config["connection_ref"])
+        except Exception:
+            raise ValueError("schedule_enable_registry_invalid") from None
+        review = {
+            "schedule_id": schedule_id, "name": schedule[1], "requirement_set_id": schedule[2],
+            "enabled": False, "schedule_version_id": version[0], "version_number": int(version[1]),
+            "config_sha256": version[7], "timezone": config.timezone, "recurrence": config.recurrence.as_dict(),
+            "run_policy": config.run_policy.value, "model": config.model,
+            "source_id": source_id, "snapshot_id": snapshot_id, "source_config": source_config,
+            "profile_id": profile[2], "profile_version_id": profile[5], "profile_sha256": profile[10],
+        }
+        return {**review, "review_sha256": canonical_sha256(review)}, config
+
+    def review_sql_schedule_enable(self, schedule_id: str) -> dict[str, Any]:
+        connection = self._connect()
+        try:
+            review, _ = self._review_sql_schedule_enable_locked(connection.cursor(), schedule_id)
+            return review
+        except Exception as exc:
+            raise _safe_error(exc) from exc
+        finally:
+            try:
+                connection.rollback()
+            finally:
+                connection.close()
+
+    def guarded_enable_reviewed_sql_schedule(self, *, schedule_id: str, review_sha256: str,
+                                              actor: str, now_utc: datetime) -> dict[str, Any]:
+        connection = self._connect()
+        try:
+            c = connection.cursor()
+            review, config = self._review_sql_schedule_enable_locked(c, schedule_id)
+            if review["review_sha256"] != review_sha256:
+                raise ValueError("schedule_enable_changed")
+            due = next_occurrence(config.recurrence, config.timezone, now_utc)
+            c.execute(
+                f"UPDATE {self.t}.[requirement_schedules] SET enabled=1,next_run_at=?,updated_by=?,updated_at=? "
+                f"WHERE schedule_id=? AND enabled=0 AND active_version_id=?",
+                due, actor, now_utc, schedule_id, review["schedule_version_id"],
+            )
+            if getattr(c, "rowcount", 1) != 1:
+                raise ValueError("schedule_enable_changed")
+            self._enqueue_audit_event(c, self._audit_event("requirement_schedule.enabled", actor, schedule_id, created_at=now_utc))
+            connection.commit()
+        except Exception as exc:
+            connection.rollback()
+            raise _safe_error(exc) from exc
+        finally:
+            connection.close()
+        self._drain_best_effort()
+        return {"schedule_id": schedule_id, "schedule_version_id": review["schedule_version_id"],
+                "review_sha256": review_sha256, "enabled": True, "next_run_at": due}
 
     def set_enabled(
         self, *, schedule_id: str, enabled: bool, actor: str, now_utc: datetime

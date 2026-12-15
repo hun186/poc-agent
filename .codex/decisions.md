@@ -146,3 +146,5 @@
 - #813 reviewed recurrence draft: disabled schedule, exact Set/active/latest version state and Product guard, existing four recurrence modes and canonical digest, separate confirmation; no approval or activation.
 
 - #813 reviewed schedule approval restricted to disabled/no-due state and exact draft digest/prior active ID; existing Product ownership, canonical validation and audit; separate activation still required.
+
+- #813 separate schedule enable review binds exact approved version, current SQL source/Set/snapshot/Profile and refs; explicit superuser confirmation, no retry or manual run. Existing legacy APIs unchanged; independent disablement and live gates remain.
