@@ -6,6 +6,7 @@ not FULL_LIVE, source attestation, or proof of the history of worker activity.
 from __future__ import annotations
 
 import argparse
+import hashlib
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import ipaddress
@@ -148,10 +149,78 @@ def three_members(items, snapshot_id):
     return pairs
 
 
-def verify_observed_batch(api, expected: ExpectedBatch, output: Path):
+def read_baseline(path: Path):
+    with path.open("rb") as stream:
+        raw=stream.read(65537)
+    require(0<len(raw)<=65536,"baseline_receipt_invalid")
+    try:
+        def unique(pairs):
+            result={}
+            for key,value in pairs:
+                if key in result:
+                    raise ValueError
+                result[key]=value
+            return result
+        value=json.loads(raw,object_pairs_hook=unique)
+    except (ValueError,UnicodeError):
+        raise VerificationError("baseline_receipt_invalid") from None
+    require(isinstance(value,dict),"baseline_receipt_invalid")
+    return value,hashlib.sha256(raw).hexdigest()
+
+
+def _baseline_pairs(baseline):
+    rows=baseline.get("member_versions")
+    require(isinstance(rows,list) and len(rows)==3,"baseline_receipt_invalid")
+    pairs=set()
+    for row in rows:
+        require(isinstance(row,dict) and safe_id(row.get("requirement_id"))
+                and safe_id(row.get("requirement_version_id")),"baseline_receipt_invalid")
+        pairs.add((row["requirement_id"],row["requirement_version_id"]))
+    require(len(pairs)==3 and len({r for r,_ in pairs})==3,"baseline_receipt_invalid")
+    return pairs
+
+
+def _validate_baseline(baseline, expected):
+    e=expected
+    require(isinstance(baseline,dict) and baseline.get("schema")=="sraf_sql_schedule_baseline_v1"
+            and baseline.get("result")=="PASS" and baseline.get("scope")=="DISABLED_UNUSED_BASELINE_ONLY"
+            and baseline.get("activation_authorized") is False and baseline.get("full_live_acceptance") is False
+            and type(baseline.get("control_plane_writes")) is int and baseline["control_plane_writes"]==0
+            and all(baseline.get(k)==getattr(e,k) for k in
+                    ("schedule_id","set_id","source_id","schedule_version_id","profile_version_id","before_snapshot_id"))
+            and safe_id(baseline.get("before_import_run_id"))
+            and all(sha(baseline.get(k)) for k in ("source_snapshot_sha256","config_sha256","profile_sha256","enable_review_sha256"))
+            and isinstance(baseline.get("model"),str) and baseline["model"].strip()
+            and baseline.get("run_policy")=="all_active","baseline_receipt_invalid")
+    require(instant(baseline.get("observed_at")) < instant(e.scheduled_for),"baseline_occurrence_mismatch")
+    return _baseline_pairs(baseline)
+
+
+def _require_stopped_single_run(api, expected):
+    e=expected
+    prefix="/v1/requirement-schedules/"+e.schedule_id
+    schedule=api.get(prefix)
+    require(schedule.get("schedule_id")==e.schedule_id and schedule.get("requirement_set_id")==e.set_id
+            and schedule.get("enabled") is False and "next_run_at" in schedule and schedule["next_run_at"] is None
+            and schedule.get("active_version_id")==e.schedule_version_id,"schedule_not_stopped")
+    page=api.get(prefix+"/runs?limit=2&offset=0")
+    rows=page.get("items")
+    require(page.get("limit")==2 and page.get("offset")==0 and isinstance(rows,list) and len(rows)==1
+            and isinstance(rows[0],dict) and rows[0].get("batch_run_id")==e.batch_id
+            and rows[0].get("schedule_id")==e.schedule_id
+            and rows[0].get("trigger_type")=="scheduled" and rows[0].get("state")=="completed"
+            and instant(rows[0].get("scheduled_for"))==instant(e.scheduled_for),"unexpected_batch_history")
+
+
+def verify_observed_batch(api, expected: ExpectedBatch, output: Path, *, baseline=None, baseline_sha256=None):
     """Validate exact durable identities, then independently verify three actual DOCX bytes."""
     e = expected
     prefix = "/v1/requirement-schedules/" + e.schedule_id
+    baseline_members=None
+    if baseline is not None:
+        require(sha(baseline_sha256),"baseline_receipt_invalid")
+        baseline_members=_validate_baseline(baseline,e)
+        _require_stopped_single_run(api,e)
     schedule = api.get(prefix)
     require(schedule.get("schedule_id") == e.schedule_id and schedule.get("requirement_set_id") == e.set_id,
             "schedule_identity_mismatch")
@@ -159,6 +228,9 @@ def verify_observed_batch(api, expected: ExpectedBatch, output: Path):
     require(version.get("schedule_id") == e.schedule_id and version.get("schedule_version_id") == e.schedule_version_id
             and version.get("status") in ("approved", "retired") and version.get("run_policy") == "all_active"
             and sha(version.get("config_sha256")), "schedule_version_mismatch")
+    if baseline is not None:
+        require(version.get("status")=="approved" and version.get("config_sha256")==baseline["config_sha256"]
+                and version.get("model")==baseline["model"],"baseline_config_changed")
     source = api.get("/v1/requirement-sources/" + e.source_id)
     require(source.get("source_id") == e.source_id and source.get("source_type") == "sql_query"
             and source.get("source_mode") == "authoritative_snapshot", "source_identity_mismatch")
@@ -197,6 +269,15 @@ def verify_observed_batch(api, expected: ExpectedBatch, output: Path):
             and instant(imp.get("started_at")) <= instant(snap.get("activated_at")) <= instant(batch.get("completed_at"))
             and instant(imp.get("completed_at")) <= instant(batch.get("completed_at")), "refresh_time_mismatch")
     members = three_members(api.get("/v1/requirement-snapshots/" + sid + "/items").get("items"), sid)
+    if baseline is not None:
+        require(batch.get("created_by")=="requirement-schedule-worker" and batch.get("run_policy")=="all_active",
+                "baseline_batch_actor_mismatch")
+        require(before.get("import_run_id")==baseline["before_import_run_id"]
+                and before.get("source_snapshot_sha256")==baseline["source_snapshot_sha256"]
+                and snap["source_snapshot_sha256"]==baseline["source_snapshot_sha256"],
+                "baseline_source_changed")
+        prior=three_members(api.get("/v1/requirement-snapshots/"+e.before_snapshot_id+"/items").get("items"),e.before_snapshot_id)
+        require(prior==members==baseline_members,"baseline_membership_changed")
     items = batch.get("items")
     require(isinstance(items,list) and len(items)==3, "batch_item_count_mismatch")
     pairs, item_ids, remote_ids = set(), set(), set()
@@ -217,7 +298,12 @@ def verify_observed_batch(api, expected: ExpectedBatch, output: Path):
         data = api.get_bytes("/v1/operator-e2e/batches/" + e.batch_id + "/items/" + identity + "/artifact")
         verified = validate_downloaded_artifact(data, identity + ".docx", item["artifact_sha256"], output / (identity + ".docx"))
         evidence.append({"run_item_id": identity, "sha256": verified["actual_sha256"]})
-    return {"schema":"sraf_sql_observed_batch_v1","result":"PASS","scope":"OBSERVED_BATCH_ONLY",
+    if baseline is not None:
+        _require_stopped_single_run(api,e)
+    return {"schema":"sraf_sql_observed_batch_v1","result":"PASS",
+            "scope":"OBSERVED_STOPPED_UNCHANGED_DEMO" if baseline is not None else "OBSERVED_BATCH_ONLY",
+            **({"baseline_receipt_sha256":baseline_sha256,"single_stopped_batch_observed":True,
+                "baseline_attestation":False} if baseline is not None else {}),
             "full_live_acceptance":False,"source_attestation":False,
             "schedule_id":e.schedule_id,"batch_run_id":e.batch_id,"requirement_set_id":e.set_id,
             "source_id":e.source_id,"schedule_version_id":e.schedule_version_id,
@@ -233,6 +319,7 @@ def main(argv=None):
     parser.add_argument("--env-file",type=Path,default=Path("operator_e2e/e2e.env.local"))
     parser.add_argument("--ca-bundle",type=Path)
     parser.add_argument("--output-dir",type=Path,required=True)
+    parser.add_argument("--baseline",type=Path,help="Require a captured disabled unused baseline and exactly one stopped unchanged demo batch")
     args=parser.parse_args(argv)
     api=None
     try:
@@ -241,7 +328,8 @@ def main(argv=None):
         require(not args.output_dir.exists(),"output_exists")
         api=ReadOnlyApi(env.get("SRA_E2E_BASE_URL") or "http://127.0.0.1:9002",
                         env.get("SRA_E2E_EDITOR_TOKEN"),args.ca_bundle)
-        receipt=verify_observed_batch(api,expected,args.output_dir)
+        baseline,digest=read_baseline(args.baseline) if args.baseline is not None else (None,None)
+        receipt=verify_observed_batch(api,expected,args.output_dir,baseline=baseline,baseline_sha256=digest)
         with (args.output_dir/"receipt.json").open("x",encoding="utf-8") as stream:
             json.dump(receipt,stream,ensure_ascii=False,indent=2)
         print(json.dumps(receipt,ensure_ascii=False))

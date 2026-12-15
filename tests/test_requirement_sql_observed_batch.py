@@ -101,3 +101,83 @@ def test_url_restrictions_and_no_credential_or_path_authority():
     for url in ("http://192.168.1.2:9002","https://u:p@host","https://host/?x=1","https://host/path","file:///tmp/x"):
         with pytest.raises(VerificationError):validate_base_url(url)
     with pytest.raises(VerificationError):ExpectedBatch("../s","b","set","src","sv","pv","before",DUE)
+
+def baseline_fixture():
+    api=Api()
+    rows=api.rows
+    rows[P].update(enabled=False,next_run_at=None,active_version_id="sv")
+    rows[P+"/versions/sv"]["model"]="m"
+    batch=rows[P+"/runs/b"];batch.update(created_by="requirement-schedule-worker",run_policy="all_active")
+    rows[P+"/runs?limit=2&offset=0"]={"items":[{k:batch[k] for k in
+        ("batch_run_id","schedule_id","trigger_type","state","scheduled_for")}],"limit":2,"offset":0}
+    rows[A+"before"]["source_snapshot_sha256"]="b"*64
+    rows[A+"before/items"]={"items":[{**x,"snapshot_id":"before"} for x in rows[A+"snap/items"]["items"]]}
+    baseline={"schema":"sraf_sql_schedule_baseline_v1","result":"PASS","scope":"DISABLED_UNUSED_BASELINE_ONLY",
+        "observed_at":"2026-12-31T12:00:00Z","schedule_id":"s","set_id":"set","source_id":"src",
+        "schedule_version_id":"sv","profile_version_id":"pv","before_snapshot_id":"before",
+        "before_import_run_id":"old","source_snapshot_sha256":"b"*64,"config_sha256":"a"*64,
+        "profile_sha256":"c"*64,"enable_review_sha256":"d"*64,"model":"m","run_policy":"all_active",
+        "member_versions":[{"requirement_id":f"r{i}","requirement_version_id":f"v{i}"} for i in range(3)],
+        "control_plane_writes":0,"full_live_acceptance":False,"activation_authorized":False}
+    return api,baseline
+
+
+def test_baseline_bound_stopped_unchanged_demo(tmp_path):
+    api,baseline=baseline_fixture()
+    receipt=verify_observed_batch(api,E,tmp_path/"fresh",baseline=baseline,baseline_sha256="e"*64)
+    assert receipt["scope"]=="OBSERVED_STOPPED_UNCHANGED_DEMO"
+    assert receipt["single_stopped_batch_observed"] is True and receipt["baseline_attestation"] is False
+    assert receipt["baseline_receipt_sha256"]=="e"*64 and receipt["full_live_acceptance"] is False
+    assert api.calls.count(P+"/runs?limit=2&offset=0")==2
+
+
+@pytest.mark.parametrize("path,key,value,code",[
+    (P,"enabled",True,"schedule_not_stopped"),
+    (P,"next_run_at",COMPLETE,"schedule_not_stopped"),
+    (P+"/runs?limit=2&offset=0","items",[],"unexpected_batch_history"),
+    (P+"/versions/sv","model","other","baseline_config_changed"),
+    (P+"/runs/b","created_by","operator","baseline_batch_actor_mismatch"),
+    (A+"before","source_snapshot_sha256","f"*64,"baseline_source_changed"),
+    (A+"before/items","items",[],"snapshot_membership_invalid"),
+])
+def test_baseline_bound_failures_precede_artifact_reads(tmp_path,path,key,value,code):
+    api,baseline=baseline_fixture();api.rows[path][key]=value
+    out=tmp_path/"fresh"
+    with pytest.raises(VerificationError,match=code):
+        verify_observed_batch(api,E,out,baseline=baseline,baseline_sha256="e"*64)
+    assert not out.exists() and not any("operator-e2e" in c for c in api.calls)
+
+
+def test_extra_batch_and_baseline_drift_fail(tmp_path):
+    api,baseline=baseline_fixture()
+    api.rows[P+"/runs?limit=2&offset=0"]["items"]*=2
+    with pytest.raises(VerificationError,match="unexpected_batch_history"):
+        verify_observed_batch(api,E,tmp_path/"fresh",baseline=baseline,baseline_sha256="e"*64)
+    api,baseline=baseline_fixture();baseline["before_snapshot_id"]="other"
+    with pytest.raises(VerificationError,match="baseline_receipt_invalid"):
+        verify_observed_batch(api,E,tmp_path/"fresh",baseline=baseline,baseline_sha256="e"*64)
+
+
+def test_final_stop_reread_fails_after_artifact_download(tmp_path):
+    api,baseline=baseline_fixture();get=api.get
+    def changed(path):
+        row=get(path)
+        if path==P and api.calls.count(P)>=3:row["enabled"]=True
+        return row
+    api.get=changed
+    out=tmp_path/"fresh"
+    with pytest.raises(VerificationError,match="schedule_not_stopped"):
+        verify_observed_batch(api,E,out,baseline=baseline,baseline_sha256="e"*64)
+    assert out.exists() and not (out/"receipt.json").exists()
+
+
+def test_baseline_read_bounded_unique_json(tmp_path):
+    from operator_e2e.verify_sql_schedule_batch import read_baseline
+    path=tmp_path/"baseline.json"
+    path.write_text('{"a":1,"a":2}',encoding="utf-8")
+    with pytest.raises(VerificationError,match="baseline_receipt_invalid"):read_baseline(path)
+    path.write_bytes(b" "*65537)
+    with pytest.raises(VerificationError,match="baseline_receipt_invalid"):read_baseline(path)
+    path.write_bytes(b'{"a":1}')
+    value,digest=read_baseline(path)
+    assert value=={"a":1} and digest==hashlib.sha256(path.read_bytes()).hexdigest()

@@ -132,3 +132,7 @@
 - #837 VERIFIED MERGED e6eb03fc38571ae1050a023b8f4fbab9b01b6693, 5/5 workflows, 6/6 checks, 461 Product PASS, CLEAN 7741456003, receipt 7741517026. #813 managed same-host Worker initialized-mode evidence candidate: actual importer startup marker boot/PID/start, existing identity recheck, fail closed reviewed enable GET/POST on missing/off/stale; no heartbeat/other-host or config equality claim, legacy unchanged. CI/review pending.
 
 - #838 VERIFIED MERGED 9bc9b8ffc256d6833a46daddfcad695fe4cd43ed, 6/6 applicable CI, 8/8 checks, 470 Product PASS, CLEAN 7741573448, receipt 7741983249. #813 disabled-unused SQL baseline GET-only candidate: repeated enable review/run inventory, exact named refs/model/all_active, committed snapshot/import and pinned three external IDs/no deadlines; records prior snapshot/version IDs. No activation or live evidence; CI/review pending.
+
+- #813 baseline-bound observed verifier candidate: optional --baseline exact captured identities, later occurrence, unchanged config/source/member versions, worker actor, stopped schedule and exactly one completed batch before/after DOCX read. Retrospective only, no control writes or attestation. CI/review pending.
+
+- #840 P1 4932971783: verifier fixture exposed created_by/run_policy absent from real batch-detail SELECT. Corrected actual scoped projection and added DB-API/store/API integration regression; retain both required checks. Fresh exact-head CI/review required.

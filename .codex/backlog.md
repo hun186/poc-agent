@@ -157,3 +157,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - #813 managed same-host Worker mode candidate; exact-head CI/review and actual all-worker/SQL/Word acceptance pending.
 
 - #838 verified merged (7741983249). SQL baseline capture candidate pending CI/review; actual strict reader, homogeneous rollout, browser, H100 and package gates remain open.
+
+- #813 baseline-bound final verifier candidate prepared; exact-head CI/review and actual isolated E2E still pending.
