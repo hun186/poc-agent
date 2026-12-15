@@ -49,6 +49,11 @@ class ReviewedScheduleApprovalBody(BaseModel):
     expected_active_version_id: str | None = Field(..., min_length=1, max_length=64)
 
 
+class ReviewedSqlScheduleEnableBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    review_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class ManualRunBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     trigger_request_id: str = Field(min_length=1,max_length=128)
@@ -63,7 +68,7 @@ def schedule_service(request: Request):
 def _error(exc: Exception) -> HTTPException:
     code = str(exc.args[0] if exc.args else exc).strip("'").split(":", 1)[0]
     if isinstance(exc, KeyError): status = 404
-    elif code in {"schedule_enabled", "schedule_version_not_approved", "schedule_version_conflict", "requirement_product_owned_schedule", "requirement_product_owned_source", "schedule_draft_set_changed", "schedule_draft_set_ineligible", "schedule_draft_version_changed", "schedule_approval_changed"}: status = 409
+    elif code in {"schedule_enabled", "schedule_version_not_approved", "schedule_version_conflict", "requirement_product_owned_schedule", "requirement_product_owned_source", "schedule_draft_set_changed", "schedule_draft_set_ineligible", "schedule_draft_version_changed", "schedule_approval_changed", "schedule_enable_changed", "schedule_enable_ineligible", "schedule_enable_registry_invalid"}: status = 409
     elif code == "persistence_error": status = 500
     elif isinstance(exc, ValueError): status = 400
     else: status, code = 500, "persistence_error"
@@ -126,6 +131,27 @@ def create_reviewed_sql_draft(payload: ReviewedSqlScheduleDraftBody,
                               service=Depends(schedule_service), user: AuthUser = Depends(require_db_operator)):
     try:
         return service.store.create_reviewed_sql_schedule_draft(**payload.model_dump(), actor=user.username)
+    except Exception as exc:
+        raise _error(exc) from exc
+
+
+@router.get("/v1/requirement-schedules/{schedule_id}/enable-review")
+def review_sql_schedule_enable(schedule_id: str, service=Depends(schedule_service),
+                               user: AuthUser = Depends(require_superuser)):
+    try:
+        return service.store.review_sql_schedule_enable(schedule_id)
+    except Exception as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/v1/requirement-schedules/{schedule_id}/enable-reviewed")
+def enable_reviewed_sql_schedule(schedule_id: str, payload: ReviewedSqlScheduleEnableBody,
+                                 service=Depends(schedule_service), user: AuthUser = Depends(require_superuser)):
+    try:
+        return service.store.guarded_enable_reviewed_sql_schedule(
+            schedule_id=schedule_id, review_sha256=payload.review_sha256, actor=user.username,
+            now_utc=datetime.now(timezone.utc).replace(microsecond=0),
+        )
     except Exception as exc:
         raise _error(exc) from exc
 
