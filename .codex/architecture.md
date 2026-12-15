@@ -172,3 +172,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - #813 strict demo reader preflight uses the existing private registry and canonical adapter; separate scoped metadata read with fixed SQL, no control DB, no change to normal acquisition.
 
 - #813 actual continuous worker startup mode writes a private local identity-bound marker after construction; reviewed enable observes existing same-host managed worker identity plus marker, no new lease or cross-host attestation.
+
+- #813 baseline CLI reuses exact reviewed enable GET, bounded run list, snapshot/import reads and pinned workbook IDs; no new authority or control mutation.

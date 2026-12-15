@@ -126,3 +126,17 @@ For the authorized dedicated demo reader, use `python -m tools.check_requirement
 ## Managed same-host Worker startup mode observation
 
 A continuous schedule-worker publishes a private local startup marker after actual store/importer initialization, recording only boot/process identity and actual sql_refresh or legacy_snapshot mode. One-shot --once never publishes it. The reviewed SQL enable endpoints require the existing launcher-managed worker identity, matching current boot/PID/start tick, safe bounded marker and actual refresh mode; unavailable, old, mismatched or default-off worker returns 409 before review/activation. The API response adds local_worker_refresh_observed=true. This intentionally limits the reviewed Web path to the supported same-host Linux launcher; remote-only/custom worker arrangements must be independently designed, not silently accepted. No secret, path, PID or raw OS error is returned to the UI. Exclude the local marker from packages. This is startup observation, not heartbeat, process-code attestation, source config equality, cross-host inventory or lease proof. Independently confirm all other workers are absent or upgraded consistently; an old mixed worker can still use legacy claim. Marker publication failure logs a fixed safe category and leaves existing worker behavior unchanged; reviewed enable remains blocked. No auto restart, activation or legacy API change.
+
+## Current integrated SQL demo test sequence (after #838)
+
+Only on a separately authorized isolated deployment: first establish trusted package inventory, strict reader parity and independent DBA/Worker identity checks. Provision the dedicated SQL Profile/source and import three canonical rows through the reviewed Web path. Create a new disabled standalone schedule, choose all_active, actual configured model and approved version. Do not enable yet. Capture the actual before-state:
+
+```bash
+mkdir -p sraf-acceptance-results
+python -m operator_e2e.capture_sql_schedule_baseline \
+  --schedule-id ACTUAL_SCHEDULE --source-id ACTUAL_SOURCE \
+  --expected-model ACTUAL_MODEL \
+  --output sraf-acceptance-results/sql-demo-baseline-unique.json
+```
+
+The same existing ignored e2e.env.local bearer/base URL settings and optional --ca-bundle apply. GET-only; verifies review gate including local Worker startup mode, pinned named refs, disabled and unused schedule, matching committed initial snapshot/import, three pinned external IDs without deadlines, and repeats run-history/review observations. Does not assert exact row content parity (run strict reader parity separately), continuous state, exclusive causation, trusted package or live readiness. Retain the receipt locally; no token, raw source content or credentials. After explicit independent authorization use Web reviewed enablement and record actual server next_run_at. Wait for automatic scheduled batch (no --once, manual run, or retry); observe individual results, disable future claims using reviewed stop, and run verify_sql_schedule_batch with the captured before_snapshot_id and actual occurrence/batch. Do not cancel existing work; ensure no further claims before final evidence. A PASS baseline or observed batch is not FULL_LIVE. Missing evidence, drift, extra batch, stale source, failure or uncertain operation stops acceptance pending independent review.
