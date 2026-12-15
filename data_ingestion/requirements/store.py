@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import re
 from typing import Any
 from uuid import uuid4
 
@@ -34,6 +35,7 @@ DOMAIN_ERRORS = {
     "sql_refresh_empty", "sql_refresh_invalid_rows", "sql_refresh_removal_requires_review",
     "sql_first_import_already_exists",
     "sql_profile_review_changed", "sql_profile_review_ineligible",
+    "sql_source_enable_changed", "sql_source_enable_ineligible", "sql_source_registry_invalid",
 }
 
 
@@ -458,6 +460,102 @@ class RequirementStore:
         finally:
             connection.close()
         return self.get_source(source_id)
+
+    def _review_sql_source_enable_locked(self, cursor, source_id: str) -> dict[str, Any]:
+        # Same Product ownership fence as the low-level source mutation path.
+        self._guard_low_level_source_mutation_locked(cursor, source_id)
+        cursor.execute(
+            f"SELECT source_id,name,source_type,source_mode,source_config_json,import_profile_id,enabled "
+            f"FROM {self.t}.[requirement_sources] WITH (UPDLOCK,HOLDLOCK) WHERE source_id=?",
+            source_id,
+        )
+        source = cursor.fetchone()
+        if source is None or source[0] != source_id:
+            raise KeyError("source_not_found")
+        if source[2] != "sql_query" or source[3] != "authoritative_snapshot" or source[6] != False:
+            raise ValueError("sql_source_enable_ineligible")
+        try:
+            config = validate_source_config("sql_query", json.loads(source[4]))
+            if any(not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", value)
+                   for value in config.values()):
+                raise ValueError
+            if config["connection_ref"] == self.connection_ref:
+                raise ValueError
+            query = self.registry.query(config["query_ref"])
+            if (query.get("connection_ref") != config["connection_ref"]
+                    or not isinstance(query.get("sql"), str) or not query["sql"].strip()):
+                raise ValueError
+            self.registry.validate_named_connection(config["connection_ref"])
+        except Exception:
+            raise ValueError("sql_source_registry_invalid") from None
+        cursor.execute(
+            f"SELECT p.profile_id,p.enabled,p.active_version_id,v.profile_version_id,v.profile_id,"
+            f"v.format,v.source_mode,v.profile_json,v.profile_sha256,v.status "
+            f"FROM {self.t}.[import_profiles] p WITH (UPDLOCK,HOLDLOCK) "
+            f"JOIN {self.t}.[import_profile_versions] v WITH (UPDLOCK,HOLDLOCK) "
+            f"ON v.profile_version_id=p.active_version_id WHERE p.profile_id=?",
+            source[5],
+        )
+        row = cursor.fetchone()
+        if (row is None or row[0] != source[5] or row[1] != True or not row[2]
+                or row[2] != row[3] or row[4] != source[5] or row[5] != "sql_rows"
+                or row[6] != "authoritative_snapshot" or row[9] != "approved"):
+            raise ValueError("sql_source_enable_ineligible")
+        try:
+            document = reviewed_sql_profile_document(ImportProfileDocument.model_validate_json(row[7]), row[8])
+        except Exception:
+            raise ValueError("sql_source_enable_ineligible") from None
+        # Restrict to first provisioning: an existing Set can have scheduled work.
+        cursor.execute(
+            f"SELECT requirement_set_id FROM {self.t}.[requirement_sets] "
+            f"WITH (UPDLOCK,HOLDLOCK) WHERE source_id=?", source_id,
+        )
+        if cursor.fetchone() is not None:
+            raise ValueError("sql_source_enable_ineligible")
+        review = {
+            "source_id": source_id, "name": source[1], "source_type": source[2],
+            "source_mode": source[3], "source_config": config,
+            "import_profile_id": source[5], "profile_version_id": row[3],
+            "profile_sha256": row[8], "profile": document, "enabled": False,
+        }
+        return {**review, "review_sha256": canonical_sha256(review)}
+
+    def review_sql_source_enable(self, source_id: str) -> dict[str, Any]:
+        """Read-only review of the current first-provisioning eligibility."""
+        connection = self._connect()
+        try:
+            result = self._review_sql_source_enable_locked(connection.cursor(), source_id)
+            return result
+        except Exception as exc:
+            raise _stable_persistence_error(exc) from exc
+        finally:
+            try:
+                connection.rollback()
+            finally:
+                connection.close()
+
+    def enable_reviewed_sql_source(self, source_id: str, review_sha256: str, actor: str) -> dict[str, Any]:
+        connection = self._connect()
+        try:
+            cursor = connection.cursor()
+            review = self._review_sql_source_enable_locked(cursor, source_id)
+            if review["review_sha256"] != review_sha256:
+                raise ValueError("sql_source_enable_changed")
+            cursor.execute(
+                f"UPDATE {self.t}.[requirement_sources] SET enabled=1,updated_by=?,updated_at=? "
+                f"WHERE source_id=? AND enabled=0", actor, _now(), source_id,
+            )
+            connection.commit()
+            return {
+                "source_id": source_id, "import_profile_id": review["import_profile_id"],
+                "profile_version_id": review["profile_version_id"],
+                "review_sha256": review_sha256, "enabled": True,
+            }
+        except Exception as exc:
+            connection.rollback()
+            raise _stable_persistence_error(exc) from exc
+        finally:
+            connection.close()
 
     def current_versions(self, source_id: str) -> dict[str, dict[str, Any]]:
         rows = self._query(f"SELECT r.external_item_id,v.* FROM {self.t}.[requirements] r JOIN {self.t}.[requirement_versions] v ON v.requirement_id=r.requirement_id WHERE r.source_id=? AND v.version_number=(SELECT MAX(v2.version_number) FROM {self.t}.[requirement_versions] v2 WHERE v2.requirement_id=r.requirement_id)", source_id)

@@ -84,10 +84,17 @@
   const safeRef = v => /^[A-Za-z0-9_.-]{1,128}$/.test(v);
   const field = id => $(id).value.trim();
   const status = text => { $('sqlProvisionStatus').textContent = text; };
-  let generation = 0, busy = false, loadedToken = null, profiles = [], sources = [];
+  let generation = 0, busy = false, loadedToken = null, profiles = [], sources = [], sourceReview = null;
+  const shaOK = x => typeof x === 'string' && /^[a-f0-9]{64}$/.test(x);
   const token = () => field('authToken');
   const hasProfile = id => profiles.some(p => p.profile_id === id);
   const hasEnabledSource = id => sources.some(s => s.source_id === id && s.enabled === true);
+  const selectedDisabled = () => sources.find(s => s.source_id === field('sqlProvisionSource') && s.enabled === false);
+  const reviewed = () => sourceReview && selectedDisabled() && sourceReview.source_id === field('sqlProvisionSource');
+  function clearSourceReview() {
+    sourceReview = null; $('sqlProvisionEnableConfirm').checked = false;
+    $('sqlProvisionEnableDetail').textContent = '';
+  }
   function controls() {
     const ready = !busy && loadedToken !== null && loadedToken === token();
     $('sqlProvisionLoad').disabled = busy;
@@ -95,6 +102,9 @@
     $('sqlProvisionDraft').disabled = !ready || !hasProfile(field('sqlProvisionProfile'));
     $('sqlProvisionCreateSource').disabled = !ready || !hasProfile(field('sqlProvisionProfile'));
     $('sqlProvisionUseSource').disabled = !ready || !hasEnabledSource(field('sqlProvisionSource'));
+    $('sqlProvisionReviewSource').disabled = !ready || !selectedDisabled();
+    $('sqlProvisionEnableConfirm').disabled = !ready || !reviewed();
+    $('sqlProvisionEnableSource').disabled = !ready || !reviewed() || !$('sqlProvisionEnableConfirm').checked;
   }
   function options(id, rows, key, label) {
     const target = $(id);
@@ -108,7 +118,7 @@
     target.value = '';
   }
   function clearLists() {
-    loadedToken = null; profiles = []; sources = [];
+    loadedToken = null; profiles = []; sources = []; clearSourceReview();
     options('sqlProvisionProfile', [], 'profile_id', () => '');
     options('sqlProvisionSource', [], 'source_id', () => '');
     controls();
@@ -197,13 +207,55 @@
       if (current(rev, auth)) status('無法確認建立結果；請先重新讀取清單查核，不自動重送。');
     } finally { busy = false; controls(); }
   }
+  async function reviewSource() {
+    const s = selectedDisabled();
+    if (busy || !loadedToken || loadedToken !== token() || !s) return;
+    const auth = loadedToken, rev = ++generation, id = s.source_id;
+    clearSourceReview(); busy = true; controls(); status('讀取啟用資格中…');
+    try {
+      const x = await request(sourcesPath + '/' + encodeURIComponent(id) + '/enable-review', auth, 'GET');
+      if (!current(rev, auth) || field('sqlProvisionSource') !== id) return;
+      if (!x || x.source_id !== id || x.enabled !== false || x.source_type !== 'sql_query' ||
+          x.source_mode !== 'authoritative_snapshot' || x.import_profile_id !== s.import_profile_id ||
+          !safeId(x.import_profile_id) || !safeId(x.profile_version_id) || !shaOK(x.profile_sha256) ||
+          !shaOK(x.review_sha256) || !x.source_config ||
+          Object.keys(x.source_config).length !== 2 || typeof x.source_config.connection_ref !== 'string' ||
+          typeof x.source_config.query_ref !== 'string' || !safeRef(x.source_config.connection_ref) ||
+          !safeRef(x.source_config.query_ref) || !x.profile || x.profile.format !== 'sql_rows' ||
+          x.profile.source_mode !== 'authoritative_snapshot' || !x.profile.mapping ||
+          typeof x.profile.mapping !== 'object' || Array.isArray(x.profile.mapping)) throw new Error('invalid_review');
+      sourceReview = x;
+      $('sqlProvisionEnableDetail').textContent = JSON.stringify(x, null, 2);
+      status('請審閱實際來源、具名設定及已核准 Profile；僅確認設定有效，未連線測試。');
+    } catch (_) {
+      if (current(rev, auth)) { clearSourceReview(); status('無法取得啟用資格；請確認 Profile、來源設定、權限及尚無 Set。'); }
+    } finally { busy = false; controls(); }
+  }
+  async function enableSource() {
+    if (busy || !loadedToken || loadedToken !== token() || !reviewed() || !$('sqlProvisionEnableConfirm').checked) return;
+    const auth = loadedToken, rev = ++generation, x = sourceReview;
+    busy = true; clearLists(); status('送出來源啟用；請勿重送。');
+    try {
+      const result = await request(sourcesPath + '/' + encodeURIComponent(x.source_id) + '/enable-reviewed', auth, 'POST', {review_sha256: x.review_sha256});
+      if (!current(rev, auth)) return;
+      if (!result || result.source_id !== x.source_id || result.import_profile_id !== x.import_profile_id ||
+          result.profile_version_id !== x.profile_version_id || result.review_sha256 !== x.review_sha256 ||
+          result.enabled !== true) throw new Error('invalid_result');
+      status('已啟用來源；請重新讀取清單後帶入首次匯入。未執行匯入或排程。');
+    } catch (_) {
+      if (current(rev, auth)) status('無法確認來源啟用結果；請重新讀取清單查核，不自動重送。');
+    } finally { busy = false; controls(); }
+  }
+  $('sqlProvisionReviewSource').addEventListener('click', reviewSource);
+  $('sqlProvisionEnableConfirm').addEventListener('change', controls);
+  $('sqlProvisionEnableSource').addEventListener('click', enableSource);
   $('sqlProvisionMapping').textContent = JSON.stringify(PROFILE, null, 2);
   $('sqlProvisionLoad').addEventListener('click', load);
   $('sqlProvisionCreateProfile').addEventListener('click', () => create('profile'));
   $('sqlProvisionDraft').addEventListener('click', () => create('draft'));
   $('sqlProvisionCreateSource').addEventListener('click', () => create('source'));
   $('sqlProvisionProfile').addEventListener('change', controls);
-  $('sqlProvisionSource').addEventListener('change', controls);
+  $('sqlProvisionSource').addEventListener('change', () => { generation++; clearSourceReview(); controls(); });
   $('sqlProvisionUseSource').addEventListener('click', () => {
     const id = field('sqlProvisionSource');
     if (busy || !loadedToken || loadedToken !== token() || !hasEnabledSource(id)) return;

@@ -991,3 +991,81 @@ def test_enable_reviewed_sql_profile_rejects_ineligible_active_state(profile, ex
         store.enable_reviewed_sql_profile("p", "pv", row[6], "admin")
     assert len(connection.cursor_value.calls) == 2
     assert connection.commits == 0 and connection.rollbacks == 1 and connection.closed
+
+class SourceEnableRegistry(ScriptedRegistry):
+    def __init__(self, *connections, query_connection="upstream"):
+        super().__init__(*connections)
+        self.query_connection = query_connection
+        self.validated = []
+
+    def query(self, ref):
+        assert ref == "reviewed"
+        return {"connection_ref": self.query_connection, "sql": "SELECT fixture"}
+
+    def validate_named_connection(self, ref):
+        self.validated.append(ref)
+
+
+def _source_enable_rows():
+    row = _reviewed_sql_profile_row()
+    source = ("s", "source", "sql_query", "authoritative_snapshot",
+              json.dumps({"connection_ref": "upstream", "query_ref": "reviewed"}), "p", False)
+    profile = ("p", True, "pv", "pv", "p", row[3], row[4], row[5], row[6], "approved")
+    return source, profile
+
+
+def test_reviewed_sql_source_enable_locks_and_commits_only_source():
+    source, profile = _source_enable_rows()
+    read = ScriptedConnection(one=[None, None, source, profile, None])
+    write = ScriptedConnection(one=[None, None, source, profile, None])
+    registry = SourceEnableRegistry(read, write)
+    store = RequirementStore(registry, "control", schedule_schema="schedule")
+    review = store.review_sql_source_enable("s")
+    assert review["review_sha256"] == canonical_sha256({k:v for k,v in review.items() if k != "review_sha256"})
+    assert review["profile_sha256"] == profile[8] and review["enabled"] is False
+    assert read.commits == 0 and read.rollbacks == 1 and read.closed
+    result = store.enable_reviewed_sql_source("s", review["review_sha256"], "admin")
+    assert result["enabled"] is True and result["review_sha256"] == review["review_sha256"]
+    assert result["profile_version_id"] == "pv"
+    calls = write.cursor_value.calls
+    assert len(calls) == 6
+    assert "requirement_product_tasks" in calls[0][0] and "requirement_product_requests" in calls[1][0]
+    assert all("UPDLOCK,HOLDLOCK" in c[0] for c in calls[:5])
+    assert "requirement_sets" in calls[4][0]
+    assert "requirement_sources] SET enabled=1" in calls[5][0]
+    assert write.commits == 1 and write.rollbacks == 0 and write.closed
+    assert registry.opened == [read, write] and registry.validated == ["upstream", "upstream"]
+
+
+@pytest.mark.parametrize("case,expected", [
+    ("owned", "requirement_product_owned_source"),
+    ("reserved", "requirement_product_owned_source"),
+    ("enabled", "sql_source_enable_ineligible"),
+    ("set", "sql_source_enable_ineligible"),
+    ("profile_disabled", "sql_source_enable_ineligible"),
+    ("draft", "sql_source_enable_ineligible"),
+    ("profile_changed", "sql_source_enable_ineligible"),
+    ("registry", "sql_source_registry_invalid"),
+    ("control", "sql_source_registry_invalid"),
+    ("stale", "sql_source_enable_changed"),
+])
+def test_reviewed_sql_source_enable_rejects_ineligible_or_stale(case, expected):
+    source, profile = _source_enable_rows()
+    rows = [None, None, source, profile, None]
+    query_connection = "upstream"
+    if case == "owned": rows[0] = ("task",)
+    if case == "reserved": rows[1] = ("request",)
+    if case == "enabled": rows[2] = (*source[:-1], True)
+    if case == "set": rows[4] = ("set",)
+    if case == "profile_disabled": rows[3] = (profile[0], False, *profile[2:])
+    if case == "draft": rows[3] = (*profile[:-1], "draft")
+    if case == "profile_changed": rows[3] = (*profile[:8], "b"*64, profile[9])
+    if case == "registry": query_connection = "other"
+    if case == "control": rows[2] = (*source[:4], json.dumps({"connection_ref":"control","query_ref":"reviewed"}), *source[5:])
+    connection = ScriptedConnection(one=rows)
+    store = RequirementStore(SourceEnableRegistry(connection, query_connection=query_connection),
+                             "control", schedule_schema="schedule")
+    with pytest.raises(ValueError, match=expected):
+        store.enable_reviewed_sql_source("s", "a"*64, "admin")
+    assert connection.commits == 0 and connection.rollbacks == 1 and connection.closed
+    assert not any("UPDATE " in c[0] for c in connection.cursor_value.calls)

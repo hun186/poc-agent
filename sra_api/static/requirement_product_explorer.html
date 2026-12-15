@@ -84,10 +84,14 @@
       <button id="sqlProvisionCreateSource" type="button" disabled>以選定 Profile 建立停用 SQL 來源</button>
       <label for="sqlProvisionSource">查核 SQL 來源（含停用）</label>
       <select id="sqlProvisionSource"><option value="">請先讀取清單</option></select>
+      <button id="sqlProvisionReviewSource" type="button" disabled>讀取來源啟用資格（superuser）</button>
+      <pre id="sqlProvisionEnableDetail" class="preview-diagnostics"></pre>
+      <label class="sql-confirm"><input id="sqlProvisionEnableConfirm" type="checkbox" disabled> 已審閱來源與已核准 Profile，只啟用來源，不匯入或啟動排程</label>
+      <button id="sqlProvisionEnableSource" type="button" disabled>啟用所審閱來源</button>
       <button id="sqlProvisionUseSource" type="button" disabled>帶入下方首次匯入</button>
       <p class="hint">建立結果不明時，重新讀取並比對來源名稱、ID、Profile 與狀態；僅已啟用來源可帶入首次匯入。請勿因未收到回應而直接重建。</p>
       <p id="sqlProvisionStatus" role="status" aria-live="polite">尚未讀取清單。</p>
-      <p class="hint">每次建立均需確認，完成或失敗後請重新讀取清單查核，不自動重送。核准與啟用仍需既有 superuser 管理流程。</p>
+      <p class="hint">每次建立均需確認，完成或失敗後請重新讀取清單查核，不自動重送。來源啟用僅限尚無 Set 的停用 SQL 來源；須先在下方核准及啟用 Profile。每次嘗試後重新讀取清單。</p>
     </section>
     <section class="panel" aria-labelledby="sqlProfileReviewTitle">
       <h2 id="sqlProfileReviewTitle">SQL Profile 審核、核准與獨立啟用（superuser）</h2>
@@ -112,7 +116,7 @@
     </section>
     <section class="panel" aria-labelledby="sqlSetupTitle">
       <h2 id="sqlSetupTitle">SQL 情報要項首次匯入</h2>
-      <p class="hint">使用已設定、已啟用的 SQL 來源及已核准 Profile。連線設定留在伺服器，不在此輸入帳密。需具備 db_operator 權限；來源啟用及排程核准仍由既有管理流程處理。</p>
+      <p class="hint">使用已設定、已啟用的 SQL 來源及已核准 Profile。連線設定留在伺服器，不在此輸入帳密。需具備 db_operator 權限；來源啟用須先完成上方審閱；排程核准仍由既有管理流程處理。</p>
       <label for="sqlSourceId">SQL 來源 ID</label>
       <input id="sqlSourceId" maxlength="64" autocomplete="off" spellcheck="false" placeholder="輸入已設定的 SQL 來源 ID">
       <div class="actions">
