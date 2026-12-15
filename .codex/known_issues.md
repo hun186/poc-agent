@@ -168,3 +168,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - #809 controlled verdict reuse preserves exact witness identity, not real provider equivalence. New prefix replay intentionally may omit valid evidence after local facet minimum; report quality and request-wide coverage are not established. No production early stop or deployment.
 
 - #810 local minimum saves checks but omits valid support. One-pair cap can miss attainable minimum. Consolidated policy totals are arithmetic over matched separate replays, not integrated runtime, LLM cost or report quality. Real acceptance still open.
+
+- Direct review evaluation only checks saved input/labels and aggregate screen, not actual PIT/prompt/model provenance, full-corpus recall or factuality. Failed attempts need separate all-attempt resource evaluation; no fabricated reports.

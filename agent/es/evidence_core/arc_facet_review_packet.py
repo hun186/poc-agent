@@ -23,7 +23,8 @@ _LABELS = ("gold", "direct_anchor", "strong", "facet_gold")
 _USAGE = (
     "python -m agent.es.evidence_core.arc_facet_review_packet "
     "prepare PRIVATE_INPUT.json PRIVATE_PACKET.json | "
-    "apply PRIVATE_INPUT.json LABELED_PACKET.json PRIVATE_ANNOTATION.json"
+    "apply PRIVATE_INPUT.json LABELED_PACKET.json PRIVATE_ANNOTATION.json | "
+    "evaluate PRIVATE_INPUT.json LABELED_PACKET.json"
 )
 
 
@@ -116,17 +117,33 @@ def apply_review_labels(source, labeled):
     return annotation
 
 
+def evaluate_review_packet(source, labeled):
+    """Rebind independently supplied labels before aggregate-only evaluation.
+
+    No intermediate annotation file or caller-supplied ranks/resources.
+    Does not attest provenance, model execution, labeling truth or rollout.
+    """
+    annotation = apply_review_labels(source, labeled)
+    return None if annotation is None else evaluate_annotation(annotation)
+
+
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
     if args in (["--help"], ["-h"]):
         print(_USAGE)
         return 0
-    if not ((len(args) == 3 and args[0] == "prepare")
+    if not ((len(args) == 3 and args[0] in ("prepare", "evaluate"))
             or (len(args) == 4 and args[0] == "apply")):
         _emit({"status": "INVALID_ARGUMENTS", "usage": _USAGE}, sys.stderr)
         return 2
     try:
         source = _load(Path(args[1]))
+        if args[0] == "evaluate":
+            result = evaluate_review_packet(source, _load(Path(args[2])))
+            if result is None:
+                raise ValueError("invalid_review")
+            _emit({"status": "EVALUATED_OFFLINE", "result": result}, sys.stdout)
+            return 0
         prepared = (prepare_review_packet(source) if args[0] == "prepare"
                     else apply_review_labels(source, _load(Path(args[2]))))
         if prepared is None:

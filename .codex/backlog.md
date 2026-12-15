@@ -157,3 +157,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - [ ] #809 merged; benchmark-only local facet prefix with source diversity, pair cap, unassessed vs rejected, reference minimum parity and forgone positives. No production early stop or report completeness claim. Fresh CI/review and real LLM gates remain open.
 
 - [ ] #810 merged. Consolidate measured policy tradeoffs, prepare authorized representative real-model/independent report quality evaluation; do not expand runtime pilot or enable minimum-only stop on synthetic evidence. CI/review pending.
+
+- [ ] #811 merged. Reuse existing citation-union review and resource screen via direct bound evaluate; actual authorized paired runs, independent omitted-fact/report-quality review and H100 remain open. No new runtime.
