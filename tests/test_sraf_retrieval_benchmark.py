@@ -1015,3 +1015,60 @@ def test_lexical_policy_tradeoffs_counts_cases_once_and_rejects_unmatched(monkey
     assert _lexical_policy_tradeoffs(receipts[:1]) is None
     receipts[0]["facet_semantic_pair"]["candidate"]["new_candidate_pairs"] += 1
     assert _lexical_policy_tradeoffs(receipts) is None
+
+
+def test_bound_facet_review_evaluate_rebinds_and_emits_only_aggregates(tmp_path, capsys):
+    import json
+    from copy import deepcopy
+    from agent.es.evidence_core.arc_facet_review_packet import (
+        main, prepare_review_packet, apply_review_labels, evaluate_review_packet,
+    )
+    from agent.es.evidence_core.arc_facet_annotation_cli import evaluate_annotation
+    from agent.es.evidence_core.arc_resource_eval import METRICS
+    policy = dict(minimum_cases=1, min_full_precision_delta_bps=0,
+                  min_top20_precision_delta_bps=0, min_net_relevant_gain=0,
+                  max_elapsed_increase_ms=0, max_es_call_increase=0,
+                  max_llm_call_increase=0, max_prompt_token_increase=0,
+                  max_completion_token_increase=0)
+    private = "private-fixture-passage-never-echo"
+    report = {
+        "question": "private-fixture-question",
+        "evidence_usage": {"schema": "sraf_report_evidence_usage_v1",
+                           "llm_skipped_incomplete": False, "llm_input": 1},
+        "citations": [{"uuid": "private-fixture-source", "source_id": "private-fixture-source",
+                       "text": private, "ref_no": 1, "snippet_index": 1,
+                       "date_iso": "2025-11-11", "date_precision": "day"}],
+    }
+    measured = {"status": "completed", **dict.fromkeys(METRICS, 1)}
+    source = {"facet_names": [["private-fixture-facet"]],
+              "reports": {"policy": policy, "cases": [{
+                  "facet_count": 1, "min_evidence": 1, "min_sources": 1,
+                  "baseline": report, "candidate": deepcopy(report),
+                  "resources": {"baseline": measured, "candidate": dict(measured)},
+              }]}}
+    packet = prepare_review_packet(source)
+    assert packet is not None
+    packet["cases"][0]["rows"][0].update(gold="relevant", direct_anchor=True,
+                                       strong=True, facet_gold=["supports"])
+    expected = evaluate_annotation(apply_review_labels(source, packet))
+    assert expected is not None and expected["production_authorized"] is False
+    assert evaluate_review_packet(source, packet) == expected
+    source_file, label_file = tmp_path / "source.json", tmp_path / "labels.json"
+    source_file.write_text(json.dumps(source), encoding="utf-8")
+    label_file.write_text(json.dumps(packet), encoding="utf-8")
+    assert main(["evaluate", str(source_file), str(label_file)]) == 0
+    out = capsys.readouterr()
+    assert json.loads(out.out) == {"status": "EVALUATED_OFFLINE", "result": expected}
+    assert "private-fixture" not in out.out and not out.err
+    assert set(tmp_path.iterdir()) == {source_file, label_file}
+    changed = deepcopy(source)
+    changed["reports"]["cases"][0]["resources"]["candidate"]["llm_calls"] = 2
+    assert evaluate_review_packet(changed, packet) is None
+    for key, value in (("text", "modified"), ("facet_gold", [None]), ("ordinal", 2)):
+        invalid = deepcopy(packet)
+        invalid["cases"][0]["rows"][0][key] = value
+        label_file.write_text(json.dumps(invalid), encoding="utf-8")
+        assert main(["evaluate", str(source_file), str(label_file)]) == 2
+        out = capsys.readouterr()
+        assert not out.out and json.loads(out.err) == {"status": "INVALID_OR_UNREADABLE_REVIEW_INPUT"}
+        assert "private-fixture" not in out.err
