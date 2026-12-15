@@ -251,3 +251,18 @@ def test_schedule_version_draft_static_and_simulated_browser():
     for args in ([node,"--check",str(script)],[node,str(suite)]):
         result=subprocess.run(args,cwd=STATIC.parents[1],capture_output=True,text=True,timeout=20,check=False)
         assert result.returncode==0,result.stderr[-2500:]
+
+def test_schedule_approval_static_and_simulated_browser():
+    html=(STATIC/"requirement_product_explorer.html").read_text(encoding="utf-8")
+    script=STATIC/"requirement_schedule_approval.js";js=script.read_text(encoding="utf-8")
+    assert 'src="/static/requirement_schedule_approval.js"' in html
+    assert 'id="scheduleApproveCommit" type="button" disabled' in html
+    assert editor_static_asset(script.name).media_type=="application/javascript"
+    for forbidden in ("innerHTML","localStorage","sessionStorage","document.cookie","location.search","eval(","'PATCH'","'DELETE'","/runs"):
+        assert forbidden not in js
+    with TestClient(app) as client:assert client.get("/static/"+script.name).status_code==200
+    node=shutil.which("node");assert node is not None
+    suite=Path(__file__).with_name("requirement_schedule_approval_flow.cjs")
+    for args in ([node,"--check",str(script)],[node,str(suite)]):
+        result=subprocess.run(args,cwd=STATIC.parents[1],capture_output=True,text=True,timeout=20,check=False)
+        assert result.returncode==0,result.stderr[-2500:]

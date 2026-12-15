@@ -58,7 +58,7 @@ def _safe_error(exc: Exception) -> Exception:
         "requirement_task_update_incomplete", "requirement_task_version_invalid",
         "requirement_product_owned_schedule",
         "requirement_product_owned_source", "schedule_draft_set_changed", "schedule_draft_set_ineligible",
-        "schedule_draft_version_changed",
+        "schedule_draft_version_changed", "schedule_approval_changed",
         "requirement_product_input_incomplete",
         "sql_refresh_occurrence_conflict",
     }: return exc
@@ -2710,6 +2710,7 @@ class ScheduleStore:
         schedule_version_id: str,
         actor: str,
         now_utc: datetime,
+        reviewed: tuple[str, str | None] | None = None,
     ) -> dict[str, Any]:
         c.execute(
             f"SELECT enabled,active_version_id,next_run_at "
@@ -2720,6 +2721,8 @@ class ScheduleStore:
         schedule = c.fetchone()
         if schedule is None:
             raise KeyError("schedule_not_found")
+        if reviewed is not None and (schedule[0] != False or schedule[1] != reviewed[1] or schedule[2] is not None):
+            raise ValueError("schedule_approval_changed")
         c.execute(
             f"SELECT version_number,status,timezone,recurrence_json,run_policy,model,config_sha256 "
             f"FROM {self.t}.[requirement_schedule_versions] WITH (UPDLOCK,HOLDLOCK) "
@@ -2739,6 +2742,8 @@ class ScheduleStore:
             model,
             config_sha256,
         ) = version
+        if reviewed is not None and (status != "draft" or config_sha256 != reviewed[0]):
+            raise ValueError("schedule_approval_changed")
         if status == "approved" and schedule[1] == schedule_version_id:
             return {
                 "schedule_version_id": schedule_version_id,
@@ -2812,6 +2817,28 @@ class ScheduleStore:
             "enabled": bool(schedule[0]),
             "next_run_at": due,
         }
+
+    def guarded_approve_reviewed_version(
+        self, *, schedule_id: str, schedule_version_id: str, config_sha256: str,
+        expected_active_version_id: str | None, actor: str, now_utc: datetime,
+    ) -> dict[str, Any]:
+        connection = self._connect()
+        try:
+            c = connection.cursor()
+            self._guard_low_level_schedule_mutation_locked(c, schedule_id)
+            result = self._approve_version_locked(
+                c, schedule_id=schedule_id, schedule_version_id=schedule_version_id,
+                actor=actor, now_utc=now_utc,
+                reviewed=(config_sha256, expected_active_version_id),
+            )
+            connection.commit()
+        except Exception as exc:
+            connection.rollback()
+            raise _safe_error(exc) from exc
+        finally:
+            connection.close()
+        self._drain_best_effort()
+        return {**result, "schedule_id": schedule_id, "config_sha256": config_sha256}
 
     def approve_version(
         self,

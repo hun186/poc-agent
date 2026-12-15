@@ -80,3 +80,7 @@ Load the existing Set and source lists and select an enabled authoritative SQL s
 ## Schedule recurrence version draft (candidate)
 
 Read a disabled schedule and its saved versions, then set IANA timezone, model, run policy and daily/weekly/monthly/interval recurrence. Monthly missing dates use last_day; interval anchor requires explicit UTC offset. Confirm the payload once. The reviewed draft POST binds Set, active version (including null), disabled state and latest version number under the existing Product ownership and schedule/version locks. It inserts a draft and existing audit outbox only; a changed basis is rejected. No approval, activation, run or model-provider call. Re-read actual saved version after every attempt; existing legacy draft endpoint unchanged.
+
+## Reviewed schedule version approval (candidate)
+
+Choose the draft in schedule inventory and explicitly reread the actual schedule and saved version. The separate superuser approval binds the version identity/digest and previously active version, and rechecks disabled/no-due state, draft status, Product ownership and canonical persisted configuration under the existing lock order. Approval follows existing retirement and audit behavior, leaves schedule disabled with no next run. No automatic activation or execution; reload after every attempt. Legacy approval API remains unchanged.

@@ -144,3 +144,5 @@
 - Owner 2026-12-15 increases per-turn PR cap to 10; do not force 10 or bypass any exact-head, review, external/live or deployment gate. #813 separate reviewed SQL schedule draft path binds Set/source/active snapshot, rejects Product ownership/reservation, disabled only; no legacy API change or execution.
 
 - #813 reviewed recurrence draft: disabled schedule, exact Set/active/latest version state and Product guard, existing four recurrence modes and canonical digest, separate confirmation; no approval or activation.
+
+- #813 reviewed schedule approval restricted to disabled/no-due state and exact draft digest/prior active ID; existing Product ownership, canonical validation and audit; separate activation still required.
