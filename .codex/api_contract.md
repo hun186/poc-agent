@@ -163,3 +163,5 @@
 - #813 candidate POST /v1/requirement-schedules/{schedule_id}/versions/{schedule_version_id}/approve-reviewed (superuser): config_sha256, required nullable expected_active_version_id only. Disabled/no-due, exact draft/digest/active and Product guard; stale 409. Returns approved identity, digest, enabled=false and next_run_at=null. No activation.
 
 - #813 candidate superuser GET /v1/requirement-schedules/{schedule_id}/enable-review and POST /enable-reviewed (review_sha256 only). Locked exact approved version/SQL source/Set/active snapshot/Profile/registry refs, disabled/no-due and Product guard; recompute digest and set enabled/next_run_at, no immediate run. Stale/ineligible 409; legacy API unchanged.
+
+- #813 candidate POST /v1/requirement-schedules/{schedule_id}/disable-reviewed (superuser) and /rename-reviewed (db_operator), required requirement_set_id, expected_name, expected_active_version_id (nullable); rename additionally new_name. Stale/owned/state conflict 409; returns disabled metadata. No batch cancellation or recurrence changes; legacy unchanged.

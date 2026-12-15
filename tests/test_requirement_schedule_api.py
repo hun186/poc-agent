@@ -242,3 +242,22 @@ def test_reviewed_schedule_enable_api_roles_and_digest(monkeypatch):
     def stale(**kw):raise ValueError("schedule_enable_changed")
     monkeypatch.setattr(service.store,"guarded_enable_reviewed_sql_schedule",stale)
     assert client.post(path+"/enable-reviewed",json=body).status_code==409
+
+def test_reviewed_schedule_maintenance_roles_and_distinct_payloads(monkeypatch):
+    path="/v1/requirement-schedules/s"
+    body={"requirement_set_id":"set","expected_name":"old","expected_active_version_id":"v"}
+    assert TestClient(app()).post(path+"/disable-reviewed",json=body).status_code==401
+    assert TestClient(app("db_operator")).post(path+"/disable-reviewed",json=body).status_code==403
+    assert TestClient(app("data_reader")).post(path+"/rename-reviewed",json={**body,"new_name":"new"}).status_code==403
+    for role,operation,payload in (("superuser","disable",body),("db_operator","rename",{**body,"new_name":"new"})):
+        value=app(role);service=value.dependency_overrides[schedule_service]();calls=[]
+        def mutate(**kw):
+            calls.append(kw);return {"enabled":False}
+        monkeypatch.setattr(service.store,"guarded_reviewed_maintenance",mutate,raising=False)
+        client=TestClient(value)
+        assert client.post(path+"/"+operation+"-reviewed",json={**payload,"enabled":True}).status_code==422
+        assert client.post(path+"/"+operation+"-reviewed",json=payload).status_code==200
+        assert {k:v for k,v in calls[0].items() if k!="now_utc"}=={**payload,"schedule_id":"s","actor":"u"}
+        def stale(**kw):raise ValueError("schedule_maintenance_changed")
+        monkeypatch.setattr(service.store,"guarded_reviewed_maintenance",stale)
+        assert client.post(path+"/"+operation+"-reviewed",json=payload).status_code==409

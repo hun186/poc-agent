@@ -283,3 +283,39 @@ def test_reviewed_schedule_enable_rejects_ineligible_or_stale(case,code):
     with pytest.raises(ValueError,match=code):
         store.guarded_enable_reviewed_sql_schedule(schedule_id="s",review_sha256="a"*64,actor="u",now_utc=NOW)
     assert conn.commits==0 and conn.rollbacks==1 and not any("UPDATE " in sql for sql,_ in conn.cursor_value.calls)
+
+@pytest.mark.parametrize("rename",[False,True])
+def test_reviewed_maintenance_changes_only_schedule_and_audit(rename,monkeypatch):
+    from tests.requirement_test_support import ScriptedConnection, ScriptedRegistry
+    conn=ScriptedConnection(one=[None,None,("s","set","old",not rename,"v",None if rename else NOW)])
+    store=ScheduleStore(ScriptedRegistry(conn),"control")
+    monkeypatch.setattr(store,"_drain_best_effort",lambda:None)
+    result=store.guarded_reviewed_maintenance(schedule_id="s",requirement_set_id="set",expected_name="old",
+        expected_active_version_id="v",actor="u",now_utc=NOW,new_name="new" if rename else None)
+    assert result=={"schedule_id":"s","requirement_set_id":"set","name":"new" if rename else "old",
+                    "enabled":False,"active_version_id":"v","next_run_at":None}
+    calls=conn.cursor_value.calls
+    assert "requirement_product_tasks" in calls[0][0] and "requirement_product_requests" in calls[1][0]
+    assert "UPDLOCK,HOLDLOCK" in calls[2][0]
+    assert ("SET name=?" if rename else "SET enabled=0,next_run_at=NULL") in calls[3][0]
+    assert not any("requirement_batch_runs" in sql or "requirement_schedule_versions" in sql for sql,_ in calls)
+    assert conn.commits==1 and conn.rollbacks==0
+
+
+@pytest.mark.parametrize("rows,new_name,code",[
+    ([("task",)],None,"requirement_product_owned_schedule"),
+    ([None,("request",)],"new","requirement_product_owned_schedule"),
+    ([None,None,("s","other","old",True,"v",NOW)],None,"schedule_maintenance_changed"),
+    ([None,None,("s","set","changed",True,"v",NOW)],None,"schedule_maintenance_changed"),
+    ([None,None,("s","set","old",True,"other",NOW)],None,"schedule_maintenance_changed"),
+    ([None,None,("s","set","old",False,"v",None)],None,"schedule_maintenance_changed"),
+    ([None,None,("s","set","old",True,"v",NOW)],"new","schedule_maintenance_changed"),
+    ([None,None,("s","set","old",False,"v",NOW)],"new","schedule_maintenance_changed"),
+])
+def test_reviewed_maintenance_rejects_stale_or_owned(rows,new_name,code):
+    from tests.requirement_test_support import ScriptedConnection, ScriptedRegistry
+    conn=ScriptedConnection(one=rows);store=ScheduleStore(ScriptedRegistry(conn),"control")
+    with pytest.raises(ValueError,match=code):
+        store.guarded_reviewed_maintenance(schedule_id="s",requirement_set_id="set",expected_name="old",
+            expected_active_version_id="v",actor="u",now_utc=NOW,new_name=new_name)
+    assert conn.commits==0 and conn.rollbacks==1 and not any("UPDATE " in sql for sql,_ in conn.cursor_value.calls)
