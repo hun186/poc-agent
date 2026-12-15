@@ -152,3 +152,5 @@
 - #813 reviewed disable and rename distinct permissions/actions; no cancellation, no need for healthy upstream to disable. Exact Set/name/active state and Product guard; recurrence edits via separate draft/approval.
 
 - #813 scoped batch/item monitor read-only, bounded pages and metadata-only artifact evidence; avoid unbounded legacy run detail and exposing storage paths.
+
+- #813 use read-only recovery triage first; preserve original identities and evidence, no automatic reset/replay or changed-only checkpoint alteration. Actual recovery requires independent safety design/authorization.

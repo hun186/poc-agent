@@ -8,6 +8,23 @@
   const token = () => $('authToken').value.trim();
   const filters = () => ({enabled: $('scheduleFilterEnabled').value, set: $('scheduleFilterSet').value.trim()});
   const text = x => x === null || x === undefined || x === '' ? '—' : String(x);
+  const triageMessages = new Map([
+    ['deadline_review','核對要項期限；不可沿用已到期工作直接重送。'],
+    ['policy_skip','依既有選取策略略過，不是失敗。'],
+    ['artifact_recorded','已記錄完成及成果證據；仍須驗檔。'],
+    ['authorization_review','核對原服務身分及授權；未確認前勿重送。'],
+    ['identity_contract_review','核對原 Handoff 身分與契約；保留原始證據。'],
+    ['artifact_review','核對原遠端成果及檔案發佈／完整性；勿重複產製。'],
+    ['original_handoff_review','先查核原 Handoff 與遠端工作；不可假定未執行。'],
+    ['remote_failure_review','核對原遠端失敗證據與原因；另行裁定後續操作。'],
+    ['persistence_review','核對控制資料庫與交易結果；不可直接重送。'],
+    ['observe_existing_work','既有 Worker 可能仍負責此工作；查核原狀態，不重送。'],
+    ['snapshot_review','核對來源匯入與 Active Snapshot；不可使用空白或舊快照取代。'],
+    ['inspect_failed_items','查看失敗、到期及需復原的要項；不要整批重送。'],
+    ['inspect_recorded_results','查看成果紀錄並另行驗檔。'],
+    ['manual_evidence_review','狀態或證據不足；人工核對原工作，不重送。']
+  ]);
+  const triageText = x => triageMessages.get(x) || triageMessages.get('manual_evidence_review');
   const status = x => { $('scheduleMessage').textContent = x; };
   let generation = 0, busy = false, auth = null, filter = null, offset = 0, rows = [], selected = null, versions = [], runOffset = 0, runs = [], runLoaded = false, batch = null, itemOffset = 0, items = [], itemLoaded = false;
   const ready = () => !busy && auth !== null && auth === token();
@@ -31,7 +48,7 @@
     $('scheduleItemRows').replaceChildren(); $('scheduleItemPage').textContent = '第 1 頁';
   }
   function clearBatch() {
-    batch = null; clearItems(); $('scheduleBatchDetail').hidden = true; $('scheduleBatchSummary').textContent = '';
+    batch = null; clearItems(); $('scheduleBatchDetail').hidden = true; $('scheduleBatchSummary').textContent = ''; $('scheduleBatchTriage').textContent = '';
   }
   function clearRuns() {
     clearBatch();
@@ -187,6 +204,7 @@
         'selected_count','skipped_count','success_count','failure_count','error_code','deadline_elapsed_during_execution',
         'created_at','materialized_at','handoff_started_at','handed_off_at','reconciled_at','completed_at'];
       $('scheduleBatchSummary').textContent = JSON.stringify(Object.fromEntries(fields.map(k => [k,x[k]??null])),null,2);
+      $('scheduleBatchTriage').textContent = triageText(x.operator_triage);
       $('scheduleBatchDetail').hidden = false; status('已讀取批次摘要，可另行讀取要項狀態。');
     } catch (_) { if (current(g,t)) {clearBatch(); status('無法確認批次摘要。');} }
     finally {busy = false; controls();}
@@ -202,11 +220,11 @@
       const list = pageItems(x,nextOffset,'run_item_id');
       if (list.some(v => !safeId(v.requirement_id) || !safeId(v.requirement_version_id) || typeof v.artifact_evidence_recorded !== 'boolean')) throw new Error('item');
       items = list; itemOffset = nextOffset; itemLoaded = true;
-      table('scheduleItemRows',items,[v => v.requirement_id + ' / ' + text(v.requirement_version_number) + ' / ' + v.requirement_version_id,
+      table('scheduleItemRows',items,[v => v.run_item_id + ' / ' + v.requirement_id + ' / ' + text(v.requirement_version_number) + ' / ' + v.requirement_version_id,
         v => text(v.selection_status) + ' / ' + text(v.selection_reason),
         v => text(v.execution_state) + ' / ' + text(v.remote_job_state),
         v => text(v.error_code) + (v.expired_at_selection===true?' / 選取時到期':'') + (v.expired_before_handoff===true?' / 派工前到期':'') + (v.deadline_elapsed_during_execution===true?' / 執行中到期':''),
-        v => v.artifact_evidence_recorded?'有紀錄（未驗檔）':'無紀錄']);
+        v => v.artifact_evidence_recorded?'有紀錄（未驗檔）':'無紀錄', v => triageText(v.operator_triage)]);
       $('scheduleItemPage').textContent = '第 ' + (itemOffset/LIMIT+1) + ' 頁';
       status('已讀取要項狀態，未執行復原或重送。');
     } catch (_) { if (current(g,t)) status('無法讀取此批次要項。'); }
