@@ -74,6 +74,7 @@ EDITOR_STATIC_ASSETS: dict[str, str] = {
     "report_jobs_ui.css": "text/css",
     "requirement_product_explorer.js": "application/javascript",
     "requirement_product_preview.js": "application/javascript",
+    "requirement_sql_setup.js": "application/javascript",
     "requirement_product_explorer.css": "text/css",
     "requirement_product_explorer.html": "text/html",
     "excel_to_sql_dashboard_app.js": "application/javascript",
@@ -115,7 +116,7 @@ def report_jobs_page() -> FileResponse:
 
 @router.get("/requirement-product", include_in_schema=False)
 def requirement_product_explorer_page() -> FileResponse:
-    """Read-only Product API browser; authentication is enforced by the API itself."""
+    """Product browser with explicit SQL first import; API enforces authorization."""
     return FileResponse(
         static_path("requirement_product_explorer.html"),
         media_type="text/html",

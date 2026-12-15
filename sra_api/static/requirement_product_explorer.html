@@ -10,11 +10,12 @@
   <link rel="stylesheet" href="/static/excel_global_nav.css?v=20261118-shared">
   <script src="/static/requirement_product_explorer.js" defer></script>
   <script src="/static/requirement_product_preview.js" defer></script>
+  <script src="/static/requirement_sql_setup.js" defer></script>
   <script src="/static/excel_global_nav.js?v=20261118-deep-links" defer></script>
 </head>
 <body>
   <main class="wrap">
-    <header><div><h1>需求任務與執行紀錄</h1><p>檢視 Product API 任務、批次與項目，並使用既有不持久化的資料預覽；不啟動或修改排程。</p></div><nav class="global-tree-nav" aria-label="全域功能導航"></nav></header>
+    <header><div><h1>需求任務與執行紀錄</h1><p>檢視 Product API 任務、批次與項目，並使用資料預覽及明確確認的 SQL 首次匯入；不啟動或修改排程。</p></div><nav class="global-tree-nav" aria-label="全域功能導航"></nav></header>
     <section class="panel">
       <h2>驗證與讀取</h2>
       <label for="authToken">已授權的 Bearer Token</label>
@@ -60,6 +61,29 @@
         <h3>錯誤與警告（API 取樣）</h3>
         <div id="previewDiagnostics" class="preview-diagnostics"></div>
       </div>
+    </section>
+    <section class="panel" aria-labelledby="sqlSetupTitle">
+      <h2 id="sqlSetupTitle">SQL 情報要項首次匯入</h2>
+      <p class="hint">使用已設定、已啟用的 SQL 來源及已核准 Profile。連線設定留在伺服器，不在此輸入帳密。需具備 db_operator 權限；來源與 Profile 啟用、排程核准仍由既有管理流程處理。</p>
+      <label for="sqlSourceId">SQL 來源 ID</label>
+      <input id="sqlSourceId" maxlength="64" autocomplete="off" spellcheck="false" placeholder="輸入已設定的 SQL 來源 ID">
+      <div class="actions">
+        <button id="sqlPreviewBtn" type="button">讀取並預覽 SQL（不寫入）</button>
+        <button id="sqlClearBtn" type="button" class="secondary">清除</button>
+      </div>
+      <p id="sqlSetupMessage" role="status" aria-live="polite">尚未預覽。</p>
+      <div id="sqlSetupResult" hidden>
+        <dl id="sqlSetupSummary" class="detail-grid"></dl>
+        <h3>要項分類（最多顯示 100 筆）</h3>
+        <div class="scroll"><table><thead><tr><th>外部 ID</th><th>分類</th></tr></thead><tbody id="sqlSetupRows"></tbody></table></div>
+        <p class="hint">本預覽提供分類與數量，不呈現完整內容；請另依原始來源確認業務內容。</p>
+        <div class="actions">
+          <label class="sql-confirm"><input id="sqlConfirm" type="checkbox" disabled> 我已確認本次預覽，僅建立第一份要項快照</label>
+          <button id="sqlCommitBtn" type="button" disabled>確認首次匯入</button>
+        </div>
+        <p class="hint">此操作寫入 SRAF 控制資料庫，不寫入上游 SQL，不建立或啟用排程。若來源已變更或已有快照，伺服器會拒絕。失敗或連線中斷後先查核快照及匯入紀錄，不自動重送。</p>
+      </div>
+      <dl id="sqlCommitResult" class="detail-grid" hidden></dl>
     </section>
     <section class="panel">
       <h2>任務</h2>
