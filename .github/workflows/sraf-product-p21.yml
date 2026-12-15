@@ -31,6 +31,8 @@ on:
       - 'tests/requirement_schedule_approval_flow.cjs'
       - 'sra_api/static/requirement_schedule_enable.js'
       - 'tests/requirement_schedule_enable_flow.cjs'
+      - 'sra_api/static/requirement_schedule_maintenance.js'
+      - 'tests/requirement_schedule_maintenance_flow.cjs'
       - 'tests/test_requirement_schedule_worker.py'
       - 'tests/test_requirement_private_source.py'
       - 'tests/test_requirement_sql_demo.py'

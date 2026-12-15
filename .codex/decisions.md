@@ -148,3 +148,5 @@
 - #813 reviewed schedule approval restricted to disabled/no-due state and exact draft digest/prior active ID; existing Product ownership, canonical validation and audit; separate activation still required.
 
 - #813 separate schedule enable review binds exact approved version, current SQL source/Set/snapshot/Profile and refs; explicit superuser confirmation, no retry or manual run. Existing legacy APIs unchanged; independent disablement and live gates remain.
+
+- #813 reviewed disable and rename distinct permissions/actions; no cancellation, no need for healthy upstream to disable. Exact Set/name/active state and Product guard; recurrence edits via separate draft/approval.

@@ -18,6 +18,7 @@
   <script src="/static/requirement_schedule_version_draft.js" defer></script>
   <script src="/static/requirement_schedule_approval.js" defer></script>
   <script src="/static/requirement_schedule_enable.js" defer></script>
+  <script src="/static/requirement_schedule_maintenance.js" defer></script>
   <script src="/static/excel_global_nav.js?v=20261118-deep-links" defer></script>
 </head>
 <body>
@@ -185,8 +186,8 @@
       <p class="hint">後端仍驗證時區、週期及實際版本基準，拒絕 Product 排程或已啟用排程。模型名稱不代表模型服務實測通過。送出後必須重新讀取，失敗或回應遺失不自動重送。</p>
     </section>
     <section class="panel" aria-labelledby="scheduleInventoryTitle">
-      <h2 id="scheduleInventoryTitle">自動排程管理：排程及執行狀態（唯讀）</h2>
-      <p class="hint">此區讀取既有低階排程（含非 Product 任務排程）。只呈現伺服器回報的狀態，不代表 Worker 正常，不建立、修改、核准或啟用排程。</p>
+      <h2 id="scheduleInventoryTitle">自動排程管理：查詢及獨立確認操作</h2>
+      <p class="hint">此區查閱既有低階排程（含非 Product 任務排程）。查詢不代表 Worker 正常；下方各項修改必須獨立確認，Product 所有排程由後端拒絕低階修改。</p>
       <label for="scheduleFilterEnabled">啟用狀態</label>
       <select id="scheduleFilterEnabled"><option value="">全部</option><option value="true">已啟用</option><option value="false">停用</option></select>
       <label for="scheduleFilterSet">Requirement Set ID（選填）</label>
@@ -218,6 +219,16 @@
         <button id="scheduleEnableCommit" type="button" disabled>啟用所審閱排程</button>
         <p id="scheduleEnableMessage" role="status" aria-live="polite">尚未審閱。</p>
         <p class="hint">連線參照驗證並非實際 TLS、SQL 權限或 Worker 健康檢查。送出後請重新讀取排程及下次執行時間；不自動重送。啟用快照不永久固定後續更新。</p>
+        <h3>停用或更名所選排程</h3>
+        <p class="hint">停用需要 superuser，僅停止後續自動派工；已建立或執行中的批次不取消。更名需要 db_operator 且排程已停用。週期修改請使用獨立版本草稿。</p>
+        <button id="scheduleMaintainRead" type="button">重新讀取排程狀態</button>
+        <pre id="scheduleMaintainDetail" class="preview-diagnostics"></pre>
+        <label for="scheduleMaintainName">新名稱（僅停用排程）</label>
+        <input id="scheduleMaintainName" maxlength="240" autocomplete="off" disabled>
+        <label class="sql-confirm"><input id="scheduleMaintainConfirm" type="checkbox" disabled> 確認目前狀態及下方適用操作</label>
+        <button id="scheduleMaintainDisable" type="button" disabled>停用未來自動排程</button>
+        <button id="scheduleMaintainRename" type="button" disabled>更名停用排程</button>
+        <p id="scheduleMaintainMessage" role="status" aria-live="polite">尚未讀取。</p>
         <h3>所選排程執行批次</h3>
         <button id="scheduleLoadRuns" type="button" disabled>讀取批次狀態</button>
         <div class="scroll"><table><thead><tr><th>批次 ID</th><th>狀態</th><th>觸發／排程時間</th><th>選取／略過</th><th>成功／失敗</th><th>錯誤分類</th></tr></thead><tbody id="scheduleRunRows"></tbody></table></div>

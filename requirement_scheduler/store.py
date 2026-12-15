@@ -64,6 +64,7 @@ def _safe_error(exc: Exception) -> Exception:
         "requirement_product_owned_source", "schedule_draft_set_changed", "schedule_draft_set_ineligible",
         "schedule_draft_version_changed", "schedule_approval_changed",
         "schedule_enable_changed", "schedule_enable_ineligible", "schedule_enable_registry_invalid",
+        "schedule_maintenance_changed",
         "requirement_product_input_incomplete",
         "sql_refresh_occurrence_conflict",
     }: return exc
@@ -3032,6 +3033,65 @@ class ScheduleStore:
         self._drain_best_effort()
         return {"schedule_id": schedule_id, "schedule_version_id": review["schedule_version_id"],
                 "review_sha256": review_sha256, "enabled": True, "next_run_at": due}
+
+    def guarded_reviewed_maintenance(
+        self, *, schedule_id: str, requirement_set_id: str, expected_name: str,
+        expected_active_version_id: str | None, actor: str, now_utc: datetime,
+        new_name: str | None = None,
+    ) -> dict[str, Any]:
+        """Disable future claims, or rename a disabled schedule; never cancel a run."""
+        if new_name is not None and (not new_name.strip() or len(new_name.strip()) > 240):
+            raise ValueError("schedule_name_invalid")
+        connection = self._connect()
+        try:
+            c = connection.cursor()
+            self._guard_low_level_schedule_mutation_locked(c, schedule_id)
+            c.execute(
+                f"SELECT schedule_id,requirement_set_id,name,enabled,active_version_id,next_run_at "
+                f"FROM {self.t}.[requirement_schedules] WITH (UPDLOCK,HOLDLOCK) WHERE schedule_id=?",
+                schedule_id,
+            )
+            row = c.fetchone()
+            if row is None or row[0] != schedule_id:
+                raise KeyError("schedule_not_found")
+            if row[1] != requirement_set_id or row[2] != expected_name or row[4] != expected_active_version_id:
+                raise ValueError("schedule_maintenance_changed")
+            if new_name is None:
+                if row[3] != True:
+                    raise ValueError("schedule_maintenance_changed")
+                # Do not bind the moving due time: a claim may have advanced it
+                # since review. Already materialized work is intentionally untouched.
+                c.execute(
+                    f"UPDATE {self.t}.[requirement_schedules] SET enabled=0,next_run_at=NULL,updated_by=?,updated_at=? "
+                    f"WHERE schedule_id=? AND enabled=1", actor, now_utc, schedule_id,
+                )
+                event = self._audit_event("requirement_schedule.disabled", actor, schedule_id, created_at=now_utc)
+                name = row[2]
+            else:
+                if row[3] != False or row[5] is not None:
+                    raise ValueError("schedule_maintenance_changed")
+                name = new_name.strip()
+                if name == row[2]:
+                    raise ValueError("schedule_name_invalid")
+                c.execute(
+                    f"UPDATE {self.t}.[requirement_schedules] SET name=?,updated_by=?,updated_at=? "
+                    f"WHERE schedule_id=? AND enabled=0", name, actor, now_utc, schedule_id,
+                )
+                event = self._audit_event("requirement_schedule.updated", actor, schedule_id,
+                                          payload={"field":"name"}, created_at=now_utc)
+            if getattr(c, "rowcount", 1) != 1:
+                raise ValueError("schedule_maintenance_changed")
+            self._enqueue_audit_event(c, event)
+            connection.commit()
+        except Exception as exc:
+            connection.rollback()
+            raise _safe_error(exc) from exc
+        finally:
+            connection.close()
+        self._drain_best_effort()
+        return {"schedule_id": schedule_id, "requirement_set_id": requirement_set_id,
+                "name": name, "enabled": False, "active_version_id": expected_active_version_id,
+                "next_run_at": None}
 
     def set_enabled(
         self, *, schedule_id: str, enabled: bool, actor: str, now_utc: datetime
