@@ -39,7 +39,14 @@ def _private_source_fragment(path: str | Path) -> tuple[dict, dict]:
             raise ValueError
         source = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=_unique_object)
         required = {"server", "username", "password", "database_name", "table_name", "primary_key"}
-        if not isinstance(source, dict) or set(source) != required:
+        optional = {"encrypt", "trust_server_certificate"}
+        if not isinstance(source, dict) or not required <= set(source) <= required | optional:
+            raise ValueError
+        # Keep transport encryption mandatory, even when a local operator
+        # explicitly elects not to validate a test server's certificate.
+        if source.get("encrypt", True) is not True:
+            raise ValueError
+        if type(source.get("trust_server_certificate", False)) is not bool:
             raise ValueError
         for key in required:
             value = source[key]
@@ -61,7 +68,7 @@ def _private_source_fragment(path: str | Path) -> tuple[dict, dict]:
             "driver": "auto", "server": source["server"],
             "database": source["database_name"], "trusted_connection": False,
             "user": source["username"], "password": source["password"],
-            "encrypt": True, "trust_server_certificate": False,
+            "encrypt": True, "trust_server_certificate": source.get("trust_server_certificate", False),
         }
         query = {"connection_ref": _UPSTREAM_CONNECTION,
                  "sql": f"SELECT {columns} FROM {table} ORDER BY [ITEMNO]"}
@@ -75,6 +82,17 @@ def _odbc_value(value: str) -> str:
     # Protect semicolons, braces and leading/trailing spaces in ODBC values.
     return "{" + value.replace("}", "}}") + "}"
 
+def private_source_connection_string(config: dict, driver: str) -> str:
+    """Single ODBC representation for the private upstream source and seed CLI."""
+    if config.get("encrypt") is not True or type(config.get("trust_server_certificate")) is not bool:
+        raise ValueError("requirement_source_config_invalid")
+    return ";".join([
+        f"DRIVER={{{driver}}}", "SERVER=" + _odbc_value(config["server"]),
+        "DATABASE=" + _odbc_value(config["database"]),
+        "UID=" + _odbc_value(config["user"]), "PWD=" + _odbc_value(config["password"]),
+        "Encrypt=yes",
+        "TrustServerCertificate=" + ("yes" if config["trust_server_certificate"] else "no"),
+    ])
 
 
 def _decode_datetimeoffset(value: bytes | None) -> datetime | None:
@@ -184,12 +202,13 @@ class SqlRegistry:
             raise ValueError("SQL connection requires driver")
         driver = detect_odbc_driver(configured_driver or "auto")
         private_source = self._private_source_loaded and name == _UPSTREAM_CONNECTION
-        quote = _odbc_value if private_source else str
-        parts = [f"DRIVER={{{driver}}}", f"SERVER={quote(server)}", f"DATABASE={quote(database)}"]
+        if private_source:
+            return private_source_connection_string(config, driver)
+        parts = [f"DRIVER={{{driver}}}", f"SERVER={server}", f"DATABASE={database}"]
         if trusted:
             parts.append("Trusted_Connection=yes")
         else:
-            parts.extend((f"UID={quote(user)}", f"PWD={quote(password)}"))
+            parts.extend((f"UID={user}", f"PWD={password}"))
         parts.extend((f"Encrypt={'yes' if config.get('encrypt', True) else 'no'}", f"TrustServerCertificate={'yes' if config.get('trust_server_certificate', False) else 'no'}"))
         return ";".join(parts)
 

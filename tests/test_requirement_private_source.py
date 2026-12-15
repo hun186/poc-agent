@@ -81,3 +81,23 @@ def test_table_switch_only_changes_query(tmp_path, monkeypatch):
     base, _ = setup_files(tmp_path, monkeypatch, table_name="business.CurrentItems")
     assert SqlRegistry.load(base).query("requirement_upstream_all")["sql"].endswith(
         "FROM [business].[CurrentItems] ORDER BY [ITEMNO]")
+
+
+@pytest.mark.parametrize("value", [False, True])
+def test_private_tls_policy_is_explicit_and_encrypted(tmp_path, monkeypatch, value):
+    base, _ = setup_files(tmp_path, monkeypatch, encrypt=True, trust_server_certificate=value)
+    monkeypatch.setattr(connections, "detect_odbc_driver", lambda driver: "ODBC Driver 18 for SQL Server")
+    reg = SqlRegistry.load(base)
+    expected = "Encrypt=yes;TrustServerCertificate=" + ("yes" if value else "no")
+    assert expected in reg._connection_string("requirement_upstream")
+
+
+@pytest.mark.parametrize("changes", [
+    {"encrypt": False}, {"encrypt": "true"}, {"encrypt": 1},
+    {"trust_server_certificate": "false"}, {"trust_server_certificate": 1},
+    {"trust_server_certificate": None},
+])
+def test_invalid_tls_flags_rejected(tmp_path, monkeypatch, changes):
+    base, _ = setup_files(tmp_path, monkeypatch, **changes)
+    with pytest.raises(ValueError, match="^requirement_source_config_invalid$"):
+        SqlRegistry.load(base)
