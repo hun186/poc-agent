@@ -158,3 +158,5 @@
 - #813 prepare retrospective SQL batch identity/artifact verification using existing authorized reads; do not replace live automatic claim, provenance, source parity or operator approval gates. No actual mutation or retry.
 
 - #813 fail closed at reviewed SQL enable when API refresh pilot configuration absent/invalid; retain legacy default-off behavior and explicitly require independent real Worker consistency. Durable per-schedule freshness enforcement remains a separate design question.
+
+- #813 strict demo reader probe is opt-in, no unsafe write-test or automatic privilege changes; fixed effective-permission scopes with conservative allowlists and canonical parity. Keep non-strict test compatibility.

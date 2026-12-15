@@ -168,3 +168,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - #813 observed SQL batch verifier reuses existing schedule/import/snapshot and operator artifact routes; validates exact expected identities and three actual DOCX bytes, no new server authority or queue.
 
 - #813 reviewed SQL enable adds local API configuration fence using the existing worker flag parser; not a cross-process worker attestation or durable per-schedule refresh fence.
+
+- #813 strict demo reader preflight uses the existing private registry and canonical adapter; separate scoped metadata read with fixed SQL, no control DB, no change to normal acquisition.
