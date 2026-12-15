@@ -161,3 +161,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - #813 bounded batch monitor candidate prepared; CI/review pending. Recovery workflow and FULL_LIVE remain open.
 
 - #813 failure triage candidate; terminal recovery implementation and FULL_LIVE remain open. Existing #614/production gates unchanged.
+
+- #813 SQL observed-batch verifier candidate prepared; exact-head CI/review, real authorized fixture, strict TLS/SELECT-only and FULL_LIVE still pending.

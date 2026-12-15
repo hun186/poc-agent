@@ -169,3 +169,5 @@
 - #813 candidate authenticated GET /v1/requirement-schedules/{schedule_id}/runs/{batch_run_id}/summary and /items?limit=20&offset=0. Validate scope, bounded item page and explicit projections; artifact_evidence_recorded only, no path/hash/remote job ID. Missing 404, sanitized failure 500. Legacy detail unchanged.
 
 - #813 monitor summary/items candidate additive operator_triage enum from stored states, selection reason, error category and evidence metadata; unknown/inconsistent -> manual_evidence_review. No new endpoints or mutation authority.
+
+- #813 read-only SQL observed verifier is a CLI consumer of existing authenticated GET APIs, no endpoint or schema change. Strict HTTPS except loopback, no redirect/retry/login; fresh local evidence directory, receipt scope OBSERVED_BATCH_ONLY.
