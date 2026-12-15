@@ -159,3 +159,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - #813 same-host startup evidence is not heartbeat, source equality, all-worker inventory or trusted process-code attestation. Reviewed Web enable intentionally limited to managed Linux same-host; unknown/remote/custom blocks. Old mixed worker bypass remains independently gated.
 
 - #813 baseline receipt is a non-atomic read observation, not source-row content parity, trusted package, continuous worker health or FULL_LIVE. Independent strict reader/DBA and rollout gates required.
+
+- #813 baseline-bound stop/history reads are non-atomic and receipt not signed; unchanged demo scope only, cannot establish continuous exclusivity, real Worker health or FULL_LIVE.

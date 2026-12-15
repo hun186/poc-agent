@@ -164,3 +164,5 @@
 - #813 observe actual managed continuous worker initialized mode, not /proc environment or API flag inference; boot/PID/start fence with safe marker, no automatic changes, legacy claims unchanged.
 
 - #813 capture disabled unused demo baseline before any independently authorized enablement, preserve before snapshot/import/config/member identities; no automatic run or activation from verification.
+
+- #813 optional strict unchanged-demo final verification binds baseline and checks stop/single run before/after artifact reads; fail on drift, no automatic retry or stop.

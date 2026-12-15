@@ -179,3 +179,5 @@
 - #813 reviewed SQL enable GET/POST additionally requires local_worker_refresh_observed startup observation; 409 schedule_refresh_worker_unverified before store call when absent/off/stale. GET adds boolean; no PID/paths. Existing legacy/disable routes unchanged.
 
 - #813 capture_sql_schedule_baseline CLI emits DISABLED_UNUSED_BASELINE_ONLY receipt; explicit schedule/source/model, repeated reviewed enable and empty runs, pinned demo IDs/no deadline. No API change or activation permission.
+
+- #813 verify_sql_schedule_batch --baseline adds OBSERVED_STOPPED_UNCHANGED_DEMO receipt and baseline bytes SHA; exact stopped single batch, unchanged source/version and baseline bindings. No new API or authorization.
