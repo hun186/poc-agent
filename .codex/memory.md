@@ -134,3 +134,5 @@
 - #813 bounded batch monitor candidate: scoped authenticated summary and item pages reuse existing store reads (include_items=False), explicit field projection, no private paths/raw artifact hashes, separate batch/requirement paging, state/deadline/recovery visibility. No automatic polling/recovery or artifact verification; API/DOM tests pending CI/review/live.
 
 - #813 recovery triage candidate: existing persisted states/error categories mapped conservatively to read-only operator guidance, explicit original item identity and unknown/manual fallback; no retry/reset/cancel authority, no artifact proof. API/DOM regression pending CI/review/live; actual terminal recovery mechanism not implemented.
+
+- #813 SQL observed-batch verifier candidate: GET-only exact expected scheduled three-item demo batch, distinct refreshed snapshot/committed import with worker actor marker, membership/version and completed remote identities, real authorized artifact GET/hash/DOCX verification. No actual run or control-plane writes; retrospective only, not FULL_LIVE or source attestation. Tests and runbook pending Hosted CI/review.
