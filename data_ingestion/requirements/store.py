@@ -292,6 +292,61 @@ class RequirementStore:
         finally:
             connection.close()
 
+    def enable_reviewed_sql_profile(
+        self, profile_id: str, profile_version_id: str, profile_sha256: str, actor: str,
+    ) -> dict[str, Any]:
+        """Enable only the unchanged approved active SQL version; never enable a source."""
+        connection = self._connect()
+        try:
+            cursor = connection.cursor()
+            cursor.execute(
+                f"SELECT profile_version_id,profile_id,version_number,format,source_mode,"
+                f"profile_json,profile_sha256,status FROM {self.t}.[import_profile_versions] "
+                f"WITH (UPDLOCK,HOLDLOCK) WHERE profile_version_id=?",
+                profile_version_id,
+            )
+            row = cursor.fetchone()
+            if row is None or row[0] != profile_version_id or row[1] != profile_id:
+                raise KeyError("profile_version_not_found")
+            if row[6] != profile_sha256:
+                raise ValueError("sql_profile_review_changed")
+            if row[3] != "sql_rows" or row[4] != "authoritative_snapshot" or row[7] != "approved":
+                raise ValueError("sql_profile_review_ineligible")
+            try:
+                document = ImportProfileDocument.model_validate_json(row[5])
+            except Exception:
+                raise ValueError("sql_profile_review_changed") from None
+            reviewed_sql_profile_document(document, profile_sha256)
+            cursor.execute(
+                f"SELECT profile_id,enabled,active_version_id FROM {self.t}.[import_profiles] "
+                f"WITH (UPDLOCK,HOLDLOCK) WHERE profile_id=?",
+                profile_id,
+            )
+            profile = cursor.fetchone()
+            if profile is None or profile[0] != profile_id:
+                raise KeyError("profile_not_found")
+            if profile[2] != profile_version_id:
+                raise ValueError("sql_profile_review_changed")
+            if profile[1] != False:
+                raise ValueError("sql_profile_review_ineligible")
+            cursor.execute(
+                f"UPDATE {self.t}.[import_profiles] SET enabled=1,updated_by=?,updated_at=? "
+                f"WHERE profile_id=? AND enabled=0 AND active_version_id=?",
+                actor, _now(), profile_id, profile_version_id,
+            )
+            connection.commit()
+            return {
+                "profile_id": profile_id, "profile_version_id": profile_version_id,
+                "version_number": int(row[2]), "profile_sha256": profile_sha256,
+                "status": "approved", "active_version_id": profile_version_id,
+                "enabled": True,
+            }
+        except Exception as exc:
+            connection.rollback()
+            raise _stable_persistence_error(exc) from exc
+        finally:
+            connection.close()
+
     def get_active_profile_version(self, profile_id: str) -> dict[str, Any]:
         profile = self.get_profile(profile_id)
         if not profile.get("enabled") or not profile.get("active_version_id"): raise ValueError("profile_invalid")

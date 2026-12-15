@@ -17,12 +17,17 @@
   const eligible = () => review && profile && profile.enabled === false &&
     profile.active_version_id === null && review.status === 'draft' &&
     review.profile_id === pid() && review.profile_version_id === vid();
+  const enableEligible = () => review && profile && profile.enabled === false &&
+    profile.active_version_id === vid() && review.status === 'approved' &&
+    review.profile_id === pid() && review.profile_version_id === vid();
   function controls() {
     $('sqlReviewLoad').disabled = busy;
     $('sqlReviewVersions').disabled = !loaded() || !selectedProfile();
     $('sqlReviewRead').disabled = !loaded() || !selectedVersion();
     $('sqlReviewConfirm').disabled = !loaded() || !eligible();
     $('sqlReviewApprove').disabled = !loaded() || !eligible() || !$('sqlReviewConfirm').checked;
+    $('sqlReviewEnableConfirm').disabled = !loaded() || !enableEligible();
+    $('sqlReviewEnable').disabled = !loaded() || !enableEligible() || !$('sqlReviewEnableConfirm').checked;
   }
   function options(id, rows, key, label) {
     const el = $(id); el.replaceChildren();
@@ -36,6 +41,7 @@
   function clearReview() {
     review = null;
     $('sqlReviewConfirm').checked = false;
+    $('sqlReviewEnableConfirm').checked = false;
     $('sqlReviewDetail').hidden = true;
     $('sqlReviewMetadata').textContent = '';
     $('sqlReviewDocument').textContent = '';
@@ -117,7 +123,7 @@
       }, null, 2);
       $('sqlReviewDocument').textContent = JSON.stringify(r.profile, null, 2);
       $('sqlReviewDetail').hidden = false;
-      status(eligible() ? '請審閱實際版本內容，再明確確認。' : '目前僅供查閱，不符合首次核准資格。');
+      status(eligible() ? '請審閱實際版本內容，再明確確認核准。' : enableEligible() ? '已核准的 Active Version；請另行確認是否啟用 Profile。' : '目前僅供查閱，不符合核准或啟用資格。');
     } catch (_) { if (current(g, t)) { clearReview(); status('版本不符或無法讀取，請重新讀取版本清單。'); } }
     finally { busy = false; controls(); }
   }
@@ -136,6 +142,23 @@
       if (current(g, t)) status('無法確認核准結果；請重新讀取 Profile 及版本查核，不自動重送。');
     } finally { busy = false; controls(); }
   }
+  async function enable() {
+    if (!loaded() || !enableEligible() || !$('sqlReviewEnableConfirm').checked) return;
+    const p = pid(), v = vid(), t = auth, digest = review.profile_sha256, number = review.version_number;
+    const g = ++generation;
+    busy = true; clearAll(); controls(); status('送出 Profile 啟用；請勿重送。');
+    try {
+      const r = await request(path + '/' + encodeURIComponent(p) + '/versions/' + encodeURIComponent(v) + '/enable-reviewed', t, 'POST', {profile_sha256: digest});
+      if (!current(g, t)) return;
+      if (!r || r.profile_id !== p || r.profile_version_id !== v || r.version_number !== number ||
+          r.profile_sha256 !== digest || r.status !== 'approved' || r.active_version_id !== v || r.enabled !== true) throw new Error('invalid_result');
+      status('已啟用 Profile ' + p + '；未啟用 SQL 來源或排程。請重新讀取清單確認。');
+    } catch (_) {
+      if (current(g, t)) status('無法確認啟用結果；請重新讀取 Profile 及版本查核，不自動重送。');
+    } finally { busy = false; controls(); }
+  }
+  $('sqlReviewEnableConfirm').addEventListener('change', controls);
+  $('sqlReviewEnable').addEventListener('click', enable);
   $('sqlReviewLoad').addEventListener('click', loadProfiles);
   $('sqlReviewProfile').addEventListener('change', () => { generation++; clearVersions(); controls(); status('請重新讀取所選 Profile 的版本。'); });
   $('sqlReviewVersions').addEventListener('click', loadVersions);

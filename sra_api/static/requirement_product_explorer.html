@@ -90,7 +90,7 @@
       <p class="hint">每次建立均需確認，完成或失敗後請重新讀取清單查核，不自動重送。核准與啟用仍需既有 superuser 管理流程。</p>
     </section>
     <section class="panel" aria-labelledby="sqlProfileReviewTitle">
-      <h2 id="sqlProfileReviewTitle">SQL Profile 首次核准（superuser）</h2>
+      <h2 id="sqlProfileReviewTitle">SQL Profile 審核、核准與獨立啟用（superuser）</h2>
       <p class="hint">只核准尚未啟用、尚無 Active Version 的 Profile。請審閱伺服器實際保存的版本全文及雜湊，不會啟用 Profile、來源或排程。</p>
       <button id="sqlReviewLoad" type="button">讀取 Profile 清單</button>
       <label for="sqlReviewProfile">選擇 Profile</label>
@@ -105,12 +105,14 @@
         <pre id="sqlReviewDocument" class="preview-diagnostics"></pre>
         <label class="sql-confirm"><input id="sqlReviewConfirm" type="checkbox" disabled> 我已確認這個精確版本的完整映射，只核准、不啟用</label>
         <button id="sqlReviewApprove" type="button" disabled>核准所審閱版本</button>
+        <label class="sql-confirm"><input id="sqlReviewEnableConfirm" type="checkbox" disabled> 我已確認已核准的 Active Version，只啟用 Profile，不啟用來源或排程</label>
+        <button id="sqlReviewEnable" type="button" disabled>啟用所審閱的 Profile</button>
       </div>
-      <p class="hint">每次核准後（含回應遺失）須重新讀取 Profile 與版本狀態；不自動重送。已核准或已啟用 Profile 只能查看，不能從本面板覆寫 Active Version。</p>
+      <p class="hint">每次核准或啟用後（含回應遺失）須重新讀取 Profile 與版本狀態；不自動重送。僅停用且已核准的 Active Version 可獨立啟用，不能從本面板覆寫 Active Version。</p>
     </section>
     <section class="panel" aria-labelledby="sqlSetupTitle">
       <h2 id="sqlSetupTitle">SQL 情報要項首次匯入</h2>
-      <p class="hint">使用已設定、已啟用的 SQL 來源及已核准 Profile。連線設定留在伺服器，不在此輸入帳密。需具備 db_operator 權限；來源與 Profile 啟用、排程核准仍由既有管理流程處理。</p>
+      <p class="hint">使用已設定、已啟用的 SQL 來源及已核准 Profile。連線設定留在伺服器，不在此輸入帳密。需具備 db_operator 權限；來源啟用及排程核准仍由既有管理流程處理。</p>
       <label for="sqlSourceId">SQL 來源 ID</label>
       <input id="sqlSourceId" maxlength="64" autocomplete="off" spellcheck="false" placeholder="輸入已設定的 SQL 來源 ID">
       <div class="actions">

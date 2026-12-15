@@ -141,6 +141,22 @@ def approve_reviewed_sql_profile_version(profile_id: str, profile_version_id: st
     return result
 
 
+@router.post("/v1/requirement-import-profiles/{profile_id}/versions/{profile_version_id}/enable-reviewed")
+def enable_reviewed_sql_profile_version(profile_id: str, profile_version_id: str,
+                                       payload: ReviewedSqlProfileApprovalBody,
+                                       service=Depends(requirement_service),
+                                       user: AuthUser = Depends(require_superuser)):
+    try:
+        result = service.store.enable_reviewed_sql_profile(
+            profile_id, profile_version_id, payload.profile_sha256, user.username,
+        )
+    except Exception as exc:
+        raise _sql_profile_review_error(exc) from exc
+    _audit("requirement.profile.enabled", user, profile_id=profile_id,
+           profile_version_id=profile_version_id)
+    return result
+
+
 async def _upload(file: UploadFile | None) -> tuple[bytes | None, str | None]: return (await file.read(), file.filename) if file else (None, None)
 @router.post("/v1/requirement-sources/{source_id}/preview")
 async def preview(source_id: str, profile_version_id: str | None = Query(None), file: UploadFile | None = File(None), service=Depends(requirement_service), user: AuthUser = Depends(require_db_operator)):
