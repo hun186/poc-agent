@@ -1,5 +1,8 @@
 # SRAF Backlog — Active (compacted 2026-12-14)
 
+
+- [ ] **P0 #813 (owner 2026-12-15):** automated scheduled reports, upstream SQL and Excel input parity, demo SQL, bounded reads, refresh/snapshot binding, Product P2.2 integration, control UI and unattended real Word E2E. ARC maintenance; no speculative expansion. #614 HOLD remains.
+- Exact prior active file preserved at `.codex/archive/backlog.md-20261215-pr812-pre-priority.md` (`0e0239d04bf0e1d6c5db91ddb72b55ffd4f0406b`); verified blob and decoded-content equality.
 ## Current priorities (no implicit acceptance)
 - [ ] **Core ARC priority (owner 2026-12-04):** pause #647 draft alternate security framework, retain #614/#646 HOLD and original gates. Advance semantic marginal-gain driven deep strategy selection independently. Candidate suppresses immediate repeat on canonical-only gain with confirmed zero semantic/deficit progress; no forced rounds or new authority. Actual query/quality/cost acceptance remains pending.
 - [ ] **#614 security boundary HOLD:** independently formal security-review exact latest HEAD required in addition to full Auto-Merge Gate; human conditional approval already received, no need to request again. HEAD a740ccf synchronized to #644 main a800837, 7/7 checks and code review clean but independent security receipt still absent. Keep HOLD and reconcile future base changes deliberately; no repeated identical review requests. No merge on ordinary review or Secret Scan alone. No live data-egress approval implied.
@@ -159,3 +162,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - [ ] #810 merged. Consolidate measured policy tradeoffs, prepare authorized representative real-model/independent report quality evaluation; do not expand runtime pilot or enable minimum-only stop on synthetic evidence. CI/review pending.
 
 - [ ] #811 merged. Reuse existing citation-union review and resource screen via direct bound evaluate; actual authorized paired runs, independent omitted-fact/report-quality review and H100 remain open. No new runtime.
+
+- #813 private upstream config candidate: validate exact-head CI/review, actual Demo SELECT and bounded refresh before schedule binding remain open.

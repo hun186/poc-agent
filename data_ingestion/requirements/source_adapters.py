@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -8,6 +9,7 @@ from .connections import SqlRegistry
 from .hashing import canonical_sha256
 from .models import AcquiredSource, ImportProfileDocument, SourceType
 from .readers import read_bytes
+from .profile import normalize_source_datetime
 
 
 FORBIDDEN_CONFIG_PARTS = ("password", "passwd", "token", "authorization", "secret", "connection_string", "connectionstring")
@@ -69,6 +71,15 @@ def acquire_source(source: dict[str, Any], profile: ImportProfileDocument, *, up
         connection = registry.open_named_connection(str(config["connection_ref"]))
         cursor = connection.cursor(); cursor.execute(str(query["sql"])); headers = [column[0] for column in cursor.description]
         rows = [dict(zip(headers, row, strict=True)) for row in cursor.fetchall()]
+        # SQL DATETIME2 has no offset. Use the profile's timezone only for
+        # fingerprinting; keep the actual source cells for normal validation.
+        fingerprint_rows = [
+            {key: normalize_source_datetime(value, profile.source_timezone)
+             if isinstance(value, datetime) and value.tzinfo is None else value
+             for key, value in row.items()}
+            for row in rows
+        ]
+        fingerprint = canonical_sha256(fingerprint_rows)
     except Exception as exc:
         if isinstance(exc, ValueError) and str(exc).split(":", 1)[0] == "source_config_invalid":
             raise
@@ -76,4 +87,4 @@ def acquire_source(source: dict[str, Any], profile: ImportProfileDocument, *, up
     finally:
         if connection is not None:
             connection.close()
-    return AcquiredSource(rows=rows, source_row_numbers=list(range(1, len(rows) + 1)), source_sha256=canonical_sha256(rows), source_uri_display=f"sql:{config['query_ref']}")
+    return AcquiredSource(rows=rows, source_row_numbers=list(range(1, len(rows) + 1)), source_sha256=fingerprint, source_uri_display=f"sql:{config['query_ref']}")

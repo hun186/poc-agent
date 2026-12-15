@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import struct
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -13,6 +14,67 @@ from data_ingestion.sql_server import detect_odbc_driver
 
 
 _SQL_SS_TIMESTAMPOFFSET = -155
+_UPSTREAM_CONNECTION = "requirement_upstream"
+_UPSTREAM_QUERY = "requirement_upstream_all"
+_UPSTREAM_COLUMNS = ("ITEMNO", "TITLE", "CONTENT", "UPDT", "DeadlineDT",
+                     "CreateApeno", "UpdateApeno", "CrtDT")
+_SIMPLE_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}", re.ASCII)
+
+
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate configuration key")
+        result[key] = value
+    return result
+
+
+def _private_source_fragment(path: str | Path) -> tuple[dict, dict]:
+    """Translate one explicitly selected, local, operator-owned source file."""
+    try:
+        with Path(path).open("rb") as stream:
+            raw = stream.read(16385)
+        if len(raw) > 16384:
+            raise ValueError
+        source = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=_unique_object)
+        required = {"server", "username", "password", "database_name", "table_name", "primary_key"}
+        if not isinstance(source, dict) or set(source) != required:
+            raise ValueError
+        for key in required:
+            value = source[key]
+            if (not isinstance(value, str) or not value.strip() or len(value) > 1024
+                    or any(ord(ch) < 32 or ord(ch) == 127 for ch in value)):
+                raise ValueError
+            if key != "password" and value != value.strip():
+                raise ValueError
+        if source["primary_key"] != "ITEMNO":
+            raise ValueError
+        parts = source["table_name"].split(".")
+        if len(parts) == 1:
+            parts.insert(0, "dbo")
+        if len(parts) != 2 or any(not _SIMPLE_IDENTIFIER.fullmatch(p) for p in parts):
+            raise ValueError
+        table = ".".join(f"[{part}]" for part in parts)
+        columns = ", ".join(f"[{col}]" for col in _UPSTREAM_COLUMNS)
+        connection = {
+            "driver": "auto", "server": source["server"],
+            "database": source["database_name"], "trusted_connection": False,
+            "user": source["username"], "password": source["password"],
+            "encrypt": True, "trust_server_certificate": False,
+        }
+        query = {"connection_ref": _UPSTREAM_CONNECTION,
+                 "sql": f"SELECT {columns} FROM {table} ORDER BY [ITEMNO]"}
+        return connection, query
+    except (OSError, ValueError, TypeError) as exc:
+        # Do not include private paths, values, JSON snippets or driver details.
+        raise ValueError("requirement_source_config_invalid") from None
+
+
+def _odbc_value(value: str) -> str:
+    # Protect semicolons, braces and leading/trailing spaces in ODBC values.
+    return "{" + value.replace("}", "}}") + "}"
+
 
 
 def _decode_datetimeoffset(value: bytes | None) -> datetime | None:
@@ -47,6 +109,7 @@ def _decode_datetimeoffset(value: bytes | None) -> datetime | None:
 class SqlRegistry:
     def __init__(self, document: dict[str, Any]):
         self._document = document
+        self._private_source_loaded = False
 
     @classmethod
     def load(cls, path: str | Path) -> "SqlRegistry":
@@ -54,14 +117,31 @@ class SqlRegistry:
             value = json.load(stream)
         if not isinstance(value, dict) or not isinstance(value.get("connections"), dict) or not isinstance(value.get("queries", {}), dict):
             raise ValueError("invalid SQL registry")
-        return cls(value)
+        registry = cls(value)
+        source_path = os.getenv("REQUIREMENT_SOURCE_CONFIG_FILE", "").strip()
+        if source_path:
+            connections = dict(value["connections"])
+            queries = dict(value.get("queries", {}))
+            if (_UPSTREAM_CONNECTION in connections or _UPSTREAM_QUERY in queries
+                    or os.getenv("REQUIREMENT_CONTROL_DB_CONNECTION", "requirement_control") == _UPSTREAM_CONNECTION):
+                raise ValueError("requirement_source_config_conflict")
+            connection, query = _private_source_fragment(source_path)
+            connections[_UPSTREAM_CONNECTION] = connection
+            queries[_UPSTREAM_QUERY] = query
+            registry._document = {**value, "connections": connections, "queries": queries}
+            registry._private_source_loaded = True
+        return registry
 
     def public_view(self) -> dict[str, Any]:
         def clean(value: Any) -> Any:
             if isinstance(value, dict):
                 return {key: clean(item) for key, item in value.items() if not any(word in key.casefold() for word in ("password", "token", "secret", "sql"))}
             return value
-        return clean(self._document)
+        view = clean(self._document)
+        if self._private_source_loaded:
+            view["connections"].pop(_UPSTREAM_CONNECTION, None)
+            view["queries"].pop(_UPSTREAM_QUERY, None)
+        return view
 
     def query(self, reference: str) -> dict[str, Any]:
         try: return dict(self._document["queries"][reference])
@@ -92,7 +172,8 @@ class SqlRegistry:
         user = password = ""
         if not trusted:
             user = resolve("user")
-            password = resolve("password")
+            password = (config["password"] if self._private_source_loaded and name == _UPSTREAM_CONNECTION
+                        else resolve("password"))
             if not user:
                 raise ValueError("SQL authentication requires user")
             if not password:
@@ -102,11 +183,13 @@ class SqlRegistry:
         if "driver_env" in config and not configured_driver:
             raise ValueError("SQL connection requires driver")
         driver = detect_odbc_driver(configured_driver or "auto")
-        parts = [f"DRIVER={{{driver}}}", f"SERVER={server}", f"DATABASE={database}"]
+        private_source = self._private_source_loaded and name == _UPSTREAM_CONNECTION
+        quote = _odbc_value if private_source else str
+        parts = [f"DRIVER={{{driver}}}", f"SERVER={quote(server)}", f"DATABASE={quote(database)}"]
         if trusted:
             parts.append("Trusted_Connection=yes")
         else:
-            parts.extend((f"UID={user}", f"PWD={password}"))
+            parts.extend((f"UID={quote(user)}", f"PWD={quote(password)}"))
         parts.extend((f"Encrypt={'yes' if config.get('encrypt', True) else 'no'}", f"TrustServerCertificate={'yes' if config.get('trust_server_certificate', False) else 'no'}"))
         return ";".join(parts)
 

@@ -1,0 +1,20 @@
+{
+  "connections": {
+    "requirement_upstream": {
+      "driver": "auto",
+      "server_env": "SRAF_DEMO_SQL_SERVER",
+      "database_env": "SRAF_DEMO_SQL_DATABASE",
+      "trusted_connection": false,
+      "user_env": "SRAF_DEMO_SQL_USER",
+      "password_env": "SRAF_DEMO_SQL_PASSWORD",
+      "encrypt": true,
+      "trust_server_certificate": false
+    }
+  },
+  "queries": {
+    "requirement_upstream_all": {
+      "connection_ref": "requirement_upstream",
+      "sql": "SELECT ITEMNO, TITLE, CONTENT, UPDT, DeadlineDT, CreateApeno, UpdateApeno, CrtDT FROM dbo.SRAF_Requirement_Demo ORDER BY ITEMNO"
+    }
+  }
+}

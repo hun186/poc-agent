@@ -1,5 +1,8 @@
 # Known Issues — SRAF (compacted 2026-12-03)
 
+
+- #813: no reachable demo SQL connection or formal production upstream schema yet. Demo field types provisional; live read, bounded full-snapshot handling, refresh scheduling and FULL_LIVE E2E pending. No claim of actual SQL execution.
+- Exact prior active file preserved at `.codex/archive/known_issues.md-20261215-pr812-pre-priority.md` (`0e0239d04bf0e1d6c5db91ddb72b55ffd4f0406b`); verified blob and decoded-content equality.
 ## Current Summary
 - **Merged advanced launcher move #373 (2026-11-08):** a root-level one-click shortcut remains stable, but custom out-of-repository invocations of the three old advanced root script paths will break after the `scripts/diagnostics/` move. Update custom cron/shell integration to the new path before deploying the reviewed new checkout. This is not a Python/LLM/SQL runtime change; hosted synthetic CI cannot inventory private host cron jobs, package pins or operators' local scripts.
 
@@ -170,3 +173,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - #810 local minimum saves checks but omits valid support. One-pair cap can miss attainable minimum. Consolidated policy totals are arithmetic over matched separate replays, not integrated runtime, LLM cost or report quality. Real acceptance still open.
 
 - Direct review evaluation only checks saved input/labels and aggregate screen, not actual PIT/prompt/model provenance, full-corpus recall or factuality. Failed attempts need separate all-attempt resource evaluation; no fabricated reports.
+
+- #813 simplified source config supports one upstream table with eight expected columns, simple identifiers and ITEMNO key only. Live ODBC/TLS and schema compatibility pending; config load alone does not prove read-only database permissions.
