@@ -7,6 +7,8 @@ import sys
 import threading
 
 from data_ingestion.requirements.connections import SqlRegistry
+from data_ingestion.requirements.service import RequirementImportService
+from data_ingestion.requirements.store import RequirementStore
 from requirement_scheduler.config import RequirementHandoffConfig
 from requirement_scheduler.coordinator import RequirementHandoffCoordinator
 from requirement_scheduler.handoff import RequirementHandoffService
@@ -16,6 +18,7 @@ from requirement_scheduler.store import ScheduleStore
 from requirement_scheduler.schedule_worker import (
     RequirementScheduleWorker,
     parse_poll_interval,
+    parse_sql_refresh_enabled,
     run_schedule_worker,
 )
 from shared.runtime_provenance import requirement_sql_registry_path
@@ -28,6 +31,9 @@ def _registry_path() -> Path:
 def build_schedule_worker_from_env() -> RequirementScheduleWorker:
     """Construct and validate the schedule-only worker from server-owned settings."""
     poll_interval = parse_poll_interval()
+    refresh_enabled = parse_sql_refresh_enabled()
+    if refresh_enabled and not os.getenv("REQUIREMENT_SOURCE_CONFIG_FILE", "").strip():
+        raise ValueError("schedule_worker_config_invalid")
     registry = SqlRegistry.load(_registry_path())
     store = ScheduleStore(
         registry,
@@ -36,7 +42,12 @@ def build_schedule_worker_from_env() -> RequirementScheduleWorker:
         os.getenv("REQUIREMENT_DB_SCHEMA", "sra_requirement"),
     )
     store.initialize()
-    return RequirementScheduleWorker(store, poll_interval)
+    if not refresh_enabled:
+        return RequirementScheduleWorker(store, poll_interval)
+    requirement_store = RequirementStore(registry, store.connection_ref, store.requirement_schema,
+                                         schedule_schema=store.schema)
+    importer = RequirementImportService(requirement_store, registry)
+    return RequirementScheduleWorker(store, poll_interval, importer=importer)
 
 def build_coordinator_from_env() -> RequirementHandoffCoordinator:
     """Construct the external worker exclusively from server-owned environment."""
@@ -73,7 +84,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _safe_schedule_error(exc: BaseException, *, startup: bool) -> str:
     category = str(exc).split(":", 1)[0]
-    if category in {"schedule_worker_config_invalid", "persistence_error", "invalid_utc_clock"}:
+    if category in {"schedule_worker_config_invalid", "persistence_error", "invalid_utc_clock", "sql_refresh_deferred"}:
         return category
     return "schedule_worker_startup_error" if startup else "schedule_worker_invariant_error"
 

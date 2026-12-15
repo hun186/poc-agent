@@ -10,6 +10,9 @@ on:
       - 'tests/test_requirement_sql_refresh.py'
       - 'requirement_scheduler/store.py'
       - 'requirement_scheduler/models.py'
+      - 'requirement_scheduler/schedule_worker.py'
+      - 'requirement_scheduler/cli.py'
+      - 'tests/test_requirement_sql_refresh_worker.py'
       - 'tests/test_requirement_refreshed_claim.py'
       - 'tests/test_requirement_schedule_transactions.py'
       - 'tests/test_requirement_schedule_worker.py'
@@ -68,6 +71,6 @@ jobs:
       - name: Test guarded SQL refresh and existing import transactions
         run: python -m pytest -q tests/test_requirement_sql_refresh.py tests/test_requirement_import_service.py tests/test_requirement_store.py
       - name: Test exact refresh claim and existing schedule transaction behavior
-        run: python -m pytest -q tests/test_requirement_refreshed_claim.py tests/test_requirement_schedule_transactions.py tests/test_requirement_schedule_worker.py
+        run: python -m pytest -q tests/test_requirement_refreshed_claim.py tests/test_requirement_schedule_transactions.py tests/test_requirement_schedule_worker.py tests/test_requirement_sql_refresh_worker.py
       - name: Test read-only Product browser route and simulated UI behavior
         run: python -m pytest -q tests/test_requirement_product_explorer_static.py

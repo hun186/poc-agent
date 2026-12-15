@@ -130,3 +130,14 @@ class RefreshedOccurrence:
     profile_version_id: str
     profile_sha256: str
     source_config_sha256: str
+
+
+@dataclass(frozen=True)
+class DueOccurrence:
+    """Read-only bounded scan candidate, revalidated under claim locks."""
+    schedule_id: str
+    schedule_version_id: str
+    persisted_due: datetime
+    scheduled_for: datetime
+    source_id: str
+    source_type: str
