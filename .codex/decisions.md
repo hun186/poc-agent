@@ -138,3 +138,5 @@
 - #813 split Profile/source enablement to keep independently reviewed operations; Profile enable only approved exact Active Version with recomputed canonical digest and locked disabled state, separate explicit confirmation and no retry. Source configuration, Product ownership, registry reference checks and schedule effects remain separate. Do not claim universal enforcement over legacy APIs.
 
 - #813 first source enable restricted to disabled authoritative SQL with absent Set, exact active approved enabled Profile, canonical review digest and existing Product ownership guard; deterministic named registry validation is not upstream execution or credential/SQL content attestation. Independent explicit confirmation, reread after attempt, no retry/import/schedule.
+
+- #813 schedule UI first exposes explicit read-only inventory/versions/batches using existing scheduler, not parallel scheduling machinery. Exact persisted version content read through existing digest validator; no auto polling or writes. Next independent draft and guarded activation steps; preserve Product ownership boundaries.

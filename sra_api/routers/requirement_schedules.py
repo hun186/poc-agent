@@ -73,6 +73,30 @@ def get_schedule(schedule_id: str, service=Depends(schedule_service), user: Auth
     except Exception as exc: raise _error(exc) from exc
 
 
+@router.get("/v1/requirement-schedules/{schedule_id}/versions/{schedule_version_id}")
+def get_schedule_version(schedule_id: str, schedule_version_id: str,
+                         service=Depends(schedule_service), user: AuthUser = Depends(current_user)):
+    """Read the exact persisted version, using the store's canonical digest validator."""
+    try:
+        row = service.store.get_schedule_version_config(schedule_id, schedule_version_id)
+        if row["schedule_id"] != schedule_id or row["schedule_version_id"] != schedule_version_id:
+            raise KeyError("schedule_version_not_found")
+        config = row["config"]
+        return {
+            "schedule_id": schedule_id, "schedule_version_id": schedule_version_id,
+            "version_number": row["version_number"], "status": row["status"],
+            "config_sha256": row["config_sha256"], "timezone": config.timezone,
+            "recurrence": config.recurrence.as_dict(), "run_policy": config.run_policy.value,
+            "model": config.model,
+        }
+    except KeyError:
+        raise HTTPException(404, detail={"code": "schedule_version_not_found"}) from None
+    except ValueError:
+        raise HTTPException(409, detail={"code": "schedule_version_invalid"}) from None
+    except Exception:
+        raise HTTPException(500, detail={"code": "persistence_error"}) from None
+
+
 @router.post("/v1/requirement-schedules", status_code=201)
 def create_schedule(payload: ScheduleCreateBody, service=Depends(schedule_service), user: AuthUser = Depends(require_db_operator)):
     try: result = service.store.create_schedule(**payload.model_dump(), actor=user.username)

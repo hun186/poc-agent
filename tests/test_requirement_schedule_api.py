@@ -112,3 +112,36 @@ def test_product_owned_schedule_low_level_mutations_are_rejected():
         response.json()["detail"]["code"] == "requirement_product_owned_schedule"
         for response in cases
     )
+
+def test_read_exact_schedule_version_config_is_authenticated_and_sanitized(monkeypatch):
+    from requirement_scheduler.models import RecurrenceSpec, RunPolicy, ScheduleVersionCreate
+    path = "/v1/requirement-schedules/s/versions/v"
+    assert TestClient(app()).get(path).status_code == 401
+    value = app("data_reader")
+    service = value.dependency_overrides[schedule_service]()
+    config = ScheduleVersionCreate("Asia/Taipei", RecurrenceSpec.validate(
+        {"kind":"weekly","weekdays":[1,3],"local_time":"09:00:00"}), RunPolicy.ALL_ACTIVE, "model-a")
+    row = {"schedule_id":"s","schedule_version_id":"v","version_number":1,"status":"draft",
+           "config_sha256":"a"*64,"config":config}
+    calls = []
+    def read(s,v):
+        calls.append((s,v))
+        return row
+    monkeypatch.setattr(service.store,"get_schedule_version_config",read,raising=False)
+    client = TestClient(value)
+    result = client.get(path)
+    assert result.status_code == 200
+    assert result.json() == {"schedule_id":"s","schedule_version_id":"v","version_number":1,
+        "status":"draft","config_sha256":"a"*64,"timezone":"Asia/Taipei",
+        "recurrence":{"kind":"weekly","weekdays":[1,3],"local_time":"09:00:00"},
+        "run_policy":"all_active","model":"model-a"}
+    assert calls == [("s","v")]
+    assert client.get("/v1/requirement-schedules/other/versions/v").status_code == 404
+    def corrupt(*args):
+        raise ValueError("private data")
+    monkeypatch.setattr(service.store,"get_schedule_version_config",corrupt)
+    assert client.get(path).json() == {"detail":{"code":"schedule_version_invalid"}}
+    def failure(*args):
+        raise RuntimeError("private driver")
+    monkeypatch.setattr(service.store,"get_schedule_version_config",failure)
+    assert client.get(path).json() == {"detail":{"code":"persistence_error"}}

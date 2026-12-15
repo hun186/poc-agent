@@ -19,6 +19,10 @@ on:
       - 'tests/test_requirement_sql_refresh_worker.py'
       - 'tests/test_requirement_refreshed_claim.py'
       - 'tests/test_requirement_schedule_transactions.py'
+      - 'tests/test_requirement_schedule_api.py'
+      - 'sra_api/routers/requirement_schedules.py'
+      - 'sra_api/static/requirement_schedule_inventory.js'
+      - 'tests/requirement_schedule_inventory_flow.cjs'
       - 'tests/test_requirement_schedule_worker.py'
       - 'tests/test_requirement_private_source.py'
       - 'tests/test_requirement_sql_demo.py'
@@ -81,6 +85,6 @@ jobs:
       - name: Test guarded SQL refresh and existing import transactions
         run: python -m pytest -q tests/test_requirement_sql_refresh.py tests/test_requirement_import_service.py tests/test_requirement_store.py tests/test_requirement_sql_first_import.py tests/test_requirement_api.py
       - name: Test exact refresh claim and existing schedule transaction behavior
-        run: python -m pytest -q tests/test_requirement_refreshed_claim.py tests/test_requirement_schedule_transactions.py tests/test_requirement_schedule_worker.py tests/test_requirement_sql_refresh_worker.py
+        run: python -m pytest -q tests/test_requirement_refreshed_claim.py tests/test_requirement_schedule_transactions.py tests/test_requirement_schedule_api.py tests/test_requirement_schedule_worker.py tests/test_requirement_sql_refresh_worker.py
       - name: Test Product browser and explicit SQL first import UI
         run: python -m pytest -q tests/test_requirement_product_explorer_static.py
