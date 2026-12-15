@@ -213,3 +213,6 @@ REQUIREMENT_E2E_PROVENANCE.json
 
 # Deployment-local Requirement SQL registry and credentials
 /config/requirements/private/
+
+# Local initialized schedule worker mode evidence, never package or commit
+/.run_sra_api_schedule.refresh-mode.json*

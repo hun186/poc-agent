@@ -22,6 +22,7 @@ from requirement_scheduler.schedule_worker import (
     run_schedule_worker,
 )
 from shared.runtime_provenance import requirement_sql_registry_path
+from shared.requirement_refresh_mode import publish_refresh_mode
 
 
 def _registry_path() -> Path:
@@ -121,6 +122,13 @@ def main(argv=None, *, coordinator_factory=None, schedule_worker_factory=None) -
             if args.once:
                 worker.run_once()
             else:
+                # Publish only after actual construction/initialization, never
+                # from --once or from the API's environment. Unavailable
+                # evidence blocks reviewed enablement, not existing workers.
+                try:
+                    publish_refresh_mode(Path.cwd(), sql_refresh=worker.importer is not None)
+                except Exception:
+                    print("schedule_worker_mode_evidence_unavailable", file=sys.stderr)
                 run_schedule_worker(worker)
         except Exception as exc:
             print(_safe_schedule_error(exc, startup=False), file=sys.stderr)

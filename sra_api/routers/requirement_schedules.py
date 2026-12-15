@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import os
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -11,6 +12,7 @@ from api.routers.editor_dependencies import authorize_role, current_user, requir
 from api.services.auth_store import ROLE_DB_OPERATOR, ROLE_SUPERUSER, AuthUser
 from requirement_scheduler.models import RecurrenceSpec, RunPolicy, ScheduleVersionCreate, TriggerIdentity
 from requirement_scheduler.schedule_worker import parse_sql_refresh_enabled
+from sra_api.services.requirement_schedule_refresh_evidence import local_sql_refresh_worker_observed
 
 router = APIRouter(tags=["requirement-schedules"])
 
@@ -158,6 +160,8 @@ def _require_local_sql_refresh_configuration() -> None:
         raise HTTPException(409, detail={"code": "schedule_refresh_not_configured"})
     if not os.getenv("REQUIREMENT_SOURCE_CONFIG_FILE", "").strip():
         raise HTTPException(409, detail={"code": "schedule_refresh_config_invalid"})
+    if not local_sql_refresh_worker_observed(Path(__file__).resolve().parents[2]):
+        raise HTTPException(409, detail={"code": "schedule_refresh_worker_unverified"})
 
 
 @router.get("/v1/requirement-schedules/{schedule_id}/enable-review")
@@ -166,7 +170,7 @@ def review_sql_schedule_enable(schedule_id: str, service=Depends(schedule_servic
     _require_local_sql_refresh_configuration()
     try:
         review = service.store.review_sql_schedule_enable(schedule_id)
-        return {**review, "api_refresh_configured": True}
+        return {**review, "api_refresh_configured": True, "local_worker_refresh_observed": True}
     except Exception as exc:
         raise _error(exc) from exc
 
