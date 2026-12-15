@@ -152,3 +152,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - #813 schedule management inventory reuses low-level scheduler store and authenticated routes; exact version GET delegates existing canonical config validation, explicit bounded list/run pages and separate version reads. Product and low-level reads remain distinct; no new engine, mutation or authority.
 
 - #813 SQL schedule draft reuses existing schedule create transaction/audit, adds source ownership and exact Set/snapshot admission for the distinct Web path. No Phase 1B data writes; no active version/next run. Legacy creation unchanged.
+
+- #813 reviewed recurrence draft path adds locked disabled/Set/active/latest CAS to existing guarded version creation. No new recurrence engine or scheduler execution.
