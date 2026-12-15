@@ -16,7 +16,7 @@ from .migrations import (
 )
 from data_ingestion.requirements.hashing import canonical_sha256
 
-from .models import RefreshedOccurrence, MaterializedRun, RecurrenceSpec, RunPolicy, ScheduleAuditEvent, ScheduleVersionCreate, TriggerIdentity
+from .models import DueOccurrence, RefreshedOccurrence, MaterializedRun, RecurrenceSpec, RunPolicy, ScheduleAuditEvent, ScheduleVersionCreate, TriggerIdentity
 from .lease import CONTROL_DOMAIN, LeaseProof, new_lease_token
 from .recurrence import next_occurrence
 from .recurrence import coalesce_latest
@@ -2946,21 +2946,76 @@ class ScheduleStore:
         finally:
             connection.close()
 
-    def claim_due(self, *, now_utc: datetime, actor: str, expected_refresh: RefreshedOccurrence | None = None):
+    def list_due_occurrences(self, *, now_utc: datetime,
+                             after: tuple[datetime, str] | None = None) -> tuple[DueOccurrence, ...]:
+        """Bounded keyset scan; releases control connection before upstream I/O."""
+        req = f"[{self.requirement_schema}]"
+        extra = ""
+        params = [now_utc]
+        if after is not None:
+            extra = " AND (s.next_run_at>? OR (s.next_run_at=? AND s.schedule_id>?))"
+            params.extend((after[0], after[0], after[1]))
+        rows = self._query(
+            f"SELECT TOP 8 s.schedule_id,s.active_version_id,s.next_run_at,v.timezone,v.recurrence_json,"
+            f"src.source_id,src.source_type FROM {self.t}.[requirement_schedules] s "
+            f"JOIN {self.t}.[requirement_schedule_versions] v ON v.schedule_version_id=s.active_version_id "
+            f"JOIN {req}.[requirement_sets] rs ON rs.requirement_set_id=s.requirement_set_id "
+            f"JOIN {req}.[requirement_sources] src ON src.source_id=rs.source_id "
+            f"WHERE s.enabled=1 AND s.next_run_at<=? AND v.status='approved'{extra} "
+            f"ORDER BY s.next_run_at,s.schedule_id", *params,
+        )
+        candidates = []
+        for row in rows:
+            document = json.loads(row["recurrence_json"])
+            spec = RecurrenceSpec.validate(document.get("recurrence", document))
+            latest, _ = coalesce_latest(spec, row["timezone"], row["next_run_at"], now_utc)
+            candidates.append(DueOccurrence(
+                row["schedule_id"], row["active_version_id"], row["next_run_at"],
+                latest, row["source_id"], row["source_type"],
+            ))
+        return tuple(candidates)
+
+    def claim_due(self, *, now_utc: datetime, actor: str,
+                  expected_refresh: RefreshedOccurrence | None = None,
+                  expected_due: DueOccurrence | None = None):
         """Claim at most one latest due occurrence and advance it atomically."""
         connection = self._connect()
         race_identity = None
         try:
             c = connection.cursor()
-            c.execute(f"SELECT TOP 1 s.schedule_id,s.active_version_id,s.next_run_at,v.timezone,v.recurrence_json,v.run_policy FROM {self.t}.[requirement_schedules] s WITH (UPDLOCK,HOLDLOCK) JOIN {self.t}.[requirement_schedule_versions] v WITH (UPDLOCK,HOLDLOCK) ON v.schedule_version_id=s.active_version_id WHERE s.enabled=1 AND s.next_run_at<=? AND v.status='approved' ORDER BY s.next_run_at,s.schedule_id", now_utc)
+            if expected_due is None:
+                c.execute(f"SELECT TOP 1 s.schedule_id,s.active_version_id,s.next_run_at,v.timezone,v.recurrence_json,v.run_policy FROM {self.t}.[requirement_schedules] s WITH (UPDLOCK,HOLDLOCK) JOIN {self.t}.[requirement_schedule_versions] v WITH (UPDLOCK,HOLDLOCK) ON v.schedule_version_id=s.active_version_id WHERE s.enabled=1 AND s.next_run_at<=? AND v.status='approved' ORDER BY s.next_run_at,s.schedule_id", now_utc)
+            else:
+                req = f"[{self.requirement_schema}]"
+                c.execute(
+                    f"SELECT TOP 1 s.schedule_id,s.active_version_id,s.next_run_at,v.timezone,v.recurrence_json,v.run_policy,"
+                    f"src.source_id,src.source_type FROM {self.t}.[requirement_schedules] s WITH (UPDLOCK,HOLDLOCK) "
+                    f"JOIN {self.t}.[requirement_schedule_versions] v WITH (UPDLOCK,HOLDLOCK) ON v.schedule_version_id=s.active_version_id "
+                    f"JOIN {req}.[requirement_sets] rs WITH (UPDLOCK,HOLDLOCK) ON rs.requirement_set_id=s.requirement_set_id "
+                    f"JOIN {req}.[requirement_sources] src WITH (UPDLOCK,HOLDLOCK) ON src.source_id=rs.source_id "
+                    f"WHERE s.enabled=1 AND s.next_run_at<=? AND v.status='approved' AND s.schedule_id=?",
+                    now_utc, expected_due.schedule_id,
+                )
             row = c.fetchone()
             if row is None:
-                if expected_refresh is not None:
+                if expected_refresh is not None or expected_due is not None:
                     raise ValueError("sql_refresh_occurrence_conflict")
                 connection.commit(); return None
-            schedule_id, version_id, persisted_due, timezone_name, recurrence_json, policy = row
+            schedule_id, version_id, persisted_due, timezone_name, recurrence_json, policy = tuple(row)[:6]
             document = json.loads(recurrence_json); spec = RecurrenceSpec.validate(document.get("recurrence", document))
             latest, following = coalesce_latest(spec, timezone_name, persisted_due, now_utc)
+            if expected_due is not None:
+                if (schedule_id, version_id, persisted_due, latest, row[6], row[7]) != (
+                    expected_due.schedule_id, expected_due.schedule_version_id,
+                    expected_due.persisted_due, expected_due.scheduled_for,
+                    expected_due.source_id, expected_due.source_type,
+                ):
+                    raise ValueError("sql_refresh_occurrence_conflict")
+                if row[7] == "sql_query":
+                    if expected_refresh is None or expected_refresh.source_id != row[6]:
+                        raise ValueError("sql_refresh_occurrence_conflict")
+                elif row[7] not in {"manual_upload", "file_path"} or expected_refresh is not None:
+                    raise ValueError("sql_refresh_occurrence_conflict")
             if expected_refresh is not None:
                 if (schedule_id, version_id, persisted_due, latest) != (
                     expected_refresh.schedule_id, expected_refresh.schedule_version_id,
@@ -2985,7 +3040,7 @@ class ScheduleStore:
             return {"batch_run_id": run_id, "schedule_id": schedule_id, "schedule_version_id": version_id, "scheduled_for": latest, "next_run_at": following}
         except Exception as exc:
             connection.rollback()
-            if expected_refresh is None and race_identity is not None and _is_scheduled_occurrence_conflict(exc):
+            if expected_refresh is None and expected_due is None and race_identity is not None and _is_scheduled_occurrence_conflict(exc):
                 schedule_id, version_id, latest, following = race_identity
                 read_connection = self._connect()
                 try:
