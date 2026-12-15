@@ -260,7 +260,12 @@ def test_actual_store_profile_source_and_immutable_version_sql(monkeypatch):
     assert "active_version_id=?" in approval_sql[2]
     monkeypatch.setattr(store,"get_source",lambda sid:{"source_id":sid})
     store.create_source("source","sql_query","authoritative_snapshot",{"connection_ref":"reviewed","query_ref":"named"},"profile-1","admin",source_id="source-1")
-    persisted=connections[3].cursor_value.calls[0][1][4]
+    source_calls=connections[3].cursor_value.calls
+    assert "WITH (UPDLOCK,HOLDLOCK)" in source_calls[0][0]
+    assert source_calls[0][1] == ("source-1",)
+    insert_sql, insert_params = next(call for call in source_calls if call[0].lstrip().startswith("INSERT"))
+    assert insert_sql.count("?") == len(insert_params) == 11
+    persisted=insert_params[4]
     assert "reviewed" in persisted and "named" in persisted and "password" not in persisted.casefold() and "query" not in persisted.casefold().replace("query_ref","")
 
 
@@ -369,8 +374,8 @@ def test_actual_store_forced_failure_rolls_back_without_authoritative_switch(fai
 
 def test_recover_preallocated_import_result_returns_original_terminal_identity():
     connection = ScriptedConnection(
-        one=[("source-1", "committed", 0, 0)],
-        many=[[("snap-fixed",)]],
+        one=[("source-1", "profile-version-7", "committed", 0, 0)],
+        many=[[("snap-fixed", "profile-version-7")]],
     )
     store = RequirementStore(ScriptedRegistry(connection), "control")
     result = store.recover_preallocated_import_result(
@@ -452,7 +457,7 @@ def test_failed_import_preallocated_id_replay_does_not_duplicate_rows():
         ]
     )
     connection = ScriptedConnection(
-        one=[("source-1", "failed", 0, 1)],
+        one=[("source-1", "profile-version-7", "failed", 0, 1)],
         many=[[]],
     )
     store = RequirementStore(ScriptedRegistry(connection), "control")

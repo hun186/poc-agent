@@ -131,3 +131,40 @@ class RequirementImportService:
             expected_profile_version_id=expected_profile_version_id,
             expected_profile_sha256=expected_profile_sha256,
         )
+
+
+    def refresh_sql_source(self, source_id: str, *, actor: str) -> dict[str, Any]:
+        """Internal refresh of an already provisioned SQL source, not a schedule trigger.
+
+        Capture the base snapshot before reading upstream. The store rechecks
+        source, approved profile and base identity under its existing write locks.
+        """
+        source = self.store.get_source(source_id)
+        if (source.get("source_type") != "sql_query"
+                or source.get("source_mode") != SourceMode.AUTHORITATIVE_SNAPSHOT.value
+                or not source.get("enabled")):
+            raise ValueError("sql_refresh_source_invalid")
+        version = self.store.get_active_profile_version(source["import_profile_id"])
+        profile = version["profile"]
+        if (version.get("status") != "approved"
+                or version.get("profile_id") != source["import_profile_id"]
+                or profile.format != "sql_rows"
+                or profile.source_mode != SourceMode.AUTHORITATIVE_SNAPSHOT):
+            raise ValueError("profile_invalid")
+        base = self.store.get_requirement_set_for_source(source_id)
+        snapshot = base.get("active_snapshot_id")
+        if not snapshot:
+            raise ValueError("sql_refresh_base_required")
+        acquired = acquire_source(source, profile, registry=self.registry)
+        candidate = normalize_rows(acquired.rows, profile, acquired.source_row_numbers)
+        if not acquired.rows:
+            raise ValueError("sql_refresh_empty")
+        if candidate.has_errors or len(candidate.rows) != len(acquired.rows):
+            raise ValueError("sql_refresh_invalid_rows")
+        result = self.store.guarded_refresh_candidate(
+            source, version, acquired, candidate, actor,
+            expected_base_snapshot_id=snapshot,
+        )
+        if result.get("status") != "committed" or not result.get("snapshot_id"):
+            raise RuntimeError("sql_refresh_not_committed")
+        return result

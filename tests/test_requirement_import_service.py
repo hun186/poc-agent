@@ -91,6 +91,8 @@ def test_preallocated_first_commit_forwards_ids_and_snapshot_cas(monkeypatch):
         "import_run_id": "run-fixed",
         "snapshot_id": "snap-fixed",
         "expected_base_snapshot_id": "base-snap",
+        "expected_profile_version_id": None,
+        "expected_profile_sha256": None,
     }
 
 
