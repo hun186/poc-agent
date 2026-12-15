@@ -149,3 +149,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - #813 batch monitor displays durable API states, not worker heartbeat, file verification or atomic batch/item snapshot. No automatic recovery or cancellation; real browser/SQL remains pending.
 
 - #813 recovery triage not actual retry, reset, live diagnosis or Worker health. Future schedule policy (seen vs successful checkpoint) is not recovery of original batch. Manual terminal recovery remains independently gated.
+
+- #813 observed-batch verifier uses caller-supplied pre-observation IDs and persisted worker actor marker, not trusted historical attestation, automatic causality, strict TLS/SELECT-only upstream permissions, provider quality or formal FULL_LIVE. Logical materialized_at may precede refresh wall clock; no false transaction-order claim.

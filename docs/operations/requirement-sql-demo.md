@@ -100,3 +100,17 @@ From the schedule batch page select a batch, read its scoped summary and explici
 ## Failure triage and recovery boundary (candidate)
 
 The monitor provides fixed advisory codes for the actual stored batch/item states. A selected item in handoff_pending/submitting/pending/running/reconciling may still be under the existing lease-fenced Worker; inspect the original work, not a replacement. Terminal recovery_required or failed is not automatically eligible for retry: inspect original handoff/remote job identity, service authorization, semantic contract, deadline, persistence or artifact evidence according to the error category. Unknown or inconsistent states remain manual evidence review. A policy skip is not failure; changed_only uses last-seen version and new_or_changed uses last-successful version, so a future scheduled run is not equivalent to recovering the original one. Blocked-no-snapshot requires actual source/snapshot review, never stale fallback. Preserve schedule, batch, run item and Requirement Version IDs. Completed metadata does not validate the Word file. The UI provides no mutation, replay, reset, cancellation or new authorization; an actual recovery operation requires separately reviewed identity/lease/checkpoint/artifact semantics and operator authorization.
+
+## Read-only SQL demo observed-batch verification (candidate)
+
+The existing automatic operator harness starts from XLSX; do not label it SQL refresh acceptance. For an independently authorized three-item SQL demo, retain the actual before-snapshot ID, schedule/Set/source/approved profile and schedule version IDs, exact scheduled-for time and resulting batch ID. After the existing Worker runs automatically, use:
+
+```bash
+python -m operator_e2e.verify_sql_schedule_batch \
+  --schedule-id SCHEDULE --batch-id BATCH --set-id SET --source-id SOURCE \
+  --schedule-version-id VERSION --profile-version-id PROFILE_VERSION \
+  --before-snapshot-id BEFORE_SNAPSHOT --scheduled-for '2027-01-01T08:00:00+08:00' \
+  --output-dir operator_e2e/output/sql-observed-unique
+```
+
+Use the actual identifiers, not the placeholders. The existing ignored e2e.env.local must contain a valid superuser Editor bearer token (SRA_E2E_EDITOR_TOKEN) and authorized SRA_E2E_BASE_URL. Remote HTTPS certificate validation is mandatory; provide --ca-bundle for a trusted private CA. HTTP is loopback only; no redirect, login, automatic retry or proxy environment use. Existing output path is rejected; failed artifact checks may leave partial local evidence but no PASS receipt. Verify exact persisted scheduled occurrence, new committed SQL import/snapshot identity and worker actor marker, three accepted rows, exact selected membership/version pairs, three distinct completed remote jobs and downloaded DOCX integrity/hash via existing authorized artifact GET. Evidence is retrospective, not proof of exclusive automatic causation, prior active state, source parity, strict SQL permissions, trusted release, real provider quality, worker history or FULL_LIVE. Do not run against unauthorized live sources; the tool has no control-plane mutations and does not stop an enabled schedule.
