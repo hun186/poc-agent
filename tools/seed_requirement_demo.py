@@ -4,13 +4,13 @@ from __future__ import annotations
 import argparse
 from datetime import datetime
 from hashlib import sha256
-import json
+import re
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pyodbc
 
-from data_ingestion.requirements.connections import _private_source_fragment, _odbc_value
+from data_ingestion.requirements.connections import _private_source_fragment, private_source_connection_string
 from data_ingestion.requirements.models import ImportProfileDocument
 from data_ingestion.requirements.profile import normalize_rows
 from data_ingestion.requirements.readers import read_bytes
@@ -43,6 +43,36 @@ INSERT = ("INSERT INTO [dbo].[SRAF_Requirement_Demo] ("
 
 class SeedError(RuntimeError):
     pass
+
+
+def report_failure(stage, exc):
+    """Print only controlled categories; never driver messages or connection values."""
+    state = exc.args[0] if isinstance(exc, pyodbc.Error) and exc.args else None
+    state = state if isinstance(state, str) and re.fullmatch(r"[A-Z0-9]{5}", state) else "UNKNOWN"
+    # Raw text is inspected locally only. No snippets or user-controlled values are printed.
+    msg = str(exc).lower() if isinstance(exc, pyodbc.Error) else ""
+    if stage == "CONFIG":
+        category = "CONFIG_INVALID"
+    elif stage == "ODBC_DRIVER":
+        category = "ODBC_DRIVER_UNAVAILABLE"
+    elif stage == "COMMIT":
+        category = "COMMIT_OUTCOME_UNCERTAIN"
+    elif stage == "SQL_CONNECTION" and any(x in msg for x in ("certificate", "ssl", "tls")):
+        category = "TLS_CERTIFICATE_OR_HANDSHAKE"
+    elif stage == "SQL_CONNECTION" and ("4060" in msg or "cannot open database" in msg):
+        category = "DATABASE_UNAVAILABLE"
+    elif state == "28000" or "18456" in msg:
+        category = "LOGIN_FAILED"
+    elif state in {"HYT00", "HYT01"} or "timeout" in msg:
+        category = "TIMEOUT"
+    elif state in {"08001", "08S01", "08006"}:
+        category = "CONNECTION_FAILED"
+    elif "permission" in msg or "denied" in msg or "229" in msg or "262" in msg:
+        category = "PERMISSION_DENIED"
+    else:
+        category = "OPERATION_FAILED"
+    print(f"FAIL: stage={stage} SQLSTATE={state} category={category}")
+
 
 
 def load_fixture() -> tuple[ImportProfileDocument, list[tuple], dict]:
@@ -91,8 +121,10 @@ def verify_rows(profile, rows, expected):
 
 def seed(connection, database, profile, values, expected):
     """No DROP, DELETE, overwrite or existing object modification."""
-    cursor = connection.cursor()
+    stage = "DATABASE_PREFLIGHT"
+    cursor = None
     try:
+        cursor = connection.cursor()
         cursor.execute("SET XACT_ABORT ON")
         cursor.execute("SELECT DB_NAME(), OBJECT_ID(N'dbo.SRAF_Requirement_Demo')")
         actual_db, existing = cursor.fetchone()
@@ -100,15 +132,48 @@ def seed(connection, database, profile, values, expected):
             raise SeedError("demo_database_mismatch")
         if existing is not None:
             raise SeedError("demo_table_already_exists")
+        stage = "CREATE_TABLE"
         cursor.execute(DDL)
+        stage = "INSERT_ROWS"
         for row in values:
             cursor.execute(INSERT, *row)
+        stage = "VERIFY_READBACK"
         cursor.execute(SELECT)
         verify_rows(profile, cursor.fetchall(), expected)
+        stage = "COMMIT"
         connection.commit()
-    except Exception:
-        connection.rollback()
-        raise
+    except Exception as exc:
+        try:
+            connection.rollback()
+        except Exception:
+            raise SeedError("demo_rollback_outcome_uncertain") from None
+        if isinstance(exc, SeedError):
+            raise
+        report_failure(stage, exc)
+        raise SeedError("demo_commit_outcome_uncertain" if stage == "COMMIT" else "demo_seed_transaction_failed") from None
+    finally:
+        if cursor is not None:
+            cursor.close()
+
+
+def check_connection(connection, database):
+    """Metadata SELECT only, no DDL or DML."""
+    cursor = connection.cursor()
+    try:
+        cursor.execute("""
+            SELECT DB_NAME(),
+            HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'CREATE TABLE'),
+            HAS_PERMS_BY_NAME('dbo', 'SCHEMA', 'ALTER'),
+            OBJECT_ID(N'dbo.SRAF_Requirement_Demo')
+        """)
+        actual, create, alter, existing = cursor.fetchone()
+        if actual != database:
+            raise SeedError("demo_database_mismatch")
+        print("DATABASE_MATCH: True")
+        print(f"CREATE_TABLE_PERMISSION: {create == 1}")
+        print(f"ALTER_SCHEMA_PERMISSION: {alter == 1}")
+        print(f"DEMO_TABLE_EXISTS: {existing is not None}")
+        print("PASS: SQL connection and read-only metadata query.")
     finally:
         cursor.close()
 
@@ -116,39 +181,46 @@ def seed(connection, database, profile, values, expected):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=ROOT / "config/requirements/private/demo_seed.json")
-    parser.add_argument("--apply", action="store_true", help="explicitly allow create and insert")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--apply", action="store_true", help="explicitly allow create and insert")
+    mode.add_argument("--check-connection", action="store_true", help="read-only connection and permission check")
     parser.add_argument("--confirm-database", help="exact test DB name from private config")
     args = parser.parse_args(argv)
     connection = None
+    stage = "FIXTURE"
     try:
         profile, values, expected = load_fixture()
         verify_rows(profile, values, expected)
-        if not args.apply:
+        if not args.apply and not args.check_connection:
             print("DRY_RUN PASS: 3 Excel rows validated; no database connection or write.")
             return 0
+        stage = "CONFIG"
         config, query = _private_source_fragment(args.config)
         if query["sql"] != SELECT:
             raise SeedError("demo_table_must_be_fixed")
         database = config["database"]
-        if (args.confirm_database != database
-                or database.casefold() in {"master", "model", "msdb", "tempdb"}):
+        if (database.casefold() in {"master", "model", "msdb", "tempdb"}
+                or (args.apply and args.confirm_database != database)):
             raise SeedError("demo_database_confirmation_required")
-        driver = detect_odbc_driver("auto")
-        connect_string = ";".join([
-            f"DRIVER={{{driver}}}", "SERVER=" + _odbc_value(config["server"]),
-            "DATABASE=" + _odbc_value(database), "UID=" + _odbc_value(config["user"]),
-            "PWD=" + _odbc_value(config["password"]), "Encrypt=yes",
-            "TrustServerCertificate=no",
-        ])
-        connection = pyodbc.connect(connect_string, autocommit=False, timeout=10)
+        stage = "ODBC_DRIVER"
+        driver = detect_odbc_driver("auto", verbose=False)
+        if config["trust_server_certificate"]:
+            print("WARNING: explicit certificate-validation bypass; TLS encryption remains required.")
+        stage = "SQL_CONNECTION"
+        connection = pyodbc.connect(private_source_connection_string(config, driver), autocommit=False, timeout=10)
+        stage = "DATABASE_PREFLIGHT"
+        if args.check_connection:
+            check_connection(connection, database)
+            return 0
+        stage = "SEED_TRANSACTION"
         seed(connection, database, profile, values, expected)
         print("PASS: created demo table; 3 Excel rows inserted and canonical readback verified.")
         return 0
     except SeedError as exc:
         print("FAIL: " + str(exc))
         return 1
-    except Exception:
-        print("FAIL: demo_seed_error (private connection/fixture details omitted)")
+    except Exception as exc:
+        report_failure(stage, exc)
         return 1
     finally:
         if connection is not None:

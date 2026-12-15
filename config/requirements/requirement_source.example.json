@@ -4,5 +4,7 @@
   "password": "YOUR_PASSWORD",
   "database_name": "YOUR_TEST_DATABASE",
   "table_name": "dbo.SRAF_Requirement_Demo",
-  "primary_key": "ITEMNO"
+  "primary_key": "ITEMNO",
+  "encrypt": true,
+  "trust_server_certificate": false
 }

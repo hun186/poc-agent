@@ -68,3 +68,51 @@ def test_dry_run_does_not_connect(monkeypatch):
         pytest.fail("dry run attempted SQL connection")
     monkeypatch.setattr(demo.pyodbc, "connect", blocked)
     assert demo.main([]) == 0
+
+
+@pytest.mark.parametrize("state,message,category", [
+    ("08001", "SSL certificate error; secret-example", "TLS_CERTIFICATE_OR_HANDSHAKE"),
+    ("28000", "Login failed; secret-example", "LOGIN_FAILED"),
+    ("HYT00", "Timeout; secret-example", "TIMEOUT"),
+    ("08001", "Cannot open database 4060 secret-example", "DATABASE_UNAVAILABLE"),
+])
+def test_diagnostic_is_redacted_and_no_retry(tmp_path, monkeypatch, capsys, state, message, category):
+    import json
+    config = tmp_path / "seed.json"
+    config.write_text(json.dumps(dict(server="sql.example.invalid", username="reader",
+        password="secret-example", database_name="DemoDB", table_name=demo.TABLE,
+        primary_key="ITEMNO")), encoding="utf-8")
+    monkeypatch.setattr(demo, "detect_odbc_driver", lambda *a, **kw: "ODBC Driver 18 for SQL Server")
+    calls = []
+    def connect(cs, **kw):
+        calls.append(cs)
+        raise demo.pyodbc.OperationalError(state, message)
+    monkeypatch.setattr(demo.pyodbc, "connect", connect)
+    assert demo.main(["--config", str(config), "--check-connection"]) == 1
+    out = capsys.readouterr().out
+    assert "stage=SQL_CONNECTION" in out and f"SQLSTATE={state}" in out
+    assert category in out and "secret-example" not in out
+    assert len(calls) == 1 and "TrustServerCertificate=no" in calls[0]
+
+
+def test_connection_check_only_reads_metadata(tmp_path, monkeypatch, capsys):
+    import json
+    config = tmp_path / "seed.json"
+    config.write_text(json.dumps(dict(server="sql.example.invalid", username="reader",
+        password="secret-example", database_name="DemoDB", table_name=demo.TABLE,
+        primary_key="ITEMNO", encrypt=True, trust_server_certificate=True)), encoding="utf-8")
+    monkeypatch.setattr(demo, "detect_odbc_driver", lambda *a, **kw: "ODBC Driver 18 for SQL Server")
+    conn = FakeConnection()
+    conn.cur.fetchone = lambda: ("DemoDB", 1, 1, None)
+    conn.close = lambda: None
+    def connect(cs, **kw):
+        assert "Encrypt=yes;TrustServerCertificate=yes" in cs
+        return conn
+    monkeypatch.setattr(demo.pyodbc, "connect", connect)
+    assert demo.main(["--config", str(config), "--check-connection"]) == 0
+    assert not conn.committed
+    assert len(conn.cur.commands) == 1
+    assert conn.cur.commands[0].strip().startswith("SELECT DB_NAME()")
+    out = capsys.readouterr().out
+    assert "WARNING" in out and "DEMO_TABLE_EXISTS: False" in out
+    assert "secret-example" not in out
