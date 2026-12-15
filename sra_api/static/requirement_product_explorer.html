@@ -16,6 +16,7 @@
   <script src="/static/requirement_schedule_inventory.js" defer></script>
   <script src="/static/requirement_schedule_draft.js" defer></script>
   <script src="/static/requirement_schedule_version_draft.js" defer></script>
+  <script src="/static/requirement_schedule_approval.js" defer></script>
   <script src="/static/excel_global_nav.js?v=20261118-deep-links" defer></script>
 </head>
 <body>
@@ -200,6 +201,14 @@
         <select id="scheduleVersion"><option value="">請選擇</option></select>
         <button id="scheduleReadVersion" type="button" disabled>讀取實際版本設定</button>
         <pre id="scheduleVersionDetail" class="preview-diagnostics"></pre>
+        <h3>停用排程版本核准（superuser）</h3>
+        <p class="hint">選擇上方草稿後重新讀取核准資格及實際設定。只核准指定草稿；若有舊 Active Version，會依既有規則退役。排程保持停用，不產生下次執行時間。</p>
+        <button id="scheduleApproveRead" type="button">重新讀取所選草稿供核准</button>
+        <pre id="scheduleApproveDetail" class="preview-diagnostics"></pre>
+        <label class="sql-confirm"><input id="scheduleApproveConfirm" type="checkbox" disabled> 確認實際版本及原 Active Version，只核准、不啟用</label>
+        <button id="scheduleApproveCommit" type="button" disabled>核准所審閱版本</button>
+        <p id="scheduleApproveMessage" role="status" aria-live="polite">尚未審閱。</p>
+        <p class="hint">每次核准嘗試後必須重新讀取排程及版本；不自動重送。</p>
         <h3>所選排程執行批次</h3>
         <button id="scheduleLoadRuns" type="button" disabled>讀取批次狀態</button>
         <div class="scroll"><table><thead><tr><th>批次 ID</th><th>狀態</th><th>觸發／排程時間</th><th>選取／略過</th><th>成功／失敗</th><th>錯誤分類</th></tr></thead><tbody id="scheduleRunRows"></tbody></table></div>

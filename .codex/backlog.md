@@ -151,3 +151,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - #813 next guarded SQL schedule draft creation candidate; exact-head CI/review pending. Version creation (daily/weekly/monthly/interval), reviewed approval and guarded enablement remain separate. Per-turn PR cap 10 per owner; preserve gates.
 
 - #813 recurrence draft candidate prepared; exact-head CI/review pending, subsequent approval/enablement separate.
+
+- #813 reviewed schedule approval candidate; exact-head CI/review pending. Guarded enablement/disablement and monitoring/live gates remain separate.

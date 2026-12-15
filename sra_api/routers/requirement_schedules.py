@@ -43,6 +43,12 @@ class ReviewedScheduleVersionBody(ScheduleVersionBody):
     latest_version_number: int = Field(ge=0, strict=True)
 
 
+class ReviewedScheduleApprovalBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    config_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    expected_active_version_id: str | None = Field(..., min_length=1, max_length=64)
+
+
 class ManualRunBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     trigger_request_id: str = Field(min_length=1,max_length=128)
@@ -57,7 +63,7 @@ def schedule_service(request: Request):
 def _error(exc: Exception) -> HTTPException:
     code = str(exc.args[0] if exc.args else exc).strip("'").split(":", 1)[0]
     if isinstance(exc, KeyError): status = 404
-    elif code in {"schedule_enabled", "schedule_version_not_approved", "schedule_version_conflict", "requirement_product_owned_schedule", "requirement_product_owned_source", "schedule_draft_set_changed", "schedule_draft_set_ineligible", "schedule_draft_version_changed"}: status = 409
+    elif code in {"schedule_enabled", "schedule_version_not_approved", "schedule_version_conflict", "requirement_product_owned_schedule", "requirement_product_owned_source", "schedule_draft_set_changed", "schedule_draft_set_ineligible", "schedule_draft_version_changed", "schedule_approval_changed"}: status = 409
     elif code == "persistence_error": status = 500
     elif isinstance(exc, ValueError): status = 400
     else: status, code = 500, "persistence_error"
@@ -167,6 +173,20 @@ def create_reviewed_version_draft(schedule_id: str, payload: ReviewedScheduleVer
             requirement_set_id=payload.requirement_set_id,
             expected_active_version_id=payload.expected_active_version_id,
             latest_version_number=payload.latest_version_number,
+        )
+    except Exception as exc:
+        raise _error(exc) from exc
+
+
+@router.post("/v1/requirement-schedules/{schedule_id}/versions/{schedule_version_id}/approve-reviewed")
+def approve_reviewed_schedule_version(schedule_id: str, schedule_version_id: str,
+                                      payload: ReviewedScheduleApprovalBody,
+                                      service=Depends(schedule_service), user: AuthUser = Depends(require_superuser)):
+    try:
+        return service.store.guarded_approve_reviewed_version(
+            schedule_id=schedule_id, schedule_version_id=schedule_version_id,
+            config_sha256=payload.config_sha256, expected_active_version_id=payload.expected_active_version_id,
+            actor=user.username, now_utc=datetime.now(timezone.utc).replace(microsecond=0),
         )
     except Exception as exc:
         raise _error(exc) from exc

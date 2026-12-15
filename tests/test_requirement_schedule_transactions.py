@@ -184,3 +184,48 @@ def test_reviewed_version_draft_rejects_stale_or_owned_basis(rows,code):
             expected_active_version_id=None,latest_version_number=0)
     assert conn.commits==0 and conn.rollbacks==1
     assert not any("INSERT INTO" in sql for sql,_ in conn.cursor_value.calls)
+
+def _reviewed_approval_version():
+    from requirement_scheduler.models import RecurrenceSpec, RunPolicy, ScheduleVersionCreate
+    config=ScheduleVersionCreate("Asia/Taipei",RecurrenceSpec.validate({"kind":"daily","local_time":"08:00:00"}),RunPolicy.ALL_ACTIVE,"m")
+    encoded,digest=ScheduleStore.canonical_config(config)
+    return (1,"draft",config.timezone,encoded,config.run_policy.value,config.model,digest)
+
+
+def test_reviewed_schedule_approval_locks_and_keeps_schedule_disabled(monkeypatch):
+    from tests.requirement_test_support import ScriptedConnection, ScriptedRegistry
+    version=_reviewed_approval_version()
+    conn=ScriptedConnection(one=[None,None,(False,"old",None),version])
+    store=ScheduleStore(ScriptedRegistry(conn),"control")
+    monkeypatch.setattr(store,"_drain_best_effort",lambda:None)
+    result=store.guarded_approve_reviewed_version(schedule_id="s",schedule_version_id="v",
+        config_sha256=version[-1],expected_active_version_id="old",actor="u",now_utc=NOW)
+    assert result["status"]=="approved" and result["enabled"] is False and result["next_run_at"] is None
+    calls=conn.cursor_value.calls
+    assert "requirement_product_tasks" in calls[0][0] and "requirement_product_requests" in calls[1][0]
+    assert "UPDLOCK,HOLDLOCK" in calls[2][0] and "UPDLOCK,HOLDLOCK" in calls[3][0]
+    assert "status='retired'" in calls[4][0] and "status='approved'" in calls[5][0]
+    assert "active_version_id=?,next_run_at=?" in calls[6][0] and calls[6][1][1] is None
+    assert conn.commits==1 and conn.rollbacks==0
+    assert not any("requirement_batch_runs" in sql for sql,_ in calls)
+
+
+@pytest.mark.parametrize("case,code",[("owned","requirement_product_owned_schedule"),("enabled","schedule_approval_changed"),
+    ("active","schedule_approval_changed"),("due","schedule_approval_changed"),("digest","schedule_approval_changed"),
+    ("status","schedule_approval_changed"),("corrupt","recurrence_invalid")])
+def test_reviewed_schedule_approval_rejects_changed_or_corrupt_basis(case,code):
+    from tests.requirement_test_support import ScriptedConnection, ScriptedRegistry
+    version=_reviewed_approval_version();digest=version[-1]
+    rows=[None,None,(False,None,None),version]
+    if case=="owned":rows[0]=("task",)
+    if case=="enabled":rows[2]=(True,None,None)
+    if case=="active":rows[2]=(False,"other",None)
+    if case=="due":rows[2]=(False,None,NOW)
+    if case=="digest":digest="a"*64
+    if case=="status":rows[3]=(version[0],"approved",*version[2:])
+    if case=="corrupt":rows[3]=(*version[:3],"{}",*version[4:])
+    conn=ScriptedConnection(one=rows);store=ScheduleStore(ScriptedRegistry(conn),"control")
+    with pytest.raises(ValueError,match=code):
+        store.guarded_approve_reviewed_version(schedule_id="s",schedule_version_id="v",
+            config_sha256=digest,expected_active_version_id=None,actor="u",now_utc=NOW)
+    assert conn.commits==0 and conn.rollbacks==1 and not any("UPDATE " in sql for sql,_ in conn.cursor_value.calls)
