@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Upl
 from api.routers.editor_dependencies import authorize_role, current_user, require_db_operator, require_superuser
 from api.services.auth_store import ROLE_SUPERUSER, AuthUser
 from api.services.editor_audit import append_audit_event
-from .requirement_models import ProfileCreate, ProfilePatch, ProfileVersionCreate, SourceCreate, SourcePatch
+from .requirement_models import ProfileCreate, ProfilePatch, ProfileVersionCreate, SourceCreate, SourcePatch, SqlFirstImportBody
 
 router = APIRouter(tags=["requirements"])
 
@@ -110,6 +110,34 @@ async def commit(source_id: str, file: UploadFile | None = File(None), service=D
     except Exception as exc:
         _audit("requirement.import.failed", user, source_id=source_id, reason_code=str(exc).split(":", 1)[0]); raise _error(exc) from exc
     _audit("requirement.import.committed" if result["status"] == "committed" else "requirement.import.failed", user, source_id=source_id, import_run_id=result["import_run_id"]); return result
+
+@router.post("/v1/requirement-sources/{source_id}/first-sql-import", status_code=201)
+def first_sql_import(source_id: str, payload: SqlFirstImportBody,
+                     service=Depends(requirement_service),
+                     user: AuthUser = Depends(require_db_operator)):
+    try:
+        result = service.first_sql_import(source_id, actor=user.username, **payload.model_dump())
+    except Exception as exc:
+        code = exc.args[0] if len(exc.args) == 1 else None
+        conflicts = {"sql_first_import_preview_changed", "sql_first_import_already_exists",
+                     "requirement_product_owned_source", "stale_source_version",
+                     "source_version_anomaly"}
+        invalid = {"sql_refresh_source_invalid", "sql_refresh_empty",
+                   "sql_refresh_invalid_rows", "profile_invalid", "source_disabled",
+                   "source_config_invalid"}
+        missing = {"source_not_found", "profile_not_found", "profile_version_not_found"}
+        status, reason = 500, "persistence_error"
+        if isinstance(code, str):
+            if code in conflicts: status, reason = 409, code
+            elif code in invalid: status, reason = 400, code
+            elif code in missing: status, reason = 404, code
+            elif code == "sql_read_error": status, reason = 503, code
+        _audit("requirement.first_sql_import.failed", user, source_id=source_id, reason_code=reason)
+        raise HTTPException(status_code=status, detail={"code": reason}) from exc
+    _audit("requirement.first_sql_import.committed", user, source_id=source_id,
+           import_run_id=result["import_run_id"])
+    return result
+
 
 @router.get("/v1/requirement-import-runs/{run_id}")
 def get_run(run_id: str, service=Depends(requirement_service), user: AuthUser = Depends(current_user)):

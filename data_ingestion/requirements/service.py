@@ -48,7 +48,7 @@ class RequirementImportService:
         now = datetime.now(timezone.utc)
         counts: dict[str, int] = {}
         for item in classifications: counts[item["classification"]] = counts.get(item["classification"], 0) + 1
-        return {"source_id": source_id, "profile_version_id": version["profile_version_id"], "source_sha256": acquired.source_sha256, "row_count": len(acquired.rows), "accepted_count": len(candidate.rows), "rejected_count": len(candidate.diagnostics), "expired_count": sum(row.expires_at is not None and row.expires_at <= now for row in candidate.rows), "has_errors": candidate.has_errors, "counts": counts, "classifications": classifications, "diagnostics": [item.model_dump(mode="json") for item in candidate.diagnostics]}
+        return {"source_id": source_id, "profile_version_id": version["profile_version_id"], **({"profile_sha256": version["profile_sha256"], "source_config_sha256": canonical_sha256(source["source_config"])} if source["source_type"] == "sql_query" else {}), "source_sha256": acquired.source_sha256, "row_count": len(acquired.rows), "accepted_count": len(candidate.rows), "rejected_count": len(candidate.diagnostics), "expired_count": sum(row.expires_at is not None and row.expires_at <= now for row in candidate.rows), "has_errors": candidate.has_errors, "counts": counts, "classifications": classifications, "diagnostics": [item.model_dump(mode="json") for item in candidate.diagnostics]}
 
     def commit_low_level(
         self,
@@ -173,3 +173,41 @@ class RequirementImportService:
                 "profile_version_id": version["profile_version_id"],
                 "profile_sha256": version["profile_sha256"],
                 "source_config_sha256": canonical_sha256(source["source_config"])}
+
+
+    def first_sql_import(self, source_id: str, *, actor: str,
+                         profile_version_id: str, profile_sha256: str,
+                         source_sha256: str, source_config_sha256: str) -> dict[str, Any]:
+        """Commit a reviewed nonempty first SQL snapshot, never replace a set."""
+        source = self.store.get_source(source_id)
+        if (source.get("source_type") != "sql_query"
+                or source.get("source_mode") != SourceMode.AUTHORITATIVE_SNAPSHOT.value
+                or not source.get("enabled")):
+            raise ValueError("sql_refresh_source_invalid")
+        version = self.store.get_active_profile_version(source["import_profile_id"])
+        profile = version["profile"]
+        if (version.get("status") != "approved"
+                or version.get("profile_id") != source["import_profile_id"]
+                or profile.format != "sql_rows"
+                or profile.source_mode != SourceMode.AUTHORITATIVE_SNAPSHOT):
+            raise ValueError("profile_invalid")
+        if (version["profile_version_id"] != profile_version_id
+                or version["profile_sha256"] != profile_sha256
+                or canonical_sha256(source["source_config"]) != source_config_sha256):
+            raise ValueError("sql_first_import_preview_changed")
+        try:
+            self.store.get_requirement_set_for_source(source_id)
+        except KeyError as exc:
+            if exc.args != ("requirement_set_not_found",):
+                raise
+        else:
+            raise ValueError("sql_first_import_already_exists")
+        acquired = acquire_source(source, profile, registry=self.registry)
+        if acquired.source_sha256 != source_sha256:
+            raise ValueError("sql_first_import_preview_changed")
+        if not acquired.rows:
+            raise ValueError("sql_refresh_empty")
+        candidate = normalize_rows(acquired.rows, profile, acquired.source_row_numbers)
+        if candidate.has_errors or len(candidate.rows) != len(acquired.rows):
+            raise ValueError("sql_refresh_invalid_rows")
+        return self.store.guarded_first_sql_candidate(source, version, acquired, candidate, actor)

@@ -56,3 +56,11 @@ class ProfilePatch(BaseModel):
 class ProfileVersionCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     profile: ImportProfileDocument
+
+
+class SqlFirstImportBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    profile_version_id: str = Field(min_length=1, max_length=64)
+    profile_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    source_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    source_config_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
