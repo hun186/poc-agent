@@ -152,3 +152,49 @@ def test_product_owned_source_low_level_patch_and_import_are_409(monkeypatch):
     assert patch.json()["detail"]["code"] == "requirement_product_owned_source"
     assert commit.status_code == 409
     assert commit.json()["detail"]["code"] == "requirement_product_owned_source"
+
+
+def test_reviewed_sql_profile_api_reads_exact_document_and_delegates_digest_bound_approval(monkeypatch):
+    from data_ingestion.requirements.hashing import canonical_sha256
+    value = app()
+    service = value.dependency_overrides[requirement_service]()
+    store = service.store
+    profile = store.create_profile("p", "", "admin")
+    pid = profile["profile_id"]
+    version = store.create_profile_version(pid, sample_profile("sql_rows"), "admin")
+    vid = version["profile_version_id"]
+    digest = canonical_sha256(version["profile"].model_dump(mode="json"))
+    version["profile_sha256"] = digest
+    path = f"/v1/requirement-import-profiles/{pid}/versions/{vid}"
+    client = TestClient(value)
+    response = client.get(path + "/review")
+    assert response.status_code == 200
+    assert response.json()["profile"] == version["profile"].model_dump(mode="json")
+    assert response.json()["profile_sha256"] == digest
+    assert response.json()["status"] == "draft"
+    assert store.get_profile(pid)["active_version_id"] is None
+    assert client.get(f"/v1/requirement-import-profiles/other/versions/{vid}/review").status_code == 404
+    called = []
+    def approve(p, v, sha, actor):
+        called.append((p, v, sha, actor))
+        return {"profile_id": p, "profile_version_id": v, "status": "approved",
+                "profile_sha256": sha, "active_version_id": v, "enabled": False}
+    monkeypatch.setattr(store, "approve_reviewed_first_sql_profile", approve, raising=False)
+    assert client.post(path + "/approve-reviewed", json={"profile_sha256": digest, "enabled": True}).status_code == 422
+    assert not called
+    assert client.post(path + "/approve-reviewed", json={"profile_sha256": digest}).status_code == 200
+    assert called == [(pid, vid, digest, "u")]
+    version["profile_sha256"] = "b" * 64
+    assert client.get(path + "/review").status_code == 409
+    def reject(*args):
+        raise ValueError("sql_profile_review_changed")
+    monkeypatch.setattr(store, "approve_reviewed_first_sql_profile", reject)
+    assert client.post(path + "/approve-reviewed", json={"profile_sha256": digest}).status_code == 409
+
+
+def test_reviewed_sql_profile_api_requires_superuser():
+    path = "/v1/requirement-import-profiles/p/versions/pv"
+    for role in ("db_operator", "data_reader"):
+        client = TestClient(app(role))
+        assert client.get(path + "/review").status_code == 403
+        assert client.post(path + "/approve-reviewed", json={"profile_sha256": "a" * 64}).status_code == 403

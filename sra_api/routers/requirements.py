@@ -7,7 +7,8 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Upl
 from api.routers.editor_dependencies import authorize_role, current_user, require_db_operator, require_superuser
 from api.services.auth_store import ROLE_SUPERUSER, AuthUser
 from api.services.editor_audit import append_audit_event
-from .requirement_models import ProfileCreate, ProfilePatch, ProfileVersionCreate, SourceCreate, SourcePatch, SqlFirstImportBody
+from .requirement_models import ProfileCreate, ProfilePatch, ProfileVersionCreate, SourceCreate, SourcePatch, SqlFirstImportBody, ReviewedSqlProfileApprovalBody
+from data_ingestion.requirements.store import reviewed_sql_profile_document
 
 router = APIRouter(tags=["requirements"])
 
@@ -95,6 +96,50 @@ def approve_version(profile_id: str, version_number: int, service=Depends(requir
     try: result = service.store.approve_profile_version(profile_id, version_number, user.username)
     except Exception as exc: raise _error(exc) from exc
     _audit("requirement.profile.version_approved", user, profile_id=profile_id, profile_version_id=result["profile_version_id"]); return {k: v for k, v in result.items() if k != "profile"}
+
+def _sql_profile_review_error(exc: Exception) -> HTTPException:
+    code = exc.args[0] if len(exc.args) == 1 else None
+    if isinstance(code, str):
+        if code in {"profile_not_found", "profile_version_not_found"}:
+            return HTTPException(404, detail={"code": code})
+        if code in {"sql_profile_review_changed", "sql_profile_review_ineligible"}:
+            return HTTPException(409, detail={"code": code})
+    return HTTPException(500, detail={"code": "persistence_error"})
+
+
+@router.get("/v1/requirement-import-profiles/{profile_id}/versions/{profile_version_id}/review")
+def review_sql_profile_version(profile_id: str, profile_version_id: str,
+                               service=Depends(requirement_service),
+                               user: AuthUser = Depends(require_superuser)):
+    try:
+        version = service.store.get_profile_version(profile_version_id)
+        if version["profile_id"] != profile_id or version["profile_version_id"] != profile_version_id:
+            raise KeyError("profile_version_not_found")
+        document = reviewed_sql_profile_document(version["profile"], version["profile_sha256"])
+        return {
+            "profile_id": profile_id, "profile_version_id": profile_version_id,
+            "version_number": version["version_number"], "profile_sha256": version["profile_sha256"],
+            "status": version["status"], "profile": document,
+        }
+    except Exception as exc:
+        raise _sql_profile_review_error(exc) from exc
+
+
+@router.post("/v1/requirement-import-profiles/{profile_id}/versions/{profile_version_id}/approve-reviewed")
+def approve_reviewed_sql_profile_version(profile_id: str, profile_version_id: str,
+                                         payload: ReviewedSqlProfileApprovalBody,
+                                         service=Depends(requirement_service),
+                                         user: AuthUser = Depends(require_superuser)):
+    try:
+        result = service.store.approve_reviewed_first_sql_profile(
+            profile_id, profile_version_id, payload.profile_sha256, user.username,
+        )
+    except Exception as exc:
+        raise _sql_profile_review_error(exc) from exc
+    _audit("requirement.profile.version_approved", user, profile_id=profile_id,
+           profile_version_id=profile_version_id)
+    return result
+
 
 async def _upload(file: UploadFile | None) -> tuple[bytes | None, str | None]: return (await file.read(), file.filename) if file else (None, None)
 @router.post("/v1/requirement-sources/{source_id}/preview")
