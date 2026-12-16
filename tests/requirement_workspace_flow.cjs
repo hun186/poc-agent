@@ -2,7 +2,8 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const nodes=new Map();
 function node(){return {value:'',textContent:'',checked:false,hidden:false,disabled:false,children:[],events:{},attrs:{},
- addEventListener(k,fn){this.events[k]=fn;},setAttribute(k,v){this.attrs[k]=v;},replaceChildren(){this.children=[];},appendChild(x){this.children.push(x);},append(...x){this.children.push(...x);}};}
+ addEventListener(k,fn){this.events[k]=fn;},setAttribute(k,v){this.attrs[k]=v;},replaceChildren(){this.children=[];},appendChild(x){this.children.push(x);},append(...x){this.children.push(...x);},
+ dispatchEvent(event){this.events[event.type]?.();},focus(){this.focused=true;}};}
 const $=id=>{if(!nodes.has(id))nodes.set(id,node());return nodes.get(id);};
 const handlers={},calls=[],rows=Array.from({length:21},(_,i)=>({snapshot_id:'snap',title:'要項'+i,prompt_content:'內容'+i,external_item_id:String(i)}));
 const responses={
@@ -19,7 +20,7 @@ const responses={
 };
 $('authToken').value='fixture';
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../sra_api/static/requirement_workspace.js'),'utf8'),{
- document:{getElementById:$,createElement:node},window:{addEventListener(k,fn){handlers[k]=fn;}},
+ document:{getElementById:$,createElement:node},window:{addEventListener(k,fn){handlers[k]=fn;}},Event,
  fetch:async(p,o)=>{calls.push(p);assert.equal(o.method,'GET');assert.equal(o.headers.Authorization,'Bearer fixture');return {ok:true,json:async()=>responses[p]};}
 });
 (async()=>{
@@ -43,7 +44,40 @@ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../sra_api/static/requir
  assert.equal($('sourceBrowserLive').disabled,true);
  await $('sourceBrowserRead').events.click();
  assert.equal($('sourceBrowserRows').children[0].children[2].textContent,'Excel 全文');
- $('authToken').value='other';$('authToken').events.input();assert.equal($('sourceBrowserItems').hidden,true);assert.equal($('sourceBrowserRows').children.length,0);
  assert.equal(calls.length,13);
+
+ const authoritative={source_type:'sql_query',source_mode:'authoritative_snapshot',enabled:true};
+ responses['/v1/requirement-sources'].items.push(
+  {...authoritative,source_id:'ready',name:'待匯入 SQL'},
+  {...authoritative,source_id:'existing',name:'已有集合的 SQL'},
+  {...authoritative,source_id:'off',enabled:false},
+ );
+ responses['/v1/requirement-sets'].items.push({requirement_set_id:'emptyset',source_id:'existing'});
+ $('sourceBrowserType').value='sql_query';
+ $('sourceBrowserSnapshot').value='missing';
+ await $('sourceBrowserLoad').events.click();
+ assert.deepEqual($('sourceBrowserSelect').children.map(option=>option.value),['','old','ready','existing','off']);
+ const select=id=>{$('sourceBrowserSelect').value=id;$('sourceBrowserSelect').events.change();};
+ const shortcut=$('sourceBrowserFirstImport');
+ for (const id of ['old','existing','off']) {
+  select(id);
+  assert.equal(shortcut.hidden,true);
+  shortcut.events.click();
+  assert.equal($('sqlSourceId').value,'');
+ }
+ select('ready');assert.equal(shortcut.hidden,false);
+ let reset=0;
+ $('sqlSourceId').addEventListener('input',()=>{reset++;});
+ const beforeHandoff=calls.length;
+ $('workspaceSources').events.click();shortcut.events.click();
+ assert.equal($('workspaceSetupPanel').hidden,false);
+ assert.equal($('sqlSourceId').value,'ready');assert.equal($('sqlSourceId').focused,true);
+ assert.equal(reset,1);assert.equal(calls.length,beforeHandoff);
+ $('sourceBrowserSnapshot').value='saved';$('sourceBrowserSnapshot').events.change();
+ assert.deepEqual($('sourceBrowserSelect').children.map(option=>option.value),['','src']);
+ assert.equal(shortcut.hidden,true);
+ $('authToken').value='other';$('authToken').events.input();
+ assert.equal($('sourceBrowserItems').hidden,true);assert.equal($('sourceBrowserRows').children.length,0);
+ assert.equal($('sourceBrowserSnapshot').value,'');assert.equal(shortcut.disabled,true);
  console.log('Requirement workspace: PASS');
 })().catch(e=>{console.error(e);process.exitCode=1;});

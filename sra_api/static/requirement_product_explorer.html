@@ -61,11 +61,18 @@
         </div>
         <label for="sourceBrowserType">來源類型</label>
         <select id="sourceBrowserType"><option value="">全部</option><option value="sql_query">SQL</option><option value="manual_upload">檔案上傳（含 Excel）</option><option value="file_path">伺服器檔案</option></select>
+        <label for="sourceBrowserSnapshot">匯入狀態</label>
+        <select id="sourceBrowserSnapshot">
+          <option value="">全部</option>
+          <option value="saved">有有效快照</option>
+          <option value="missing">無有效快照</option>
+        </select>
         <label for="sourceBrowserSelect">選擇要項包／來源</label>
         <select id="sourceBrowserSelect"><option value="">請先讀取</option></select>
         <div class="actions">
           <button id="sourceBrowserRead" type="button" disabled>查看已匯入要項</button>
           <button id="sourceBrowserLive" type="button" disabled>即時 SQL 預覽（不匯入）</button>
+          <button id="sourceBrowserFirstImport" type="button" class="secondary" hidden disabled>前往 SQL 首次匯入</button>
         </div>
         <p class="hint">即時預覽僅適用於已啟用 SQL 來源及已核准資料對應規則，需 db_operator 權限。最多顯示 100 筆，受內容容量限制；不改變快照。</p>
         <p id="sourceBrowserStatus" role="status" aria-live="polite">尚未讀取。</p>
@@ -120,11 +127,16 @@
     </div>
     <div id="workspaceSetupPanel" hidden>
     <section class="panel">
-      <h2>新增 SQL 來源：操作順序</h2>
-      <p>① 建立 Profile 及八欄對應 → ② 核准、啟用 Profile → ③ 建立、啟用 SQL 來源 → ④ 預覽並確認首次匯入。每次操作後重新讀取清單，避免重複建立。</p>
+      <h2>SQL 來源設定</h2>
+      <ol>
+        <li>在「來源與 Profile 草稿」建立 Profile 和八欄對應。</li>
+        <li>在「Profile 核准與啟用」審閱並啟用 Profile。</li>
+        <li>回到「來源與 Profile 草稿」建立並啟用 SQL 來源，再帶入首次匯入。</li>
+      </ol>
+      <p class="hint">如果來源已啟用，可以從「情報要項與來源」選取來源，直接前往首次匯入。</p>
     </section>
-    <section class="panel" aria-labelledby="sqlProvisionTitle">
-      <h2 id="sqlProvisionTitle">SQL 來源與 Profile 設定（草稿）</h2>
+    <details class="panel setup-disclosure">
+      <summary>來源與 Profile 草稿</summary>
       <p class="hint">需具備 db_operator 權限才能建立。此區僅建立停用的 Profile、標準八欄對應草稿與停用來源，不核准、不啟用。資料庫連線及已審查查詢必須先由伺服器管理員設定。</p>
       <button id="sqlProvisionLoad" type="button">讀取來源及 Profile 清單</button>
       <label for="sqlProvisionProfileName">新 Profile 名稱</label>
@@ -147,13 +159,13 @@
       <pre id="sqlProvisionEnableDetail" class="preview-diagnostics"></pre>
       <label class="sql-confirm"><input id="sqlProvisionEnableConfirm" type="checkbox" disabled> 已審閱來源與已核准 Profile，只啟用來源，不匯入或啟動排程</label>
       <button id="sqlProvisionEnableSource" type="button" disabled>啟用所審閱來源</button>
-      <button id="sqlProvisionUseSource" type="button" disabled>帶入下方首次匯入</button>
+      <button id="sqlProvisionUseSource" type="button" disabled>帶入首次匯入</button>
       <p class="hint">建立結果不明時，重新讀取並比對來源名稱、ID、Profile 與狀態；僅已啟用來源可帶入首次匯入。請勿因未收到回應而直接重建。</p>
       <p id="sqlProvisionStatus" role="status" aria-live="polite">尚未讀取清單。</p>
       <p class="hint">每次建立均需確認，完成或失敗後請重新讀取清單查核，不自動重送。來源啟用僅限尚無 Set 的停用 SQL 來源；須先在下方核准及啟用 Profile。每次嘗試後重新讀取清單。</p>
-    </section>
-    <section class="panel" aria-labelledby="sqlProfileReviewTitle">
-      <h2 id="sqlProfileReviewTitle">SQL Profile 審核、核准與獨立啟用（superuser）</h2>
+    </details>
+    <details class="panel setup-disclosure">
+      <summary>Profile 核准與啟用（superuser）</summary>
       <p class="hint">只核准尚未啟用、尚無 Active Version 的 Profile。請審閱伺服器實際保存的版本全文及雜湊，不會啟用 Profile、來源或排程。</p>
       <button id="sqlReviewLoad" type="button">讀取 Profile 清單</button>
       <label for="sqlReviewProfile">選擇 Profile</label>
@@ -172,7 +184,7 @@
         <button id="sqlReviewEnable" type="button" disabled>啟用所審閱的 Profile</button>
       </div>
       <p class="hint">每次核准或啟用後（含回應遺失）須重新讀取 Profile 與版本狀態；不自動重送。僅停用且已核准的 Active Version 可獨立啟用，不能從本面板覆寫 Active Version。</p>
-    </section>
+    </details>
     <section class="panel" aria-labelledby="sqlSetupTitle">
       <h2 id="sqlSetupTitle">SQL 情報要項首次匯入</h2>
       <p class="hint">使用已設定、已啟用的 SQL 來源及已核准 Profile。連線設定留在伺服器，不在此輸入帳密。需具備 db_operator 權限；來源啟用須先完成上方審閱；排程核准仍由既有管理流程處理。</p>

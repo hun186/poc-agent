@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const root=path.join(__dirname,'..');
 const script=fs.readFileSync(path.join(root,'sra_api/static/requirement_sql_provision.js'),'utf8');
 const template=JSON.parse(fs.readFileSync(path.join(root,'config/requirements/import_profile.requirement_demo.sql_rows.v1.example.json'),'utf8'));
-function node(){return {value:'',textContent:'',disabled:false,children:[],handlers:{},replaceChildren(){this.children=[];},appendChild(x){this.children.push(x);},addEventListener(k,f){this.handlers[k]=f;},dispatchEvent(e){this.dispatched=e.type;}};}
+function node(){return {value:'',textContent:'',disabled:false,children:[],handlers:{},replaceChildren(){this.children=[];},appendChild(x){this.children.push(x);},addEventListener(k,f){this.handlers[k]=f;},dispatchEvent(e){this.dispatched=e.type;},focus(){this.focused=true;}};}
 const nodes={},$=id=>nodes[id]??(nodes[id]=node()),calls=[],replies=[],events={};
 let consent=true;
 vm.runInNewContext(script,{document:{getElementById:$,createElement:node},window:{confirm:()=>consent,addEventListener:(k,f)=>events[k]=f},Event:class{constructor(type){this.type=type;}},encodeURIComponent,
@@ -23,6 +23,7 @@ async function load(extra=[]){replies.push({items:[p]},{items:[s,{...s,source_id
  assert.equal($('sqlSourceId').value,'');
  $('sqlProvisionSource').value='src';fire('sqlProvisionSource','change');fire('sqlProvisionUseSource');
  assert.equal($('sqlSourceId').value,'src');assert.equal($('sqlSourceId').dispatched,'input');
+ assert.equal($('sqlSourceId').focused,true);
  $('sqlProvisionProfileName').value='new';consent=false;await fire('sqlProvisionCreateProfile');assert.equal(calls.length,2);
  consent=true;replies.push({profile_id:'new',enabled:false});await fire('sqlProvisionCreateProfile');
  assert.deepEqual(JSON.parse(calls.at(-1).options.body),{name:'new',description:'',enabled:false});

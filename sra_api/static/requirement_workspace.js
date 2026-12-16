@@ -16,6 +16,11 @@
   const showText = v => String(v ?? '—');
   const sourceType = v => ({sql_query:'SQL',manual_upload:'檔案上傳',file_path:'伺服器檔案'})[v] || '其他';
   let generation=0, sources=[], packages=[], items=[], offset=0, loadedToken='';
+  function canStartFirstImport(source) {
+    return loadedToken && token() === loadedToken && source?.enabled === true &&
+      source.source_type === 'sql_query' && source.source_mode === 'authoritative_snapshot' &&
+      !packages.some(set => set.source_id === source.source_id);
+  }
   function clearDetails() {
     items=[];offset=0;$('sourceBrowserItemsTitle').textContent='已保存的要項內容';
     $('sourceBrowserDetails').hidden=true;$('sourceBrowserDetails').replaceChildren();
@@ -30,26 +35,33 @@
     const selected=selectedSource();
     $('sourceBrowserRead').disabled=!selected;
     $('sourceBrowserLive').disabled=!selected||selected.source_type!=='sql_query'||selected.enabled!==true;
+    const firstImport = $('sourceBrowserFirstImport');
+    firstImport.hidden = firstImport.disabled = !canStartFirstImport(selected);
   }
   function filter() {
     generation++;clearDetails();
     const select=$('sourceBrowserSelect'); select.replaceChildren();
     const empty=document.createElement('option');empty.value='';empty.textContent='請選擇來源';select.appendChild(empty);
-    const kind=$('sourceBrowserType').value;
+    const kind=$('sourceBrowserType').value, snapshot=$('sourceBrowserSnapshot').value;
     const rows=sources.filter(x=>($('sourceBrowserAll').checked||x.enabled===true)&&(!kind||kind===x.source_type));
+    let visible = 0;
     for(const x of rows){
-      const option=document.createElement('option');option.value=x.source_id;
       const set=packages.find(s=>s.source_id===x.source_id);
+      const hasSnapshot = safeId(set?.active_snapshot_id);
+      if ((snapshot === 'saved' && !hasSnapshot) || (snapshot === 'missing' && hasSnapshot)) continue;
+      visible++;
+      const option=document.createElement('option');option.value=x.source_id;
       option.textContent=showText(set?.name||x.name)+' ｜ '+sourceType(x.source_type)+' ｜ '+
         (x.enabled===true?'啟用':x.enabled===false?'停用':'狀態未知')+
-        (set?.active_snapshot_id?'':' ｜ 尚無快照');
+        (hasSnapshot?'':' ｜ 無有效快照');
       select.appendChild(option);
     }
     select.value='';selectionControls();
-    note('顯示 '+rows.length+' / '+sources.length+' 筆來源／要項包；啟用狀態不代表正在排程使用。');
+    note('顯示 '+visible+' / '+sources.length+' 筆來源／要項包。啟用狀態與快照可用性依清單讀取時的資料顯示。');
   }
   function reset() {
     generation++;sources=[];packages=[];loadedToken='';$('sourceBrowserAll').checked=false;$('sourceBrowserType').value='';
+    $('sourceBrowserSnapshot').value='';
     filter();note('請讀取來源清單。');
   }
   async function get(path,t) {
@@ -63,8 +75,9 @@
     return value.items;
   }
   async function load() {
-    const all=$('sourceBrowserAll').checked,kind=$('sourceBrowserType').value;
+    const all=$('sourceBrowserAll').checked,kind=$('sourceBrowserType').value,snapshot=$('sourceBrowserSnapshot').value;
     reset();$('sourceBrowserAll').checked=all;$('sourceBrowserType').value=kind;
+    $('sourceBrowserSnapshot').value=snapshot;
     const t=token(),g=generation;
     if(!t){note('請先登入 SRAF。');return;}
     note('讀取來源清單中…');
@@ -111,12 +124,16 @@
       const profile=await get('/v1/requirement-import-profiles/'+encodeURIComponent(source.import_profile_id),t);
       if(!matches())return;
       if(!profile||profile.profile_id!==source.import_profile_id)throw Error('invalid_profile');
-      const sets=validList(await get('/v1/requirement-sets',t),'requirement_set_id').filter(x=>x.source_id===id);
+      const setList=validList(await get('/v1/requirement-sets',t),'requirement_set_id');
       if(!matches())return;
+      packages = setList;
+      sources = sources.map(item => item.source_id === id ? source : item);
+      selectionControls();
+      const sets=packages.filter(x=>x.source_id===id);
       if(sets.length>1)throw Error('ambiguous_set');
       const fields=[['來源',source.name],['來源類型',sourceType(source.source_type)],['狀態',source.enabled===true?'啟用':source.enabled===false?'停用':'未知'],['資料對應規則',profile.name],['來源 ID',id],['建立時間',source.created_at]];
       if(!sets.length||!sets[0].active_snapshot_id){
-        details(fields);note('尚未有已匯入的快照。請先完成該來源的首次匯入。此處未讀取原始來源。');return;
+        details(fields);note('此來源目前沒有可查看的有效快照。');return;
       }
       const set=sets[0],sid=set.active_snapshot_id;
       if(!safeId(sid))throw Error('invalid_snapshot');
@@ -159,9 +176,21 @@
     }catch(_){if(matches()){clearDetails();note('無法讀取即時 SQL，請確認來源、資料對應及連線。未修改快照。');}}
   }
   $('sourceBrowserLoad').addEventListener('click',load);
-  $('sourceBrowserAll').addEventListener('change',filter);
-  $('sourceBrowserType').addEventListener('change',filter);
-  $('sourceBrowserSelect').addEventListener('change',()=>{generation++;clearDetails();selectionControls();});
+  for (const id of ['sourceBrowserAll', 'sourceBrowserType', 'sourceBrowserSnapshot']) {
+    $(id).addEventListener('change', () => { if (loadedToken) filter(); });
+  }
+  $('sourceBrowserSelect').addEventListener('change',()=>{
+    generation++;clearDetails();selectionControls();
+  });
+  $('sourceBrowserFirstImport').addEventListener('click', () => {
+    const source = selectedSource();
+    if (!canStartFirstImport(source)) return;
+    show('Setup');
+    const input = $('sqlSourceId');
+    input.value = source.source_id;
+    input.dispatchEvent(new Event('input'));
+    input.focus();
+  });
   $('sourceBrowserRead').addEventListener('click',read);
   $('sourceBrowserLive').addEventListener('click',readLive);
   $('sourceBrowserPrev').addEventListener('click',()=>{if(offset>=20){offset-=20;render();}});
