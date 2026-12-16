@@ -67,7 +67,7 @@
   function showError(error) {
     const code = error && error.message;
     if (code === 'missing_token' || code === 'http_401' || code === 'http_403') {
-      note('請輸入有權限的 Token，並確認帳號可讀取 Product API。');
+      note('請確認 SRAF 登入狀態及 Product API 操作權限。');
     } else if (code === 'http_503') {
       note('目前無法使用 Product API，可能尚未設定服務。');
     } else if (code === 'http_404') {

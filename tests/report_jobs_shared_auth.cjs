@@ -9,7 +9,7 @@ const source = fs.readFileSync(path.join(
   __dirname, '..', 'sra_api', 'static', 'report_jobs_auth.js'
 ), 'utf8');
 
-function harness(initialToken = '', initialUser = null, pageLocation = {protocol: 'https:', hostname: 'sraf.test'}) {
+function harness(initialToken = '', initialUser = null, pageLocation = {protocol: 'https:', hostname: 'sraf.test'}, requirementPage = false) {
   const handlers = {};
   const calls = [];
   const expected = initialUser ? [{
@@ -21,12 +21,12 @@ function harness(initialToken = '', initialUser = null, pageLocation = {protocol
   let historyLoads = 0;
   const ids = ['authToken', 'reportAuthUsername', 'reportAuthPassword',
     'reportAuthUser', 'reportAuthStatus', 'reportLoginBtn', 'reportLogoutBtn',
-    'listJobsBtn', 'reportHttpWarning', 'reportHttpConsent'];
+    requirementPage ? 'loadTasks' : 'listJobsBtn', 'reportHttpWarning', 'reportHttpConsent', 'reportLoginFields'];
   const controls = Object.fromEntries(ids.map(id => [id, {
     value: '', textContent: '', hidden: false, disabled: false, events: {},
     addEventListener(name, fn) { this.events[name] = fn; },
     dispatchEvent(e) { if (id === 'authToken') ownerChanges++; this.events[e.type]?.(e); },
-    click() { if (id === 'listJobsBtn') historyLoads++; else return this.events.click?.(); }
+    click() { if (id === 'listJobsBtn' || id === 'loadTasks') historyLoads++; else return this.events.click?.(); }
   }]));
   const window = {
     location: pageLocation,
@@ -65,6 +65,24 @@ function harness(initialToken = '', initialUser = null, pageLocation = {protocol
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 (async () => {
+  const product = harness('PRIVATE_EDITOR_SESSION', 'operator', {protocol: 'https:', hostname: 'sraf.test'}, true);
+  await tick();
+  assert.equal(product.calls[0].url, '/v1/auth/me');
+  assert.equal(product.controls.authToken.value, 'PRIVATE_EDITOR_SESSION');
+  assert.equal(product.historyLoads, 1);
+  assert.equal(product.controls.reportLoginFields.hidden, true);
+  product.store.set('sra_editor_token', 'PRIVATE_ADMIN');
+  product.response('/v1/auth/me', 200, {user: {username: 'admin', role: 'superuser'}});
+  product.handlers.storage({key: 'sra_editor_token', newValue: 'PRIVATE_ADMIN'});
+  await tick();
+  assert.equal(product.controls.reportAuthUser.textContent, '已登入：admin (superuser)');
+  product.store.clear();
+  product.handlers.storage({key: null, newValue: null});
+  assert.equal(product.controls.authToken.value, '');
+  assert.equal(product.controls.reportAuthUser.textContent, '未登入');
+  assert.equal(product.controls.reportLoginFields.hidden, false);
+  assert.equal(product.historyLoads, 2);
+
   // Direct /report-jobs access: use existing SRAF username + password, not a pasted token.
   const a = harness();
   assert.equal(a.calls.length, 0);

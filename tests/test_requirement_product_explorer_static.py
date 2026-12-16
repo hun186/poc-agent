@@ -297,3 +297,17 @@ def test_schedule_maintenance_static_and_simulated_browser():
     for args in ([node,"--check",str(script)],[node,str(suite)]):
         result=subprocess.run(args,cwd=STATIC.parents[1],capture_output=True,text=True,timeout=20,check=False)
         assert result.returncode==0,result.stderr[-2500:]
+
+def test_product_uses_existing_shared_login_and_header_identity():
+    html = (STATIC / "requirement_product_explorer.html").read_text(encoding="utf-8")
+    assert 'id="authToken" type="password" hidden' in html
+    assert 'src="/static/report_jobs_auth.js"' in html
+    assert 'id="reportAuthUser"' in html.split("</header>")[0]
+    assert 'id="reportLogoutBtn"' in html.split("</header>")[0]
+    assert '已授權的 Bearer Token' not in html
+    assert 'id="reportLoginFields"' in html
+    node = shutil.which("node")
+    assert node is not None
+    result = subprocess.run([node, str(Path(__file__).with_name("report_jobs_shared_auth.cjs"))],
+                            cwd=STATIC.parents[1], capture_output=True, text=True, timeout=20, check=False)
+    assert result.returncode == 0, result.stderr[-2000:]
