@@ -311,3 +311,24 @@ def test_product_uses_existing_shared_login_and_header_identity():
     result = subprocess.run([node, str(Path(__file__).with_name("report_jobs_shared_auth.cjs"))],
                             cwd=STATIC.parents[1], capture_output=True, text=True, timeout=20, check=False)
     assert result.returncode == 0, result.stderr[-2000:]
+
+def test_requirement_workspace_sections_and_read_only_browser():
+    html = (STATIC / "requirement_product_explorer.html").read_text(encoding="utf-8")
+    assert 'src="/static/requirement_workspace.js"' in html
+    for name in ("Sources", "Setup", "Schedules", "Runs", "Advanced"):
+        assert f'id="workspace{name}Panel"' in html
+    assert 'id="workspaceSourcesPanel">' in html
+    assert 'id="workspaceAdvancedPanel" hidden' in html
+    assert 'class="sql-confirm" for="reportHttpConsent"' in html
+    assert editor_static_asset("requirement_workspace.js").media_type == "application/javascript"
+    js = (STATIC / "requirement_workspace.js").read_text(encoding="utf-8")
+    for forbidden in ("innerHTML", "localStorage", "sessionStorage", "document.cookie", "'POST'", "'PATCH'", "'DELETE'"):
+        assert forbidden not in js
+    with TestClient(app) as client:
+        assert client.get("/static/requirement_workspace.js").status_code == 200
+    node = shutil.which("node")
+    assert node is not None
+    for args in ([node, "--check", str(STATIC / "requirement_workspace.js")],
+                 [node, str(Path(__file__).with_name("requirement_workspace_flow.cjs"))]):
+        result = subprocess.run(args, cwd=STATIC.parents[1], capture_output=True, text=True, timeout=20, check=False)
+        assert result.returncode == 0, result.stderr[-2000:]

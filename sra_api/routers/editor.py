@@ -73,6 +73,7 @@ EDITOR_STATIC_ASSETS: dict[str, str] = {
     "report_jobs_auth.js": "application/javascript",
     "report_jobs_ui.css": "text/css",
     "requirement_product_explorer.js": "application/javascript",
+    "requirement_workspace.js": "application/javascript",
     "requirement_product_preview.js": "application/javascript",
     "requirement_sql_setup.js": "application/javascript",
     "requirement_sql_provision.js": "application/javascript",
