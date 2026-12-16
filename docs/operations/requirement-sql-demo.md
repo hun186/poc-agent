@@ -144,3 +144,16 @@ The same existing ignored e2e.env.local bearer/base URL settings and optional --
 ## Bind final observed demo verification to the saved baseline
 
 Add `--baseline sraf-acceptance-results/sql-demo-baseline-unique.json` to the existing observed-batch verifier after the authorized run and reviewed stop. This stricter opt-in mode requires the exact baseline identities, later scheduled occurrence, unchanged approved model/config, worker actor markers, identical source fingerprint and exact three before/after member versions (the fixed unchanged demo), and exactly one completed scheduled batch with schedule disabled/no next due. Rechecks stop and bounded run history after actual DOCX verification. Records SHA-256 of the supplied baseline bytes; not a signature or independent attestation. Receipt scope OBSERVED_STOPPED_UNCHANGED_DEMO remains retrospective and never FULL_LIVE. If the demo source intentionally changes, this strict unchanged-demo mode fails; do not modify a real source to make it pass. Existing standalone verifier remains available with its narrower scope. No enable, disable, run, replay or reset is performed by either mode.
+
+## Simplified final verifier input (candidate)
+
+After the authorized run and reviewed stop, use the saved baseline and **actual server next_run_at recorded at enablement**, with its explicit UTC offset:
+
+```bash
+python -m operator_e2e.verify_sql_schedule_batch \
+  --discover-batch --baseline sraf-acceptance-results/sql-demo-baseline-unique.json \
+  --scheduled-for 'ACTUAL_SERVER_OCCURRENCE_WITH_OFFSET' \
+  --output-dir sraf-acceptance-results/sql-demo-observed-unique
+```
+
+No manual ID transcription. Only the exact saved schedule/Set/version is read; a bounded two-row history must contain exactly one completed scheduled batch matching the recorded time. This does not choose the latest batch or infer a due time, poll, stop or execute anything. Existing full verification rechecks the same batch, identities, source and DOCX evidence, and the stopped single-run condition before and after download. Explicit-ID mode remains compatible; discovery rejects mixed ID arguments. A second run or mismatched occurrence fails closed; do not change the expected time merely to force PASS.
