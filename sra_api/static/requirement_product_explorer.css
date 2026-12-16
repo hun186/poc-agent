@@ -28,3 +28,11 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid #6baa
 #reportHttpConsent{width:1.1rem;height:1.1rem;padding:0;margin:0;flex:none}
 #sourceBrowserRows article{border:1px solid #d8e2ed;border-radius:8px;padding:12px;margin:10px 0}
 #sourceBrowserRows p{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0}
+
+.requirement-package-table{table-layout:fixed;min-width:900px}
+.requirement-package-table th:nth-child(1){width:12%}
+.requirement-package-table th:nth-child(2){width:22%}
+.requirement-package-table th:nth-child(3){width:42%}
+.requirement-package-table th:nth-child(4),.requirement-package-table th:nth-child(5){width:12%}
+.requirement-package-table td{white-space:pre-wrap;overflow-wrap:anywhere;vertical-align:top}
+.requirement-package-table tbody tr:nth-child(even){background:#f8fafc}
