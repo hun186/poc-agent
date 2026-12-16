@@ -55,7 +55,8 @@ async function selectFirst(tableId, index) {
   assert.equal(calls.length, 0, 'page load must never fetch without user request');
   await fire('loadTasks');
   assert.equal(calls.length, 0);
-  assert.match(nodes.message.textContent, /Token/);
+  assert.match(nodes.message.textContent, /登入狀態.*操作權限/);
+  assert.doesNotMatch(nodes.message.textContent, /Token/);
   nodes.authToken.value = 'SECRET-TOKEN-1';
   fire('authToken', 'input');
 
