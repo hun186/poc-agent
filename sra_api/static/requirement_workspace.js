@@ -35,6 +35,7 @@
     const selected=selectedSource();
     $('sourceBrowserRead').disabled=!selected;
     $('sourceBrowserLive').disabled=!selected||selected.source_type!=='sql_query'||selected.enabled!==true;
+    $('sourceBrowserSchedules').disabled=!selected;
     const firstImport = $('sourceBrowserFirstImport');
     firstImport.hidden = firstImport.disabled = !canStartFirstImport(selected);
   }
@@ -175,6 +176,48 @@
         (result.has_errors?'資料有錯誤，請先確認欄位及來源。':''));
     }catch(_){if(matches()){clearDetails();note('無法讀取即時 SQL，請確認來源、資料對應及連線。未修改快照。');}}
   }
+  async function findSchedule(setId, t, enabledOnly) {
+    const path = '/v1/requirement-schedules?limit=1&offset=0&requirement_set_id=' + encodeURIComponent(setId);
+    const result = await get(path + (enabledOnly ? '&enabled=true' : ''), t);
+    const [schedule] = validList(result, 'schedule_id');
+    if (result.limit !== 1 || result.offset !== 0 || result.items.length > 1 ||
+        (schedule && (schedule.requirement_set_id !== setId || typeof schedule.enabled !== 'boolean' ||
+          (enabledOnly && !schedule.enabled)))) throw Error('invalid_schedule');
+    return schedule;
+  }
+  async function readScheduleLink() {
+    const source = selectedSource(), t = token();
+    if (!source || !t || t !== loadedToken) return;
+    const g = ++generation;
+    const matches = () => current(g, t) && selectedSource()?.source_id === source.source_id;
+    clearDetails();
+    note('查詢關聯排程中…');
+    try {
+      const sets = validList(await get('/v1/requirement-sets', t), 'requirement_set_id');
+      if (!matches()) return;
+      if (sets.some(set => !safeId(set.source_id))) throw Error('invalid_set');
+      const linked = sets.filter(set => set.source_id === source.source_id);
+      if (linked.length > 1) throw Error('ambiguous_set');
+      if (!linked.length) {
+        note('此來源尚無要項集合。');
+        return;
+      }
+      const set = linked[0];
+      let schedule = await findSchedule(set.requirement_set_id, t, true);
+      if (!matches()) return;
+      if (!schedule) schedule = await findSchedule(set.requirement_set_id, t, false);
+      if (!matches()) return;
+      const fields = [['來源', source.name], ['要項集合', set.name], ['要項集合 ID', set.requirement_set_id]];
+      if (schedule) {
+        fields.push(['排程', schedule.name], ['排程 ID', schedule.schedule_id],
+          ['排程狀態', schedule.enabled ? '啟用' : '停用']);
+      }
+      details(fields);
+      note(schedule ? '已顯示一筆關聯排程。' : '本次查無關聯排程。');
+    } catch (_) {
+      if (matches()) note('無法確認此來源的排程關聯，請重新查詢。');
+    }
+  }
   $('sourceBrowserLoad').addEventListener('click',load);
   for (const id of ['sourceBrowserAll', 'sourceBrowserType', 'sourceBrowserSnapshot']) {
     $(id).addEventListener('change', () => { if (loadedToken) filter(); });
@@ -193,6 +236,7 @@
   });
   $('sourceBrowserRead').addEventListener('click',read);
   $('sourceBrowserLive').addEventListener('click',readLive);
+  $('sourceBrowserSchedules').addEventListener('click',readScheduleLink);
   $('sourceBrowserPrev').addEventListener('click',()=>{if(offset>=20){offset-=20;render();}});
   $('sourceBrowserNext').addEventListener('click',()=>{if(offset+20<items.length){offset+=20;render();}});
   $('authToken').addEventListener('input',reset);

@@ -341,6 +341,7 @@ def test_requirement_package_has_actual_table_and_source_type_filter():
     assert 'value="manual_upload"' in html
     assert 'id="sourceBrowserSnapshot"' in html
     assert 'id="sourceBrowserFirstImport" type="button" class="secondary" hidden disabled' in html
+    assert 'id="sourceBrowserSchedules" type="button" disabled' in html
     assert html.count('<details class="panel setup-disclosure">') == 2
 
 
