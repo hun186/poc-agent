@@ -76,7 +76,59 @@ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../sra_api/static/requir
  $('sourceBrowserSnapshot').value='saved';$('sourceBrowserSnapshot').events.change();
  assert.deepEqual($('sourceBrowserSelect').children.map(option=>option.value),['','src']);
  assert.equal(shortcut.hidden,true);
+
+ const linkedSchedules=$('sourceBrowserSchedules');
+ const statusText=()=>$('sourceBrowserStatus').textContent;
+ const details=()=>$('sourceBrowserDetails').children.map(node=>node.textContent);
+ const schedulePath='/v1/requirement-schedules?limit=1&offset=0&requirement_set_id=set';
+ const enabledPath=schedulePath+'&enabled=true';
+ const page=(...items)=>({items,limit:1,offset:0});
+ const schedule={schedule_id:'scheduled',requirement_set_id:'set',enabled:true,name:'<b>每週報告</b>'};
+ assert.equal(linkedSchedules.disabled,true);
+ select('src');assert.equal(linkedSchedules.disabled,false);
+ responses[enabledPath]=page(schedule);
+ let start=calls.length;
+ await linkedSchedules.events.click();
+ assert.deepEqual(calls.slice(start),['/v1/requirement-sets',enabledPath]);
+ assert.ok(details().includes('<b>每週報告</b>'));
+ assert.equal(details().at(-1),'啟用');
+
+ responses[enabledPath]=page();
+ responses[schedulePath]=page({...schedule,enabled:false});
+ start=calls.length;
+ await linkedSchedules.events.click();
+ assert.deepEqual(calls.slice(start),['/v1/requirement-sets',enabledPath,schedulePath]);
+ assert.equal(details().at(-1),'停用');
+ responses[schedulePath]=page();
+ await linkedSchedules.events.click();
+ assert.equal(statusText(),'本次查無關聯排程。');
+ assert.equal(details().includes('排程狀態'),false);
+
+ responses[enabledPath]=page({...schedule,requirement_set_id:'other'});
+ await linkedSchedules.events.click();
+ assert.match(statusText(),/無法確認/);
+ assert.equal($('sourceBrowserDetails').hidden,true);
+
+ $('sourceBrowserSnapshot').value='';$('sourceBrowserSnapshot').events.change();
+ select('ready');
+ start=calls.length;
+ await linkedSchedules.events.click();
+ assert.deepEqual(calls.slice(start),['/v1/requirement-sets']);
+ assert.equal(statusText(),'此來源尚無要項集合。');
+
+ select('src');
+ let finish;
+ responses[enabledPath]=new Promise(resolve=>{finish=resolve;});
+ const pending=linkedSchedules.events.click();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(calls.at(-1),enabledPath);
  $('authToken').value='other';$('authToken').events.input();
+ start=calls.length;
+ finish(page());
+ await pending;
+ assert.equal(calls.length,start);
+ assert.equal(linkedSchedules.disabled,true);
+ assert.equal($('sourceBrowserDetails').hidden,true);
  assert.equal($('sourceBrowserItems').hidden,true);assert.equal($('sourceBrowserRows').children.length,0);
  assert.equal($('sourceBrowserSnapshot').value,'');assert.equal(shortcut.disabled,true);
  console.log('Requirement workspace: PASS');
