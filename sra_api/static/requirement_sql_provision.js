@@ -259,8 +259,10 @@
   $('sqlProvisionUseSource').addEventListener('click', () => {
     const id = field('sqlProvisionSource');
     if (busy || !loadedToken || loadedToken !== token() || !hasEnabledSource(id)) return;
-    $('sqlSourceId').value = id;
-    $('sqlSourceId').dispatchEvent(new Event('input'));
+    const input = $('sqlSourceId');
+    input.value = id;
+    input.dispatchEvent(new Event('input'));
+    input.focus();
     status('已帶入來源 ID，請使用下方預覽。');
   });
   $('authToken').addEventListener('input', reset);
