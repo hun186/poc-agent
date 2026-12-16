@@ -142,3 +142,5 @@
 - #841 initial Hosted Product test failed on equivalent UTC textual forms (Z vs +00:00), while runtime already compares parsed instants. Corrected test to preserve operator literal and compare instant and remaining identity fields; no weakened verification or skipped tests. Fresh exact-head CI/review required.
 
 - #841 merged (receipt 7756450408). #813 operator #840 package/3-row SQL parity/boot config PASS; real Web revealed manual Token and missing header identity. Reuse existing report/editor session and /auth/me in Product, role/header/logout; CI pending, no activation.
+
+- #813 #842 merged; live user reads list. Workspace tabs, saved SQL items and HTTP consent layout candidate; CI pending.

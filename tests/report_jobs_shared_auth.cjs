@@ -209,6 +209,8 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   await unsafe.controls.reportLoginBtn.events.click();
   assert.equal(unsafe.calls.length, 1);
   assert.equal(unsafe.historyLoads, 1);
+  assert.equal(unsafe.controls.reportHttpWarning.hidden, true);
+  assert.equal(unsafe.controls.reportHttpConsent.checked, false);
   const loopback = harness('', null, {protocol: 'http:', hostname:'127.0.0.1'});
   assert.equal(loopback.controls.reportHttpWarning.hidden, true);
 

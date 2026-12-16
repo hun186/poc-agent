@@ -36,6 +36,8 @@
   function signedOut(message) {
     setCredential('');
     $('reportAuthUser').textContent = '未登入';
+    $('reportHttpWarning').hidden = !plaintextLan;
+    $('reportHttpConsent').checked = false;
     const form = $('reportLoginFields');
     if (form) form.hidden = false;
     $('reportLogoutBtn').hidden = true;
@@ -48,6 +50,8 @@
       throw new Error('invalid_login_contract');
     }
     setCredential(value);
+    $('reportHttpWarning').hidden = true;
+    $('reportHttpConsent').checked = false;
     $('reportAuthUser').textContent = '已登入：' + user.username +
       (typeof user.role === 'string' && user.role ? ' (' + user.role + ')' : '');
     const form = $('reportLoginFields');
