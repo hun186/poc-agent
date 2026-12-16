@@ -185,3 +185,5 @@
 - #840 authenticated legacy batch detail GET now includes existing persisted created_by/run_policy from the same scoped run SELECT; bounded monitor projections unchanged. Real-store/route DB-API projection regression added for baseline verification contract.
 
 - #813 verify_sql_schedule_batch optional --discover-batch with --baseline and required --scheduled-for, rejects mixed explicit IDs; resolves exact stopped single completed batch, then unchanged full verifier. No endpoint or write change.
+
+- GET /v1/requirement-sources/{source_id}/live-preview (db_operator): enabled SQL + approved active SQL profile, named read only; observed time, row/accepted/diagnostic counts, has_errors, returned_count/truncated and normalized item projection (100 rows, 256 KiB item budget). Cache-Control no-store, no import or snapshot mutation, sanitized failures. Saved snapshot routes unchanged.

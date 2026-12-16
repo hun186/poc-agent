@@ -8,6 +8,7 @@ const handlers={},calls=[],rows=Array.from({length:21},(_,i)=>({snapshot_id:'sna
 const responses={
  '/v1/requirement-sources':{items:[{source_id:'src',name:'現有來源',source_type:'sql_query',enabled:true},{source_id:'old',name:'舊來源',source_type:'sql_query',enabled:false},{source_id:'excel',name:'E2E Excel',source_type:'manual_upload',enabled:true}]},
  '/v1/requirement-sources/src':{source_id:'src',source_type:'sql_query',name:'現有來源',enabled:true,import_profile_id:'prof'},
+ '/v1/requirement-sources/src/live-preview':{source_id:'src',profile_version_id:'pv',observed_at:'2026-12-16T00:00:00Z',row_count:2,accepted_count:2,diagnostic_count:0,has_errors:false,returned_count:1,truncated:true,items:[{external_item_id:'L1',title:'即時要項',prompt_content:'即時內容'}]},
  '/v1/requirement-sources/excel':{source_id:'excel',source_type:'manual_upload',name:'E2E Excel',enabled:true,import_profile_id:'prof'},
  '/v1/requirement-snapshots/excelsnap':{snapshot_id:'excelsnap',requirement_set_id:'excelset'},
  '/v1/requirement-snapshots/excelsnap/items':{items:[{snapshot_id:'excelsnap',title:'Excel 項目',prompt_content:'Excel 全文',external_item_id:'E1'}]},
@@ -32,12 +33,17 @@ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../sra_api/static/requir
  assert.equal($('sourceBrowserRows').children[0].children[2].textContent,'內容0');
  $('sourceBrowserNext').events.click();assert.equal($('sourceBrowserRows').children.length,1);
  assert.equal($('sourceBrowserRows').children[0].children[2].textContent,'內容20');
+ await $('sourceBrowserLive').events.click();
+ assert.equal($('sourceBrowserItemsTitle').textContent,'即時 SQL 預覽（未匯入）');
+ assert.equal($('sourceBrowserRows').children[0].children[2].textContent,'即時內容');
+ assert.match($('sourceBrowserStatus').textContent,/容量限制/);
  $('sourceBrowserType').value='manual_upload';$('sourceBrowserType').events.change();
  assert.equal($('sourceBrowserSelect').children.length,2);
  $('sourceBrowserSelect').value='excel';$('sourceBrowserSelect').events.change();
+ assert.equal($('sourceBrowserLive').disabled,true);
  await $('sourceBrowserRead').events.click();
  assert.equal($('sourceBrowserRows').children[0].children[2].textContent,'Excel 全文');
  $('authToken').value='other';$('authToken').events.input();assert.equal($('sourceBrowserItems').hidden,true);assert.equal($('sourceBrowserRows').children.length,0);
- assert.equal(calls.length,12);
+ assert.equal(calls.length,13);
  console.log('Requirement workspace: PASS');
 })().catch(e=>{console.error(e);process.exitCode=1;});

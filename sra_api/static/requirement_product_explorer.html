@@ -63,11 +63,15 @@
         <select id="sourceBrowserType"><option value="">全部</option><option value="sql_query">SQL</option><option value="manual_upload">檔案上傳（含 Excel）</option><option value="file_path">伺服器檔案</option></select>
         <label for="sourceBrowserSelect">選擇要項包／來源</label>
         <select id="sourceBrowserSelect"><option value="">請先讀取</option></select>
-        <button id="sourceBrowserRead" type="button" disabled>查看要項包條目</button>
+        <div class="actions">
+          <button id="sourceBrowserRead" type="button" disabled>查看已匯入要項</button>
+          <button id="sourceBrowserLive" type="button" disabled>即時 SQL 預覽（不匯入）</button>
+        </div>
+        <p class="hint">即時預覽僅適用於已啟用 SQL 來源及已核准資料對應規則，需 db_operator 權限。最多顯示 100 筆，受內容容量限制；不改變快照。</p>
         <p id="sourceBrowserStatus" role="status" aria-live="polite">尚未讀取。</p>
         <dl id="sourceBrowserDetails" class="detail-grid" hidden></dl>
         <div id="sourceBrowserItems" hidden>
-          <h3>已保存的要項內容</h3>
+          <h3 id="sourceBrowserItemsTitle">已保存的要項內容</h3>
           <div class="scroll"><table class="requirement-package-table"><thead><tr><th>要項編號</th><th>標題</th><th>完整要項內容</th><th>更新時間</th><th>期限</th></tr></thead><tbody id="sourceBrowserRows"></tbody></table></div>
           <div class="pager"><button id="sourceBrowserPrev" type="button" disabled>上一頁</button><span id="sourceBrowserPage"></span><button id="sourceBrowserNext" type="button" disabled>下一頁</button></div>
         </div>

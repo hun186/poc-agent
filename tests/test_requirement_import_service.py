@@ -235,3 +235,37 @@ def test_delayed_preallocated_replay_after_newer_active_snapshot_skips_prepare(m
     )
     assert replay["snapshot_id"] == "S1"
     assert store.active == "S2"
+
+def test_live_sql_preview_reads_named_query_without_import(monkeypatch):
+    from data_ingestion.requirements import service as module
+    from tests.test_requirement_sql_refresh import SOURCE, VERSION, acquired
+    calls = []
+    class Store:
+        def get_source(self, sid):
+            assert sid == "s"
+            return dict(SOURCE)
+        def get_active_profile_version(self, pid):
+            assert pid == "p"
+            return VERSION
+    def read(source, profile, **kwargs):
+        assert source["source_config"] == SOURCE["source_config"]
+        calls.append("read")
+        return acquired([sample_row(ITEMNO=str(i)) for i in range(101)])
+    monkeypatch.setattr(module, "acquire_source", read)
+    result = RequirementImportService(Store()).preview_live_sql_rows("s")
+    assert calls == ["read"]
+    assert result["row_count"] == result["accepted_count"] == 101
+    assert result["returned_count"] == 100 and result["truncated"] is True
+    assert result["items"][0]["prompt_content"] == "prompt body"
+    assert set(result["items"][0]) == {"external_item_id", "title", "prompt_content", "source_updated_at", "expires_at"}
+
+def test_live_sql_preview_blocks_disabled_or_non_sql_before_read(monkeypatch):
+    from data_ingestion.requirements import service as module
+    from tests.test_requirement_sql_refresh import SOURCE
+    class Store:
+        def get_source(self, sid):
+            return {**SOURCE, **change}
+    monkeypatch.setattr(module, "acquire_source", lambda *a, **k: pytest.fail("must not read"))
+    for change in ({"enabled": False}, {"source_type": "manual_upload"}):
+        with pytest.raises(ValueError, match="sql_preview_source_ineligible"):
+            RequirementImportService(Store()).preview_live_sql_rows("s")

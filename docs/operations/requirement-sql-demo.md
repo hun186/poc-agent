@@ -170,3 +170,6 @@ The initial workspace shows SQL source inventory and saved imported requirement 
 
 ## Requirement package table
 The saved item workspace includes SQL and file/Excel sources, with source type and enabled-state filters. Select by saved package name, source type and status; view the current active snapshot's item number, title, complete content, update time and deadline in a 20-row client-paged table. It does not read the upstream source or alter data. E2E historical uploads are discoverable via the file-source filter; names are not proof of test origin, and no history is deleted. Existing full-snapshot endpoint is not server-paginated.
+
+## Immediate SQL preview
+Use the source workspace's explicit 即時 SQL 預覽（不匯入） button for an enabled SQL source with an approved active SQL Profile and db_operator privileges. It reads the configured named query through the existing bounded adapter, normalizes and returns at most 100 complete accepted rows within a 256 KiB item budget. Counts describe the acquired input; if errors or truncation are indicated, do not interpret the table as complete. The saved snapshot and immediate preview are separate modes. No import run, snapshot, or schedule is created. Hosted tests use synthetic input; real operator SQL/browser test remains necessary.

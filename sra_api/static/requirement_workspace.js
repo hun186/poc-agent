@@ -17,11 +17,19 @@
   const sourceType = v => ({sql_query:'SQL',manual_upload:'檔案上傳',file_path:'伺服器檔案'})[v] || '其他';
   let generation=0, sources=[], packages=[], items=[], offset=0, loadedToken='';
   function clearDetails() {
-    items=[];offset=0;
+    items=[];offset=0;$('sourceBrowserItemsTitle').textContent='已保存的要項內容';
     $('sourceBrowserDetails').hidden=true;$('sourceBrowserDetails').replaceChildren();
     $('sourceBrowserItems').hidden=true;$('sourceBrowserRows').replaceChildren();
     $('sourceBrowserPage').textContent='';
     $('sourceBrowserPrev').disabled=true;$('sourceBrowserNext').disabled=true;
+  }
+  function selectedSource() {
+    return sources.find(x=>x.source_id===$('sourceBrowserSelect').value);
+  }
+  function selectionControls() {
+    const selected=selectedSource();
+    $('sourceBrowserRead').disabled=!selected;
+    $('sourceBrowserLive').disabled=!selected||selected.source_type!=='sql_query'||selected.enabled!==true;
   }
   function filter() {
     generation++;clearDetails();
@@ -37,7 +45,7 @@
         (set?.active_snapshot_id?'':' ｜ 尚無快照');
       select.appendChild(option);
     }
-    select.value='';$('sourceBrowserRead').disabled=true;
+    select.value='';selectionControls();
     note('顯示 '+rows.length+' / '+sources.length+' 筆來源／要項包；啟用狀態不代表正在排程使用。');
   }
   function reset() {
@@ -123,11 +131,39 @@
       render();note('已讀取保存的快照，共 '+items.length+' 筆；不代表目前原始來源的即時內容。');
     }catch(_){if(matches()){clearDetails();note('無法確認來源或快照資料，請重新讀取。');}}
   }
+  async function readLive() {
+    const id=$('sourceBrowserSelect').value,t=token(),g=++generation,selected=selectedSource();
+    clearDetails();
+    if(!safeId(id)||!t||t!==loadedToken||!selected||selected.source_type!=='sql_query'||selected.enabled!==true)return;
+    const matches=()=>current(g,t)&&$('sourceBrowserSelect').value===id;
+    note('讀取目前 SQL 資料…');
+    try {
+      const result=await get('/v1/requirement-sources/'+encodeURIComponent(id)+'/live-preview',t);
+      if(!matches())return;
+      const count=x=>Number.isSafeInteger(x)&&x>=0;
+      if(!result||result.source_id!==id||!safeId(result.profile_version_id)||
+          !Array.isArray(result.items)||result.items.length>100||
+          !count(result.row_count)||!count(result.accepted_count)||!count(result.diagnostic_count)||
+          result.accepted_count>result.row_count||result.returned_count!==result.items.length||
+          result.accepted_count<result.returned_count||result.truncated!==(result.accepted_count>result.returned_count)||
+          typeof result.has_errors!=='boolean'||typeof result.observed_at!=='string'||
+          result.items.some(x=>!x||typeof x.external_item_id!=='string'||typeof x.title!=='string'||typeof x.prompt_content!=='string'))throw Error('invalid_preview');
+      items=result.items;
+      details([['來源',selected.name],['讀取時間',result.observed_at],['資料筆數',result.row_count],
+        ['正規化成功',result.accepted_count],['診斷數',result.diagnostic_count],['有錯誤',result.has_errors?'是':'否'],
+        ['預覽筆數',result.returned_count]]);
+      $('sourceBrowserItemsTitle').textContent='即時 SQL 預覽（未匯入）';
+      render();
+      note('即時 SQL 讀取完成；未匯入或修改快照。'+(result.truncated?'僅顯示受筆數及容量限制的前段資料。':'')+
+        (result.has_errors?'資料有錯誤，請先確認欄位及來源。':''));
+    }catch(_){if(matches()){clearDetails();note('無法讀取即時 SQL，請確認來源、資料對應及連線。未修改快照。');}}
+  }
   $('sourceBrowserLoad').addEventListener('click',load);
   $('sourceBrowserAll').addEventListener('change',filter);
   $('sourceBrowserType').addEventListener('change',filter);
-  $('sourceBrowserSelect').addEventListener('change',()=>{generation++;clearDetails();$('sourceBrowserRead').disabled=!safeId($('sourceBrowserSelect').value);});
+  $('sourceBrowserSelect').addEventListener('change',()=>{generation++;clearDetails();selectionControls();});
   $('sourceBrowserRead').addEventListener('click',read);
+  $('sourceBrowserLive').addEventListener('click',readLive);
   $('sourceBrowserPrev').addEventListener('click',()=>{if(offset>=20){offset-=20;render();}});
   $('sourceBrowserNext').addEventListener('click',()=>{if(offset+20<items.length){offset+=20;render();}});
   $('authToken').addEventListener('input',reset);
