@@ -255,3 +255,22 @@ def test_reviewed_sql_source_enable_api_rbac_and_digest(monkeypatch):
         raise RuntimeError("private driver details")
     monkeypatch.setattr(service.store, "review_sql_source_enable", hidden)
     assert client.get(path + "/enable-review").json() == {"detail":{"code":"persistence_error"}}
+
+def test_live_sql_preview_requires_operator_and_redacts_errors(monkeypatch):
+    path = "/v1/requirement-sources/s/live-preview"
+    assert TestClient(app("data_reader")).get(path).status_code == 403
+    value = app("db_operator")
+    importer = value.dependency_overrides[requirement_service]()
+    def ok(sid):
+        assert sid == "s"
+        return {"source_id": sid, "items": []}
+    monkeypatch.setattr(importer, "preview_live_sql_rows", ok)
+    client = TestClient(value)
+    result = client.get(path)
+    assert result.status_code == 200 and result.headers["cache-control"] == "no-store"
+    def fail(sid):
+        raise RuntimeError("DRIVER=secret;PWD=hidden")
+    monkeypatch.setattr(importer, "preview_live_sql_rows", fail)
+    result = client.get(path)
+    assert result.status_code == 500 and result.json() == {"detail": {"code": "sql_preview_failed"}}
+    assert "secret" not in result.text and "hidden" not in result.text

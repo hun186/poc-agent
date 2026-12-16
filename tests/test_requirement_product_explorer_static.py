@@ -339,3 +339,9 @@ def test_requirement_package_has_actual_table_and_source_type_filter():
     assert '完整要項內容' in html
     assert 'id="sourceBrowserType"' in html
     assert 'value="manual_upload"' in html
+
+def test_live_sql_preview_button_is_explicit_and_read_only():
+    html = (STATIC / "requirement_product_explorer.html").read_text(encoding="utf-8")
+    assert 'id="sourceBrowserLive" type="button" disabled' in html
+    assert '即時 SQL 預覽（不匯入）' in html
+    assert 'id="sourceBrowserItemsTitle"' in html

@@ -113,7 +113,6 @@
 
 - #823 VERIFIED MERGED 2287f573147321276a2c6bab3b54ede31e91ba0c exact e7712c124bf36f0ba4a9e94db78480d27bd39705, 7/7 workflows 9/9 checks, actual Product logs 65+64+123+75+8 PASS, formal CLEAN 7731191116, both threads resolved, main readback, issue receipt 7731217839. New candidate first reviewed SQL Profile approval: superuser-only read actual canonical document and exact digest, locked draft/profile identity and digest check, requires disabled profile with no active version, explicit approval without enablement. Legacy API unchanged; separate source/Profile enablement and schedule UI next. CI/review, live SQL/browser and all production gates remain open.
 
-- First reviewed SQL Profile approval Web candidate: separate explicit superuser panel lists profiles/SQL versions, reads exact persisted document/digest, invalidates review on token/selection changes, consumes review before one POST, no retry; already active/enabled versions read-only. Transaction tests, API role/digest checks, simulated DOM flow and static route coverage submitted. No activation or scheduling; exact-head Hosted CI/formal review and live browser/SQL pending.
 
 - #824 VERIFIED MERGED 96daae1c4f7682fee05b51620d325ecbe2cebbd0, 7/7 workflows 9/9 checks, 351 Product passes, CLEAN 7731331913, issue #813 receipt 7732692494. New candidate separate superuser-only digest-bound Profile enablement uses approved active exact SQL version, version/Profile locks, updates Profile only; explicit separate Web confirmation and readback after attempt. Synthetic store/API/DOM tests submitted, Hosted CI/review and real SQL/browser pending. Source enablement remains separate; no runtime activation or schedule change. Backlog exact pre-rewrite archived at 36d3952c5e98a1f02f19d9f6cae144d2582a7cc1 with blob 36b60d2b8cdc542c5ea9d1628c34c4dd1c89fa6b; exact content and SHA readback verified before compaction.
 
@@ -125,7 +124,6 @@
 
 - Archive-first compaction: memory.md and backlog.md exact pre-rewrite archives .codex/archive/{memory.md,backlog.md}-20261216-pr835-pre-compaction.md at e8ffd5cff4a3211668cbaa5c42d8609220c8a48d (blobs 9de367c56736944900523f682aa6988906ce70ec and 51737969cb0fd1e4912b8a036ea216310733cd30). SHA and decoded equality independently verified before rewrite. Superseded candidate receipts summarized; remaining gates retained.
 
-- #813 integration candidate: reviewed enable GET/POST requires local API refresh flag true and nonempty source config; 409 before store call, independent real Worker consistency still mandatory. No change to default-off/legacy claims or actual runtime. API/DOM tests submitted, CI/review pending.
 
 - #813 strict-reader probe candidate extends existing real adapter parity CLI with opt-in strict private TLS policy and bounded read-only effective permission allowlists at server/database/schema/demo object. No DDL/DML test or live call performed here; independent DBA/Worker identity and actual TLS still required. CI/review pending.
 
@@ -133,14 +131,12 @@
 
 - #838 VERIFIED MERGED 9bc9b8ffc256d6833a46daddfcad695fe4cd43ed, 6/6 applicable CI, 8/8 checks, 470 Product PASS, CLEAN 7741573448, receipt 7741983249. #813 disabled-unused SQL baseline GET-only candidate: repeated enable review/run inventory, exact named refs/model/all_active, committed snapshot/import and pinned three external IDs/no deadlines; records prior snapshot/version IDs. No activation or live evidence; CI/review pending.
 
-- #813 baseline-bound observed verifier candidate: optional --baseline exact captured identities, later occurrence, unchanged config/source/member versions, worker actor, stopped schedule and exactly one completed batch before/after DOCX read. Retrospective only, no control writes or attestation. CI/review pending.
 
 - #840 P1 4932971783: verifier fixture exposed created_by/run_policy absent from real batch-detail SELECT. Corrected actual scoped projection and added DB-API/store/API integration regression; retain both required checks. Fresh exact-head CI/review required.
 
 - #839–840 VERIFIED MERGED 3722088e2e783806898e93ba65e9e00bab62e25a / f4bf7e3c858a87a50222e7df41230d30dd517521; 484/496 Product PASS, 5/5 applicable CI each, CLEAN, receipts #813 7742122265/7742275041. #840 P1 fixed actual batch detail projection. #813 optional --discover-batch final verifier input candidate: saved baseline + exact operator-recorded due, stopped one completed batch, no latest fallback, existing final checks unchanged. CI/review pending, no live acceptance.
 
-- #841 initial Hosted Product test failed on equivalent UTC textual forms (Z vs +00:00), while runtime already compares parsed instants. Corrected test to preserve operator literal and compare instant and remaining identity fields; no weakened verification or skipped tests. Fresh exact-head CI/review required.
 
 - #841 merged (receipt 7756450408). #813 operator #840 package/3-row SQL parity/boot config PASS; real Web revealed manual Token and missing header identity. Reuse existing report/editor session and /auth/me in Product, role/header/logout; CI pending, no activation.
 
-- #813 #842 merged; live user reads list. Workspace tabs, saved SQL items and HTTP consent layout candidate; CI pending.
+- Archive-first memory compaction: .codex/archive/memory.md-20261216-pr844-pre-compaction.md, archive commit b11287949ecdd932d08f0e19cc695b665ef13651, blob 1267b5f62335e980682b3b208be22be9180022dd; exact decoded text/blob verified before rewrite. Removed superseded candidate-only descriptions; all history preserved. #841–844 merged (receipts 7756450408,7758878892,7761540698,7761800105); #844 509 Product PASS, 824 Report main per Python 3.10/3.11. Real #842 login and source parity observed, #843–844 actual UI/E2E pending. Owner unavailable for live tests, continue bounded offline development; strict upstream TLS optional per owner, no production activation. New candidate explicit GET live SQL normalized item preview for enabled SQL source, approved active Profile, 100 rows/256 KiB item budget, same named query adapter, no import or snapshot writes, clearly distinguish saved data. CI/review pending.

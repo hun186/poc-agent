@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
 
 from api.routers.editor_dependencies import authorize_role, current_user, require_db_operator, require_superuser
 from api.services.auth_store import ROLE_SUPERUSER, AuthUser
@@ -191,6 +191,23 @@ def enable_reviewed_sql_source(source_id: str, payload: ReviewedSqlSourceEnableB
 
 
 async def _upload(file: UploadFile | None) -> tuple[bytes | None, str | None]: return (await file.read(), file.filename) if file else (None, None)
+@router.get("/v1/requirement-sources/{source_id}/live-preview")
+def live_sql_preview(source_id: str, response: Response,
+                     service=Depends(requirement_service), user: AuthUser = Depends(require_db_operator)):
+    try:
+        result = service.preview_live_sql_rows(source_id)
+    except Exception as exc:
+        code = exc.args[0] if len(exc.args) == 1 else None
+        if isinstance(code, str) and code in {"source_not_found", "profile_not_found", "profile_version_not_found"}:
+            raise HTTPException(404, detail={"code": code}) from None
+        if isinstance(code, str) and code in {"sql_preview_source_ineligible", "profile_invalid", "source_config_invalid"}:
+            raise HTTPException(400, detail={"code": code}) from None
+        if code == "sql_read_error":
+            raise HTTPException(503, detail={"code": "sql_read_error"}) from None
+        raise HTTPException(500, detail={"code": "sql_preview_failed"}) from None
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
 @router.post("/v1/requirement-sources/{source_id}/preview")
 async def preview(source_id: str, profile_version_id: str | None = Query(None), file: UploadFile | None = File(None), service=Depends(requirement_service), user: AuthUser = Depends(require_db_operator)):
     content, filename = await _upload(file)

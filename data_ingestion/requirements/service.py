@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from typing import Any
 
@@ -49,6 +50,39 @@ class RequirementImportService:
         counts: dict[str, int] = {}
         for item in classifications: counts[item["classification"]] = counts.get(item["classification"], 0) + 1
         return {"source_id": source_id, "profile_version_id": version["profile_version_id"], **({"profile_sha256": version["profile_sha256"], "source_config_sha256": canonical_sha256(source["source_config"])} if source["source_type"] == "sql_query" else {}), "source_sha256": acquired.source_sha256, "row_count": len(acquired.rows), "accepted_count": len(candidate.rows), "rejected_count": len(candidate.diagnostics), "expired_count": sum(row.expires_at is not None and row.expires_at <= now for row in candidate.rows), "has_errors": candidate.has_errors, "counts": counts, "classifications": classifications, "diagnostics": [item.model_dump(mode="json") for item in candidate.diagnostics]}
+
+    def preview_live_sql_rows(self, source_id: str) -> dict[str, Any]:
+        """Inspect current named SQL source; never create a snapshot or import run."""
+        source = self.store.get_source(source_id)
+        if (source.get("source_id") != source_id or source.get("source_type") != "sql_query"
+                or source.get("enabled") is not True):
+            raise ValueError("sql_preview_source_ineligible")
+        version = self.store.get_active_profile_version(source["import_profile_id"])
+        profile = version["profile"]
+        if (version["profile_id"] != source["import_profile_id"]
+                or version["status"] != "approved" or profile.format != "sql_rows"
+                or profile.source_mode.value != source["source_mode"]):
+            raise ValueError("profile_invalid")
+        acquired = acquire_source(source, profile, registry=self.registry, allowed_roots=self.allowed_roots)
+        candidate = normalize_rows(acquired.rows, profile, acquired.source_row_numbers)
+        fields = {"external_item_id", "title", "prompt_content", "source_updated_at", "expires_at"}
+        rows = []
+        remaining = 256 * 1024
+        for row in candidate.rows[:100]:
+            data = row.model_dump(mode="json", include=fields)
+            size = len(json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) + 1
+            if size > remaining:
+                break
+            rows.append(data)
+            remaining -= size
+        return {
+            "source_id": source_id, "profile_version_id": version["profile_version_id"],
+            "observed_at": datetime.now(timezone.utc).isoformat(),
+            "row_count": len(acquired.rows), "accepted_count": len(candidate.rows),
+            "diagnostic_count": len(candidate.diagnostics), "has_errors": candidate.has_errors,
+            "returned_count": len(rows), "truncated": len(rows) < len(candidate.rows),
+            "items": rows,
+        }
 
     def commit_low_level(
         self,
