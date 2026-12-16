@@ -186,7 +186,10 @@ def test_discovery_binds_operator_occurrence_and_existing_verifier(tmp_path):
     from operator_e2e.verify_sql_schedule_batch import discover_expected_batch
     api,baseline=baseline_fixture()
     expected=discover_expected_batch(api,baseline,DUE)
-    assert expected==E
+    from operator_e2e.verify_sql_schedule_batch import instant
+    assert {k:v for k,v in vars(expected).items() if k!="scheduled_for"}=={k:v for k,v in vars(E).items() if k!="scheduled_for"}
+    assert instant(expected.scheduled_for)==instant(E.scheduled_for)
+    assert expected.scheduled_for==DUE
     assert api.calls==[P,P+"/runs?limit=2&offset=0"]
     receipt=verify_observed_batch(api,expected,tmp_path/"fresh",baseline=baseline,baseline_sha256="e"*64)
     assert receipt["scope"]=="OBSERVED_STOPPED_UNCHANGED_DEMO"

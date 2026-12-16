@@ -138,3 +138,5 @@
 - #840 P1 4932971783: verifier fixture exposed created_by/run_policy absent from real batch-detail SELECT. Corrected actual scoped projection and added DB-API/store/API integration regression; retain both required checks. Fresh exact-head CI/review required.
 
 - #839–840 VERIFIED MERGED 3722088e2e783806898e93ba65e9e00bab62e25a / f4bf7e3c858a87a50222e7df41230d30dd517521; 484/496 Product PASS, 5/5 applicable CI each, CLEAN, receipts #813 7742122265/7742275041. #840 P1 fixed actual batch detail projection. #813 optional --discover-batch final verifier input candidate: saved baseline + exact operator-recorded due, stopped one completed batch, no latest fallback, existing final checks unchanged. CI/review pending, no live acceptance.
+
+- #841 initial Hosted Product test failed on equivalent UTC textual forms (Z vs +00:00), while runtime already compares parsed instants. Corrected test to preserve operator literal and compare instant and remaining identity fields; no weakened verification or skipped tests. Fresh exact-head CI/review required.
