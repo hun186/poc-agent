@@ -16,22 +16,20 @@
   <main class="wrap">
     <header class="page-header">
       <div><p class="eyebrow">SRAF · Report Job</p><h1>報告任務進度</h1><p>查看真實 Agent 執行、Word 匯出與完成狀態。耗時過長不代表已逾時。</p></div>
-      <nav class="global-tree-nav" aria-label="全域功能導航"></nav>
+      <div class="sraf-header-account"><nav class="global-tree-nav" aria-label="全域功能導航"></nav><div class="sraf-session-identity"><span id="reportAuthUser" aria-live="polite">確認登入中…</span><button id="reportLogoutBtn" type="button" class="secondary" hidden>登出</button></div></div>
     </header>
     <section class="panel" aria-labelledby="authTitle">
       <h2 id="authTitle">SRAF 統一帳號登入</h2>
       <p class="hint">沿用管理頁的 SRAF 帳號與登入狀態。從首頁（9002）進入時不必另外貼上 Token；直接開啟本頁也可登入。</p>
-      <div class="actions">
+      <div id="reportLoginFields" class="actions" hidden>
         <div class="grow"><label for="reportAuthUsername">SRAF 帳號</label><input id="reportAuthUsername" autocomplete="username" maxlength="128" spellcheck="false"></div>
         <div class="grow"><label for="reportAuthPassword">密碼</label><input id="reportAuthPassword" type="password" autocomplete="current-password"></div>
         <button id="reportLoginBtn" type="button">登入</button>
-        <button id="reportLogoutBtn" type="button" class="secondary" hidden>登出</button>
       </div>
       <div id="reportHttpWarning" class="message warning" hidden role="alert">
         此連線使用未加密的 HTTP（非本機）。登入密碼及後續授權憑證可能在網路上被攔截。建議改用 HTTPS。
         <label for="reportHttpConsent"><input id="reportHttpConsent" type="checkbox"> 我已了解風險，仍要透過此連線登入。</label>
       </div>
-      <p class="hint" id="reportAuthUser"></p>
       <p class="hint" id="reportAuthStatus" role="status" aria-live="polite">正在確認登入狀態…</p>
       <input id="authToken" type="password" hidden aria-hidden="true" tabindex="-1" autocomplete="off">
       <p class="hint" id="authHint">權限仍由原本 SRAF API 驗證，只顯示登入者自己的報告。共用管理頁的既有瀏覽器登入狀態；不使用新的 Cookie 或第二套帳號資料庫。請使用可信任的 HTTPS 或本機連線。</p>

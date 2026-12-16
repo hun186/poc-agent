@@ -19,16 +19,28 @@
   <script src="/static/requirement_schedule_approval.js" defer></script>
   <script src="/static/requirement_schedule_enable.js" defer></script>
   <script src="/static/requirement_schedule_maintenance.js" defer></script>
+  <script src="/static/report_jobs_auth.js" defer></script>
   <script src="/static/excel_global_nav.js?v=20261118-deep-links" defer></script>
 </head>
 <body>
   <main class="wrap">
-    <header><div><h1>需求任務與執行紀錄</h1><p>檢視 Product API 任務、批次與項目，並使用資料預覽及明確確認的 SQL 首次匯入；不啟動或修改排程。</p></div><nav class="global-tree-nav" aria-label="全域功能導航"></nav></header>
+    <header><div><h1>需求任務與執行紀錄</h1><p>檢視 Product API 任務、批次與項目，並使用資料預覽及明確確認的 SQL 首次匯入；不啟動或修改排程。</p></div><div class="sraf-header-account"><nav class="global-tree-nav" aria-label="全域功能導航"></nav><div class="sraf-session-identity"><span id="reportAuthUser" aria-live="polite">確認登入中…</span><button id="reportLogoutBtn" type="button" class="secondary" hidden>登出</button></div></div></header>
     <section class="panel">
-      <h2>驗證與讀取</h2>
-      <label for="authToken">已授權的 Bearer Token</label>
-      <input id="authToken" type="password" autocomplete="off" spellcheck="false" placeholder="僅在本分頁使用，不儲存">
-      <p class="hint">Token 不保存於瀏覽器儲存空間、Cookie 或網址。請在可信任的 HTTPS／本機環境使用。</p>
+      <h2>SRAF 統一帳號</h2>
+      <div id="reportLoginFields" hidden>
+        <div class="actions">
+          <div><label for="reportAuthUsername">SRAF 帳號</label><input id="reportAuthUsername" autocomplete="username" maxlength="128"></div>
+          <div><label for="reportAuthPassword">密碼</label><input id="reportAuthPassword" type="password" autocomplete="current-password"></div>
+          <button id="reportLoginBtn" type="button">登入</button>
+        </div>
+      </div>
+      <div id="reportHttpWarning" hidden role="alert">
+        此連線使用未加密的 HTTP（非本機）。建議使用 HTTPS；密碼與授權憑證可能被攔截。
+        <label for="reportHttpConsent"><input id="reportHttpConsent" type="checkbox"> 我已了解風險，仍要透過此連線登入。</label>
+      </div>
+      <p class="hint" id="reportAuthStatus" role="status" aria-live="polite">正在確認登入狀態…</p>
+      <input id="authToken" type="password" hidden aria-hidden="true" tabindex="-1" autocomplete="off">
+      <p class="hint">沿用同一網址的既有 SRAF 登入，無須貼上 Token。所有權限由後端確認。</p>
       <div class="actions"><button id="loadTasks" type="button">載入任務</button><span id="message" role="status" aria-live="polite">尚未查詢。</span></div>
     </section>
     <section class="panel" aria-labelledby="previewTitle">

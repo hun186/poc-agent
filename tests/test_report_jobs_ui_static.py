@@ -152,3 +152,10 @@ def test_standalone_history_uses_same_owner_ui_without_fake_job():
     assert "initial-reports?limit=20&offset=" in js
     assert "historyRun === historyGeneration && initialHistory()" in js
     assert "metadata_only" in js
+
+def test_report_header_shows_shared_session_identity():
+    html = (STATIC / "report_jobs.html").read_text(encoding="utf-8")
+    header = html.split("</header>")[0]
+    assert 'id="reportAuthUser"' in header
+    assert 'id="reportLogoutBtn"' in header
+    assert 'id="reportLoginFields"' in html

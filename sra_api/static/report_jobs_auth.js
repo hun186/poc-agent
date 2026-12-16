@@ -1,8 +1,9 @@
-/* Reuse SRAF Editor's existing login/session; no second identity store or cookie. */
+/* Shared Requirement and Report Job login: reuse SRAF Editor session; no second identity store or cookie. */
 (function () {
   'use strict';
   const $ = (id) => document.getElementById(id);
   const SESSION_KEY = 'sra_editor_token';
+  const requirementPage = Boolean($('loadTasks'));
   let generation = 0;
   let loginBusy = false;
   const location = window.location || {};
@@ -34,7 +35,9 @@
   }
   function signedOut(message) {
     setCredential('');
-    $('reportAuthUser').textContent = '';
+    $('reportAuthUser').textContent = '未登入';
+    const form = $('reportLoginFields');
+    if (form) form.hidden = false;
     $('reportLogoutBtn').hidden = true;
     $('reportLoginBtn').hidden = false;
     status(message || '請使用既有 SRAF 帳號登入。');
@@ -45,13 +48,17 @@
       throw new Error('invalid_login_contract');
     }
     setCredential(value);
-    $('reportAuthUser').textContent = '已登入：' + user.username;
+    $('reportAuthUser').textContent = '已登入：' + user.username +
+      (typeof user.role === 'string' && user.role ? ' (' + user.role + ')' : '');
+    const form = $('reportLoginFields');
+    if (form) form.hidden = true;
     $('reportLogoutBtn').hidden = false;
     $('reportLoginBtn').hidden = true;
     $('reportAuthPassword').value = '';
-    status('已使用 SRAF 統一帳號登入；只能查看您有權限的報告。');
-    // Reuse the existing owner-scoped GET /v1/report/jobs, never POST.
-    $('listJobsBtn').click();
+    status(requirementPage ? '已使用 SRAF 統一帳號登入；操作權限由伺服器確認。' :
+      '已使用 SRAF 統一帳號登入；只能查看您有權限的報告。');
+    // Reuse the existing scoped GET only; never auto-submit a mutation.
+    $(requirementPage ? 'loadTasks' : 'listJobsBtn').click();
   }
   function opts(token) {
     return {
@@ -68,8 +75,12 @@
       const response = await fetch('/v1/auth/me', opts(token));
       if (run !== generation || storedToken() !== token) return;
       if (!response.ok) {
-        if (response.status === 401 || response.status === 403) clearStoredIfSame(token);
-        throw new Error('session_expired');
+        if (response.status === 401 || response.status === 403) {
+          signedOut('登入已失效，請重新登入。');
+          clearStoredIfSame(token);
+          return;
+        }
+        throw new Error('session_unavailable');
       }
       const data = await response.json();
       if (run !== generation || storedToken() !== token) return;
@@ -175,12 +186,12 @@
   });
   $('reportLogoutBtn').addEventListener('click', logout);
   window.addEventListener('storage', (event) => {
-    if (event.key !== SESSION_KEY) return;
+    if (event.key !== SESSION_KEY && event.key !== null) return;
     const run = ++generation;
     signedOut('SRAF 登入身分已變更，正在重新確認…');
-    if (typeof event.newValue === 'string' && event.newValue) {
-      restore(event.newValue, run);
-    } else status('已從另一個 SRAF 頁面登出。');
+    const shared = storedToken();
+    if (shared) restore(shared, run);
+    else status('已從另一個 SRAF 頁面登出。');
   });
   window.addEventListener('pagehide', () => {
     ++generation;
