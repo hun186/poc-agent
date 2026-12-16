@@ -159,3 +159,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - #838 verified merged (7741983249). SQL baseline capture candidate pending CI/review; actual strict reader, homogeneous rollout, browser, H100 and package gates remain open.
 
 - #813 baseline-bound final verifier candidate prepared; exact-head CI/review and actual isolated E2E still pending.
+
+- #839–840 merged; #813 simplified final verification input candidate, existing full checks remain mandatory. Isolated deployment, strict TLS/DBA/Worker, browser and actual Word acceptance still pending; do not treat further code iteration as actual E2E.

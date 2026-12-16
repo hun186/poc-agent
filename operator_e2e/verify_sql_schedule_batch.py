@@ -180,36 +180,59 @@ def _baseline_pairs(baseline):
     return pairs
 
 
-def _validate_baseline(baseline, expected):
-    e=expected
+BASELINE_ID_FIELDS = ("schedule_id","set_id","source_id","schedule_version_id","profile_version_id","before_snapshot_id")
+
+
+def _baseline_fields(baseline, scheduled_for):
     require(isinstance(baseline,dict) and baseline.get("schema")=="sraf_sql_schedule_baseline_v1"
             and baseline.get("result")=="PASS" and baseline.get("scope")=="DISABLED_UNUSED_BASELINE_ONLY"
             and baseline.get("activation_authorized") is False and baseline.get("full_live_acceptance") is False
             and type(baseline.get("control_plane_writes")) is int and baseline["control_plane_writes"]==0
-            and all(baseline.get(k)==getattr(e,k) for k in
-                    ("schedule_id","set_id","source_id","schedule_version_id","profile_version_id","before_snapshot_id"))
+            and all(safe_id(baseline.get(k)) for k in BASELINE_ID_FIELDS)
             and safe_id(baseline.get("before_import_run_id"))
             and all(sha(baseline.get(k)) for k in ("source_snapshot_sha256","config_sha256","profile_sha256","enable_review_sha256"))
             and isinstance(baseline.get("model"),str) and baseline["model"].strip()
             and baseline.get("run_policy")=="all_active","baseline_receipt_invalid")
-    require(instant(baseline.get("observed_at")) < instant(e.scheduled_for),"baseline_occurrence_mismatch")
+    require(instant(baseline.get("observed_at")) < instant(scheduled_for),"baseline_occurrence_mismatch")
+    _baseline_pairs(baseline)
+    return {k:baseline[k] for k in BASELINE_ID_FIELDS}
+
+
+def _validate_baseline(baseline, expected):
+    fields=_baseline_fields(baseline,expected.scheduled_for)
+    require(all(value==getattr(expected,key) for key,value in fields.items()),"baseline_receipt_invalid")
     return _baseline_pairs(baseline)
+
+
+def _stopped_single_run(api, *, schedule_id, set_id, schedule_version_id, scheduled_for):
+    prefix="/v1/requirement-schedules/"+schedule_id
+    schedule=api.get(prefix)
+    require(schedule.get("schedule_id")==schedule_id and schedule.get("requirement_set_id")==set_id
+            and schedule.get("enabled") is False and "next_run_at" in schedule and schedule["next_run_at"] is None
+            and schedule.get("active_version_id")==schedule_version_id,"schedule_not_stopped")
+    page=api.get(prefix+"/runs?limit=2&offset=0")
+    rows=page.get("items")
+    require(page.get("limit")==2 and page.get("offset")==0 and isinstance(rows,list) and len(rows)==1
+            and isinstance(rows[0],dict) and safe_id(rows[0].get("batch_run_id"))
+            and rows[0].get("schedule_id")==schedule_id
+            and rows[0].get("trigger_type")=="scheduled" and rows[0].get("state")=="completed"
+            and instant(rows[0].get("scheduled_for"))==instant(scheduled_for),"unexpected_batch_history")
+    return rows[0]
 
 
 def _require_stopped_single_run(api, expected):
     e=expected
-    prefix="/v1/requirement-schedules/"+e.schedule_id
-    schedule=api.get(prefix)
-    require(schedule.get("schedule_id")==e.schedule_id and schedule.get("requirement_set_id")==e.set_id
-            and schedule.get("enabled") is False and "next_run_at" in schedule and schedule["next_run_at"] is None
-            and schedule.get("active_version_id")==e.schedule_version_id,"schedule_not_stopped")
-    page=api.get(prefix+"/runs?limit=2&offset=0")
-    rows=page.get("items")
-    require(page.get("limit")==2 and page.get("offset")==0 and isinstance(rows,list) and len(rows)==1
-            and isinstance(rows[0],dict) and rows[0].get("batch_run_id")==e.batch_id
-            and rows[0].get("schedule_id")==e.schedule_id
-            and rows[0].get("trigger_type")=="scheduled" and rows[0].get("state")=="completed"
-            and instant(rows[0].get("scheduled_for"))==instant(e.scheduled_for),"unexpected_batch_history")
+    row=_stopped_single_run(api,schedule_id=e.schedule_id,set_id=e.set_id,
+                           schedule_version_id=e.schedule_version_id,scheduled_for=e.scheduled_for)
+    require(row["batch_run_id"]==e.batch_id,"unexpected_batch_history")
+
+
+def discover_expected_batch(api, baseline, scheduled_for):
+    """Use only the saved identity and operator-recorded occurrence; never pick latest."""
+    fields=_baseline_fields(baseline,scheduled_for)
+    row=_stopped_single_run(api,schedule_id=fields["schedule_id"],set_id=fields["set_id"],
+                           schedule_version_id=fields["schedule_version_id"],scheduled_for=scheduled_for)
+    return ExpectedBatch(**fields,batch_id=row["batch_run_id"],scheduled_for=scheduled_for)
 
 
 def verify_observed_batch(api, expected: ExpectedBatch, output: Path, *, baseline=None, baseline_sha256=None):
@@ -314,21 +337,38 @@ def verify_observed_batch(api, expected: ExpectedBatch, output: Path, *, baselin
 
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
-    for name in ("schedule-id","batch-id","set-id","source-id","schedule-version-id","profile-version-id","before-snapshot-id","scheduled-for"):
-        parser.add_argument("--"+name,required=True)
+    for name in ("schedule-id","batch-id","set-id","source-id","schedule-version-id","profile-version-id","before-snapshot-id"):
+        parser.add_argument("--"+name)
+    parser.add_argument("--scheduled-for",required=True)
+    parser.add_argument("--discover-batch",action="store_true",
+                        help="Use baseline identities and exact operator-recorded scheduled-for; require one stopped completed batch")
     parser.add_argument("--env-file",type=Path,default=Path("operator_e2e/e2e.env.local"))
     parser.add_argument("--ca-bundle",type=Path)
     parser.add_argument("--output-dir",type=Path,required=True)
     parser.add_argument("--baseline",type=Path,help="Require a captured disabled unused baseline and exactly one stopped unchanged demo batch")
     args=parser.parse_args(argv)
+    ids=BASELINE_ID_FIELDS+("batch_id",)
+    if args.discover_batch:
+        if args.baseline is None or any(getattr(args,k) is not None for k in ids):
+            parser.error("--discover-batch requires --baseline and no explicit ID arguments")
+    elif any(getattr(args,k) is None for k in ids):
+        parser.error("explicit mode requires all seven ID arguments")
     api=None
     try:
-        expected=ExpectedBatch(**{k:getattr(args,k) for k in ExpectedBatch.__dataclass_fields__})
+        baseline,digest=read_baseline(args.baseline) if args.baseline is not None else (None,None)
+        if args.discover_batch:
+            _baseline_fields(baseline,args.scheduled_for)
+            expected=None
+        else:
+            expected=ExpectedBatch(**{k:getattr(args,k) for k in ExpectedBatch.__dataclass_fields__})
+            if baseline is not None:
+                _validate_baseline(baseline,expected)
         env=load_e2e_environment(args.env_file,dict(os.environ))
         require(not args.output_dir.exists(),"output_exists")
         api=ReadOnlyApi(env.get("SRA_E2E_BASE_URL") or "http://127.0.0.1:9002",
                         env.get("SRA_E2E_EDITOR_TOKEN"),args.ca_bundle)
-        baseline,digest=read_baseline(args.baseline) if args.baseline is not None else (None,None)
+        if args.discover_batch:
+            expected=discover_expected_batch(api,baseline,args.scheduled_for)
         receipt=verify_observed_batch(api,expected,args.output_dir,baseline=baseline,baseline_sha256=digest)
         with (args.output_dir/"receipt.json").open("x",encoding="utf-8") as stream:
             json.dump(receipt,stream,ensure_ascii=False,indent=2)

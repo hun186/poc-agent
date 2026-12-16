@@ -181,3 +181,51 @@ def test_baseline_read_bounded_unique_json(tmp_path):
     path.write_bytes(b'{"a":1}')
     value,digest=read_baseline(path)
     assert value=={"a":1} and digest==hashlib.sha256(path.read_bytes()).hexdigest()
+
+def test_discovery_binds_operator_occurrence_and_existing_verifier(tmp_path):
+    from operator_e2e.verify_sql_schedule_batch import discover_expected_batch
+    api,baseline=baseline_fixture()
+    expected=discover_expected_batch(api,baseline,DUE)
+    from operator_e2e.verify_sql_schedule_batch import instant
+    assert {k:v for k,v in vars(expected).items() if k!="scheduled_for"}=={k:v for k,v in vars(E).items() if k!="scheduled_for"}
+    assert instant(expected.scheduled_for)==instant(E.scheduled_for)
+    assert expected.scheduled_for==DUE
+    assert api.calls==[P,P+"/runs?limit=2&offset=0"]
+    receipt=verify_observed_batch(api,expected,tmp_path/"fresh",baseline=baseline,baseline_sha256="e"*64)
+    assert receipt["scope"]=="OBSERVED_STOPPED_UNCHANGED_DEMO"
+    assert receipt["full_live_acceptance"] is False
+
+
+@pytest.mark.parametrize("change",["unsafe_id","wrong_scope","wrong_time","enabled","extra","manual","incomplete","wrong_schedule"])
+def test_discovery_fails_closed_without_artifacts(change):
+    from operator_e2e.verify_sql_schedule_batch import discover_expected_batch
+    api,baseline=baseline_fixture()
+    page=api.rows[P+"/runs?limit=2&offset=0"]
+    if change=="unsafe_id":baseline["schedule_id"]="../other"
+    if change=="wrong_scope":baseline["scope"]="unknown"
+    if change=="enabled":api.rows[P]["enabled"]=True
+    if change=="extra":page["items"]*=2
+    if change=="manual":page["items"][0]["trigger_type"]="manual"
+    if change=="incomplete":page["items"][0]["state"]="running"
+    if change=="wrong_schedule":page["items"][0]["schedule_id"]="other"
+    due=COMPLETE if change=="wrong_time" else DUE
+    with pytest.raises(VerificationError):discover_expected_batch(api,baseline,due)
+    assert not any("operator-e2e" in c for c in api.calls)
+    if change in ("unsafe_id","wrong_scope"):assert api.calls==[]
+
+
+def test_discovery_cli_reuses_baseline_and_rejects_mixed_input(tmp_path,monkeypatch):
+    import json
+    import operator_e2e.verify_sql_schedule_batch as v
+    api,baseline=baseline_fixture()
+    api.close=lambda:None
+    path=tmp_path/"baseline.json";path.write_text(json.dumps(baseline),encoding="utf-8")
+    monkeypatch.setattr(v,"load_e2e_environment",lambda *a:{"SRA_E2E_EDITOR_TOKEN":"fixture"})
+    monkeypatch.setattr(v,"ReadOnlyApi",lambda *a:api)
+    args=["--discover-batch","--baseline",str(path),"--scheduled-for",DUE,"--output-dir",str(tmp_path/"out")]
+    assert v.main(args)==0
+    result=json.loads((tmp_path/"out"/"receipt.json").read_text())
+    assert result["batch_run_id"]=="b" and result["baseline_receipt_sha256"]==hashlib.sha256(path.read_bytes()).hexdigest()
+    with pytest.raises(SystemExit):v.main(args+["--batch-id","b"])
+    with pytest.raises(SystemExit):v.main(["--discover-batch","--scheduled-for",DUE,"--output-dir",str(tmp_path/"other")])
+    with pytest.raises(SystemExit):v.main(["--scheduled-for",DUE,"--output-dir",str(tmp_path/"other")])

@@ -183,3 +183,5 @@
 - #813 verify_sql_schedule_batch --baseline adds OBSERVED_STOPPED_UNCHANGED_DEMO receipt and baseline bytes SHA; exact stopped single batch, unchanged source/version and baseline bindings. No new API or authorization.
 
 - #840 authenticated legacy batch detail GET now includes existing persisted created_by/run_policy from the same scoped run SELECT; bounded monitor projections unchanged. Real-store/route DB-API projection regression added for baseline verification contract.
+
+- #813 verify_sql_schedule_batch optional --discover-batch with --baseline and required --scheduled-for, rejects mixed explicit IDs; resolves exact stopped single completed batch, then unchanged full verifier. No endpoint or write change.
