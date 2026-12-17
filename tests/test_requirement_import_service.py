@@ -269,3 +269,24 @@ def test_live_sql_preview_blocks_disabled_or_non_sql_before_read(monkeypatch):
     for change in ({"enabled": False}, {"source_type": "manual_upload"}):
         with pytest.raises(ValueError, match="sql_preview_source_ineligible"):
             RequirementImportService(Store()).preview_live_sql_rows("s")
+
+
+def test_sql_import_preview_content_is_bounded_from_same_candidate(monkeypatch):
+    from data_ingestion.requirements import service as module
+    from tests.test_requirement_sql_refresh import SOURCE, VERSION, acquired
+    from data_ingestion.requirements.profile import normalize_rows
+    data = acquired([sample_row(ITEMNO=str(i)) for i in range(101)])
+    candidate = normalize_rows(data.rows, VERSION["profile"], data.source_row_numbers)
+    importer = RequirementImportService(object())
+    calls = []
+    def prepare(*args, **kwargs):
+        calls.append("acquisition")
+        return SOURCE, VERSION, data, candidate, [{"external_item_id": row.external_item_id, "classification": "new"} for row in candidate.rows]
+    monkeypatch.setattr(importer, "_prepare", prepare)
+    result = importer.preview("s")
+    assert calls == ["acquisition"]
+    assert result["source_sha256"] == data.source_sha256
+    assert result["accepted_count"] == 101
+    content = result["sql_content_preview"]
+    assert content["returned_count"] == 100 and content["truncated"]
+    assert content["items"][0]["prompt_content"] == "prompt body"
