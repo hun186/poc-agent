@@ -213,6 +213,7 @@
        s.source_mode!=='authoritative_snapshot'||!equal(s.source_config,config)||typeof s.enabled!=='boolean')fail('identity');
     bound.source=sid;
     const set=unique(list(await request(ctx,sets),'requirement_set_id'),'source_id',sid);
+    if(expected.snapshot&&!set)fail('existing_set');
     if(set){
       if(!s.enabled||!idOK(set.active_snapshot_id)||(expected.snapshot&&set.active_snapshot_id!==expected.snapshot))fail('existing_set');
       text('sqlWizardProgress','4 / 4　已有要項快照');
