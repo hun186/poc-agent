@@ -176,3 +176,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - #813 baseline CLI reuses exact reviewed enable GET, bounded run list, snapshot/import reads and pinned workbook IDs; no new authority or control mutation.
 
 - #813 optional baseline-bound verifier reuses existing read-only paths; exact unchanged demo evidence and stopped single-batch observation around artifact GET, no queue mutation.
+
+- #852 Web session transport is shared by Editor, Report Jobs and Requirement Product. Editor is the account entry and links back to fixed destinations after identity verification. The Requirement inventory projects deployment-local exact source and snapshot attestations at the authenticated read boundary.

@@ -85,17 +85,17 @@
   const inputs=['sqlWizardName','sqlWizardProfile','sqlWizardConnection','sqlWizardQuery'];
   const idOK=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,64}$/.test(v);
   const shaOK=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
-  const refOK=v=>/^[A-Za-z0-9_.-]{1,128}$/.test(v);
+  const refOK=v=>typeof v==='string'&&/^[A-Za-z0-9_.-]{1,128}$/.test(v);
   const countOK=v=>Number.isSafeInteger(v)&&v>=0;
   const token=()=>$('authToken').value.trim();
   const text=(id,value)=>{$(id).textContent=value;};
-  const config=()=>{const [name,profile,connection,query]=inputs.map(id=>$(id).value.trim());return {name,profile:profile||name+' 資料對應',connection,query};};
+  const config=()=>{const [name,profile,connection,query]=inputs.map(id=>$(id).value.trim());return {name,profile,connection,query};};
   const sorted=v=>Array.isArray(v)?v.map(sorted):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,sorted(v[k])])):v;
   const equal=(a,b)=>JSON.stringify(sorted(a))===JSON.stringify(sorted(b));
   const path=(base,id)=>base+'/'+encodeURIComponent(id);
-  let generation=0,busy=false,plan=null;
+  let generation=0,busy=false,plan=null,completed=null,profileRead=0;
   const fail=message=>{throw new Error(message);};
-  const valid=(c)=>c.name&&c.name.length<=240&&c.profile.length<=240&&refOK(c.connection)&&refOK(c.query);
+  const valid=c=>c.name&&c.name.length<=240&&(!c.profile||idOK(c.profile))&&(!c.connection||refOK(c.connection))&&(!c.query||refOK(c.query));
   const current=ctx=>ctx.g===generation&&ctx.t===token()&&equal(ctx.c,config());
   function controls(){
     $('sqlWizardInspect').disabled=busy||!token()||!valid(config());
@@ -104,7 +104,8 @@
     for(const id of inputs)$(id).disabled=busy;
   }
   function clear(){
-    plan=null;$('sqlWizardPreview').hidden=true;$('sqlWizardRows').replaceChildren();
+    plan=null;completed=null;$('sqlWizardDone').hidden=true;
+    $('sqlWizardPreview').hidden=true;$('sqlWizardRows').replaceChildren();
     $('sqlWizardMapping').hidden=true;$('sqlWizardMappingRows').replaceChildren();text('sqlWizardDetails','');
     text('sqlWizardProgress','');
   }
@@ -113,7 +114,7 @@
     if(!current(ctx))fail('stale');
     const opts={method,headers:{Authorization:'Bearer '+ctx.t},credentials:'omit',cache:'no-store',redirect:'error'};
     if(body!==undefined){opts.headers['Content-Type']='application/json';opts.body=JSON.stringify(body);}
-    const response=await fetch(url,opts);
+    const response=await (window.SrafSession?.request ?? fetch)(url,opts);
     if(!current(ctx))fail('stale');
     if(!response.ok)fail(response.status===403?'permission':response.status===401?'login':'request');
     const data=await response.json();
@@ -135,7 +136,8 @@
   }
   function mapping(document,details){
     $('sqlWizardMappingRows').replaceChildren();
-    for(const [key,field] of Object.entries(document.mapping))row('sqlWizardMappingRows',[labels[key],field.source,field.required?'是':'否']);
+    for(const [key,field] of Object.entries(document.mapping))row('sqlWizardMappingRows',[labels[key],field.source,field.required?'是':'否',field.type]);
+    text('sqlWizardMappingTitle',details?'已保存的資料欄位對應':'待建立的標準資料欄位對應');
     text('sqlWizardDetails',JSON.stringify(details??document,null,2));$('sqlWizardMapping').hidden=false;
   }
   function next(ctx,label,message,action,progress){
@@ -150,26 +152,48 @@
   async function inspect(ctx,expected={}){
     clear();text('sqlWizardStatus','讀取實際設定進度…');
     const c=ctx.c;
-    const p=unique(list(await request(ctx,profiles),'profile_id'),'name',c.profile);
-    if(expected.profile&&p?.profile_id!==expected.profile)fail('identity');
+    // Resolve an existing source before offering any Profile creation.
+    const found=unique(list(await request(ctx,sources),'source_id'),'name',c.name);
+    if(expected.source&&found?.source_id!==expected.source)fail('identity');
+    const sid=found?.source_id;
+    const sp=sid?path(sources,sid):null;
+    const source=sp?await request(ctx,sp):null;
+    const config={
+      connection_ref:c.connection||(found?source?.source_config?.connection_ref:'requirement_upstream'),
+      query_ref:c.query||(found?source?.source_config?.query_ref:'requirement_upstream_all')
+    };
+    if(found&&(!source||source.source_id!==sid||source.name!==c.name||
+      source.source_type!=='sql_query'||source.source_mode!=='authoritative_snapshot'||
+      !idOK(source.import_profile_id)||!refOK(config.connection_ref)||!refOK(config.query_ref)||
+      !equal(source.source_config,config)||typeof source.enabled!=='boolean'))fail('identity');
+
+    const available=list(await request(ctx,profiles),'profile_id');
+    const selected=source?.import_profile_id||c.profile;
+    if(source&&c.profile&&source.import_profile_id!==c.profile)fail('identity');
+    const defaultName=c.name+' 資料對應';
+    const p=selected?available.find(row=>row.profile_id===selected):unique(available,'name',defaultName);
+    if((selected&&!p)||(expected.profile&&p?.profile_id!==expected.profile))fail('identity');
     if(!p){
-      if(expected.source)fail('identity');
+      if(defaultName.length>240)fail('profile_name');
       mapping(canonical);
-      return next(ctx,'建立資料對應','尚未建立資料對應「'+c.profile+'」。',async()=>{
-        const r=await request(ctx,profiles,'POST',{name:c.profile,description:'',enabled:false});
+      return next(ctx,'建立資料對應','尚未建立資料對應「'+defaultName+'」。',async()=>{
+        const observed=list(await request(ctx,profiles),'profile_id');
+        if(unique(observed,'name',defaultName))fail('identity');
+        const r=await request(ctx,profiles,'POST',{name:defaultName,description:'',enabled:false});
         if(!idOK(r?.profile_id)||r.enabled!==false)fail('invalid');
         return {profile:r.profile_id};
       },'1 / 4　資料對應');
     }
     const pid=p.profile_id,pp=path(profiles,pid);
     const detail=await request(ctx,pp);
-    if(detail.profile_id!==pid||detail.name!==c.profile||typeof detail.enabled!=='boolean')fail('identity');
+    if(detail.profile_id!==pid||typeof p.name!=='string'||detail.name!==p.name||typeof detail.enabled!=='boolean')fail('identity');
+    text('sqlWizardProfileStatus','沿用「'+p.name+'」（'+(detail.enabled?'已啟用':'停用')+'）。');
     const versions=list({items:detail.versions},'profile_version_id');
     let version;
     if(detail.active_version_id===null&&detail.enabled===false){
       if(!versions.length){
         mapping(canonical);
-        return next(ctx,'建立標準欄位對應','沿用「'+c.profile+'」，尚未建立欄位規則。',async()=>{
+        return next(ctx,'建立標準欄位對應','沿用「'+p.name+'」，尚未建立欄位規則。',async()=>{
           const r=await request(ctx,pp+'/versions','POST',{profile:template});
           if(r?.profile_id!==pid||!idOK(r.profile_version_id)||r.status!=='draft')fail('invalid');
           return {profile:pid,version:r.profile_version_id};
@@ -200,27 +224,26 @@
         return bound;
       },'1 / 4　資料對應');
     }
-    const found=unique(list(await request(ctx,sources),'source_id'),'name',c.name);
-    if(expected.source&&found?.source_id!==expected.source)fail('identity');
-    const config={connection_ref:c.connection,query_ref:c.query};
     if(!found)return next(ctx,'建立 SQL 來源','資料對應已啟用。建立停用來源「'+c.name+'」。',async()=>{
+      const observed=list(await request(ctx,sources),'source_id');
+      if(unique(observed,'name',c.name))fail('identity');
       const r=await request(ctx,sources,'POST',{name:c.name,source_type:'sql_query',source_mode:'authoritative_snapshot',source_config:config,import_profile_id:pid,enabled:false});
       if(!idOK(r?.source_id)||r.enabled!==false||r.import_profile_id!==pid||r.source_type!=='sql_query')fail('invalid');
       return {...bound,source:r.source_id};
     },'2 / 4　SQL 來源');
-    const sid=found.source_id,sp=path(sources,sid),s=await request(ctx,sp);
-    if(s.source_id!==sid||s.name!==c.name||s.import_profile_id!==pid||s.source_type!=='sql_query'||
-       s.source_mode!=='authoritative_snapshot'||!equal(s.source_config,config)||typeof s.enabled!=='boolean')fail('identity');
     bound.source=sid;
     const set=unique(list(await request(ctx,sets),'requirement_set_id'),'source_id',sid);
     if(expected.snapshot&&!set)fail('existing_set');
     if(set){
-      if(!s.enabled||!idOK(set.active_snapshot_id)||(expected.snapshot&&set.active_snapshot_id!==expected.snapshot))fail('existing_set');
+      if(!source.enabled||!idOK(set.active_snapshot_id)||(expected.snapshot&&set.active_snapshot_id!==expected.snapshot))fail('existing_set');
+      completed={ctx,sourceId:sid};
+      $('sqlWizardDone').hidden=false;
       text('sqlWizardProgress','4 / 4　已有要項快照');
-      text('sqlWizardStatus','此來源已有有效快照，未重新匯入。請到情報要項與來源查閱，或到報告排程設定。');
+      text('sqlWizardStatus',expected.snapshot?'首次匯入完成，已核對保存的要項快照。':
+        '此來源已有有效快照，未重新匯入。');
       return;
     }
-    if(!s.enabled){
+    if(!source.enabled){
       const r=await request(ctx,sp+'/enable-review');
       if(r.source_id!==sid||r.enabled!==false||r.import_profile_id!==pid||r.profile_version_id!==bound.version||
          r.profile_sha256!==review.profile_sha256||!shaOK(r.review_sha256)||r.source_type!=='sql_query'||
@@ -263,7 +286,7 @@
       return null;
     },'3 / 4　要項預覽');
   }
-  const messages={permission:'目前帳號權限不足；核准與啟用須由 superuser 完成。',login:'登入已失效，請重新登入。',duplicate:'同名資料有多筆，請使用進階設定確認，不自動選取。',mapping:'既有資料對應不符合單一標準版本，請使用進階設定確認，不覆寫。',identity:'設定與實際來源不一致，請查核名稱、對應及具名參照。',existing_set:'已存在要項集合但狀態不完整，請使用進階設定查核。'};
+  const messages={profile_name:'自動產生的對應名稱過長，請縮短要項包名稱或選用既有資料對應。',permission:'目前帳號權限不足；核准與啟用須由 superuser 完成。',login:'登入已失效，請重新登入。',duplicate:'同名資料有多筆，請使用進階設定確認，不自動選取。',mapping:'既有資料對應不符合單一標準版本，請使用進階設定確認，不覆寫。',identity:'設定與實際來源不一致，請查核名稱、對應及具名參照。',existing_set:'已存在要項集合但狀態不完整，請使用進階設定查核。'};
   async function execute(action,ctx){
     busy=true;controls();
     try{await action();}
@@ -283,8 +306,43 @@
     plan=null;
     return execute(async()=>{const expected=await action();if(expected&&current(ctx))await inspect(ctx,expected);},ctx);
   });
-  for(const id of inputs)$(id).addEventListener('input',reset);
-  $('authToken').addEventListener('input',()=>{for(const id of inputs.slice(0,2))$(id).value='';$('sqlWizardConnection').value='requirement_upstream';$('sqlWizardQuery').value='requirement_upstream_all';reset();});
-  window.addEventListener('pagehide',reset);
+  for(const id of inputs)$(id).addEventListener(id==='sqlWizardProfile'?'change':'input',reset);
+  async function loadProfileChoices() {
+    const select=$('sqlWizardProfile'), t=token(), run=++profileRead;
+    const automatic=document.createElement('option');
+    automatic.value='';automatic.textContent='依來源自動查找';
+    select.replaceChildren(automatic);select.value='';
+    text('sqlWizardProfileStatus',t?'讀取既有資料對應…':'登入後讀取既有資料對應。');
+    if(!t)return;
+    const active=()=>run===profileRead&&t===token();
+    try {
+      const res=await (window.SrafSession?.request ?? fetch)(profiles,{
+        method:'GET',headers:{Authorization:'Bearer '+t},credentials:'omit',cache:'no-store',redirect:'error'
+      });
+      if(!res.ok)fail('request');
+      const rows=list(await res.json(),'profile_id');
+      if(!active())return;
+      for(const profile of rows){
+        const option=document.createElement('option');
+        option.value=profile.profile_id;
+        option.textContent=String(profile.name??'未命名')+' ｜ '+(profile.enabled===true?'啟用':profile.enabled===false?'停用':'狀態未知');
+        select.appendChild(option);
+      }
+      text('sqlWizardProfileStatus',rows.length?'可直接選取既有資料對應。':'目前沒有已註冊資料對應。');
+    }catch(_){if(active())text('sqlWizardProfileStatus','無法讀取選項。查核進度時會重新確認伺服器資料。');}
+  }
+  $('sqlWizardOpenPackage').addEventListener('click',()=>{
+    if(completed&&current(completed.ctx)){
+      window.dispatchEvent(new CustomEvent('sraf-open-requirement-package',{detail:completed.sourceId}));
+    }
+  });
+  $('sqlWizardOpenSchedules').addEventListener('click',()=>{
+    if(completed&&current(completed.ctx))$('workspaceSchedules').click();
+  });
+  $('authToken').addEventListener('input',()=>{
+    $('sqlWizardName').value='';$('sqlWizardConnection').value='';
+    $('sqlWizardQuery').value='';reset();loadProfileChoices();
+  });
+  window.addEventListener('pagehide',()=>{profileRead++;reset();});
   controls();
 })();

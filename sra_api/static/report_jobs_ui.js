@@ -203,7 +203,7 @@
         '/v1/report/jobs?limit=20&offset=' + offset + (filter ? '&status=' + encodeURIComponent(filter) : '');
       const searchEndpoint = archive ? '/v1/report/jobs/initial-reports/search' : '/v1/report/jobs/history-search';
       const searchBody = {keyword, limit: 20, offset, status: filter || null};
-      const response = await fetch(keyword ? searchEndpoint : endpoint + '&include_titles=true', {
+      const response = await (window.SrafSession?.request ?? fetch)(keyword ? searchEndpoint : endpoint + '&include_titles=true', {
         method: keyword ? 'POST' : 'GET',
         headers: {Authorization: 'Bearer ' + access, ...(keyword ? {'Content-Type': 'application/json'} : {})},
         ...(keyword ? {body: JSON.stringify(searchBody)} : {}),
@@ -281,7 +281,7 @@
     note.hidden = false;
     note.textContent = '正在核對原始初報留存…';
     try {
-      const response = await fetch('/v1/report/jobs/' + encodeURIComponent(job.job_id) + '/initial-report' + '?detail=true', {
+      const response = await (window.SrafSession?.request ?? fetch)('/v1/report/jobs/' + encodeURIComponent(job.job_id) + '/initial-report' + '?detail=true', {
         method: 'GET', headers: {Authorization: 'Bearer ' + access},
         signal: ctrl.signal, cache: 'no-store', credentials: 'omit', redirect: 'error'
       });
@@ -384,7 +384,7 @@
     const current = () => run === generation && !ctrl.signal.aborted &&
       job.job_id === currentId && access === token();
     try {
-      const response = await fetch('/v1/report/jobs/' + encodeURIComponent(job.job_id) + '/nround-progress', {
+      const response = await (window.SrafSession?.request ?? fetch)('/v1/report/jobs/' + encodeURIComponent(job.job_id) + '/nround-progress', {
         method: 'GET', headers: {Authorization: 'Bearer ' + access},
         signal: ctrl.signal, cache: 'no-store', credentials: 'omit', redirect: 'error'
       });
@@ -482,7 +482,7 @@
     controller = ctrl;
     const access = token();
     try {
-      const response = await fetch('/v1/report/jobs/' + encodeURIComponent(currentId), {
+      const response = await (window.SrafSession?.request ?? fetch)('/v1/report/jobs/' + encodeURIComponent(currentId), {
         method: 'GET', headers: {Authorization: 'Bearer ' + access},
         signal: ctrl.signal, cache: 'no-store', credentials: 'omit', redirect: 'error'
       });
@@ -560,7 +560,7 @@
     controls();
     message('正在確認報告建立結果；不會自動重送請求。');
     try {
-      const response = await fetch('/v1/report/jobs', {
+      const response = await (window.SrafSession?.request ?? fetch)('/v1/report/jobs', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -688,7 +688,7 @@
     $('downloadBtn').disabled = true;
     $('initialDownloadBtn').disabled = true;
     try {
-      const response = await fetch('/v1/report/jobs/' +
+      const response = await (window.SrafSession?.request ?? fetch)('/v1/report/jobs/' +
         (archive ? 'initial-reports/' + encodeURIComponent(id) + '/word' :
           encodeURIComponent(id) + (initial ? '/initial-word' : '/word')), {
         method: 'GET', headers: {Authorization: 'Bearer ' + access},

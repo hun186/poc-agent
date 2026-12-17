@@ -15,6 +15,9 @@
   const note = s => { $('sourceBrowserStatus').textContent = s; };
   const showText = v => String(v ?? '—');
   const sourceType = v => ({sql_query:'SQL',manual_upload:'檔案上傳',file_path:'伺服器檔案'})[v] || '其他';
+  const origin = value => value==='production'||value==='test'?value:'unknown';
+  const originText = value => ({production:'正式',test:'測試',unknown:'未知'})[origin(value)];
+  const sourceState = row => row.enabled===true?'啟用':row.enabled===false?'停用':'狀態未知';
   let generation=0, sources=[], packages=[], items=[], offset=0, loadedToken='';
   function canStartFirstImport(source) {
     return loadedToken && token() === loadedToken && source?.enabled === true &&
@@ -39,43 +42,63 @@
     const firstImport = $('sourceBrowserFirstImport');
     firstImport.hidden = firstImport.disabled = !canStartFirstImport(selected);
   }
-  function filter() {
+  function filter(preferred='') {
     generation++;clearDetails();
     const select=$('sourceBrowserSelect'); select.replaceChildren();
     const empty=document.createElement('option');empty.value='';empty.textContent='請選擇來源';select.appendChild(empty);
     const kind=$('sourceBrowserType').value, snapshot=$('sourceBrowserSnapshot').value;
-    const rows=sources.filter(x=>($('sourceBrowserAll').checked||x.enabled===true)&&(!kind||kind===x.source_type));
+    const [scope,classification]=$('sourceBrowserOrigin').value.split(':');
+    const showDisabled=$('sourceBrowserAll').checked;
+    const inventory=$('sourceBrowserInventoryRows');
+    inventory.replaceChildren();
+    $('sourceBrowserInventory').hidden=true;
     const sqlCount=sources.filter(x=>x.source_type==='sql_query').length;
     const setup=$('sourceBrowserSetupShortcut');
     setup.hidden=setup.disabled=!(loadedToken && token()===loadedToken && !sqlCount && (!kind||kind==='sql_query'));
-    let visible = 0;
-    for(const x of rows){
-      const set=packages.find(s=>s.source_id===x.source_id);
-      const hasSnapshot = safeId(set?.active_snapshot_id);
-      if ((snapshot === 'saved' && !hasSnapshot) || (snapshot === 'missing' && hasSnapshot)) continue;
-      visible++;
-      const option=document.createElement('option');option.value=x.source_id;
-      option.textContent=showText(set?.name||x.name)+' ｜ '+sourceType(x.source_type)+' ｜ '+
-        (x.enabled===true?'啟用':x.enabled===false?'停用':'狀態未知')+
-        (hasSnapshot?'':' ｜ 無有效快照');
+    const bySource=new Map();
+    for(const pkg of packages)bySource.set(pkg.source_id,bySource.has(pkg.source_id)?null:pkg);
+    let visible=0, selected='';
+    for(const source of sources){
+      const set=bySource.get(source.source_id);
+      const ambiguous=bySource.has(source.source_id)&&!set;
+      const saved=safeId(set?.active_snapshot_id);
+      if((!showDisabled&&source.enabled!==true)||(kind&&kind!==source.source_type)||
+        (snapshot==='saved'&&!saved)||(snapshot==='missing'&&(saved||ambiguous))||
+        (scope==='source'&&origin(source.inventory_origin)!==classification)||
+        (scope==='package'&&(!set||origin(set.inventory_origin)!==classification)))continue;
+      const importState=ambiguous?'集合關聯需查核':saved?'已匯入':set?.active_snapshot_id?'快照狀態未知':'尚未匯入';
+      const option=document.createElement('option');option.value=source.source_id;
+      option.textContent=showText(set?.name||source.name)+' ｜ '+sourceType(source.source_type)+' ｜ '+
+        sourceState(source)+' ｜ '+importState+' ｜ 來源'+originText(source.inventory_origin)+
+        (set?'／要項包'+originText(set.inventory_origin):'');
       select.appendChild(option);
+      const row=document.createElement('tr');
+      for(const value of [source.name,sourceType(source.source_type),originText(source.inventory_origin),
+        sourceState(source),set?.name,set?originText(set.inventory_origin):null,importState]){
+        const cell=document.createElement('td');cell.textContent=showText(value);row.appendChild(cell);
+      }
+      inventory.appendChild(row);
+      if(source.source_id===preferred)selected=preferred;
+      visible++;
     }
-    select.value='';selectionControls();
+    select.value=selected;selectionControls();
     if(!loadedToken)return;
+    $('sourceBrowserInventory').hidden=!visible;
     if(!visible)empty.textContent='尚無符合條件的來源';
     const summary='顯示 '+visible+' / '+sources.length+' 筆來源／要項包（SQL '+sqlCount+' 筆）。';
-    if(!visible && !sources.length)note(summary+' 目前清單沒有已註冊來源；請先新增及設定來源。');
-    else if(!visible && kind==='sql_query' && !sqlCount)note(summary+' 目前清單沒有已註冊 SQL 來源；SQL 資料表存在不代表已註冊。請先新增及設定來源。');
-    else if(!visible)note(summary+' 請調整來源類型、匯入狀態或顯示停用及狀態未知的來源。');
-    else note(summary+' 啟用狀態與快照可用性依清單讀取時的資料顯示。');
+    if(!sources.length)note(summary+' 目前清單沒有已註冊來源；請先新增及設定來源。');
+    else if(kind==='sql_query'&&!sqlCount)note(summary+' 目前清單沒有已註冊 SQL 來源；請先新增及設定來源。');
+    else if(!visible&&!showDisabled&&sources.every(source=>source.enabled===false))note(summary+' 目前來源皆已停用。可勾選顯示停用來源。');
+    else if(!visible)note(summary+' 沒有來源符合目前的篩選條件。');
+    else note(summary);
   }
   function reset() {
     generation++;sources=[];packages=[];loadedToken='';$('sourceBrowserAll').checked=false;$('sourceBrowserType').value='';
-    $('sourceBrowserSnapshot').value='';
-    filter();note('請讀取來源清單。');
+    $('sourceBrowserSnapshot').value='';$('sourceBrowserOrigin').value='';
+    filter();note(token()?'尚未讀取來源清單。':'請先登入 SRAF。');
   }
   async function get(path,t) {
-    const res=await fetch(path,{method:'GET',headers:{Authorization:'Bearer '+t},credentials:'omit',cache:'no-store',redirect:'error'});
+    const res=await (window.SrafSession?.request ?? fetch)(path,{method:'GET',headers:{Authorization:'Bearer '+t},credentials:'omit',cache:'no-store',redirect:'error'});
     if(!res.ok){const error=Error('request_failed');error.status=res.status;throw error;}return res.json();
   }
   const current=(g,t)=>g===generation&&t===token();
@@ -84,10 +107,8 @@
        new Set(value.items.map(x=>x[key])).size!==value.items.length)throw Error('invalid_list');
     return value.items;
   }
-  async function load() {
-    const all=$('sourceBrowserAll').checked,kind=$('sourceBrowserType').value,snapshot=$('sourceBrowserSnapshot').value;
-    reset();$('sourceBrowserAll').checked=all;$('sourceBrowserType').value=kind;
-    $('sourceBrowserSnapshot').value=snapshot;
+  async function load(preferred='') {
+    sources=[];packages=[];loadedToken='';filter();
     const t=token(),g=generation;
     if(!t){note('請先登入 SRAF。');return;}
     note('讀取來源清單中…');
@@ -97,8 +118,10 @@
       const sourceList=validList(data,'source_id');
       const setList=validList(await get('/v1/requirement-sets',t),'requirement_set_id');
       if(!current(g,t))return;
-      sources=sourceList;packages=setList;loadedToken=t;filter();
-    }catch(error){if(current(g,t))note(error.status===401?'登入已失效，請重新登入。':error.status===403?'目前帳號無權讀取來源或要項集合。':'無法讀取來源清單，尚不能確認有無 SQL 來源。');}
+      if(setList.some(set=>!safeId(set.source_id)))throw Error('invalid_set');
+      sources=sourceList;packages=setList;loadedToken=t;filter(preferred);
+    }catch(error){if(current(g,t))note(error.status===401?'登入已失效，請重新登入。':error.status===403?'目前帳號無權讀取來源或要項集合。':
+      error.status===503?'來源服務目前無法使用，請稍後重新讀取。':'無法讀取來源清單，請重新讀取。');}
   }
   function details(fields) {
     const target=$('sourceBrowserDetails');target.replaceChildren();
@@ -141,9 +164,10 @@
       selectionControls();
       const sets=packages.filter(x=>x.source_id===id);
       if(sets.length>1)throw Error('ambiguous_set');
-      const fields=[['來源',source.name],['來源類型',sourceType(source.source_type)],['狀態',source.enabled===true?'啟用':source.enabled===false?'停用':'未知'],['資料對應規則',profile.name],['來源 ID',id],['建立時間',source.created_at]];
+      const fields=[['來源',source.name],['來源類型',sourceType(source.source_type)],['狀態',sourceState(source)],
+        ['來源溯源',originText(source.inventory_origin)],['資料對應規則',profile.name],['來源 ID',id],['建立時間',source.created_at]];
       if(!sets.length||!sets[0].active_snapshot_id){
-        details(fields);note('此來源目前沒有可查看的有效快照。');return;
+        details(fields);note('此來源尚未匯入要項，沒有可查看的有效快照。');return;
       }
       const set=sets[0],sid=set.active_snapshot_id;
       if(!safeId(sid))throw Error('invalid_snapshot');
@@ -154,8 +178,9 @@
       const data=await get(prefix+'/items',t);
       if(!matches())return;
       if(!data||!Array.isArray(data.items)||data.items.some(x=>!x||x.snapshot_id!==sid||typeof x.title!=='string'||typeof x.prompt_content!=='string'))throw Error('invalid_items');
-      items=data.items;details([...fields,['要項集合',set.name],['快照時間',snapshot.activated_at],['快照 ID',sid]]);
-      render();note('已讀取保存的快照，共 '+items.length+' 筆；不代表目前原始來源的即時內容。');
+      items=data.items;details([...fields,['要項集合',set.name],['要項包溯源',originText(set.inventory_origin)],
+        ['快照時間',snapshot.activated_at],['快照 ID',sid]]);
+      render();note(items.length?'已讀取保存的快照，共 '+items.length+' 筆。':'有效快照已載入，目前沒有條目。');
     }catch(_){if(matches()){clearDetails();note('無法確認來源或快照資料，請重新讀取。');}}
   }
   async function readLive() {
@@ -227,11 +252,18 @@
       if (matches()) note('無法確認此來源的排程關聯，請重新查詢。');
     }
   }
-  $('sourceBrowserLoad').addEventListener('click',load);
+  $('sourceBrowserLoad').addEventListener('click',()=>load());
+  window.addEventListener('sraf-open-requirement-package',event=>{
+    if(!safeId(event.detail)||!token())return;
+    show('Sources');
+    $('sourceBrowserAll').checked=true;
+    for(const id of ['sourceBrowserType','sourceBrowserSnapshot','sourceBrowserOrigin'])$(id).value='';
+    return load(event.detail);
+  });
   $('sourceBrowserSetupShortcut').addEventListener('click',()=>{
     if(loadedToken && token()===loadedToken && !$('sourceBrowserSetupShortcut').disabled)show('Setup');
   });
-  for (const id of ['sourceBrowserAll', 'sourceBrowserType', 'sourceBrowserSnapshot']) {
+  for (const id of ['sourceBrowserAll', 'sourceBrowserType', 'sourceBrowserSnapshot', 'sourceBrowserOrigin']) {
     $(id).addEventListener('change', () => { if (loadedToken) filter(); });
   }
   $('sourceBrowserSelect').addEventListener('change',()=>{

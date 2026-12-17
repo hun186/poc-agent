@@ -48,7 +48,7 @@ For a new enabled authoritative SQL source with an enabled approved SQL profile,
 
 ## Product browser first-import panel (candidate)
 
-Open `/requirement-product` and enter an authorized bearer only in the page. The SQL panel accepts an existing enabled SQL source ID, verifies source metadata, requests a preview, and renders counts and up to 100 classification rows as text. Only a nonempty all-new zero-error preview allows a separate confirmation and one explicit first-sql-import POST. Token/source changes invalidate the preview, and the UI consumes the review on submission even if the result is uncertain; do not retry automatically. The server independently verifies all binding digests and absent-set transaction. No DB credentials, source creation, approval, schedule mutation, polling, or upstream write in this panel. Existing setup APIs are still required for initial source/profile provisioning. Simulated browser regression is not a live screenshot or live SQL acceptance.
+Open `/requirement-product` and follow the SRAF account link if you need to sign in. The SQL panel accepts an existing enabled SQL source ID, verifies source metadata, requests a preview, and renders counts and up to 100 classification rows as text. Only a nonempty all-new zero-error preview allows a separate confirmation and one explicit first-sql-import POST. Token/source changes invalidate the preview, and the UI consumes the review on submission even if the result is uncertain; do not retry automatically. The server independently verifies all binding digests and absent-set transaction. No DB credentials, source creation, approval, schedule mutation, polling, or upstream write in this panel. Existing setup APIs are still required for initial source/profile provisioning. Simulated browser regression is not a live screenshot or live SQL acceptance.
 
 
 ## Product browser draft provisioning (candidate)
@@ -184,6 +184,44 @@ Use the source workspace's explicit 即時 SQL 預覽（不匯入） button for 
 After successful shared login, the Requirement workspace requests its existing authenticated source and Set lists. Manual reload remains available. Successful empty SQL inventory, hidden/filter-excluded rows, expired session, denied access and failed reads have separate messages. A successful inventory with no registered SQL source can open the existing setup tab without any mutation. An upstream table or local registry file alone does not create a control-plane source/Profile/Set; no automatic registration or schedule activation. Real browser evidence remains pending.
 
 ## Guided SQL setup (candidate)
-The setup workspace now offers a single next-action panel: enter the source/package name and optionally the exact name of an existing standard SQL mapping (e.g. the operator's already-created SRAF SQL Demo Profile). The preconfigured connection/query references are editable under details; no credentials or arbitrary SQL. Read current metadata, show the canonical eight fields in a table, and use existing draft, digest-bound approval, enablement and first-import endpoints. Each mutation needs a separate explicit confirmation; successful responses are reconciled with new GETs; uncertain/failed results stop and require manual readback. Exact-name ambiguity, nonstandard existing mappings, identity mismatch and existing incomplete Sets stop; no automatic retries, old profile overwrite or schedule creation. This is not an atomic multi-resource transaction and does not prevent independently concurrent same-name creations; duplicates detected on readback stop the wizard. Existing advanced panels remain available. SQL POST preview adds bounded sql_content_preview from the same acquired normalized candidate and existing source digest (100 complete rows / 256 KiB); guided import requires complete, nonempty all-new zero-error content and the existing exact reviewed digest. For larger inputs use separate reviewed advanced workflow. No full live SQL or real browser acceptance until operator evidence.
+The setup workspace now offers a single next-action panel: enter the source/package name and select the existing Profile if creating a source. A registered source uses its persisted Profile ID and named connection/query by default. Advanced references can be inspected or supplied explicitly. Read current metadata, show the canonical eight fields in a table, and use existing draft, digest-bound approval, enablement and first-import endpoints. Each mutation needs a separate explicit confirmation; successful responses are reconciled with new GETs; uncertain/failed results stop and require manual readback. Exact-name ambiguity, nonstandard existing mappings, identity mismatch and existing incomplete Sets stop; no automatic retries, old profile overwrite or schedule creation. This is not an atomic multi-resource transaction and does not prevent independently concurrent same-name creations; duplicates detected on readback stop the wizard. Existing advanced panels remain available. SQL POST preview adds bounded sql_content_preview from the same acquired normalized candidate and existing source digest (100 complete rows / 256 KiB); guided import requires complete, nonempty all-new zero-error content and the existing exact reviewed digest. For larger inputs use separate reviewed advanced workflow. No full live SQL or real browser acceptance until operator evidence.
 
 The guided panel reads enabled mappings through a separate db_operator-accessible active-mapping GET, limited to the exact enabled, approved SQL version with digest validation and active-pointer reobservation. Draft review and all approval/enable mutations retain superuser gates. Reads are not atomic or a replacement for the mutation-time fences. An operator can resume after the superuser enables the mapping/source.
+
+
+## SRAF sign-in and inventory labels
+
+Open **報告任務進度** or **需求任務與執行紀錄**. The page checks the existing same-origin SRAF session and shows the verified account and role. When sign-in is needed, follow **前往 SRAF 登入** and use the return link after sign-in. Non-loopback HTTP requires an explicit acknowledgement in the current tab before credentials or a previously shared bearer are sent. An expired bearer is cleared; sign in again to resume. A role denial leaves the session available for operations that role can perform.
+
+In **新增及設定來源**, select the registered Profile or let the wizard use the source's saved Profile. If the source and its default Profile name are both unused, the wizard offers a disabled Profile and shows the standard mapping before any write. For saved mappings, the table comes from the reviewed version. Open the mapping disclosure for canonical JSON, version ID and digest. After a committed first import, the wizard verifies the active snapshot and offers **回到要項列表** and **前往報告排程**. Opening either page performs zero schedule mutations.
+
+Open **查看來源與要項包管理表** to see origin, enablement and import status together. The **溯源標籤** filter can select formal, test or unknown separately for a source or saved package. A source label does not carry over to later imports or its current package.
+
+Only the deployment owner can supply attestations, by maintaining a service-readable local file outside version control. Set `REQUIREMENT_INVENTORY_ATTESTATIONS_FILE` to the file's path in the API process environment. Keep the referenced review records available for independent audit. For a test source, the referenced record must substantiate its provisioning as a fixture and establish the exact persisted definition. For a test package, the referenced receipt must identify the committed source, Set and snapshot from the test. Formal inventory entries require an equivalent deployment approval record. A display name, enabled flag or SQL reference alone supplies no evidence. Re-verify source attestations if named references are repointed in their private registry.
+
+An attestation file has this shape. Angle-bracketed values below are placeholders; `evidence_ref` is the local review or receipt identifier.
+
+```json
+{
+  "version": 1,
+  "sources": [
+    {
+      "source_id": "<source-id>",
+      "definition_sha256": "<64 lowercase hex characters>",
+      "classification": "production",
+      "evidence_ref": "<change-record-id>"
+    }
+  ],
+  "packages": [
+    {
+      "source_id": "<source-id>",
+      "requirement_set_id": "<set-id>",
+      "snapshot_id": "<active-snapshot-id>",
+      "classification": "test",
+      "evidence_ref": "<fixture-receipt-id>"
+    }
+  ]
+}
+```
+
+For the source digest, apply `source_definition_sha256` from `sra_api.services.requirement_inventory_provenance` to the authorized GET source response. The function hashes the stored type, mode, source configuration and Profile ID. Use the existing authenticated inventory to obtain the exact identifiers. An absent, invalid, ambiguous, stale or unconfigured attestation displays **未知** for the affected records. The API exposes only the label. These labels support display and filtering. They confer no scheduling, archiving or data-operation permissions.

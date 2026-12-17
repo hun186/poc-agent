@@ -19,6 +19,10 @@ on:
       - 'sra_api/static/report_jobs_ui.js'
       - 'sra_api/static/report_jobs_ui.css'
       - 'sra_api/static/report_jobs_auth.js'
+      - 'sra_api/static/sraf_web_session.js'
+      - 'sra_api/static/editor_core.js'
+      - 'sra_api/static/editor_documents.js'
+      - 'sra_api/static/editor_bootstrap.js'
       - 'sra_api/routers/editor.py'
       - 'sra_api/routers/report_jobs.py'
       - 'sra_api/routers/nround_progress.py'
@@ -148,6 +152,7 @@ jobs:
         run: |
           node --check sra_api/static/report_jobs_ui.js
           node --check sra_api/static/report_jobs_auth.js
+          node --check sra_api/static/sraf_web_session.js
           node --check sra_api/static/excel_global_nav.js
           node --check sra_api/static/editor_auth_nav.js
           node tests/sraf_editor_nav_behavior.cjs

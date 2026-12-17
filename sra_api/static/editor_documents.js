@@ -221,7 +221,7 @@ async function uploadRawContentFile() {
   setStatus('saveStatus', '抽取文字中...');
   try {
     const headers = state.token ? { Authorization: 'Bearer ' + state.token } : {};
-    const res = await fetch('/v1/editor/extract-text', { method: 'POST', headers, body: formData });
+    const res = await window.SrafSession.request('/v1/editor/extract-text', { method: 'POST', headers, body: formData });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || '文字擷取失敗');
     collectFormToSource();
@@ -246,10 +246,20 @@ function newDoc() {
 }
 
 async function logout(opts = {}) {
-  if (state.token && !opts.skipRemote) {
-    try { await api('/v1/auth/logout', {method:'POST'}); } catch (_) { /* local cleanup still applies */ }
+  const token = state.token;
+  state.token = ''; state.user = null;
+  const session = window.SrafSession;
+  session.clear(token);
+  $('headerLogoutBtn').classList.add('hidden');
+  $('app').classList.add('hidden');
+  $('editorReturnPanel').hidden = true;
+  if (token && !opts.skipRemote) {
+    try {
+      await session.request('/v1/auth/logout', {method:'POST', headers:{Authorization:'Bearer ' + token}});
+    } catch (_) { /* local cleanup still applies */ }
   }
-  state.token = ''; state.user = null; localStorage.removeItem('sra_editor_token'); $('headerLogoutBtn').classList.add('hidden'); location.reload();
+  session.forgetConsent();
+  location.reload();
 }
 function showPane(which) { $('formPane').classList.toggle('hidden', which !== 'form'); $('jsonPane').classList.toggle('hidden', which !== 'json'); $('formTabBtn').classList.toggle('active', which === 'form'); $('jsonTabBtn').classList.toggle('active', which === 'json'); }
 $('loginBtn').onclick = login; $('forgotPasswordBtn').onclick = forgotPassword; $('recoverPasswordBtn').onclick = recoverPassword; $('changePasswordBtn').onclick = changePassword; $('searchPrevBtn').onclick = () => { if (state.searchPage > 1) searchDocs(state.searchPage - 1); }; $('searchNextBtn').onclick = () => { if (state.searchHasMore) searchDocs(state.searchPage + 1); }; $('navNewDocBtn').onclick = () => { newDoc(); collapseMainNav(); }; $('registerBtn').onclick = register; $('searchBtn').onclick = () => searchDocs(1); $('saveBtn').onclick = saveDoc; $('saveAsNewBtn').onclick = saveAsNewDoc; $('formatBtn').onclick = formatJson; $('headerLogoutBtn').onclick = logout; $('refreshUsersBtn').onclick = refreshUsers; $('refreshStatsBtn').onclick = refreshUsageStats; $('extractTextBtn').onclick = uploadRawContentFile;

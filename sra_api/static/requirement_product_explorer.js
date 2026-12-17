@@ -52,7 +52,7 @@
   async function requestJson(path) {
     const token = $('authToken').value.trim();
     if (!token) throw new Error('missing_token');
-    const response = await fetch(path, {
+    const response = await (window.SrafSession?.request ?? fetch)(path, {
       method: 'GET', headers: {Authorization: 'Bearer ' + token},
       credentials: 'omit', cache: 'no-store', redirect: 'error'
     });

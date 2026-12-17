@@ -166,3 +166,5 @@
 - #813 capture disabled unused demo baseline before any independently authorized enablement, preserve before snapshot/import/config/member identities; no automatic run or activation from verification.
 
 - #813 optional strict unchanged-demo final verification binds baseline and checks stop/single run before/after artifact reads; fail on drift, no automatic retry or stop.
+
+- #852 Treat the deployment owner's reviewed local inventory attestations as the source of display labels. Match a source's immutable identifier and current stored definition digest, or match a package's exact active snapshot identity. Require an independent evidence reference and leave legacy names and unmatched revisions unknown. Classification grants no operational authority.

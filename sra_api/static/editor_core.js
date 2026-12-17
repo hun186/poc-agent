@@ -1,4 +1,4 @@
-const state = { token: localStorage.getItem('sra_editor_token') || '', user: null, source: null, formConfig: null, schema: null, latestHits: [], editorMode: 'new', loadedDocId: '', searchPage: 1, searchHasMore: false, activeNavRoot: '', auditRows: [], auditPage: 1, accountAuditRows: [], accountAuditPage: 1, usageStatsAuditRows: [], usageStatsAuditPage: 1, usageStatsSource: 'document', usageStatsView: 'mine', usageStatsUserOptions: [], usageStatsSelectedUsers: [], usageStatsClientHostOptions: [], usageStatsSelectedClientHosts: [], usersRows: [], usersPage: 1, usersRoleOptions: [] };
+const state = { token: '', user: null, source: null, formConfig: null, schema: null, latestHits: [], editorMode: 'new', loadedDocId: '', searchPage: 1, searchHasMore: false, activeNavRoot: '', auditRows: [], auditPage: 1, accountAuditRows: [], accountAuditPage: 1, usageStatsAuditRows: [], usageStatsAuditPage: 1, usageStatsSource: 'document', usageStatsView: 'mine', usageStatsUserOptions: [], usageStatsSelectedUsers: [], usageStatsClientHostOptions: [], usageStatsSelectedClientHosts: [], usersRows: [], usersPage: 1, usersRoleOptions: [] };
 const $ = (id) => document.getElementById(id);
 const esc = (v) => String(v ?? '').replace(/[&<>'"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[ch]));
 function formatApiError(data, fallback='') {
@@ -51,10 +51,14 @@ function arrayToCsv(value) { return Array.isArray(value) ? value.join(', ') : ''
 async function api(path, opts={}) {
   const headers = Object.assign({'Content-Type': 'application/json'}, opts.headers || {});
   if (state.token) headers.Authorization = 'Bearer ' + state.token;
-  const res = await fetch(path, Object.assign({}, opts, {headers}));
+  const res = await window.SrafSession.request(path, {...opts, headers});
   const text = await res.text();
   let data = {}; try { data = text ? JSON.parse(text) : {}; } catch { data = {detail: text}; }
-  if (!res.ok) throw new Error(formatApiError(data, res.statusText));
+  if (!res.ok) {
+    const error = new Error(formatApiError(data, res.statusText));
+    error.status = res.status;
+    throw error;
+  }
   return data;
 }
 function titleFromSource(src) {

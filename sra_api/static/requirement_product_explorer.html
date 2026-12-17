@@ -21,30 +21,18 @@
   <script src="/static/requirement_schedule_enable.js" defer></script>
   <script src="/static/requirement_schedule_maintenance.js" defer></script>
   <script src="/static/requirement_workspace.js" defer></script>
+  <script src="/static/sraf_web_session.js" defer></script>
   <script src="/static/report_jobs_auth.js" defer></script>
   <script src="/static/excel_global_nav.js?v=20261118-deep-links" defer></script>
 </head>
 <body>
   <main class="wrap">
     <header><div><h1>需求任務與執行紀錄</h1><p>查看情報要項、設定資料來源與報告排程，追蹤執行成果。</p></div><div class="sraf-header-account"><nav class="global-tree-nav" aria-label="全域功能導航"></nav><div class="sraf-session-identity"><span id="reportAuthUser" aria-live="polite">確認登入中…</span><button id="reportLogoutBtn" type="button" class="secondary" hidden>登出</button></div></div></header>
-    <section class="panel">
-      <h2>SRAF 統一帳號</h2>
-      <div id="reportLoginFields" hidden>
-        <div class="actions">
-          <div><label for="reportAuthUsername">SRAF 帳號</label><input id="reportAuthUsername" autocomplete="username" maxlength="128"></div>
-          <div><label for="reportAuthPassword">密碼</label><input id="reportAuthPassword" type="password" autocomplete="current-password"></div>
-          <button id="reportLoginBtn" type="button">登入</button>
-        </div>
-      </div>
-      <div id="reportHttpWarning" hidden role="alert">
-        此連線使用未加密的 HTTP（非本機）。建議使用 HTTPS；密碼與授權憑證可能被攔截。
-        <label class="sql-confirm" for="reportHttpConsent"><input id="reportHttpConsent" type="checkbox"> 我已了解風險，仍要透過此連線登入。</label>
-      </div>
-      <p class="hint" id="reportAuthStatus" role="status" aria-live="polite">正在確認登入狀態…</p>
-      <input id="authToken" type="password" hidden aria-hidden="true" tabindex="-1" autocomplete="off">
-      <p class="hint">沿用同一網址的既有 SRAF 登入，無須貼上 Token。所有權限由後端確認。</p>
-      <div class="actions"><button id="loadTasks" type="button">載入任務</button><span id="message" role="status" aria-live="polite">尚未查詢。</span></div>
-    </section>
+    <div class="session-notice">
+      <p class="hint" id="reportAuthStatus" role="status">正在確認登入狀態…</p>
+      <a id="reportLoginLink" href="/editor#requirement-product">前往 SRAF 登入</a>
+    </div>
+    <input id="authToken" type="hidden" autocomplete="off">
     <nav class="workspace-tabs" aria-label="需求管理工作區">
       <button id="workspaceSources" type="button" aria-pressed="true">1. 情報要項與來源</button>
       <button id="workspaceSetup" type="button" aria-pressed="false">2. 新增及設定來源</button>
@@ -55,7 +43,7 @@
     <div id="workspaceSourcesPanel">
       <section class="panel" aria-labelledby="sourceBrowserTitle">
         <h2 id="sourceBrowserTitle">情報要項包：條目總覽</h2>
-        <p class="hint">選擇要項包（SQL 或 Excel 等檔案來源），即可查看 SRAF 保存的最新有效快照及全部條目。這裡不是即時來源查詢；停用資料可另外查看。</p>
+        <p class="hint">選擇來源可查看已保存的要項。正式及測試標籤依部署管理員核對的證據顯示；證據不足時顯示「未知」。</p>
         <div class="actions">
           <button id="sourceBrowserLoad" type="button">重新讀取要項包清單</button>
           <button id="sourceBrowserSetupShortcut" type="button" class="secondary" hidden disabled>前往新增 SQL 來源</button>
@@ -69,6 +57,19 @@
           <option value="saved">有有效快照</option>
           <option value="missing">無有效快照</option>
         </select>
+        <label for="sourceBrowserOrigin">溯源標籤</label>
+        <select id="sourceBrowserOrigin">
+          <option value="">全部</option>
+          <option value="source:production">正式來源</option><option value="source:test">測試來源</option><option value="source:unknown">來源未知</option>
+          <option value="package:production">正式要項包</option><option value="package:test">測試要項包</option><option value="package:unknown">要項包未知</option>
+        </select>
+        <details id="sourceBrowserInventory" hidden>
+          <summary>查看來源與要項包管理表</summary>
+          <div class="scroll"><table>
+            <thead><tr><th>來源</th><th>類型</th><th>來源溯源</th><th>來源狀態</th><th>要項包</th><th>要項包溯源</th><th>匯入狀態</th></tr></thead>
+            <tbody id="sourceBrowserInventoryRows"></tbody>
+          </table></div>
+        </details>
         <label for="sourceBrowserSelect">選擇要項包／來源</label>
         <select id="sourceBrowserSelect"><option value="">請先讀取</option></select>
         <div class="actions">
@@ -131,22 +132,27 @@
     <div id="workspaceSetupPanel" hidden>
     <section class="panel" aria-labelledby="sqlWizardTitle">
       <h2 id="sqlWizardTitle">新增 SQL 情報要項包（引導設定）</h2>
-      <p class="hint">輸入要項包名稱，系統查核現況並引導下一步。沿用既有資料對應時填入其確切名稱；不必操作 ID 或雜湊。建立與匯入需 db_operator，核准及啟用需 superuser。</p>
+      <p class="hint">輸入要項包名稱。已有來源時沿用它所綁定的資料對應。建立與匯入需 db_operator，核准及啟用需 superuser。</p>
       <label for="sqlWizardName">要項包／來源名稱</label>
-      <input id="sqlWizardName" maxlength="240" autocomplete="off" placeholder="例如：SRAF SQL Demo 測試要項包">
-      <details><summary>資料來源及既有對應設定</summary>
-        <label for="sqlWizardProfile">沿用既有資料對應名稱（選填；空白將使用要項包名稱加上「資料對應」）</label>
-        <input id="sqlWizardProfile" maxlength="240" autocomplete="off" placeholder="例如：SRAF SQL Demo Profile">
-        <label for="sqlWizardConnection">伺服器已設定連線參照</label><input id="sqlWizardConnection" maxlength="128" value="requirement_upstream" autocomplete="off">
-        <label for="sqlWizardQuery">已審查查詢參照</label><input id="sqlWizardQuery" maxlength="128" value="requirement_upstream_all" autocomplete="off">
-        <p class="hint">這些只是具名參照，不代表伺服器已成功連線。不輸入 SQL 帳密或任意查詢。</p>
+      <input id="sqlWizardName" maxlength="240" autocomplete="off" placeholder="輸入既有或新的要項包名稱">
+      <label for="sqlWizardProfile">資料對應（Profile）</label>
+      <select id="sqlWizardProfile"><option value="">依來源自動查找</option></select>
+      <p id="sqlWizardProfileStatus" class="hint" role="status">登入後讀取既有資料對應。</p>
+      <details><summary>進階連線及查詢參照</summary>
+        <label for="sqlWizardConnection">伺服器已設定連線參照</label><input id="sqlWizardConnection" maxlength="128" placeholder="requirement_upstream" autocomplete="off">
+        <label for="sqlWizardQuery">已審查查詢參照</label><input id="sqlWizardQuery" maxlength="128" placeholder="requirement_upstream_all" autocomplete="off">
+        <p class="hint">留白時沿用既有來源的參照，新來源則使用欄位提示中的預設參照。請勿輸入 SQL 帳密或任意查詢。</p>
       </details>
       <div class="actions"><button id="sqlWizardInspect" type="button">查核設定進度</button><button id="sqlWizardNext" type="button" disabled>下一步</button></div>
       <p id="sqlWizardStatus" role="status" aria-live="polite">尚未查核。</p>
       <p id="sqlWizardProgress" class="hint"></p>
+      <div id="sqlWizardDone" class="actions" hidden>
+        <button id="sqlWizardOpenPackage" type="button">回到要項列表</button>
+        <button id="sqlWizardOpenSchedules" type="button" class="secondary">前往報告排程</button>
+      </div>
       <div id="sqlWizardMapping" hidden>
-        <h3>標準資料欄位對應</h3>
-        <div class="scroll"><table><thead><tr><th>情報欄位</th><th>SQL 欄位</th><th>必填</th></tr></thead><tbody id="sqlWizardMappingRows"></tbody></table></div>
+        <h3 id="sqlWizardMappingTitle">標準資料欄位對應</h3>
+        <div class="scroll"><table><thead><tr><th>情報欄位</th><th>SQL 欄位</th><th>必填</th><th>資料類型</th></tr></thead><tbody id="sqlWizardMappingRows"></tbody></table></div>
         <details><summary>實際映射與版本核對資訊</summary><pre id="sqlWizardDetails" class="preview-diagnostics"></pre></details>
       </div>
       <div id="sqlWizardPreview" hidden>
@@ -343,6 +349,7 @@
     </section>
     </div>
     <div id="workspaceRunsPanel" hidden>
+      <div class="actions"><button id="loadTasks" type="button">重新整理任務</button><span id="message" role="status">尚未查詢。</span></div>
     <section class="panel">
       <h2>任務</h2>
       <div class="scroll"><table><thead><tr><th>任務</th><th>類型／狀態</th><th>排程</th><th>下一次執行</th><th>操作</th></tr></thead><tbody id="taskRows"></tbody></table></div>
