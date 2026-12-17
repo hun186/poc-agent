@@ -131,5 +131,22 @@ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../sra_api/static/requir
  assert.equal($('sourceBrowserDetails').hidden,true);
  assert.equal($('sourceBrowserItems').hidden,true);assert.equal($('sourceBrowserRows').children.length,0);
  assert.equal($('sourceBrowserSnapshot').value,'');assert.equal(shortcut.disabled,true);
+ // Successful reads with no matching SQL are distinct from filtered or failed reads.
+ $('authToken').value='fixture';$('authToken').events.input();
+ responses['/v1/requirement-sources']={items:[{source_id:'excel',source_type:'manual_upload',enabled:true}]};
+ responses['/v1/requirement-sets']={items:[]};
+ $('sourceBrowserType').value='sql_query';
+ await $('sourceBrowserLoad').events.click();
+ assert.match(statusText(),/沒有已註冊 SQL 來源/);
+ const setup=$('sourceBrowserSetupShortcut');
+ assert.equal(setup.disabled,false);
+ start=calls.length;setup.events.click();
+ assert.equal($('workspaceSetupPanel').hidden,false);assert.equal(calls.length,start);
+ responses['/v1/requirement-sources']={items:[{source_id:'off',source_type:'sql_query',enabled:false}]};
+ await $('sourceBrowserLoad').events.click();
+ assert.match(statusText(),/調整來源類型/);assert.equal(setup.disabled,true);
+ responses['/v1/requirement-sources']=undefined;
+ await $('sourceBrowserLoad').events.click();
+ assert.match(statusText(),/尚不能確認/);assert.equal(setup.disabled,true);
  console.log('Requirement workspace: PASS');
 })().catch(e=>{console.error(e);process.exitCode=1;});

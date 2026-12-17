@@ -45,6 +45,9 @@
     const empty=document.createElement('option');empty.value='';empty.textContent='請選擇來源';select.appendChild(empty);
     const kind=$('sourceBrowserType').value, snapshot=$('sourceBrowserSnapshot').value;
     const rows=sources.filter(x=>($('sourceBrowserAll').checked||x.enabled===true)&&(!kind||kind===x.source_type));
+    const sqlCount=sources.filter(x=>x.source_type==='sql_query').length;
+    const setup=$('sourceBrowserSetupShortcut');
+    setup.hidden=setup.disabled=!(loadedToken && token()===loadedToken && !sqlCount && (!kind||kind==='sql_query'));
     let visible = 0;
     for(const x of rows){
       const set=packages.find(s=>s.source_id===x.source_id);
@@ -58,7 +61,13 @@
       select.appendChild(option);
     }
     select.value='';selectionControls();
-    note('顯示 '+visible+' / '+sources.length+' 筆來源／要項包。啟用狀態與快照可用性依清單讀取時的資料顯示。');
+    if(!loadedToken)return;
+    if(!visible)empty.textContent='尚無符合條件的來源';
+    const summary='顯示 '+visible+' / '+sources.length+' 筆來源／要項包（SQL '+sqlCount+' 筆）。';
+    if(!visible && !sources.length)note(summary+' 目前清單沒有已註冊來源；請先新增及設定來源。');
+    else if(!visible && kind==='sql_query' && !sqlCount)note(summary+' 目前清單沒有已註冊 SQL 來源；SQL 資料表存在不代表已註冊。請先新增及設定來源。');
+    else if(!visible)note(summary+' 請調整來源類型、匯入狀態或顯示停用及狀態未知的來源。');
+    else note(summary+' 啟用狀態與快照可用性依清單讀取時的資料顯示。');
   }
   function reset() {
     generation++;sources=[];packages=[];loadedToken='';$('sourceBrowserAll').checked=false;$('sourceBrowserType').value='';
@@ -67,7 +76,7 @@
   }
   async function get(path,t) {
     const res=await fetch(path,{method:'GET',headers:{Authorization:'Bearer '+t},credentials:'omit',cache:'no-store',redirect:'error'});
-    if(!res.ok)throw Error('request_failed');return res.json();
+    if(!res.ok){const error=Error('request_failed');error.status=res.status;throw error;}return res.json();
   }
   const current=(g,t)=>g===generation&&t===token();
   function validList(value,key) {
@@ -89,7 +98,7 @@
       const setList=validList(await get('/v1/requirement-sets',t),'requirement_set_id');
       if(!current(g,t))return;
       sources=sourceList;packages=setList;loadedToken=t;filter();
-    }catch(_){if(current(g,t))note('無法讀取來源清單。');}
+    }catch(error){if(current(g,t))note(error.status===401?'登入已失效，請重新登入。':error.status===403?'目前帳號無權讀取來源或要項集合。':'無法讀取來源清單，尚不能確認有無 SQL 來源。');}
   }
   function details(fields) {
     const target=$('sourceBrowserDetails');target.replaceChildren();
@@ -219,6 +228,9 @@
     }
   }
   $('sourceBrowserLoad').addEventListener('click',load);
+  $('sourceBrowserSetupShortcut').addEventListener('click',()=>{
+    if(loadedToken && token()===loadedToken && !$('sourceBrowserSetupShortcut').disabled)show('Setup');
+  });
   for (const id of ['sourceBrowserAll', 'sourceBrowserType', 'sourceBrowserSnapshot']) {
     $(id).addEventListener('change', () => { if (loadedToken) filter(); });
   }
