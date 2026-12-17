@@ -35,6 +35,41 @@ fcntl = importlib.import_module("fcntl") if importlib.util.find_spec("fcntl") is
 msvcrt = importlib.import_module("msvcrt") if importlib.util.find_spec("msvcrt") is not None else None
 
 CANONICAL_SOURCE_SHA256 = "fa5171dce02630ace09b042be3b490995bdedf0152bf9b61af30ba1fe682843d"
+# The November deadline correction retained the original source timestamps.
+# Preserve the successfully exercised December v3 namespace for these exact
+# reviewed inputs; do not change this historical alias when the pin advances.
+_REVIEWED_V3_SOURCE_SHA256 = "fa5171dce02630ace09b042be3b490995bdedf0152bf9b61af30ba1fe682843d"
+_REVIEWED_V2_PROFILE_DOCUMENT_SHA256 = "fd4fc5b851b6e455e264d088c0bcc1e931452814f5c63ae4dced7b84c5e4935f"
+
+
+def fixture_names_for_version(source_sha256: str | None, profile_sha256: str) -> tuple[str, str, str]:
+    """Stable names for a pinned workbook and mapping document, never per run.
+
+    Unpinned custom workbooks retain the legacy defaults. Explicit operator
+    overrides remain authoritative, and all persisted identity/preview guards
+    still apply. A matching name alone is not proof of fixture ownership.
+    """
+    prefix = "SRA Requirement Operator E2E "
+    if source_sha256 is None:
+        return tuple(prefix + name + " v2" for name in ("Profile", "Source", "Schedule"))
+    if not all(re.fullmatch(r"[0-9a-f]{64}", value) for value in (source_sha256, profile_sha256)):
+        raise HarnessFailure("configuration_error", stage="CONFIG_PREFLIGHT", exit_code=ExitCode.PREFLIGHT)
+    profile_suffix = (
+        "v2" if profile_sha256 == _REVIEWED_V2_PROFILE_DOCUMENT_SHA256
+        else "sha256-" + profile_sha256
+    )
+    if (source_sha256, profile_sha256) == (_REVIEWED_V3_SOURCE_SHA256, _REVIEWED_V2_PROFILE_DOCUMENT_SHA256):
+        pair_suffix = "v3"
+    else:
+        pair_suffix = "sha256-" + hashlib.sha256(
+            (source_sha256 + ":" + profile_sha256).encode("ascii")
+        ).hexdigest()
+    return (
+        prefix + "Profile " + profile_suffix,
+        prefix + "Source " + pair_suffix,
+        prefix + "Schedule " + pair_suffix,
+    )
+
 
 
 class StageStatus(StrEnum):
@@ -109,11 +144,14 @@ class E2EConfig:
     remote_timeout_seconds: int = 1800
     reconcile_timeout_seconds: int = 180
     exit_code_for_failure: ExitCode = ExitCode.PREFLIGHT
+    fixture_profile_document_sha256: str | None = None
 
     @classmethod
     def from_environment(
         cls, env: dict[str, str], mode: str = "local",
         *, production_artifact_root: Path | str | None = None,
+        canonical_input: bool = True,
+        fixture_profile_document_sha256: str = _REVIEWED_V2_PROFILE_DOCUMENT_SHA256,
     ) -> "E2EConfig":
         def required(name: str) -> str:
             value = (env.get(name) or "").strip()
@@ -151,16 +189,22 @@ class E2EConfig:
         elif artifact_value:
             artifact_root = Path(artifact_value)
         runtime_sha = optional_sha("SRA_E2E_EXPECTED_RUNTIME_SHA", 40)
+        expected_source_sha = optional_sha("SRA_E2E_EXPECTED_SOURCE_SHA", 64)
+        profile_name, source_name, schedule_name = fixture_names_for_version(
+            CANONICAL_SOURCE_SHA256 if canonical_input else expected_source_sha,
+            fixture_profile_document_sha256,
+        )
         return cls(
             mode=mode,
             base_url=(env.get("SRA_E2E_BASE_URL") or "http://127.0.0.1:9002").rstrip("/"),
             model=required("SRA_E2E_MODEL"), artifact_root=artifact_root,
             token=token, username=username, password=password,
             output_dir=Path(env.get("SRA_E2E_OUTPUT_DIR") or "operator_e2e/output/requirement_e2e"),
-            profile_name=env.get("SRA_E2E_PROFILE_NAME") or "SRA Requirement Operator E2E Profile v2",
-            source_name=env.get("SRA_E2E_SOURCE_NAME") or "SRA Requirement Operator E2E Source v2",
-            schedule_name=env.get("SRA_E2E_SCHEDULE_NAME") or "SRA Requirement Operator E2E Schedule v2",
-            expected_source_sha=optional_sha("SRA_E2E_EXPECTED_SOURCE_SHA", 64),
+            profile_name=env.get("SRA_E2E_PROFILE_NAME") or profile_name,
+            source_name=env.get("SRA_E2E_SOURCE_NAME") or source_name,
+            schedule_name=env.get("SRA_E2E_SCHEDULE_NAME") or schedule_name,
+            expected_source_sha=expected_source_sha,
+            fixture_profile_document_sha256=fixture_profile_document_sha256,
             expected_runtime_sha=runtime_sha,
             api_log_path=Path(env.get("SRA_E2E_API_LOG_PATH") or "SRA-API_output.txt"),
             schedule_log_path=Path(env.get("SRA_E2E_SCHEDULE_LOG_PATH") or "SRA-ScheduleWorker_output.txt"),
@@ -283,6 +327,39 @@ def recover_ambiguous_write(reread: Callable[[], list[dict[str, Any]]]):
     winners = reread()
     if len(winners) > 1: raise HarnessFailure("ambiguous_write")
     return winners[0] if winners else None
+
+
+_PREVIEW_DIAGNOSTIC_CODES = frozenset({
+    "profile_invalid", "mapping_ambiguous_column", "mapping_missing_required_column",
+    "mapping_missing_required_value", "datetime_parse_error", "type_conversion_error",
+    "duplicate_external_item_id", "stale_source_version", "source_version_anomaly",
+})
+_PREVIEW_CLASSIFICATIONS = ("new", "stale", "anomaly", "unchanged", "provenance_only", "changed", "removal_candidate")
+
+
+def preview_failure_evidence(value: dict[str, Any]) -> dict[str, Any]:
+    """Only known labels and aggregate counts; never echo raw row data or error text."""
+    def count(item: Any) -> int | None:
+        return item if type(item) is int and item >= 0 else None
+
+    evidence = {
+        key: count(value.get(key))
+        for key in ("row_count", "accepted_count", "rejected_count", "expired_count")
+    }
+    evidence["has_errors"] = value.get("has_errors") if type(value.get("has_errors")) is bool else None
+    counts = value.get("counts")
+    evidence["counts"] = {
+        key: count(counts[key]) for key in _PREVIEW_CLASSIFICATIONS if key in counts
+    } if isinstance(counts, dict) else {}
+    codes: dict[str, int] = {}
+    diagnostics = value.get("diagnostics")
+    if isinstance(diagnostics, list):
+        for item in diagnostics:
+            code = item.get("code") if isinstance(item, dict) else None
+            safe_code = code if isinstance(code, str) and code in _PREVIEW_DIAGNOSTIC_CODES else "other"
+            codes[safe_code] = codes.get(safe_code, 0) + 1
+    evidence["diagnostic_codes"] = codes
+    return evidence
 
 
 def validate_preview(value: dict[str, Any]) -> None:
