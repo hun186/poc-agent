@@ -125,6 +125,34 @@ def review_sql_profile_version(profile_id: str, profile_version_id: str,
         raise _sql_profile_review_error(exc) from exc
 
 
+@router.get("/v1/requirement-import-profiles/{profile_id}/versions/{profile_version_id}/active-mapping")
+def read_active_sql_mapping(profile_id: str, profile_version_id: str, response: Response,
+                            service=Depends(requirement_service),
+                            user: AuthUser = Depends(require_db_operator)):
+    """Operator read of an enabled, approved active SQL mapping only."""
+    try:
+        profile = service.store.get_profile(profile_id)
+        if (profile["profile_id"] != profile_id or profile["enabled"] is not True
+                or profile["active_version_id"] != profile_version_id):
+            raise ValueError("sql_profile_review_ineligible")
+        version = service.store.get_profile_version(profile_version_id)
+        if (version["profile_id"] != profile_id or version["profile_version_id"] != profile_version_id
+                or version["status"] != "approved"):
+            raise ValueError("sql_profile_review_ineligible")
+        document = reviewed_sql_profile_document(version["profile"], version["profile_sha256"])
+        # Reobserve the active pointer after the independent version read.
+        latest = service.store.get_profile(profile_id)
+        if (latest["profile_id"] != profile_id or latest["enabled"] is not True
+                or latest["active_version_id"] != profile_version_id):
+            raise ValueError("sql_profile_review_changed")
+        response.headers["Cache-Control"] = "no-store"
+        return {"profile_id": profile_id, "profile_version_id": profile_version_id,
+                "version_number": version["version_number"], "profile_sha256": version["profile_sha256"],
+                "status": version["status"], "profile": document}
+    except Exception as exc:
+        raise _sql_profile_review_error(exc) from exc
+
+
 @router.post("/v1/requirement-import-profiles/{profile_id}/versions/{profile_version_id}/approve-reviewed")
 def approve_reviewed_sql_profile_version(profile_id: str, profile_version_id: str,
                                          payload: ReviewedSqlProfileApprovalBody,

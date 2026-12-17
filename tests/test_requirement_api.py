@@ -274,3 +274,45 @@ def test_live_sql_preview_requires_operator_and_redacts_errors(monkeypatch):
     result = client.get(path)
     assert result.status_code == 500 and result.json() == {"detail": {"code": "sql_preview_failed"}}
     assert "secret" not in result.text and "hidden" not in result.text
+
+
+def test_active_sql_mapping_operator_read_is_limited_to_enabled_approved_identity(monkeypatch):
+    from data_ingestion.requirements.hashing import canonical_sha256
+    value = app("db_operator")
+    store = value.dependency_overrides[requirement_service]().store
+    p = store.create_profile("p", "", "admin")
+    pid = p["profile_id"]
+    version = store.create_profile_version(pid, sample_profile("sql_rows"), "admin")
+    vid = version["profile_version_id"]
+    version["profile_sha256"] = canonical_sha256(version["profile"].model_dump(mode="json"))
+    path = f"/v1/requirement-import-profiles/{pid}/versions/{vid}"
+    client = TestClient(value)
+    assert TestClient(app("data_reader")).get(path + "/active-mapping").status_code == 403
+    assert client.get(path + "/review").status_code == 403
+    assert client.get(path + "/active-mapping").status_code == 409
+    store.approve_profile_version(pid, 1, "admin")
+    assert client.get(path + "/active-mapping").status_code == 409
+    store.patch_profile(pid, "admin", enabled=True)
+    result = client.get(path + "/active-mapping")
+    assert result.status_code == 200
+    assert result.headers["cache-control"] == "no-store"
+    assert result.json()["profile"] == version["profile"].model_dump(mode="json")
+    assert result.json()["status"] == "approved"
+    assert client.post(path + "/enable-reviewed", json={"profile_sha256": version["profile_sha256"]}).status_code == 403
+    assert client.post(path + "/approve-reviewed", json={"profile_sha256": version["profile_sha256"]}).status_code == 403
+    version["status"] = "draft"
+    assert client.get(path + "/active-mapping").status_code == 409
+    version["status"] = "approved"
+    version["profile_sha256"] = "c" * 64
+    assert client.get(path + "/active-mapping").status_code == 409
+    version["profile_sha256"] = canonical_sha256(version["profile"].model_dump(mode="json"))
+    original = store.get_profile
+    reads = []
+    def drifting(profile_id):
+        reads.append(profile_id)
+        result = dict(original(profile_id))
+        if len(reads) == 2:
+            result["active_version_id"] = "other"
+        return result
+    monkeypatch.setattr(store, "get_profile", drifting)
+    assert client.get(path + "/active-mapping").status_code == 409

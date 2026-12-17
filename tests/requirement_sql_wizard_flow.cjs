@@ -6,7 +6,7 @@ const canonical={...template,worksheet:null,mapping:Object.fromEntries(Object.en
 const digest='a'.repeat(64),profilePath='/v1/requirement-import-profiles',sourcePath='/v1/requirement-sources',setPath='/v1/requirement-sets';
 function node(){return {value:'',textContent:'',hidden:false,disabled:false,children:[],handlers:{},replaceChildren(){this.children=[];},appendChild(x){this.children.push(x);},addEventListener(k,f){this.handlers[k]=f;}};}
 const nodes={},$=id=>nodes[id]??(nodes[id]=node()),calls=[],events={};
-let profile={profile_id:'p',name:'Existing Demo Profile',enabled:false,active_version_id:null,versions:[]},source=null,set=null,consent=true,lost=false,ambiguous=false,badMapping=false,truncated=false;
+let profile={profile_id:'p',name:'Existing Demo Profile',enabled:false,active_version_id:null,versions:[]},source=null,set=null,consent=true,lost=false,ambiguous=false,badMapping=false,truncated=false,operator=false;
 const version={profile_id:'p',profile_version_id:'v',profile_sha256:digest,version_number:1,status:'draft',format:'sql_rows',source_mode:'authoritative_snapshot'};
 const config={connection_ref:'requirement_upstream',query_ref:'requirement_upstream_all'};
 const preview={source_id:'s',profile_version_id:'v',profile_sha256:digest,source_sha256:'b'.repeat(64),source_config_sha256:'c'.repeat(64),row_count:1,accepted_count:1,rejected_count:0,has_errors:false,classifications:[{external_item_id:'1',classification:'new'}],sql_content_preview:{returned_count:1,truncated:false,items:[{external_item_id:'1',title:'<title>',prompt_content:'<body>'}]}};
@@ -14,11 +14,13 @@ function clone(x){return JSON.parse(JSON.stringify(x));}
 async function fetch(url,options){
   const method=options.method,body=options.body?JSON.parse(options.body):null;calls.push({url,method,body});
   assert.equal(options.credentials,'omit');assert.equal(options.cache,'no-store');assert.equal(options.redirect,'error');
+  if(operator && (url.endsWith('/review')||url.endsWith('/enable-review')||url.endsWith('/enable-reviewed')||url.endsWith('/approve-reviewed')))return {ok:false,status:403};
   let r;
   if(url===profilePath&&method==='GET')r={items:ambiguous?[profile,{...profile,profile_id:'other'}]:[profile]};
   else if(url===profilePath+'/p'&&method==='GET')r=profile;
   else if(url===profilePath+'/p/versions'&&method==='POST'){assert.deepEqual(body.profile,template);profile.versions=[{...version}];r=profile.versions[0];}
   else if(url===profilePath+'/p/versions/v/review'&&method==='GET')r={...profile.versions[0],profile:badMapping?{...canonical,source_timezone:'UTC'}:canonical};
+  else if(url===profilePath+'/p/versions/v/active-mapping'&&method==='GET'){assert.equal(profile.enabled,true);assert.equal(profile.active_version_id,'v');r={...profile.versions[0],profile:canonical};}
   else if(url===profilePath+'/p/versions/v/approve-reviewed'&&method==='POST'){assert.deepEqual(body,{profile_sha256:digest});profile.versions[0].status='approved';profile.active_version_id='v';r={...profile.versions[0],active_version_id:'v',enabled:false};}
   else if(url===profilePath+'/p/versions/v/enable-reviewed'&&method==='POST'){profile.enabled=true;r={...profile.versions[0],active_version_id:'v',enabled:true};}
   else if(url===sourcePath&&method==='GET')r={items:source?[source]:[]};
@@ -47,9 +49,12 @@ const inspect=()=>fire('sqlWizardInspect');
   badMapping=true;await inspect();assert.equal($('sqlWizardNext').disabled,true);
   badMapping=false;await inspect();await next();assert.equal($('sqlWizardNext').textContent,'確認並啟用資料對應');
   await next();assert.equal($('sqlWizardNext').textContent,'建立 SQL 來源');
+  operator=true;await inspect();assert.equal($('sqlWizardNext').textContent,'建立 SQL 來源');
   lost=true;await next();assert.equal($('sqlWizardNext').disabled,true);n=calls.length;await next();assert.equal(calls.length,n);
-  await inspect();assert.equal($('sqlWizardNext').textContent,'確認並啟用 SQL 來源');
+  await inspect();assert.match($('sqlWizardStatus').textContent,/權限不足/);assert.equal($('sqlWizardNext').disabled,true);
+  operator=false;await inspect();assert.equal($('sqlWizardNext').textContent,'確認並啟用 SQL 來源');
   await next();assert.equal($('sqlWizardNext').textContent,'讀取並預覽 SQL');
+  operator=true;await inspect();assert.equal($('sqlWizardNext').textContent,'讀取並預覽 SQL');
   truncated=true;await next();assert.equal($('sqlWizardNext').disabled,true);assert.match($('sqlWizardStatus').textContent,/不完整/);
   truncated=false;await inspect();await next();assert.equal($('sqlWizardNext').textContent,'確認並匯入要項包');
   assert.equal($('sqlWizardRows').children[0].children[2].textContent,'<body>');

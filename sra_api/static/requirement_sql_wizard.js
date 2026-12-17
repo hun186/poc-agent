@@ -186,7 +186,7 @@
        !Number.isSafeInteger(version.version_number)||version.version_number<1||
        (expected.version&&version.profile_version_id!==expected.version))fail('mapping');
     const vp=pp+'/versions/'+encodeURIComponent(version.profile_version_id);
-    const review=await request(ctx,vp+'/review');
+    const review=await request(ctx,vp+(detail.enabled?'/active-mapping':'/review'));
     confirmedMapping(review,version,detail);
     const bound={profile:pid,version:version.profile_version_id};
     if(!detail.enabled){
