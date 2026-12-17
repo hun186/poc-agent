@@ -29,6 +29,7 @@ from operator_e2e.requirement_e2e_support import (
     atomic_write_text, bounded_log_tail, classify_new_batch, has_usable_requirement_process_configuration,
     load_e2e_environment, redact, result_document, terminal_failure,
     validate_live_platform, validate_next_run, validate_preview, validate_remote_items,
+    preview_failure_evidence,
     validate_terminal,
 )
 from operator_e2e.requirement_e2e_evidence import LocalDeploymentEvidenceProvider, RemoteDeploymentEvidenceProvider
@@ -310,7 +311,15 @@ class Harness:
     def import_requirements(self, source, version):
         data = self.excel.read_bytes(); files = {"file": (self.excel.name, data, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")}
         preview = self.api.post(f"/v1/requirement-sources/{source['source_id']}/preview?profile_version_id={version['profile_version_id']}", files=files, timeout=60)
-        validate_preview(preview); self.pass_stage("REQUIREMENT_PREVIEW", accepted_count=3, rejected_count=0)
+        try:
+            validate_preview(preview)
+        except HarnessFailure:
+            evidence = preview_failure_evidence(preview)
+            stage = next(item for item in self.result["stages"] if item["name"] == "REQUIREMENT_PREVIEW")
+            stage.update(status=StageStatus.FAIL, evidence=evidence)
+            self.log("FAIL REQUIREMENT_PREVIEW", **evidence)
+            raise
+        self.pass_stage("REQUIREMENT_PREVIEW", accepted_count=3, rejected_count=0)
         source_sets_before = [item for item in self.api.get("/v1/requirement-sets")["items"] if item.get("source_id") == source["source_id"]]
         snapshot_ids_before = {
             snap.get("snapshot_id")
@@ -524,6 +533,9 @@ class Harness:
         )
         self.pass_stage("RUNTIME_WORKERS", workers=deployment_evidence["workers"])
         profile_doc = json.loads(PROFILE_PATH.read_text(encoding="utf-8"))
+        expected_profile = getattr(self.config, "fixture_profile_document_sha256", None)
+        if expected_profile and canonical_sha256(profile_doc) != expected_profile:
+            self.fail("fixture_drift", "FIXTURE_PROFILE")
         profile, version = self.ensure_profile(profile_doc); self.pass_stage("FIXTURE_PROFILE")
         source = self.ensure_source(profile["profile_id"]); self.pass_stage("FIXTURE_SOURCE")
         reqset, items = self.import_requirements(source, version)
@@ -706,6 +718,10 @@ def main(argv=None) -> int:
         evidence_output = (args.output_dir or Path(env.get("SRA_E2E_OUTPUT_DIR") or "operator_e2e/output/requirement_e2e")) / run_id
         config = E2EConfig.from_environment(
             env, args.mode, production_artifact_root=production_artifact_root,
+            canonical_input=args.excel.resolve() == DEFAULT_EXCEL.resolve(),
+            fixture_profile_document_sha256=canonical_sha256(
+                json.loads(PROFILE_PATH.read_text(encoding="utf-8"))
+            ),
         )
         if args.output_dir: config = E2EConfig(**{**config.__dict__, "output_dir": args.output_dir})
         evidence_output = config.output_dir / run_id

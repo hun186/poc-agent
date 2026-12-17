@@ -1064,3 +1064,70 @@ def test_import_ambiguous_write_ignores_historical_matching_snapshots(tmp_path):
     assert harness.result["requirement_import"]["import_run_id"] == "new-import-run"
     assert harness.api.import_post_count == 1
     assert len(items) == 3
+
+
+def test_reviewed_fixture_namespace_is_stable_and_reuses_operator_v3():
+    from data_ingestion.requirements.hashing import canonical_sha256
+    from operator_e2e.requirement_e2e_support import (
+        CANONICAL_SOURCE_SHA256, fixture_names_for_version,
+    )
+    from operator_e2e.test_requirement_schedule_e2e import PROFILE_PATH
+    profile_sha = canonical_sha256(json.loads(PROFILE_PATH.read_text(encoding="utf-8")))
+    expected = (
+        "SRA Requirement Operator E2E Profile v2",
+        "SRA Requirement Operator E2E Source v3",
+        "SRA Requirement Operator E2E Schedule v3",
+    )
+    assert fixture_names_for_version(CANONICAL_SOURCE_SHA256, profile_sha) == expected
+    env = {"SRA_E2E_MODEL": "m", "SRA_E2E_EDITOR_TOKEN": "test-token"}
+    config = E2EConfig.from_environment(env, "remote", fixture_profile_document_sha256=profile_sha)
+    assert (config.profile_name, config.source_name, config.schedule_name) == expected
+    changed = fixture_names_for_version("b" * 64, profile_sha)
+    assert changed == fixture_names_for_version("b" * 64, profile_sha)
+    assert changed[0] == expected[0] and changed[1] != expected[1] and changed[2] != expected[2]
+    changed_profile = fixture_names_for_version(CANONICAL_SOURCE_SHA256, "c" * 64)
+    assert all(a != b for a, b in zip(changed_profile, expected))
+    explicit = E2EConfig.from_environment({
+        **env, "SRA_E2E_SOURCE_NAME": "explicit-source", "SRA_E2E_SCHEDULE_NAME": "explicit-schedule",
+    }, "remote")
+    assert (explicit.source_name, explicit.schedule_name) == ("explicit-source", "explicit-schedule")
+    custom = E2EConfig.from_environment({
+        **env, "SRA_E2E_EXPECTED_SOURCE_SHA": "b" * 64,
+    }, "remote", canonical_input=False, fixture_profile_document_sha256=profile_sha)
+    assert (custom.profile_name, custom.source_name, custom.schedule_name) == changed
+    legacy = E2EConfig.from_environment(env, "remote", canonical_input=False)
+    assert legacy.source_name.endswith(" v2") and legacy.schedule_name.endswith(" v2")
+
+
+def test_preview_anomaly_records_sanitized_failure_before_import(tmp_path, capsys):
+    from operator_e2e.test_requirement_schedule_e2e import Harness
+    workbook = tmp_path / "test.xlsx"
+    workbook.write_bytes(b"test")
+    harness = Harness(
+        SimpleNamespace(output_dir=tmp_path, token=None, password=None),
+        workbook, "run", result_document("run"),
+    )
+    calls = []
+    def post(path, **kwargs):
+        calls.append(path)
+        return {
+            "row_count": 3, "accepted_count": 3, "rejected_count": 3,
+            "expired_count": 0, "has_errors": True,
+            "counts": {"anomaly": 3, "private classification": 42},
+            "diagnostics": [
+                {"code": "source_version_anomaly", "message": "private row text"},
+                {"code": "source_version_anomaly", "external_item_id": "private identifier"},
+                {"code": "private unexpected text"},
+            ],
+        }
+    harness.api = SimpleNamespace(post=post)
+    with pytest.raises(HarnessFailure, match="preview_rejected"):
+        harness.import_requirements({"source_id": "source"}, {"profile_version_id": "version"})
+    assert len(calls) == 1 and "/preview?" in calls[0]
+    stage = next(item for item in harness.result["stages"] if item["name"] == "REQUIREMENT_PREVIEW")
+    assert stage["status"] == StageStatus.FAIL
+    assert stage["evidence"]["counts"] == {"anomaly": 3}
+    assert stage["evidence"]["diagnostic_codes"] == {"source_version_anomaly": 2, "other": 1}
+    output = capsys.readouterr().out
+    assert "FAIL REQUIREMENT_PREVIEW" in output and "source_version_anomaly" in output
+    assert "private" not in output and "private" not in json.dumps(stage["evidence"])

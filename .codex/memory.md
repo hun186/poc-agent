@@ -144,3 +144,5 @@
 - #846 merged fbcd3a805951016158d7ffeb994efd0bd8ea3e75. Guided first import, snapshot filter and expandable setup passed 6/6 Hosted workflows, 8/8 checks and formal review on the exact head (issue #813 receipt 7768115086).
 
 - #813 source inventory now checks a fresh Set and shows one observed schedule via scoped GET, preferring enabled links. Empty and unconfirmed states are distinct. Local verification passed 808 Product/OFF-0 tests and fixture-driven Chromium. Actual SQL, H100 and Word E2E remain pending.
+
+- 2026-12-17 operator XLSX v3 functional E2E PASS: 3/3 reports, DOCX/SHA256, source VERIFIED; formal deployment not established. v2 preview had 3 source_version_anomaly diagnostics. Candidate stable pinned fixture names and sanitized failure evidence; no guard weakening or historical mutations. Hosted regression/review pending; SQL live, UI origin/archive and preview count semantics remain open.

@@ -92,6 +92,33 @@ The harness still validates the exact pinned XLSX SHA and all three canonical de
 
 **This is not FULL_LIVE or release acceptance.** The source workbook hash is distinct from runtime provenance and from an independently trusted release package signature. The current deployment provenance must be rebuilt against a separately reviewed release/source commit, with an out-of-band trusted digest and complete package inventory, **before** any formal `--verification release` acceptance; do not self-pin the current checkout, weaken provenance, or repair preexisting durable Requirement sets automatically.
 
+### Fixture namespace lifecycle and preview failure evidence
+
+The November 2026 deadline correction preserved source timestamps, so importing
+the corrected workbook into a historical v2 source can legitimately return
+`source_version_anomaly`. The operator's 2026-12-17 v3 isolated functional run
+completed three reports, with DOCX integrity and SHA256 checks passing; formal
+deployment acceptance was not established.
+
+Default fixture names now select the reviewed current workbook and mapping
+document pair: Profile v2, Source v3, Schedule v3. Future pinned workbook or
+mapping changes select stable digest-derived names; unchanged pairs reuse their
+namespace, not a new source per invocation. The source pin is validated before
+network activity, the mapping document is checked again before fixture writes,
+and the existing persisted profile/source/schedule drift and preview guards
+remain authoritative. No automatic fallback to a fresh namespace after a
+conflict, and no deletion or rewrite of historical data. The explicit
+`SRA_E2E_PROFILE_NAME`, `SRA_E2E_SOURCE_NAME`, and `SRA_E2E_SCHEDULE_NAME`
+overrides remain supported. Unpinned custom XLSX inputs retain the legacy
+defaults; use an independently pinned SHA and/or explicitly dedicated names.
+
+On preview failure, console and result stage evidence report normalized
+accepted count, server diagnostic count (legacy rejected_count), expired count,
+known classifications and allowlisted diagnostic-code totals. The server's
+accepted and rejected fields are not disjoint row populations. No raw row,
+diagnostic message, external item ID or unknown diagnostic label is emitted.
+A genuine same-version anomaly still fails closed.
+
 ## Input and invocation
 
 ### Verification policy
