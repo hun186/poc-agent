@@ -13,6 +13,7 @@
   <script src="/static/requirement_sql_setup.js" defer></script>
   <script src="/static/requirement_sql_provision.js" defer></script>
   <script src="/static/requirement_sql_profile_review.js" defer></script>
+  <script src="/static/requirement_sql_wizard.js" defer></script>
   <script src="/static/requirement_schedule_inventory.js" defer></script>
   <script src="/static/requirement_schedule_draft.js" defer></script>
   <script src="/static/requirement_schedule_version_draft.js" defer></script>
@@ -128,8 +129,34 @@
     </section>
     </div>
     <div id="workspaceSetupPanel" hidden>
+    <section class="panel" aria-labelledby="sqlWizardTitle">
+      <h2 id="sqlWizardTitle">新增 SQL 情報要項包（引導設定）</h2>
+      <p class="hint">輸入要項包名稱，系統查核現況並引導下一步。沿用既有資料對應時填入其確切名稱；不必操作 ID 或雜湊。建立與匯入需 db_operator，核准及啟用需 superuser。</p>
+      <label for="sqlWizardName">要項包／來源名稱</label>
+      <input id="sqlWizardName" maxlength="240" autocomplete="off" placeholder="例如：SRAF SQL Demo 測試要項包">
+      <details><summary>資料來源及既有對應設定</summary>
+        <label for="sqlWizardProfile">沿用既有資料對應名稱（選填；空白將使用要項包名稱加上「資料對應」）</label>
+        <input id="sqlWizardProfile" maxlength="240" autocomplete="off" placeholder="例如：SRAF SQL Demo Profile">
+        <label for="sqlWizardConnection">伺服器已設定連線參照</label><input id="sqlWizardConnection" maxlength="128" value="requirement_upstream" autocomplete="off">
+        <label for="sqlWizardQuery">已審查查詢參照</label><input id="sqlWizardQuery" maxlength="128" value="requirement_upstream_all" autocomplete="off">
+        <p class="hint">這些只是具名參照，不代表伺服器已成功連線。不輸入 SQL 帳密或任意查詢。</p>
+      </details>
+      <div class="actions"><button id="sqlWizardInspect" type="button">查核設定進度</button><button id="sqlWizardNext" type="button" disabled>下一步</button></div>
+      <p id="sqlWizardStatus" role="status" aria-live="polite">尚未查核。</p>
+      <p id="sqlWizardProgress" class="hint"></p>
+      <div id="sqlWizardMapping" hidden>
+        <h3>標準資料欄位對應</h3>
+        <div class="scroll"><table><thead><tr><th>情報欄位</th><th>SQL 欄位</th><th>必填</th></tr></thead><tbody id="sqlWizardMappingRows"></tbody></table></div>
+        <details><summary>實際映射與版本核對資訊</summary><pre id="sqlWizardDetails" class="preview-diagnostics"></pre></details>
+      </div>
+      <div id="sqlWizardPreview" hidden>
+        <h3>實際 SQL 要項內容（未匯入）</h3>
+        <div class="scroll"><table><thead><tr><th>要項編號</th><th>標題</th><th>完整內容</th><th>更新時間</th><th>期限</th></tr></thead><tbody id="sqlWizardRows"></tbody></table></div>
+      </div>
+      <p class="hint">每次確認只執行一個操作，成功後重新核對進度；失敗或結果不明必須重新查核，不自動重送。不建立或啟用報告排程。</p>
+    </section>
     <section class="panel">
-      <h2>SQL 來源設定</h2>
+      <h2>進階 SQL 來源設定（個別操作）</h2>
       <ol>
         <li>在「來源與 Profile 草稿」建立 Profile 和八欄對應。</li>
         <li>在「Profile 核准與啟用」審閱並啟用 Profile。</li>

@@ -44,12 +44,27 @@ class RequirementImportService:
             classifications.extend({"external_item_id": key, "classification": "removal_candidate"} for key in current if key not in present)
         return source, version, acquired, candidate, classifications
 
+    @staticmethod
+    def _bounded_sql_preview_rows(candidate) -> dict[str, Any]:
+        """Bound complete row display from the same acquired candidate."""
+        fields = {"external_item_id", "title", "prompt_content", "source_updated_at", "expires_at"}
+        rows = []
+        remaining = 256 * 1024
+        for row in candidate.rows[:100]:
+            data = row.model_dump(mode="json", include=fields)
+            size = len(json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) + 1
+            if size > remaining:
+                break
+            rows.append(data)
+            remaining -= size
+        return {"items": rows, "returned_count": len(rows), "truncated": len(rows) < len(candidate.rows)}
+
     def preview(self, source_id: str, *, profile_version_id: str | None = None, upload_bytes: bytes | None = None, upload_filename: str | None = None) -> dict[str, Any]:
         source, version, acquired, candidate, classifications = self._prepare(source_id, profile_version_id=profile_version_id, upload_bytes=upload_bytes, upload_filename=upload_filename, commit=False)
         now = datetime.now(timezone.utc)
         counts: dict[str, int] = {}
         for item in classifications: counts[item["classification"]] = counts.get(item["classification"], 0) + 1
-        return {"source_id": source_id, "profile_version_id": version["profile_version_id"], **({"profile_sha256": version["profile_sha256"], "source_config_sha256": canonical_sha256(source["source_config"])} if source["source_type"] == "sql_query" else {}), "source_sha256": acquired.source_sha256, "row_count": len(acquired.rows), "accepted_count": len(candidate.rows), "rejected_count": len(candidate.diagnostics), "expired_count": sum(row.expires_at is not None and row.expires_at <= now for row in candidate.rows), "has_errors": candidate.has_errors, "counts": counts, "classifications": classifications, "diagnostics": [item.model_dump(mode="json") for item in candidate.diagnostics]}
+        return {"source_id": source_id, "profile_version_id": version["profile_version_id"], **({"profile_sha256": version["profile_sha256"], "source_config_sha256": canonical_sha256(source["source_config"]), "sql_content_preview": self._bounded_sql_preview_rows(candidate)} if source["source_type"] == "sql_query" else {}), "source_sha256": acquired.source_sha256, "row_count": len(acquired.rows), "accepted_count": len(candidate.rows), "rejected_count": len(candidate.diagnostics), "expired_count": sum(row.expires_at is not None and row.expires_at <= now for row in candidate.rows), "has_errors": candidate.has_errors, "counts": counts, "classifications": classifications, "diagnostics": [item.model_dump(mode="json") for item in candidate.diagnostics]}
 
     def preview_live_sql_rows(self, source_id: str) -> dict[str, Any]:
         """Inspect current named SQL source; never create a snapshot or import run."""
@@ -65,23 +80,12 @@ class RequirementImportService:
             raise ValueError("profile_invalid")
         acquired = acquire_source(source, profile, registry=self.registry, allowed_roots=self.allowed_roots)
         candidate = normalize_rows(acquired.rows, profile, acquired.source_row_numbers)
-        fields = {"external_item_id", "title", "prompt_content", "source_updated_at", "expires_at"}
-        rows = []
-        remaining = 256 * 1024
-        for row in candidate.rows[:100]:
-            data = row.model_dump(mode="json", include=fields)
-            size = len(json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) + 1
-            if size > remaining:
-                break
-            rows.append(data)
-            remaining -= size
         return {
             "source_id": source_id, "profile_version_id": version["profile_version_id"],
             "observed_at": datetime.now(timezone.utc).isoformat(),
             "row_count": len(acquired.rows), "accepted_count": len(candidate.rows),
             "diagnostic_count": len(candidate.diagnostics), "has_errors": candidate.has_errors,
-            "returned_count": len(rows), "truncated": len(rows) < len(candidate.rows),
-            "items": rows,
+            **self._bounded_sql_preview_rows(candidate),
         }
 
     def commit_low_level(

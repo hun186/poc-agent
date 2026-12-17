@@ -350,3 +350,21 @@ def test_live_sql_preview_button_is_explicit_and_read_only():
     assert 'id="sourceBrowserLive" type="button" disabled' in html
     assert '即時 SQL 預覽（不匯入）' in html
     assert 'id="sourceBrowserItemsTitle"' in html
+
+
+def test_guided_sql_wizard_uses_existing_reviewed_routes():
+    html = (STATIC / "requirement_product_explorer.html").read_text(encoding="utf-8")
+    script = STATIC / "requirement_sql_wizard.js"
+    js = script.read_text(encoding="utf-8")
+    assert 'src="/static/requirement_sql_wizard.js"' in html
+    assert 'id="sqlWizardNext" type="button" disabled' in html
+    assert editor_static_asset(script.name).media_type == "application/javascript"
+    for forbidden in ("innerHTML", "localStorage", "sessionStorage", "document.cookie", "/v1/requirement-schedules", "PATCH", "DELETE"):
+        assert forbidden not in js
+    with TestClient(app) as client:
+        assert client.get("/static/requirement_sql_wizard.js").status_code == 200
+    node = shutil.which("node")
+    assert node is not None
+    for args in ([node, "--check", str(script)], [node, str(Path(__file__).with_name("requirement_sql_wizard_flow.cjs"))]):
+        result = subprocess.run(args, cwd=STATIC.parents[1], capture_output=True, text=True, timeout=20, check=False)
+        assert result.returncode == 0, result.stderr[-3500:]
