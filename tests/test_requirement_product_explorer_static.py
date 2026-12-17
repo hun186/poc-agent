@@ -31,7 +31,7 @@ def test_product_explorer_is_readonly_and_does_not_store_tokens():
     js = (STATIC / "requirement_product_explorer.js").read_text(encoding="utf-8")
     editor = (STATIC / "editor.html").read_text(encoding="utf-8")
     bootstrap = (STATIC / "editor_bootstrap.js").read_text(encoding="utf-8")
-    assert 'id="authToken" type="password"' in html
+    assert 'id="authToken" type="hidden"' in html
     assert 'src="/static/requirement_product_explorer.js"' in html
     assert 'id="srafEditorExternalNav"' in editor
     assert "id: 'requirementProductBtn'" in (STATIC / "excel_global_nav.js").read_text(encoding="utf-8")
@@ -300,12 +300,13 @@ def test_schedule_maintenance_static_and_simulated_browser():
 
 def test_product_uses_existing_shared_login_and_header_identity():
     html = (STATIC / "requirement_product_explorer.html").read_text(encoding="utf-8")
-    assert 'id="authToken" type="password" hidden' in html
+    assert 'id="authToken" type="hidden"' in html
     assert 'src="/static/report_jobs_auth.js"' in html
     assert 'id="reportAuthUser"' in html.split("</header>")[0]
     assert 'id="reportLogoutBtn"' in html.split("</header>")[0]
     assert '已授權的 Bearer Token' not in html
-    assert 'id="reportLoginFields"' in html
+    assert 'href="/editor#requirement-product"' in html
+    assert 'id="reportAuthPassword"' not in html
     node = shutil.which("node")
     assert node is not None
     result = subprocess.run([node, str(Path(__file__).with_name("report_jobs_shared_auth.cjs"))],
@@ -319,7 +320,7 @@ def test_requirement_workspace_sections_and_read_only_browser():
         assert f'id="workspace{name}Panel"' in html
     assert 'id="workspaceSourcesPanel">' in html
     assert 'id="workspaceAdvancedPanel" hidden' in html
-    assert 'class="sql-confirm" for="reportHttpConsent"' in html
+    assert 'id="sourceBrowserOrigin"' in html
     assert editor_static_asset("requirement_workspace.js").media_type == "application/javascript"
     js = (STATIC / "requirement_workspace.js").read_text(encoding="utf-8")
     for forbidden in ("innerHTML", "localStorage", "sessionStorage", "document.cookie", "'POST'", "'PATCH'", "'DELETE'"):

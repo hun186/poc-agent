@@ -7,14 +7,14 @@ function node(){return {value:'',textContent:'',checked:false,hidden:false,disab
 const $=id=>{if(!nodes.has(id))nodes.set(id,node());return nodes.get(id);};
 const handlers={},calls=[],rows=Array.from({length:21},(_,i)=>({snapshot_id:'snap',title:'要項'+i,prompt_content:'內容'+i,external_item_id:String(i)}));
 const responses={
- '/v1/requirement-sources':{items:[{source_id:'src',name:'現有來源',source_type:'sql_query',enabled:true},{source_id:'old',name:'舊來源',source_type:'sql_query',enabled:false},{source_id:'excel',name:'E2E Excel',source_type:'manual_upload',enabled:true}]},
+ '/v1/requirement-sources':{items:[{source_id:'src',name:'現有來源',source_type:'sql_query',enabled:true,inventory_origin:'production'},{source_id:'old',name:'舊來源',source_type:'sql_query',enabled:false},{source_id:'excel',name:'E2E Excel',source_type:'manual_upload',enabled:true}]},
  '/v1/requirement-sources/src':{source_id:'src',source_type:'sql_query',name:'現有來源',enabled:true,import_profile_id:'prof'},
  '/v1/requirement-sources/src/live-preview':{source_id:'src',profile_version_id:'pv',observed_at:'2026-12-16T00:00:00Z',row_count:2,accepted_count:2,diagnostic_count:0,has_errors:false,returned_count:1,truncated:true,items:[{external_item_id:'L1',title:'即時要項',prompt_content:'即時內容'}]},
  '/v1/requirement-sources/excel':{source_id:'excel',source_type:'manual_upload',name:'E2E Excel',enabled:true,import_profile_id:'prof'},
  '/v1/requirement-snapshots/excelsnap':{snapshot_id:'excelsnap',requirement_set_id:'excelset'},
  '/v1/requirement-snapshots/excelsnap/items':{items:[{snapshot_id:'excelsnap',title:'Excel 項目',prompt_content:'Excel 全文',external_item_id:'E1'}]},
  '/v1/requirement-import-profiles/prof':{profile_id:'prof',name:'資料規則'},
- '/v1/requirement-sets':{items:[{requirement_set_id:'set',name:'測試要項包',source_id:'src',active_snapshot_id:'snap'},{requirement_set_id:'excelset',name:'Excel 要項包',source_id:'excel',active_snapshot_id:'excelsnap'}]},
+ '/v1/requirement-sets':{items:[{requirement_set_id:'set',name:'測試要項包',source_id:'src',active_snapshot_id:'snap',inventory_origin:'test'},{requirement_set_id:'excelset',name:'Excel 要項包',source_id:'excel',active_snapshot_id:'excelsnap'}]},
  '/v1/requirement-snapshots/snap':{snapshot_id:'snap',requirement_set_id:'set'},
  '/v1/requirement-snapshots/snap/items':{items:rows}
 };
@@ -26,7 +26,14 @@ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../sra_api/static/requir
 (async()=>{
  $('workspaceSetup').events.click();assert.equal($('workspaceSourcesPanel').hidden,true);assert.equal($('workspaceSetupPanel').hidden,false);
  await $('sourceBrowserLoad').events.click();assert.equal($('sourceBrowserSelect').children.length,3);
- assert.match($('sourceBrowserSelect').children[1].textContent,/測試要項包/);
+ assert.match($('sourceBrowserSelect').children[1].textContent,/來源正式／要項包測試/);
+ assert.match($('sourceBrowserSelect').children[2].textContent,/來源未知／要項包未知/);
+ assert.equal($('sourceBrowserInventoryRows').children.length,2);
+ $('sourceBrowserOrigin').value='package:test';$('sourceBrowserOrigin').events.change();
+ assert.deepEqual($('sourceBrowserSelect').children.map(option=>option.value),['','src']);
+ $('sourceBrowserOrigin').value='source:unknown';$('sourceBrowserOrigin').events.change();
+ assert.deepEqual($('sourceBrowserSelect').children.map(option=>option.value),['','excel']);
+ $('sourceBrowserOrigin').value='';$('sourceBrowserOrigin').events.change();
  $('sourceBrowserType').value='sql_query';$('sourceBrowserType').events.change();assert.equal($('sourceBrowserSelect').children.length,2);
  $('sourceBrowserAll').checked=true;$('sourceBrowserAll').events.change();assert.equal($('sourceBrowserSelect').children.length,3);
  $('sourceBrowserSelect').value='src';$('sourceBrowserSelect').events.change();
@@ -144,9 +151,17 @@ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../sra_api/static/requir
  assert.equal($('workspaceSetupPanel').hidden,false);assert.equal(calls.length,start);
  responses['/v1/requirement-sources']={items:[{source_id:'off',source_type:'sql_query',enabled:false}]};
  await $('sourceBrowserLoad').events.click();
- assert.match(statusText(),/調整來源類型/);assert.equal(setup.disabled,true);
+ assert.match(statusText(),/皆已停用/);assert.equal(setup.disabled,true);
  responses['/v1/requirement-sources']=undefined;
  await $('sourceBrowserLoad').events.click();
- assert.match(statusText(),/尚不能確認/);assert.equal(setup.disabled,true);
+ assert.match(statusText(),/無法讀取來源清單/);assert.equal(setup.disabled,true);
+ responses['/v1/requirement-sources']={items:[]};
+ await $('sourceBrowserLoad').events.click();
+ assert.match(statusText(),/沒有已註冊來源/);
+ responses['/v1/requirement-sources']={items:[{source_id:'src',source_type:'sql_query',enabled:true}]};
+ responses['/v1/requirement-sets']={items:[{requirement_set_id:'set',source_id:'src',active_snapshot_id:'snap'}]};
+ await handlers['sraf-open-requirement-package']({detail:'src'});
+ assert.equal($('workspaceSourcesPanel').hidden,false);
+ assert.equal($('sourceBrowserSelect').value,'src');
  console.log('Requirement workspace: PASS');
 })().catch(e=>{console.error(e);process.exitCode=1;});

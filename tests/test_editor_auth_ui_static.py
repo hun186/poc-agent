@@ -49,13 +49,14 @@ def _portable_auth_pack_html() -> str:
 def test_editor_static_shell_loads_split_assets() -> None:
     html = Path("sra_api/static/editor.html").read_text(encoding="utf-8")
 
-    assert '<link rel="stylesheet" href="/static/editor.css?v=20261118-compact-flyout" />' in html
+    assert '<link rel="stylesheet" href="/static/editor.css?v=20261217-session" />' in html
     expected_versions = {
         "editor_form.js": "20260625-array-preserve-single",
-        "editor_auth_nav.js": "20261118-entry-routes",
-        "editor_documents.js": "20260629-login-unlock",
+        "editor_core.js": "20261217-session",
+        "editor_auth_nav.js": "20261217-login-entry",
+        "editor_documents.js": "20261217-session",
         "editor_audit.js": "20260703-account-audit-50000",
-        "editor_bootstrap.js": "20260703-agent-data-flow-nav",
+        "editor_bootstrap.js": "20261217-session",
     }
     for path in EDITOR_SCRIPT_FILES:
         asset_name = Path(path).name
@@ -63,6 +64,9 @@ def test_editor_static_shell_loads_split_assets() -> None:
         assert f'<script src="/static/{asset_name}?v={version}"></script>' in html
         assert Path(path).exists()
         assert sum(1 for _ in Path(path).open(encoding="utf-8")) < 350
+    assert '<script src="/static/sraf_web_session.js"></script>' in html
+    assert 'id="editorHttpConsent" type="checkbox"' in html
+    assert 'id="editorReturnLink"' in html
     assert 'editor.js?v=20260614-split' not in html
     assert '<style>' not in html
     assert '<script>\n' not in html
@@ -78,7 +82,7 @@ def test_editor_static_assets_are_served_by_router() -> None:
     app.include_router(editor.router)
     client = TestClient(app)
 
-    assets = ["editor.css"] + [Path(path).name for path in EDITOR_SCRIPT_FILES]
+    assets = ["editor.css", "sraf_web_session.js"] + [Path(path).name for path in EDITOR_SCRIPT_FILES]
     for asset in assets:
         response = client.get(f"/static/{asset}")
         assert response.status_code == 200

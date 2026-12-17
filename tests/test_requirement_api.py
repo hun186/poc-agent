@@ -316,3 +316,66 @@ def test_active_sql_mapping_operator_read_is_limited_to_enabled_approved_identit
         return result
     monkeypatch.setattr(store, "get_profile", drifting)
     assert client.get(path + "/active-mapping").status_code == 409
+
+
+def test_inventory_origin_requires_exact_deployment_evidence(tmp_path, monkeypatch):
+    from sra_api.services.requirement_inventory_provenance import source_definition_sha256
+
+    app_value = app("data_reader")
+    store = app_value.dependency_overrides[requirement_service]().store
+    source = store.create_source(
+        name="E2E Fixture", source_type="manual_upload", source_mode="authoritative_snapshot",
+        source_config={}, import_profile_id="profile", enabled=False, actor="reader",
+    )
+    similar = store.create_source(
+        name="E2E Fixture", source_type="manual_upload", source_mode="authoritative_snapshot",
+        source_config={}, import_profile_id="profile", enabled=True, actor="reader",
+    )
+    source_id = source["source_id"]
+    package = {"source_id": source_id, "requirement_set_id": "set", "active_snapshot_id": "reviewed"}
+    monkeypatch.setattr(store, "list_requirement_sets", lambda: [package])
+    evidence_path = tmp_path / "inventory.json"
+    monkeypatch.setenv("REQUIREMENT_INVENTORY_ATTESTATIONS_FILE", str(evidence_path))
+    client = TestClient(app_value)
+
+    def source_labels():
+        result = client.get("/v1/requirement-sources")
+        assert result.status_code == 200
+        return {row["source_id"]: row["inventory_origin"] for row in result.json()["items"]}
+
+    def package_label():
+        return client.get("/v1/requirement-sets").json()["items"][0]["inventory_origin"]
+
+    assert source_labels() == {source_id: "unknown", similar["source_id"]: "unknown"}
+    assert package_label() == "unknown"
+    evidence = {
+        "version": 1,
+        "sources": [{"source_id": source_id, "definition_sha256": source_definition_sha256(source),
+                     "classification": "production", "evidence_ref": "change_record_1"}],
+        "packages": [{"source_id": source_id, "requirement_set_id": "set", "snapshot_id": "reviewed",
+                      "classification": "test", "evidence_ref": "fixture_receipt_1"}],
+    }
+    evidence_path.write_text(json.dumps(evidence))
+    assert source_labels() == {source_id: "production", similar["source_id"]: "unknown"}
+    detail = client.get(f"/v1/requirement-sources/{source_id}").json()
+    assert detail["inventory_origin"] == "production"
+    assert "definition_sha256" not in detail
+    assert "evidence_ref" not in detail
+    assert package_label() == "test"
+
+    package["active_snapshot_id"] = "subsequent"
+    assert package_label() == "unknown"
+    evidence["sources"][0]["definition_sha256"] = "0" * 64
+    evidence_path.write_text(json.dumps(evidence))
+    assert source_labels()[source_id] == "unknown"
+
+    package["active_snapshot_id"] = "reviewed"
+    evidence["packages"].append({**evidence["packages"][0], "classification": "production"})
+    evidence_path.write_text(json.dumps(evidence))
+    assert package_label() == "unknown"
+    evidence_path.write_text("!")
+    assert source_labels()[source_id] == "unknown"
+    assert client.post("/v1/requirement-sources", json={
+        "name": "test", "source_type": "manual_upload", "source_mode": "authoritative_snapshot",
+        "source_config": {}, "import_profile_id": "profile", "inventory_origin": "production",
+    }).status_code in (403, 422)

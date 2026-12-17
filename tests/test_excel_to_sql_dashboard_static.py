@@ -324,7 +324,7 @@ def test_sql_source_editor_page_and_navigation_are_wired():
     assert "SQL 來源資料統計儀表板" in editor_html
     assert "excelSourceDashboardBtn" in editor_html
     assert "excelSourceEditorBtn" in editor_html
-    assert "20260703-agent-data-flow-nav" in editor_html
+    assert 'src="/static/editor_bootstrap.js?v=' in editor_html
     assert "location.href = '/excel-to-sql-source-editor'" in bootstrap_js
     assert "location.href = '/excel-to-sql-source-dashboard'" in bootstrap_js
     assert "rememberEditorTokenForNavigation" not in bootstrap_js

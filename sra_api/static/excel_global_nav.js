@@ -54,7 +54,9 @@
     for (const item of PAGE_LINKS) {
       nav.appendChild(makeLink(item.label, item.path, 'global-nav-direct'));
     }
-    nav.appendChild(makeLink('前往登入 / 編輯器', '/editor', 'global-nav-direct'));
+    if (!document.getElementById('reportLoginLink')) {
+      nav.appendChild(makeLink('SRAF 帳號／登入', '/editor', 'global-nav-direct'));
+    }
   }
   const editorSlot = document.getElementById('srafEditorExternalNav');
   if (editorSlot) {

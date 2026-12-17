@@ -172,7 +172,7 @@
     controls();
     message('正在讀取目前帳號可見的 Profile 清單…');
     try {
-      const response = await fetch('/v1/requirement-import-profiles', {
+      const response = await (window.SrafSession?.request ?? fetch)('/v1/requirement-import-profiles', {
         method: 'GET', headers: {Authorization: 'Bearer ' + access},
         signal: ctrl.signal, credentials: 'omit', cache: 'no-store', redirect: 'error'
       });
@@ -224,7 +224,7 @@
     controls();
     message('資料正在預覽；不會建立任務或觸發排程。');
     try {
-      const response = await fetch('/v1/requirement-task-previews', {
+      const response = await (window.SrafSession?.request ?? fetch)('/v1/requirement-task-previews', {
         method: 'POST',
         headers: {Authorization: 'Bearer ' + access},
         body: payload.data,

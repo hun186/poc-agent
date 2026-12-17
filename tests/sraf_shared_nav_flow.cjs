@@ -45,7 +45,7 @@ assert.equal(menus.length, 4);
 assert.deepEqual(menus.map(x => x.children[0].textContent), ['ES 資料庫','匯入管理','系統管理','帳號安全']);
 const links = nav.children.filter(n => n.tagName === 'a');
 assert.deepEqual(links.map(x => x.textContent), [
-  '代理人資料流程圖', '報告任務進度', '需求任務與執行紀錄', '前往登入 / 編輯器'
+  '代理人資料流程圖', '報告任務進度', '需求任務與執行紀錄', 'SRAF 帳號／登入'
 ]);
 assert.equal(links[1].href, '/report-jobs');
 assert.equal(links[1].attributes['aria-current'], 'page');

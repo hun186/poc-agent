@@ -41,7 +41,7 @@
       options.headers['Content-Type'] = 'application/json';
       options.body = JSON.stringify(body);
     }
-    const response = await fetch(path, options);
+    const response = await (window.SrafSession?.request ?? fetch)(path, options);
     if (!response.ok) throw new Error('http_' + response.status);
     return response.json();
   }

@@ -9,6 +9,7 @@ from api.services.auth_store import ROLE_SUPERUSER, AuthUser
 from api.services.editor_audit import append_audit_event
 from .requirement_models import ProfileCreate, ProfilePatch, ProfileVersionCreate, SourceCreate, SourcePatch, SqlFirstImportBody, ReviewedSqlProfileApprovalBody, ReviewedSqlSourceEnableBody
 from data_ingestion.requirements.store import reviewed_sql_profile_document
+from sra_api.services.requirement_inventory_provenance import load_inventory_attestations, source_origin
 
 router = APIRouter(tags=["requirements"])
 
@@ -47,11 +48,17 @@ def _require_activation_privilege(user: AuthUser, resource: str) -> None:
 
 @router.get("/v1/requirement-sources")
 def list_sources(service=Depends(requirement_service), user: AuthUser = Depends(current_user)):
-    try: return {"items": service.store.list_sources()}
+    try:
+        evidence = load_inventory_attestations().sources_by_identity()
+        return {"items": [{**row, "inventory_origin": source_origin(row, evidence)}
+                          for row in service.store.list_sources()]}
     except Exception as exc: raise _error(exc) from exc
 @router.get("/v1/requirement-sources/{source_id}")
 def get_source(source_id: str, service=Depends(requirement_service), user: AuthUser = Depends(current_user)):
-    try: return service.store.get_source(source_id)
+    try:
+        row = service.store.get_source(source_id)
+        evidence = load_inventory_attestations().sources_by_identity()
+        return {**row, "inventory_origin": source_origin(row, evidence)}
     except Exception as exc: raise _error(exc) from exc
 @router.post("/v1/requirement-sources", status_code=201)
 def create_source(payload: SourceCreate, service=Depends(requirement_service), user: AuthUser = Depends(require_db_operator)):
@@ -284,7 +291,14 @@ def get_run(run_id: str, service=Depends(requirement_service), user: AuthUser = 
     except Exception as exc: raise _error(exc) from exc
 @router.get("/v1/requirement-sets")
 def sets(service=Depends(requirement_service), user: AuthUser = Depends(current_user)):
-    try: return {"items": service.store.list_requirement_sets()}
+    try:
+        evidence = load_inventory_attestations().packages_by_identity()
+        return {"items": [
+            {**row, "inventory_origin": evidence.get(
+                (row["source_id"], row["requirement_set_id"], row.get("active_snapshot_id")), "unknown"
+            )}
+            for row in service.store.list_requirement_sets()
+        ]}
     except Exception as exc: raise _error(exc) from exc
 @router.get("/v1/requirement-sets/{set_id}/snapshots")
 def snapshots(set_id: str, service=Depends(requirement_service), user: AuthUser = Depends(current_user)):

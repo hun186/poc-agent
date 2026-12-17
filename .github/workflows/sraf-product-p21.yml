@@ -70,6 +70,15 @@ on:
       - 'tests/test_requirement_product_explorer_static.py'
       - 'tests/requirement_product_explorer_flow.cjs'
       - 'api/routers/editor_dependencies.py'
+      - 'sra_api/services/requirement_inventory_provenance.py'
+      - 'sra_api/static/sraf_web_session.js'
+      - 'sra_api/static/report_jobs_auth.js'
+      - 'sra_api/static/requirement_workspace.js'
+      - 'sra_api/static/requirement_sql_wizard.js'
+      - 'tests/requirement_workspace_flow.cjs'
+      - 'tests/requirement_sql_wizard_flow.cjs'
+      - 'tests/report_jobs_shared_auth.cjs'
+      - 'tests/sraf_web_operator_chromium.cjs'
       - '.github/workflows/sraf-product-p21.yml'
   workflow_dispatch:
 
@@ -105,3 +114,15 @@ jobs:
         run: python -m pytest -q tests/test_requirement_refreshed_claim.py tests/test_requirement_schedule_transactions.py tests/test_requirement_schedule_api.py tests/test_requirement_sql_observed_batch.py tests/test_requirement_sql_schedule_baseline.py tests/test_requirement_refresh_mode_evidence.py tests/test_requirement_schedule_worker.py tests/test_requirement_sql_refresh_worker.py
       - name: Test Product browser and explicit SQL first import UI
         run: python -m pytest -q tests/test_requirement_product_explorer_static.py
+      - name: Exercise the operator flow in Chromium (offline API fixture)
+        run: |
+          npm install --prefix "$RUNNER_TEMP/sraf-browser" --no-save playwright@1.62.1
+          "$RUNNER_TEMP/sraf-browser/node_modules/.bin/playwright" install --with-deps chromium
+          NODE_PATH="$RUNNER_TEMP/sraf-browser/node_modules" node tests/sraf_web_operator_chromium.cjs "$RUNNER_TEMP/sraf-browser-evidence"
+      - name: Publish Chromium fixture screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: sraf-operator-chromium-fixture
+          path: ${{ runner.temp }}/sraf-browser-evidence/*.png
+          if-no-files-found: error
+          retention-days: 7

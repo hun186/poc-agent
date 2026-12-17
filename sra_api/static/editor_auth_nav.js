@@ -11,19 +11,39 @@ function loginFailureHintMessage(baseMessage, username, password) {
   if (!hints.length) return baseMessage;
   return `${baseMessage}\n提醒：${hints.join(' ')}`;
 }
+function confirmEditorTransport() {
+  const session = window.SrafSession;
+  if (session.canSend()) return true;
+  if (!$('editorHttpConsent').checked) {
+    setStatus('authStatus', '此 HTTP 連線未加密。請先閱讀警語並確認風險，或改用 HTTPS。', 'error');
+    return false;
+  }
+  session.acknowledge();
+  return true;
+}
+
 async function login() {
-  const username = $('authUsername').value;
+  if (!confirmEditorTransport() || $('loginBtn').disabled) return;
+  const session = window.SrafSession;
+  const previous = session.read();
+  $('loginBtn').disabled = true;
+  const username = $('authUsername').value.trim();
   const password = $('authPassword').value;
   const hints = loginInputHints(username, password);
   setStatus('authStatus', hints.length ? `登入中...提醒：${hints.join(' ')}` : '登入中...');
   try {
     const data = await api('/v1/auth/login', {method: 'POST', body: JSON.stringify({username, password})});
-    state.token = data.access_token; state.user = data.user; localStorage.setItem('sra_editor_token', state.token);
-    await bootAuthed(); setStatus('authStatus', '登入成功', 'ok');
+    if (session.read() !== previous) return;
+    await finishEditorLogin(data);
   } catch (err) { setStatus('authStatus', loginFailureHintMessage(err.message, username, password), 'error'); }
+  finally {
+    $('authPassword').value = '';
+    $('loginBtn').disabled = false;
+  }
 }
 
 async function vercelPreviewLogin() {
+  if (!confirmEditorTransport()) return;
   setStatus('authStatus', 'Vercel mock preview 登入中...');
   try {
     const options = {method: 'POST'};
@@ -33,8 +53,7 @@ async function vercelPreviewLogin() {
       options.headers = {'X-SRA-Preview-Login-Secret': secret};
     }
     const data = await api('/v1/auth/vercel-preview-login', options);
-    state.token = data.access_token; state.user = data.user; localStorage.setItem('sra_editor_token', state.token);
-    await bootAuthed(); setStatus('authStatus', 'Vercel mock preview 已登入', 'ok');
+    await finishEditorLogin(data);
   } catch (err) { setStatus('authStatus', err.message, 'error'); }
 }
 async function setupVercelPreviewLogin() {
@@ -55,6 +74,7 @@ async function setupVercelPreviewLogin() {
   }
 }
 async function register() {
+  if (!confirmEditorTransport()) return;
   setStatus('authStatus', '建立帳號中...');
   try {
     const data = await api('/v1/auth/register', {method: 'POST', body: JSON.stringify({username: $('authUsername').value, password: $('authPassword').value, full_name: $('authFullName').value.trim(), department: $('authDepartment').value.trim(), note: $('authNote').value.trim()})});
@@ -62,6 +82,7 @@ async function register() {
   } catch (err) { setStatus('authStatus', err.message, 'error'); }
 }
 async function forgotPassword() {
+  if (!confirmEditorTransport()) return;
   const username = $('authUsername').value.trim();
   if (!username) return setStatus('authStatus', '請先輸入帳號。', 'error');
   setStatus('authStatus', '建立重設 token 中...');
@@ -71,6 +92,7 @@ async function forgotPassword() {
   } catch (err) { setStatus('authStatus', err.message, 'error'); }
 }
 async function recoverPassword() {
+  if (!confirmEditorTransport()) return;
   const username = $('authUsername').value.trim();
   const reset_token = $('forgotResetToken').value.trim();
   const new_password = $('forgotNewPassword').value;
@@ -190,12 +212,62 @@ window.addEventListener('hashchange', () => {
   if (state.user) applyEditorEntryRoute();
 });
 
-async function bootAuthed() {
-  const me = await api('/v1/auth/me'); state.user = me.user;
+async function finishEditorLogin(data) {
+  const token = data?.access_token;
+  if (typeof token !== 'string' || !token || token.length > 4096) throw new Error('無法確認登入回應。');
+  state.token = token;
+  const session = window.SrafSession;
+  const previous = session.read();
+  let user;
+  try { user = await editorIdentity(); }
+  catch (error) {
+    if (state.token === token) state.token = '';
+    if (error.status === 401) session.forgetConsent();
+    throw error;
+  }
+  if (state.token !== token || session.read() !== previous) return;
+  if (!session.save(token) && editorReturnTarget()) {
+    setStatus('authStatus', '瀏覽器未允許儲存共用登入，無法將登入狀態帶到其他頁面。', 'error');
+    state.token = '';
+    return;
+  }
+  await bootAuthed(user);
+}
+
+function editorReturnTarget() {
+  const entry = window.location.hash;
+  const job = /^#report-jobs\/job=([A-Za-z0-9_-]{1,128})$/.exec(entry);
+  if (job) return ['/report-jobs#job=' + job[1], '前往報告任務進度'];
+  switch (entry) {
+    case '#report-jobs': return ['/report-jobs', '前往報告任務進度'];
+    case '#requirement-product': return ['/requirement-product', '前往需求任務與執行紀錄'];
+    default: return null;
+  }
+}
+
+async function editorIdentity() {
+  const {user} = await api('/v1/auth/me');
+  if (!user || typeof user.username !== 'string' || !user.username ||
+      typeof user.role !== 'string' || !user.role) throw new Error('無法確認登入身分。');
+  return user;
+}
+
+async function bootAuthed(user) {
+  state.user = user;
+  const target = editorReturnTarget();
+  $('auth').classList.add('hidden');
+  $('headerLogoutBtn').classList.remove('hidden');
+  $('whoami').textContent = `${user.username} (${user.role})`;
+  if (target) {
+    const returnLink = $('editorReturnLink');
+    returnLink.href = target[0];
+    returnLink.textContent = target[1];
+    $('editorReturnPanel').hidden = false;
+    return;
+  }
   const isSuperuser = state.user && state.user.role === 'superuser';
   const canManageDbTasks = state.user && ['db_operator', 'superuser'].includes(state.user.role);
-  $('auth').classList.add('hidden'); $('app').classList.remove('hidden'); $('headerLogoutBtn').classList.remove('hidden');
-  $('whoami').textContent = `${state.user.username} (${state.user.role})`;
+  $('app').classList.remove('hidden');
   const excelTaskConfigBtn = $('excelTaskConfigBtn');
   if (excelTaskConfigBtn) {
     excelTaskConfigBtn.classList.toggle('hidden', !canManageDbTasks);

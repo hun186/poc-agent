@@ -135,7 +135,7 @@
     if (body !== undefined) {
       opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body);
     }
-    const response = await fetch(path, opts);
+    const response = await (window.SrafSession?.request ?? fetch)(path, opts);
     if (!response.ok) throw new Error('http_' + response.status);
     return response.json();
   }

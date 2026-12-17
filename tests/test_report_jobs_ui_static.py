@@ -36,19 +36,20 @@ def test_report_job_ui_real_status_contract_and_no_token_persistence():
     js = (STATIC / "report_jobs_ui.js").read_text(encoding="utf-8")
     editor = (STATIC / "editor.html").read_text(encoding="utf-8")
     bootstrap = (STATIC / "editor_bootstrap.js").read_text(encoding="utf-8")
-    assert 'id="authToken" type="password" hidden' in html
-    assert 'id="reportAuthUsername"' in html
-    assert 'id="reportAuthPassword" type="password"' in html
-    assert 'id="reportLoginBtn"' in html
+    assert 'id="authToken" type="hidden"' in html
+    assert 'id="reportAuthPassword"' not in html
+    assert 'href="/editor#report-jobs"' in html
     assert 'id="reportLogoutBtn"' in html
     assert 'src="/static/report_jobs_auth.js"' in html
+    assert 'src="/static/sraf_web_session.js"' in html
     shared_auth = (STATIC / "report_jobs_auth.js").read_text(encoding="utf-8")
-    assert "'sra_editor_token'" in shared_auth
-    assert "'/v1/auth/login'" in shared_auth
+    transport = (STATIC / "sraf_web_session.js").read_text(encoding="utf-8")
+    assert "'sra_editor_token'" in transport
+    assert "'/v1/auth/login'" not in shared_auth
     assert "'/v1/auth/me'" in shared_auth
     assert "'/v1/auth/logout'" in shared_auth
-    assert "credentials: 'omit'" in shared_auth
-    assert "document.cookie" not in shared_auth
+    assert "credentials: 'omit'" in transport
+    assert "document.cookie" not in transport
     assert "innerHTML" not in shared_auth
     assert 'src="/static/report_jobs_ui.js"' in html
     assert 'href="/static/report_jobs_ui.css"' in html
@@ -158,4 +159,4 @@ def test_report_header_shows_shared_session_identity():
     header = html.split("</header>")[0]
     assert 'id="reportAuthUser"' in header
     assert 'id="reportLogoutBtn"' in header
-    assert 'id="reportLoginFields"' in html
+    assert 'id="reportLoginLink"' in html
