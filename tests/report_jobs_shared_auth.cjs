@@ -19,14 +19,16 @@ function harness(initialToken = '', initialUser = null, pageLocation = {protocol
   const store = new Map(initialToken ? [['sra_editor_token', initialToken]] : []);
   let ownerChanges = 0;
   let historyLoads = 0;
+  let sourceLoads = 0;
   const ids = ['authToken', 'reportAuthUsername', 'reportAuthPassword',
     'reportAuthUser', 'reportAuthStatus', 'reportLoginBtn', 'reportLogoutBtn',
     requirementPage ? 'loadTasks' : 'listJobsBtn', 'reportHttpWarning', 'reportHttpConsent', 'reportLoginFields'];
+  if (requirementPage) ids.push('sourceBrowserLoad');
   const controls = Object.fromEntries(ids.map(id => [id, {
     value: '', textContent: '', hidden: false, disabled: false, events: {},
     addEventListener(name, fn) { this.events[name] = fn; },
     dispatchEvent(e) { if (id === 'authToken') ownerChanges++; this.events[e.type]?.(e); },
-    click() { if (id === 'listJobsBtn' || id === 'loadTasks') historyLoads++; else return this.events.click?.(); }
+    click() { if (id === 'listJobsBtn' || id === 'loadTasks') historyLoads++; else if (id === 'sourceBrowserLoad') sourceLoads++; else return this.events.click?.(); }
   }]));
   const window = {
     location: pageLocation,
@@ -55,6 +57,7 @@ function harness(initialToken = '', initialUser = null, pageLocation = {protocol
     controls, calls, handlers, store, expected,
     get ownerChanges() { return ownerChanges; },
     get historyLoads() { return historyLoads; },
+    get sourceLoads() { return sourceLoads; },
     response(url, status, body) {
       expected.push({url, response: {
         status, ok: status >= 200 && status < 300, json: async () => body
@@ -82,6 +85,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   assert.equal(product.controls.reportAuthUser.textContent, '未登入');
   assert.equal(product.controls.reportLoginFields.hidden, false);
   assert.equal(product.historyLoads, 2);
+  assert.equal(product.sourceLoads, 2, 'source inventory loads only after verified login');
 
   // Direct /report-jobs access: use existing SRAF username + password, not a pasted token.
   const a = harness();

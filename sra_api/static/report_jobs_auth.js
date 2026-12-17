@@ -63,6 +63,7 @@
       '已使用 SRAF 統一帳號登入；只能查看您有權限的報告。');
     // Reuse the existing scoped GET only; never auto-submit a mutation.
     $(requirementPage ? 'loadTasks' : 'listJobsBtn').click();
+    if (requirementPage) $('sourceBrowserLoad')?.click();
   }
   function opts(token) {
     return {

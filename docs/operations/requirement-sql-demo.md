@@ -179,3 +179,6 @@ To check a source's schedule dependencies, select the source and choose **查詢
 
 ## Immediate SQL preview
 Use the source workspace's explicit 即時 SQL 預覽（不匯入） button for an enabled SQL source with an approved active SQL Profile and db_operator privileges. It reads the configured named query through the existing bounded adapter, normalizes and returns at most 100 complete accepted rows within a 256 KiB item budget. Counts describe the acquired input; if errors or truncation are indicated, do not interpret the table as complete. The saved snapshot and immediate preview are separate modes. No import run, snapshot, or schedule is created. Hosted tests use synthetic input; real operator SQL/browser test remains necessary.
+
+## Source inventory empty-state and verified-login load (candidate)
+After successful shared login, the Requirement workspace requests its existing authenticated source and Set lists. Manual reload remains available. Successful empty SQL inventory, hidden/filter-excluded rows, expired session, denied access and failed reads have separate messages. A successful inventory with no registered SQL source can open the existing setup tab without any mutation. An upstream table or local registry file alone does not create a control-plane source/Profile/Set; no automatic registration or schedule activation. Real browser evidence remains pending.
