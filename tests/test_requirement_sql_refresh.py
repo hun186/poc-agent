@@ -25,6 +25,7 @@ def acquired(rows):
 @pytest.mark.parametrize("rows,error", [
     ([], "sql_refresh_empty"),
     ([{}], "sql_refresh_invalid_rows"),
+    ([sample_row(DeadlineDT="2026-02-30")], "sql_refresh_invalid_rows"),
     ([sample_row()], None),
 ])
 def test_refresh_reads_after_base_capture_and_never_commits_bad_source(monkeypatch, rows, error):
@@ -117,3 +118,30 @@ def test_actual_store_refresh_reuses_unchanged_version_and_publishes_fresh_snaps
     calls = connection.cursor_value.calls
     assert not any(sql.startswith("INSERT") and "[requirement_versions]" in sql for sql, _ in calls)
     assert any(sql.startswith("INSERT") and "[requirement_snapshot_items]" in sql and "rv-existing" in params for sql, params in calls)
+
+
+@pytest.mark.parametrize(("previous", "current"), [
+    ("2026-09-10 18:00:00", None),
+    (None, "2026-09-10 18:00:00"),
+    ("2026-09-10 18:00:00", "2026-09-09 18:00:00"),
+    ("2026-09-10 18:00:00", "2026-09-11 18:00:00"),
+])
+def test_refresh_saves_deadline_changes_in_new_immutable_versions(previous, current):
+    original = normalize_rows([sample_row(DeadlineDT=previous)], PROFILE).rows[0]
+    raw = acquired([sample_row(DeadlineDT=current, UPDT="2026-09-05 09:00:00")])
+    candidate = normalize_rows(raw.rows, PROFILE, raw.source_row_numbers)
+    row = candidate.rows[0]
+    connection = ScriptedConnection(one=[
+        None, None, ("p", True, True, "pv", "p", "a"*64, "approved"),
+        ("s",), ("set", "base"),
+        ("sql_query", "authoritative_snapshot", json.dumps(SOURCE["source_config"]), "p", True),
+        ("req-existing",),
+        ("rv-existing", 1, original.source_updated_at, original.source_payload_hash, original.source_row_hash),
+    ], many=[[(row.external_item_id,)]])
+    store = RequirementStore(ScriptedRegistry(connection), "control", schedule_schema="sra_schedule")
+    result = store.guarded_refresh_candidate(SOURCE, VERSION, raw, candidate, "worker", expected_base_snapshot_id="base")
+    assert result["snapshot_id"] != "base" and connection.commits == 1
+    writes = [(sql, params) for sql, params in connection.cursor_value.calls if sql.startswith(("INSERT", "UPDATE"))]
+    version = next(params for sql, params in writes if sql.startswith("INSERT") and "[requirement_versions]" in sql)
+    assert version[2] == 2 and version[6] == row.expires_at and row.expires_at != original.expires_at
+    assert not any(sql.startswith("UPDATE") and "[requirement_versions]" in sql for sql, _ in writes)

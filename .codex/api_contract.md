@@ -29,13 +29,11 @@
 - 2026-10-30: no HTTP API changes. OFF-1U operator CLI `python tools/sraf_linux_load_topology_readonly.py --project-root "$PWD" --api-port 9002 [--samples 2..5] [--interval 0..20]` prints one fixed redacted `sraf_linux_load_topology_readonly_v1` JSON with `mode=PARTIAL_ONLY_NOT_ACCEPTANCE`, `feature_acceptance=NOT_TESTED`, per-check `OBSERVED/SKIP/NOT_TESTED` and numeric only `rss_mib`/thread samples. Exit 0 means `PARTIAL_OBSERVATION` only; 2 means `INCOMPLETE`. No network or API interaction.
 
 
-- 2026-10-30 OFF-1V adds **no API endpoint**. Operator CLI `python tools/sraf_linux_load_compare_offline.py --idle-file idle.json --busy-file busy.json` consumes two strict redacted `sraf_linux_load_topology_readonly_v1` partial JSON snapshots. New `sraf_linux_load_compare_offline_v1` output always includes `mode=PARTIAL_ONLY_NOT_ACCEPTANCE`, `feature_acceptance=NOT_TESTED`, `comparability=UNVERIFIED_CROSS_RUN_IDENTITY`, `cross_worker_lock_sharing=NOT_TESTED` and `ollama_es_timeout=NOT_TESTED`. Exit 0 `DESCRIPTIVE_COMPARISON` yields only same-count RSS/threads deltas; exit 2 `INCOMPLETE` on untrusted/missing/malformed/unmatched data with no input path or raw exception. Nothing validates SRAF live E2E.
 
 
 - 2026-10-30 OFF-1U diagnostic schema v1 additive change (not HTTP): when no-credential sampling has established only local launcher/PID/socket correlation, `API-LISTENER` is `OBSERVED/launcher_listener_for_local_sampling_only` with a new `SOCKET-EXCLUSIVITY=NOT_TESTED/global_fd_scan_intentionally_not_run`; this is **not** OFF-1S security attestation and must never authorize Bearer. Existing ID/port/socket drift rejects all samples. OFF-1V offline parser accepts either exact original `API-LISTENER=OBSERVED/listener_identity_observed` with original checks or new pair with the additive NOT_TESTED field; mixed claims fail closed. Normal API routes and OFF-1S authentication unchanged.
 
 
-- 2026-10-30 OFF-1W adds NO HTTP/API route. CLI python tools/sraf_ollama_proc_passive.py --samples 3 --interval 5 emits one redacted schema=sraf_ollama_proc_passive_v1 JSON. On stable current PID-namespace comm-matched candidate Process RSS/threads/cpu ticks emits PARTIAL_OBSERVATION (exit 0); missing/changed/inaccessible candidates => INCOMPLETE with empty samples (exit 2). mode=PARTIAL_ONLY_NOT_ACCEPTANCE and feature_acceptance=NOT_TESTED always; candidate process identity, GPU, request latency and SRAF E2E are NOT_TESTED. OFF-1V remains OFF-1U-specific.
 
 - 2026-10-30: No new HTTP routes or changed response shape. Existing call_llm now emits fixed log fields stage/router|query_refiner|report|pure_llm|unspecified, outcome, classified error_category or none, elapsed_sec and requests_timeout_sec (setting, NOT hard end-to-end deadline). On error original RuntimeError(llm_runtime_failure) or authorized E2E live RuntimeError(e2e_live_llm_runtime_failure) preserved, no fallback fake success; DEBUG_CALL_LLM=1 only logs system/user char counts. No Prompt/model/endpoint/raw exception logging. DataAgent smolagents path is outside this contract; GPU/queue/client cancellation NOT TESTED.
 
@@ -193,3 +191,9 @@
 
 - #856 authenticated GET /v1/requirement-schedules/sql-refresh-status exposes local_sql_refresh_ready and reason. Reviewed draft and approval accept optional sql_snapshot {source_id,snapshot_id}, checked in the write transaction. Guided approval requires the latest draft. Reviewed schedule creation rejects same-name Set duplicates with 409 schedule_draft_name_exists.
 - #856 archive-first: full pre-edit text at `.codex/archive/api_contract.md-20261218-015600.md` (verified against main baseline).
+
+## #858 SQL Demo v2 and recurring deadline safety
+
+- #858 authenticated exact-version `GET .../versions/{id}/selection-preview?source_id=...&snapshot_id=...` returns a saved snapshot observation, policy, next occurrence and deadline/selected counts. Reviewed SQL enable binds that basis under locks and returns 409 `schedule_no_selectable_occurrence` for zero selections. Batch summary adds eligible/missing/expired counts; item reasons include `missing_deadline` and completed empty occurrences report `no_selectable_items`. Existing OFF-1V and OFF-1W CLI contracts are recorded in the archive above.
+
+Exact pre-update active file: `.codex/archive/api_contract.md-20261218-075246.md`.

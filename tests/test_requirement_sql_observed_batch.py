@@ -229,3 +229,34 @@ def test_discovery_cli_reuses_baseline_and_rejects_mixed_input(tmp_path,monkeypa
     with pytest.raises(SystemExit):v.main(args+["--batch-id","b"])
     with pytest.raises(SystemExit):v.main(["--discover-batch","--scheduled-for",DUE,"--output-dir",str(tmp_path/"other")])
     with pytest.raises(SystemExit):v.main(["--scheduled-for",DUE,"--output-dir",str(tmp_path/"other")])
+
+
+@pytest.mark.parametrize("first_due", ["2027-01-01T00:00:00Z", "2027-01-01T00:00:01Z"])
+def test_v2_observed_batch_validates_expected_output_count_and_skip_reasons(tmp_path, first_due):
+    from tools.seed_requirement_demo import DEMO_IDS
+
+    api, baseline = baseline_fixture()
+    first_eligible = first_due != DUE
+    selected = 1 + first_eligible
+    baseline.update(schema="sraf_sql_schedule_baseline_v2", selection_at=DUE,
+                    selection_counts={"selected_count":selected, "eligible_count":selected,
+                                      "expired_count":2-selected, "missing_deadline_count":1})
+    deadlines = (first_due, "2027-01-02T00:00:00Z", None)
+    batch = api.rows[P + "/runs/b"]
+    batch.update(selected_count=selected, skipped_count=3-selected, success_count=selected)
+    reasons = ("all_active" if first_eligible else "expired_at_selection", "all_active", "missing_deadline")
+    for i, (item_id, deadline, reason) in enumerate(zip(DEMO_IDS, deadlines, reasons, strict=True)):
+        for members in (baseline["member_versions"], api.rows[A + "snap/items"]["items"], api.rows[A + "before/items"]["items"]):
+            members[i].update(external_item_id=item_id, expires_at=deadline)
+        item = batch["items"][i]
+        item.update(selection_reason=reason, expired_at_selection=reason=="expired_at_selection")
+        if reason != "all_active":
+            item.update(selection_status="skipped", execution_state="not_selected", remote_job_id=None,
+                        remote_job_state=None, artifact_sha256=None, artifact_reconciled_at=None, dispatched_at=None)
+    result = verify_observed_batch(api, E, tmp_path/"proof", baseline=baseline, baseline_sha256="e"*64)
+    assert result["artifact_count"] == selected
+    assert result["schema"] == "sraf_sql_observed_batch_v2"
+    assert [row["reason"] for row in result["selection_outcomes"]] == list(reasons)
+    batch["items"][2]["selection_reason"] = "expired_at_selection"
+    with pytest.raises(VerificationError, match="deadline_selection_mismatch"):
+        verify_observed_batch(api, E, tmp_path/"bad", baseline=baseline, baseline_sha256="e"*64)

@@ -113,3 +113,14 @@ def test_committed_prepare_audit_payload_is_action_allowlisted_and_secret_free()
     encoded=str(db.state["audits"][0]["payload"]).lower()
     for forbidden in ("private requirement prompt","authorization","credential","traceback","odbc","/server","owner"):
         assert forbidden not in encoded
+
+
+def test_legacy_scheduled_null_is_held_without_rewriting_selection_or_submitting():
+    state = initial_state()
+    state["item"]["deadline"] = None
+    db = StatefulDatabase(state)
+    assert prepare(db) is None
+    assert db.state["item"]["state"] == "failed"
+    assert db.state["item"]["error_code"] == "missing_deadline"
+    assert db.state["item"]["expired_before_handoff"] is False
+    assert db.state["submission"] is None

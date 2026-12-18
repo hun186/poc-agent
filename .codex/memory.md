@@ -88,12 +88,9 @@
 
 - Previous archive chain includes 9e971d52f40ce267608ac594b4e01bd527daedf4, 21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7 and #803/#808/#809 archives; exact complete paths and receipts retained in snapshots above.
 
-- #823 P1 correction HEAD df676541362bb4a687f4d23f50cbe3dfdc8a9485: 7/7 Hosted workflows PASS, formal receipt 6348387767 found P2 4927294451 (disabled newly created sources hidden after uncertain response). New correction lists all authoritative SQL sources including disabled/unknown with name/ID/Profile/status and separately enforces strictly enabled first-import handoff in both controls and handler. Simulated lost-response regression added; no automatic retry/deduplication, API/RBAC change, approval, enablement, schedule or live SQL. Fresh exact-head CI and review required.
-
-- #823 VERIFIED MERGED 2287f573147321276a2c6bab3b54ede31e91ba0c exact e7712c124bf36f0ba4a9e94db78480d27bd39705, 7/7 workflows 9/9 checks, actual Product logs 65+64+123+75+8 PASS, formal CLEAN 7731191116, both threads resolved, main readback, issue receipt 7731217839. New candidate first reviewed SQL Profile approval: superuser-only read actual canonical document and exact digest, locked draft/profile identity and digest check, requires disabled profile with no active version, explicit approval without enablement. Legacy API unchanged; separate source/Profile enablement and schedule UI next. CI/review, live SQL/browser and all production gates remain open.
 
 
-- #824 VERIFIED MERGED 96daae1c4f7682fee05b51620d325ecbe2cebbd0, 7/7 workflows 9/9 checks, 351 Product passes, CLEAN 7731331913, issue #813 receipt 7732692494. New candidate separate superuser-only digest-bound Profile enablement uses approved active exact SQL version, version/Profile locks, updates Profile only; explicit separate Web confirmation and readback after attempt. Synthetic store/API/DOM tests submitted, Hosted CI/review and real SQL/browser pending. Source enablement remains separate; no runtime activation or schedule change. Backlog exact pre-rewrite archived at 36d3952c5e98a1f02f19d9f6cae144d2582a7cc1 with blob 36b60d2b8cdc542c5ea9d1628c34c4dd1c89fa6b; exact content and SHA readback verified before compaction.
+
 
 - #825 VERIFIED MERGED 957ab81fe0a8585ddf5a80e24f6b190f39ecdc41, 6/6 applicable workflows 8/8 checks, 367 Product passes, CLEAN 7732803567, issue #813 receipt 7738759343. New first SQL source review/enable candidate: superuser, existing Product ownership guard, exact persisted source/approved active enabled Profile and digest under locks, absent Set, deterministic named registry checks only, explicit Web confirmation and reread. No upstream execution, source credential exposure, import, schedule or deployment. Synthetic tests submitted; Hosted CI/review and live SQL/browser pending.
 
@@ -101,7 +98,6 @@
 
 - Owner 2026-12-15: per-turn PR cap 10; no required count or gate reduction. #827–#835 verified merged: schedule inventory, disabled draft, recurrence/approved version, reviewed SQL enable, disable/rename, bounded monitor, read-only failure triage and observed SQL batch/DOCX verifier. Exact PR receipts in #813 (7740061319, 7740634095, 7740782427, 7740888366, 7741037398, 7741277153); #835 ccbbc22a9c332229fda74012f37f0952c0fe6b17, 5/5 workflows, 6/6 checks, 449 Product PASS, CLEAN 7741047988. No actual activation, control SQL concurrency, strict TLS/SELECT-only, browser/Worker/H100, FULL_LIVE, terminal recovery or deployment acceptance. Preserve Product ownership fences, exact digest/version/snapshot, explicit confirmations, no retry, separate enable/disable, no cancellation of already materialized batches.
 
-- Archive-first compaction: memory.md and backlog.md exact pre-rewrite archives .codex/archive/{memory.md,backlog.md}-20261216-pr835-pre-compaction.md at e8ffd5cff4a3211668cbaa5c42d8609220c8a48d (blobs 9de367c56736944900523f682aa6988906ce70ec and 51737969cb0fd1e4912b8a036ea216310733cd30). SHA and decoded equality independently verified before rewrite. Superseded candidate receipts summarized; remaining gates retained.
 
 
 - #813 strict-reader probe candidate extends existing real adapter parity CLI with opt-in strict private TLS policy and bounded read-only effective permission allowlists at server/database/schema/demo object. No DDL/DML test or live call performed here; independent DBA/Worker identity and actual TLS still required. CI/review pending.
@@ -143,3 +139,12 @@
 - The same-host SQL refresh predicate remains part of reviewed schema 1 enablement. Schema 2 remains draft-only because current managed launch records and leases cannot disqualify old or external control DB/Job access or unsafe rollback. Concrete minimum deployment/restart/rollback conditions are documented. #614 HOLD and separate SQL/ES/H100/DOCX operator acceptance still apply.
 - Reproduced the expired-only Product test failure without deselection. Its fixture profile omitted expires_at, so the submitted expiry was ignored during normalization. Mapping the optional field restores the existing expiry rejection test and meaningful original-request-time coverage. Local expanded regression passed 627 cases. The six Product CI pytest commands passed 667 cases (135 + 75 + 172 + 189 + 76 + 20). Real Chromium passed with an offline API fixture and produced nine screenshots. CI and independent review are tracked on the candidate PR's exact HEAD.
 - Archive-first #856 compaction preserved exact main bytes of active architecture, API contract, known issues and backlog in the corresponding `.codex/archive/*.md-20261218-015600.md` files before shortening duplicate or historical detail. Verified readback against main and kept the #852 and #853 records.
+
+## #858 SQL Demo v2 and recurring deadline safety
+
+- #858 operator observation: v1 SQL Demo preserved three true source items with blank DeadlineDT and an observed committed snapshot. Implemented guided four-step readback, explicit one-operation consent, safe expandable content and UTC+08 list, fail-closed recurring deadline selection, exact SQL refresh, v2 seed/parity and versioned baseline/DOCX tools. Review, deployment, SQL/H100 and real-host Word acceptance are separate. Keep #614 HOLD and #853/#856 rollout gates.
+- Local Requirement suite completed 1161 passes. OFF-0 schema-only validation completed 19 checks and changed Python modules compiled. Chromium fixture covers sign-in, role boundaries, confirmation consumption, failed preview readback, exact imported count, saved-list selection, deadline counts and safe full-text rendering. The v1 workbook and historical source match in every non-deadline cell and keep independent pinned digests.
+
+Exact pre-update active file: `.codex/archive/memory.md-20261218-075246.md`.
+
+The archive-first pass preserved memory, architecture, API, known issues and backlog. Each copy matched the original bytes and `git show origin/main:<path>` before the active entry was updated.

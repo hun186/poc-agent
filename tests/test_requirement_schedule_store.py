@@ -61,7 +61,7 @@ def test_get_batch_run_projects_durable_handoff_and_artifact_identity(monkeypatc
 
     def query(sql, *params):
         queries.append(sql)
-        if "requirement_batch_run_items" in sql:
+        if sql.startswith("SELECT run_item_id,"):
             return [{"run_item_id": "item-1", "remote_job_id": "job-1", "remote_job_state": "running"}]
         return [{
             "batch_run_id": "run-1",

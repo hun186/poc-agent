@@ -4,7 +4,7 @@ const root=path.join(__dirname,'..');
 const template=JSON.parse(fs.readFileSync(path.join(root,'config/requirements/import_profile.requirement_demo.sql_rows.v1.example.json')));
 const canonical={...template,worksheet:null,mapping:Object.fromEntries(Object.entries(template.mapping).map(([k,f])=>[k,{aliases:[],required:false,type:'text',match:'normalized',transforms:[],default:null,...f}]))};
 const digest='a'.repeat(64),profilePath='/v1/requirement-import-profiles',sourcePath='/v1/requirement-sources',setPath='/v1/requirement-sets';
-function node(){return {value:'',textContent:'',hidden:false,disabled:false,children:[],handlers:{},replaceChildren(...children){this.children=children;},appendChild(x){this.children.push(x);},addEventListener(k,f){this.handlers[k]=f;}};}
+function node(){return {value:'',textContent:'',hidden:false,disabled:false,children:[],handlers:{},dataset:{},setAttribute(){},replaceChildren(...children){this.children=children;},appendChild(x){this.children.push(x);},addEventListener(k,f){this.handlers[k]=f;}};}
 const nodes={},$=id=>nodes[id]??(nodes[id]=node()),calls=[],events={},navigation=[];
 let sourceConflict=false;
 let profile={profile_id:'p',name:'Existing Demo Profile',enabled:false,active_version_id:null,versions:[]},source=null,set=null,consent=true,lost=false,ambiguous=false,badMapping=false,truncated=false,operator=false;
@@ -29,6 +29,8 @@ async function fetch(url,options){
   else if(url===sourcePath&&method==='POST'){assert.deepEqual(body.source_config,config);source={...body,source_id:'s'};r=source;if(lost){lost=false;throw Error('lost response');}}
   else if(url===sourcePath+'/s'&&method==='GET')r=source;
   else if(url===setPath&&method==='GET')r={items:set?[set]:[]};
+  else if(url==='/v1/requirement-snapshots/snap')r={snapshot_id:'snap',requirement_set_id:'set',import_run_id:'run'};
+  else if(url==='/v1/requirement-snapshots/snap/items')r={items:[{...preview.sql_content_preview.items[0],snapshot_id:'snap'}]};
   else if(url===sourcePath+'/s/enable-review'&&method==='GET')r={...source,profile_version_id:'v',profile_sha256:digest,review_sha256:digest,profile:canonical};
   else if(url===sourcePath+'/s/enable-reviewed'&&method==='POST'){assert.deepEqual(body,{review_sha256:digest});source.enabled=true;r={...source,profile_version_id:'v',review_sha256:digest};}
   else if(url===sourcePath+'/s/preview'&&method==='POST')r=truncated?{...preview,sql_content_preview:{...preview.sql_content_preview,truncated:true}}:preview;
@@ -38,7 +40,7 @@ async function fetch(url,options){
 }
 vm.runInNewContext(fs.readFileSync(path.join(root,'sra_api/static/requirement_sql_wizard.js'),'utf8'),{document:{getElementById:$,createElement:node},window:{confirm:()=>consent,addEventListener:(k,f)=>events[k]=f,dispatchEvent:event=>navigation.push(event.detail)},fetch,encodeURIComponent,CustomEvent});
 const fire=(id,e='click')=>$(id).handlers[e]();
-const next=()=>fire('sqlWizardNext');
+const next=()=>{if(consent) $('sqlWizardConfirm').checked=true;return fire('sqlWizardNext');};
 const inspect=()=>fire('sqlWizardInspect');
 (async()=>{
   assert.equal(calls.length,0);

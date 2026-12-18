@@ -83,9 +83,14 @@
         <p class="hint">即時預覽僅適用於已啟用 SQL 來源及已核准資料對應規則，需 db_operator 權限。最多顯示 100 筆，受內容容量限制；不改變快照。</p>
         <p id="sourceBrowserStatus" role="status" aria-live="polite">尚未讀取。</p>
         <dl id="sourceBrowserDetails" class="detail-grid" hidden></dl>
+        <details id="sourceBrowserTechnical" hidden>
+          <summary>來源與快照技術資訊</summary>
+          <dl id="sourceBrowserTechnicalFields" class="detail-grid"></dl>
+          <p class="hint">溯源僅顯示部署管理者針對來源定義或精確快照提供的佐證。缺少匹配的佐證會顯示「未知」。</p>
+        </details>
         <div id="sourceBrowserItems" hidden>
           <h3 id="sourceBrowserItemsTitle">已保存的要項內容</h3>
-          <div class="scroll"><table class="requirement-package-table"><thead><tr><th>要項編號</th><th>標題</th><th>完整要項內容</th><th>更新時間</th><th>期限</th></tr></thead><tbody id="sourceBrowserRows"></tbody></table></div>
+          <div class="scroll"><table class="requirement-package-table"><thead><tr><th>要項編號</th><th>標題</th><th>要項內容</th><th>更新時間（Asia/Taipei）</th><th>期限（Asia/Taipei）</th></tr></thead><tbody id="sourceBrowserRows"></tbody></table></div>
           <div class="pager"><button id="sourceBrowserPrev" type="button" disabled>上一頁</button><span id="sourceBrowserPage"></span><button id="sourceBrowserNext" type="button" disabled>下一頁</button></div>
         </div>
       </section>
@@ -140,38 +145,41 @@
       <label for="sqlWizardProfile">資料對應（Profile）</label>
       <select id="sqlWizardProfile"><option value="">依來源自動查找</option></select>
       <p id="sqlWizardProfileStatus" class="hint" role="status">登入後讀取既有資料對應。</p>
-      <details><summary>進階連線及查詢參照</summary>
-        <label for="sqlWizardConnection">伺服器已設定連線參照</label><input id="sqlWizardConnection" maxlength="128" placeholder="requirement_upstream" autocomplete="off">
-        <label for="sqlWizardQuery">已審查查詢參照</label><input id="sqlWizardQuery" maxlength="128" placeholder="requirement_upstream_all" autocomplete="off">
-        <p class="hint">留白時沿用既有來源的參照，新來源則使用欄位提示中的預設參照。請勿輸入 SQL 帳密或任意查詢。</p>
-      </details>
-      <div class="actions"><button id="sqlWizardInspect" type="button">查核設定進度</button><button id="sqlWizardNext" type="button" disabled>下一步</button></div>
+      <ol class="sql-wizard-steps" aria-label="SQL 來源設定進度">
+        <li id="sqlWizardStep1">資料對應</li><li id="sqlWizardStep2">SQL 來源</li>
+        <li id="sqlWizardStep3">要項預覽</li><li id="sqlWizardStep4">已保存快照</li>
+      </ol>
+      <div class="actions"><button id="sqlWizardInspect" type="button" class="secondary">查核設定進度</button></div>
       <p id="sqlWizardStatus" role="status" aria-live="polite">尚未查核。</p>
-      <p id="sqlWizardProgress" class="hint"></p>
+      <p id="sqlWizardResult" role="status" aria-live="polite"></p>
+      <div id="sqlWizardAction" class="sql-wizard-action" hidden>
+        <h3 id="sqlWizardProgress"></h3>
+        <label id="sqlWizardConfirmLabel" class="sql-confirm" hidden>
+          <input id="sqlWizardConfirm" type="checkbox"><span id="sqlWizardConfirmText"></span>
+        </label>
+        <button id="sqlWizardNext" type="button" disabled>下一步</button>
+      </div>
       <div id="sqlWizardDone" class="actions" hidden>
         <button id="sqlWizardOpenPackage" type="button">回到要項列表</button>
         <button id="sqlWizardOpenSchedules" type="button" class="secondary">前往報告排程</button>
       </div>
-      <div id="sqlWizardMapping" hidden>
-        <h3 id="sqlWizardMappingTitle">標準資料欄位對應</h3>
+      <details id="sqlWizardMapping" hidden>
+        <summary id="sqlWizardMappingTitle">標準資料欄位對應</summary>
         <div class="scroll"><table><thead><tr><th>情報欄位</th><th>SQL 欄位</th><th>必填</th><th>資料類型</th></tr></thead><tbody id="sqlWizardMappingRows"></tbody></table></div>
         <details><summary>實際映射與版本核對資訊</summary><pre id="sqlWizardDetails" class="preview-diagnostics"></pre></details>
-      </div>
+      </details>
       <div id="sqlWizardPreview" hidden>
         <h3>實際 SQL 要項內容（未匯入）</h3>
         <div class="scroll"><table><thead><tr><th>要項編號</th><th>標題</th><th>完整內容</th><th>更新時間</th><th>期限</th></tr></thead><tbody id="sqlWizardRows"></tbody></table></div>
       </div>
       <p class="hint">每次確認只執行一個操作，成功後重新核對進度；失敗或結果不明必須重新查核，不自動重送。不建立或啟用報告排程。</p>
     </section>
-    <section class="panel">
-      <h2>進階 SQL 來源設定（個別操作）</h2>
-      <ol>
-        <li>在「來源與 Profile 草稿」建立 Profile 和八欄對應。</li>
-        <li>在「Profile 核准與啟用」審閱並啟用 Profile。</li>
-        <li>回到「來源與 Profile 草稿」建立並啟用 SQL 來源，再帶入首次匯入。</li>
-      </ol>
-      <p class="hint">如果來源已啟用，可以從「情報要項與來源」選取來源，直接前往首次匯入。</p>
-    </section>
+    <details id="sqlSetupAdvanced" class="panel setup-disclosure">
+      <summary>進階 SQL 來源管理與復原</summary>
+      <p class="hint">使用下方個別管理功能處理草稿、權限或回應不明的操作。匯入前請確認來源、映射及實際內容。</p>
+      <label for="sqlWizardConnection">精靈使用的連線參照</label><input id="sqlWizardConnection" maxlength="128" placeholder="requirement_upstream" autocomplete="off">
+      <label for="sqlWizardQuery">精靈使用的已審查查詢參照</label><input id="sqlWizardQuery" maxlength="128" placeholder="requirement_upstream_all" autocomplete="off">
+      <p class="hint">精靈參照留白時沿用既有來源。新來源使用上方預設值。請勿輸入 SQL 帳密或任意查詢。</p>
     <details class="panel setup-disclosure">
       <summary>來源與 Profile 草稿</summary>
       <p class="hint">需具備 db_operator 權限才能建立。此區僅建立停用的 Profile、標準八欄對應草稿與停用來源，不核准、不啟用。資料庫連線及已審查查詢必須先由伺服器管理員設定。</p>
@@ -245,6 +253,7 @@
       </div>
       <dl id="sqlCommitResult" class="detail-grid" hidden></dl>
     </section>
+    </details>
     </div>
     <div id="workspaceSchedulesPanel" hidden>
     <section class="panel" aria-labelledby="scheduleWizardTitle">
@@ -259,7 +268,8 @@
         <p id="swRefresh" class="hint"></p>
         <details id="swContent">
           <summary id="swContentTitle">檢視要項快照</summary>
-          <p id="swPreviewNote" class="hint"></p>
+          <p id="swDeadlineCounts" class="hint" role="status"></p>
+        <p id="swPreviewNote" class="hint"></p>
           <div class="scroll"><table class="schedule-wizard-items">
             <thead><tr><th>要項／期限</th><th>實際要項內容</th><th id="swComposedHeading" hidden>加入共同指令的預覽</th></tr></thead>
             <tbody id="swItems"></tbody>

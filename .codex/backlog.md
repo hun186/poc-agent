@@ -116,7 +116,6 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 
 - #768–773 verified merged offline profile, clock capture, ledger and explicit periodic telemetry; receipts in exact archive and memory. PARK per owner 2026-12-13; no runtime ETA until independently authorized complete live cohort, exact comparable workload/load, protected storage, attempt/clock provenance and holdout. Keep #506 shared strict priority/legacy migration/uncertain termination HOLD; independent install/run/update, no fixed repo path or mandatory peer service. No new GLM work.
 - #774–776 verified merged paired retention detail, independent ordinary snapshot pilot (default off), owner/generation history and Word; 8 MiB per snapshot, combined logical cap 512 MiB, 65536 standalone rows. No implicit activation, auto deletion or migration, cross-store atomic auth, cross-table dedup, verified real browser or private E2E. Keep exact original snapshot and scope; metadata not content proof. Current core followups: history UI, report titles, operational retention policy, trusted startup config, OpenWebUI paired workflows, existing ARC/grants/actual ES/LLM gates.
-- Archive-first compaction: exact full prior backlog/architecture/decisions saved in `.codex/archive/{backlog,architecture,decisions}.md-20261213-ordinary-history-ui.md` at 534b5fe478ed37ab18108c44182f99040ae61d84, readback exact SHA/content (50b69da0e1d50d3c461d2d3b4c1fb6ae3867f15e, 1becfa75ccc5d96d8eb0f70e5fbd1bbb787ef897, 896a77610372b1ab78d8ebf1e74db905ad68bf5b). Preserve earlier archive references and all unresolved gates.
 - #776–778 verified merged owner-scoped history, separate 20-row ordinary/job view and optional title sidecar. Preserve exact canonical snapshot/digest and authorized metadata-only title projection, no BLOB list loads or cross-list merge, independent archive download fencing, old backend safe fallback, no new credentials/model/ES work. #778 prior UI fallback regression fixed; all merge/CI/review receipts in exact archive. Metadata history search uses bounded literal keyword POST, parameterized filtering before pagination, separate owner/generation and paired dual read/download scopes, no prompt/full-text/source/keyword URL echo or wildcard, old API unchanged. Keep actual startup/config, retention, browser and private E2E, cross-mode search/order/dedup, production-scale query performance and body-log suppression verification open.
 
 ## #781 real-machine regression (OPEN)
@@ -129,7 +128,6 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 
 - [ ] Candidate: omit optional ordinary joint review when complete current grant alone meets all exact target evidence/source minima; preserve owner/receipt/deadline/commit and default fallback. Unit/integration and real paired acceptance CI/formal review pending; expect sufficient case 0 optional calls, exact report projection parity and guidance still exercised in insufficient cases. Next consider cumulative sufficiency, repeat no-gain/uncertain suppression only with measured comparable quality/cost; no automatic production activation.
 
-- Exact previous backlog: `.codex/archive/backlog.md-20261215-pr803-pre-compaction.md` at archive commit `8e5e3fcf625c6de76b66cd8bac032750359a028b`; original blob and decoded content verified before active compaction. Earlier archive links and all detailed historical receipts remain in that exact archive.
 
 
 - [ ] #808 merged; exact request-local deterministic verdict reuse experiment, compare full canonical and witness identity parity. Next investigate deficit-aware stop only after paired evidence, preserve all external/live gates.
@@ -146,7 +144,6 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 
 - #813 #823 draft provisioning, #824 first reviewed approval, #825 Profile enablement verified merged (issue receipts 7732692494, 7738759343). #826 first source enablement verified merged (7739985156); schedule inventory candidate pending exact-head CI/review. Draft/approval/activation UI, FULL_LIVE SQL/Worker/Word, strict TLS/SELECT-only identity and real browser remain open.
 
-- Exact pre-enablement backlog archived at `.codex/archive/backlog.md-20261215-pr824-pre-enablement.md`, commit `36d3952c5e98a1f02f19d9f6cae144d2582a7cc1`, original blob `36b60d2b8cdc542c5ea9d1628c34c4dd1c89fa6b`; independent SHA/content equality before rewrite. Prior historical receipts and archive links retained.
 
 - #813 #827–#835 merged; Web schedule list/draft/version approval/enable/disable/rename, bounded monitor and failure triage, retrospective SQL batch artifact verifier. Open: actual terminal recovery safety design, strict SQL/TLS/SELECT-only runtime account, homogeneous pilot Worker mode, real browser and authorized three-item FULL_LIVE including freshness/claim/Word/reconciliation, packaging/release/production gates. Cap 10 per turn, preserve #614 HOLD. No actual control mutation or deployment authorization.
 
@@ -171,4 +168,9 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - [ ] #853 follow-up: prove deployment/rollback fencing across Scheduler, Handoff and Report Job Workers/API before opening v2. Integrate the draft UI and review authorized Index/database scope and actual routing separately.
 
 - [ ] #856 deployment follow-up: isolate control DB credentials and Report Job admission/spool by managed release, reject stale or external consumers and unsafe rollback, then independently review before opening schema 2. The draft UI is implemented; real SQL-to-Word acceptance remains open.
-- #856 archive-first: full pre-edit text at `.codex/archive/backlog.md-20261218-015600.md` (verified against main baseline).
+
+## #858 SQL Demo v2 and recurring deadline safety
+
+- [ ] #858 isolated operator acceptance after successful integration gates: protect v1 custody, verify v2 strict reader/DBA and exact cutoff before/at/after, observed automatic claim and correct actual DOCX output. Reconcile legacy ambiguous submissions. Require homogeneous rollout and independent approval. #614 HOLD and #853/#856 gates remain.
+
+Exact pre-update active file: `.codex/archive/backlog.md-20261218-075246.md`.

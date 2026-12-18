@@ -337,7 +337,7 @@ def test_requirement_workspace_sections_and_read_only_browser():
 def test_requirement_package_has_actual_table_and_source_type_filter():
     html = (STATIC / "requirement_product_explorer.html").read_text(encoding="utf-8")
     assert '<tbody id="sourceBrowserRows">' in html
-    assert '完整要項內容' in html
+    assert '來源與快照技術資訊' in html and '期限（Asia/Taipei）' in html
     assert 'id="sourceBrowserType"' in html
     assert 'value="manual_upload"' in html
     assert 'id="sourceBrowserSnapshot"' in html

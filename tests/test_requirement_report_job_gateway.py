@@ -41,7 +41,7 @@ def gateway(tmp_path, response=None):
         "https://example.test", "scheduler", lambda _: "runtime-only", tmp_path
     )
     session = Session(response)
-    return LegacyReportJobGateway(config, session=session), session
+    return LegacyReportJobGateway(config, session=session, clock=lambda: datetime(2026, 9, 7, tzinfo=timezone.utc)), session
 
 
 def manifest():
@@ -183,3 +183,32 @@ def test_cancelled_native_job_is_terminal_and_exposes_safe_failure(tmp_path):
     assert observed.state == ExecutionState.FAILED
     assert observed.safe_error.safe_message == "remote_execution_cancelled"
     assert session.call[0][0] == "GET"
+
+
+@pytest.mark.parametrize("seconds", [0, 1])
+def test_submit_does_not_send_at_or_after_deadline(tmp_path, seconds):
+    from datetime import timedelta
+    report_gateway, session = gateway(tmp_path)
+    report_gateway.clock = lambda: datetime(2026, 9, 8, tzinfo=timezone.utc) + timedelta(seconds=seconds)
+    with pytest.raises(ExecutionFailure, match="deadline_exceeded"):
+        report_gateway.submit(manifest(), idempotency_key=submission_id("i"))
+    assert session.call is None
+
+
+def test_submit_rechecks_deadline_between_http_attempts(tmp_path):
+    calls = []
+    before = datetime(2026, 9, 7, 23, 59, 59, tzinfo=timezone.utc)
+    at = datetime(2026, 9, 8, tzinfo=timezone.utc)
+    times = iter((before, at))
+    config = RequirementHandoffConfig(
+        "https://example.test", "scheduler", lambda _: "runtime-only", tmp_path, request_retries=2,
+    )
+    session = Session(Response(503))
+    def request(*args, **kwargs):
+        calls.append(1)
+        return session.response
+    session.request = request
+    report_gateway = LegacyReportJobGateway(config, session=session, clock=lambda: next(times), sleep=lambda _: None)
+    with pytest.raises(ExecutionFailure, match="deadline_exceeded"):
+        report_gateway.submit(manifest(), idempotency_key=submission_id("i"))
+    assert calls == [1]

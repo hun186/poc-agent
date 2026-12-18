@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime
+from datetime import datetime, timezone
 from hashlib import sha256
 import re
 from pathlib import Path
@@ -21,6 +21,8 @@ WORKBOOK = ROOT / "operator_e2e/input/requirement_e2e_3items.xlsx"
 PROFILE = ROOT / "config/requirements/import_profile.taiwan-investment-security.v1.example.json"
 FIXTURE_SHA256 = "fa5171dce02630ace09b042be3b490995bdedf0152bf9b61af30ba1fe682843d"
 TABLE = "dbo.SRAF_Requirement_Demo"
+V2_TABLE = "dbo.SRAF_Requirement_Demo_Deadline_v2"
+DEMO_IDS = ("E12762845769", "E12762845770", "E12762845771")
 COLUMNS = ("ITEMNO", "TITLE", "CONTENT", "UPDT", "DeadlineDT",
            "CreateApeno", "UpdateApeno", "CrtDT")
 SELECT = ("SELECT " + ", ".join(f"[{col}]" for col in COLUMNS)
@@ -39,6 +41,32 @@ CREATE TABLE [dbo].[SRAF_Requirement_Demo] (
 """
 INSERT = ("INSERT INTO [dbo].[SRAF_Requirement_Demo] ("
           + ", ".join(f"[{col}]" for col in COLUMNS) + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+
+
+def deadline_options(parser):
+    parser.add_argument("--near-deadline", help="V2 near deadline, ISO 8601 with explicit UTC offset")
+    parser.add_argument("--later-deadline", help="V2 later deadline, ISO 8601 with explicit UTC offset")
+
+
+def demo_deadlines(near, later):
+    if near is None and later is None:
+        return None
+    try:
+        values = tuple(datetime.fromisoformat(value.replace("Z", "+00:00")) for value in (near, later))
+        if any(value.utcoffset() is None or value.microsecond for value in values):
+            raise ValueError
+        first, second = (value.astimezone(timezone.utc) for value in values)
+        if first >= second or any(not 2000 <= value.year <= 2099 for value in (first, second)):
+            raise ValueError
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        raise SeedError("demo_deadlines_invalid") from None
+    return dict(zip(DEMO_IDS, (first, second, None), strict=True))
+
+
+def demo_statement(statement, *, v2):
+    if not v2:
+        return statement
+    return statement.replace(TABLE, V2_TABLE).replace("[SRAF_Requirement_Demo]", "[SRAF_Requirement_Demo_Deadline_v2]")
 
 
 class SeedError(RuntimeError):
@@ -112,6 +140,22 @@ def load_fixture() -> tuple[ImportProfileDocument, list[tuple], dict]:
     return profile, values, expected
 
 
+def load_deadline_fixture(deadlines):
+    profile, original, _ = load_fixture()
+    if {row[0] for row in original} != set(DEMO_IDS) or any(row[4] is not None for row in original):
+        raise SeedError("demo_fixture_deadline_basis_invalid")
+    zone = ZoneInfo(profile.source_timezone)
+    values = []
+    for row in original:
+        deadline = deadlines[row[0]]
+        raw = deadline.astimezone(zone).replace(tzinfo=None) if deadline is not None else None
+        values.append((*row[:4], raw, *row[5:]))
+    candidate = normalize_rows([dict(zip(COLUMNS, row, strict=True)) for row in values], profile)
+    if candidate.has_errors or {row.external_item_id: row.expires_at for row in candidate.rows} != deadlines:
+        raise SeedError("demo_fixture_deadline_normalization_invalid")
+    return profile, values, {row.external_item_id: row.source_row_hash for row in candidate.rows}
+
+
 def verify_rows(profile, rows, expected):
     candidate = normalize_rows([dict(zip(COLUMNS, row, strict=True)) for row in rows], profile)
     actual = {row.external_item_id: row.source_row_hash for row in candidate.rows}
@@ -119,26 +163,34 @@ def verify_rows(profile, rows, expected):
         raise SeedError("demo_readback_mismatch")
 
 
-def seed(connection, database, profile, values, expected):
+def print_deadlines(values, deadlines):
+    for row in sorted(values):
+        normalized = deadlines[row[0]]
+        raw = row[4].isoformat(sep=" ") if row[4] is not None else "NULL"
+        utc = normalized.isoformat() if normalized is not None else "NULL"
+        print(f"{row[0]} DeadlineDT={raw} Asia/Taipei UTC={utc}")
+
+
+def seed(connection, database, profile, values, expected, *, v2=False):
     """No DROP, DELETE, overwrite or existing object modification."""
     stage = "DATABASE_PREFLIGHT"
     cursor = None
     try:
         cursor = connection.cursor()
         cursor.execute("SET XACT_ABORT ON")
-        cursor.execute("SELECT DB_NAME(), OBJECT_ID(N'dbo.SRAF_Requirement_Demo')")
+        cursor.execute(demo_statement("SELECT DB_NAME(), OBJECT_ID(N'dbo.SRAF_Requirement_Demo')", v2=v2))
         actual_db, existing = cursor.fetchone()
         if actual_db != database or actual_db.casefold() in {"master", "model", "msdb", "tempdb"}:
             raise SeedError("demo_database_mismatch")
         if existing is not None:
             raise SeedError("demo_table_already_exists")
         stage = "CREATE_TABLE"
-        cursor.execute(DDL)
+        cursor.execute(demo_statement(DDL, v2=v2))
         stage = "INSERT_ROWS"
         for row in values:
-            cursor.execute(INSERT, *row)
+            cursor.execute(demo_statement(INSERT, v2=v2), *row)
         stage = "VERIFY_READBACK"
-        cursor.execute(SELECT)
+        cursor.execute(demo_statement(SELECT, v2=v2))
         verify_rows(profile, cursor.fetchall(), expected)
         stage = "COMMIT"
         connection.commit()
@@ -156,16 +208,16 @@ def seed(connection, database, profile, values, expected):
             cursor.close()
 
 
-def check_connection(connection, database):
+def check_connection(connection, database, *, v2=False):
     """Metadata SELECT only, no DDL or DML."""
     cursor = connection.cursor()
     try:
-        cursor.execute("""
+        cursor.execute(demo_statement("""
             SELECT DB_NAME(),
             HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'CREATE TABLE'),
             HAS_PERMS_BY_NAME('dbo', 'SCHEMA', 'ALTER'),
             OBJECT_ID(N'dbo.SRAF_Requirement_Demo')
-        """)
+        """, v2=v2))
         actual, create, alter, existing = cursor.fetchone()
         if actual != database:
             raise SeedError("demo_database_mismatch")
@@ -185,18 +237,26 @@ def main(argv=None):
     mode.add_argument("--apply", action="store_true", help="explicitly allow create and insert")
     mode.add_argument("--check-connection", action="store_true", help="read-only connection and permission check")
     parser.add_argument("--confirm-database", help="exact test DB name from private config")
+    deadline_options(parser)
     args = parser.parse_args(argv)
     connection = None
     stage = "FIXTURE"
     try:
-        profile, values, expected = load_fixture()
+        deadlines = demo_deadlines(args.near_deadline, args.later_deadline)
+        v2 = deadlines is not None
+        if v2 and args.apply and deadlines[DEMO_IDS[0]] <= datetime.now(timezone.utc):
+            raise SeedError("demo_near_deadline_must_be_future")
+        profile, values, expected = load_deadline_fixture(deadlines) if v2 else load_fixture()
         verify_rows(profile, values, expected)
         if not args.apply and not args.check_connection:
             print("DRY_RUN PASS: 3 Excel rows validated; no database connection or write.")
+            if v2:
+                print("V2 demo table:", V2_TABLE)
+                print_deadlines(values, deadlines)
             return 0
         stage = "CONFIG"
         config, query = _private_source_fragment(args.config)
-        if query["sql"] != SELECT:
+        if query["sql"] != demo_statement(SELECT, v2=v2):
             raise SeedError("demo_table_must_be_fixed")
         database = config["database"]
         if (database.casefold() in {"master", "model", "msdb", "tempdb"}
@@ -210,10 +270,10 @@ def main(argv=None):
         connection = pyodbc.connect(private_source_connection_string(config, driver), autocommit=False, timeout=10)
         stage = "DATABASE_PREFLIGHT"
         if args.check_connection:
-            check_connection(connection, database)
+            check_connection(connection, database, v2=v2)
             return 0
         stage = "SEED_TRANSACTION"
-        seed(connection, database, profile, values, expected)
+        seed(connection, database, profile, values, expected, v2=v2)
         print("PASS: created demo table; 3 Excel rows inserted and canonical readback verified.")
         return 0
     except SeedError as exc:

@@ -22,6 +22,7 @@
     ['snapshot_review','核對來源匯入與 Active Snapshot；不可使用空白或舊快照取代。'],
     ['inspect_failed_items','查看失敗、到期及需復原的要項；不要整批重送。'],
     ['inspect_recorded_results','查看成果紀錄並另行驗檔。'],
+    ['no_selectable_items','本次沒有符合期限與策略的要項，未建立報告。'],
     ['manual_evidence_review','狀態或證據不足；人工核對原工作，不重送。']
   ]);
   const triageText = x => triageMessages.get(x) || triageMessages.get('manual_evidence_review');
@@ -201,7 +202,7 @@
       if (!x || x.schedule_id !== id || x.batch_run_id !== bid || typeof x.state !== 'string') throw new Error('scope');
       batch = x;
       const fields = ['batch_run_id','schedule_id','schedule_version_id','snapshot_id','trigger_type','scheduled_for','state',
-        'selected_count','skipped_count','success_count','failure_count','error_code','deadline_elapsed_during_execution',
+        'eligible_count','missing_deadline_count','expired_count','selected_count','skipped_count','success_count','failure_count','error_code','deadline_elapsed_during_execution',
         'created_at','materialized_at','handoff_started_at','handed_off_at','reconciled_at','completed_at'];
       $('scheduleBatchSummary').textContent = JSON.stringify(Object.fromEntries(fields.map(k => [k,x[k]??null])),null,2);
       $('scheduleBatchTriage').textContent = triageText(x.operator_triage);
@@ -221,7 +222,7 @@
       if (list.some(v => !safeId(v.requirement_id) || !safeId(v.requirement_version_id) || typeof v.artifact_evidence_recorded !== 'boolean')) throw new Error('item');
       items = list; itemOffset = nextOffset; itemLoaded = true;
       table('scheduleItemRows',items,[v => v.run_item_id + ' / ' + v.requirement_id + ' / ' + text(v.requirement_version_number) + ' / ' + v.requirement_version_id,
-        v => text(v.selection_status) + ' / ' + text(v.selection_reason),
+        v => text(v.selection_status) + ' / ' + ({missing_deadline:'未設定期限',expired_at_selection:'選取時已到期'}[v.selection_reason] || text(v.selection_reason)),
         v => text(v.execution_state) + ' / ' + text(v.remote_job_state),
         v => text(v.error_code) + (v.expired_at_selection===true?' / 選取時到期':'') + (v.expired_before_handoff===true?' / 派工前到期':'') + (v.deadline_elapsed_during_execution===true?' / 執行中到期':''),
         v => v.artifact_evidence_recorded?'有紀錄（未驗檔）':'無紀錄', v => triageText(v.operator_triage)]);

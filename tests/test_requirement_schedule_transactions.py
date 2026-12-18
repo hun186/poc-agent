@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -16,19 +16,20 @@ def version_columns(policy, common_instruction=None):
 
 
 class TxConnection:
-    def __init__(self, *, fail_marker=None, snapshot="snap-1", checkpoints=None):
+    def __init__(self, *, fail_marker=None, snapshot="snap-1", checkpoints=None, deadline=NOW + timedelta(days=1)):
         self.fail_marker=fail_marker; self.snapshot=snapshot; self.checkpoints=checkpoints or {}
         self.pending_runs=[]; self.pending_items=[]; self.pending_checkpoints={}; self.committed_runs=[]; self.committed_items=[]; self.committed_checkpoints={}
-        self.current=None; self.description=[]; self.rollbacks=0
+        self.current=None; self.description=[]; self.rollbacks=0; self.deadline=deadline; self.audits=[]
     def cursor(self): return self
     def execute(self, sql, *params):
         if self.fail_marker and self.fail_marker in sql: raise RuntimeError("injected transaction failure")
         if "SELECT active_version_id" in sql: self.current=("sv-1",)
         elif "SELECT run_policy,status" in sql: self.current=("changed_only","approved", *version_columns(RunPolicy.CHANGED_ONLY))
+        elif "SELECT src.source_type" in sql: self.current=("manual_upload",)
         elif "SELECT batch_run_id" in sql: self.current=None
         elif "SELECT active_snapshot_id" in sql: self.current=(self.snapshot,) if self.snapshot else None
         elif "SELECT i.requirement_id" in sql:
-            self.current=[("internal-1","rv-2",2,9,None,"EXTERNAL-99")]
+            self.current=[("internal-1","rv-2",2,9,self.deadline,"EXTERNAL-99")]
         elif "SELECT last_seen_requirement_version_id" in sql:
             self.current=self.checkpoints.get(params[1])
         elif "SELECT execution_state,COUNT(*)" in sql:
@@ -42,6 +43,7 @@ class TxConnection:
             self.terminal_update = params
         elif "INSERT INTO [sra_schedule].[requirement_batch_runs]" in sql: self.pending_runs.append(params)
         elif "INSERT INTO [sra_schedule].[requirement_batch_run_items]" in sql: self.pending_items.append(params)
+        elif "INSERT INTO [sra_schedule].[requirement_schedule_audit_outbox]" in sql: self.audits.append(params)
         elif "MERGE [sra_schedule].[requirement_schedule_item_state]" in sql: self.pending_checkpoints[params[1]]=(params[2],params[3])
         return self
     def fetchone(self): return self.current if not isinstance(self.current,list) else (self.current.pop(0) if self.current else None)
@@ -308,7 +310,10 @@ class _ScheduleEnableRegistry(Registry):
 
 def test_reviewed_schedule_enable_rechecks_digest_and_sets_next_due_only(monkeypatch):
     from tests.requirement_test_support import ScriptedConnection
-    read=ScriptedConnection(one=_schedule_enable_rows());write=ScriptedConnection(one=_schedule_enable_rows())
+    members = [[("item", "version", 1, 1, NOW + timedelta(days=2), "ext")]]
+    read=ScriptedConnection(one=_schedule_enable_rows(),many=members)
+    write=ScriptedConnection(one=_schedule_enable_rows(),many=members)
+    monkeypatch.setattr("requirement_scheduler.store._now", lambda: NOW)
     registry=_ScheduleEnableRegistry([read,write]);store=ScheduleStore(registry,"control")
     monkeypatch.setattr(store,"_drain_best_effort",lambda:None)
     review=store.review_sql_schedule_enable("s")
@@ -373,3 +378,53 @@ def test_reviewed_maintenance_rejects_stale_or_owned(rows,new_name,code):
         store.guarded_reviewed_maintenance(schedule_id="s",requirement_set_id="set",expected_name="old",
             expected_active_version_id="v",actor="u",now_utc=NOW,new_name=new_name)
     assert conn.commits==0 and conn.rollbacks==1 and not any("UPDATE " in sql for sql,_ in conn.cursor_value.calls)
+
+
+def test_missing_deadline_is_distinct_from_expiry_and_manual_still_runs_once():
+    scheduled = TxConnection(deadline=None)
+    store = ScheduleStore(Registry([scheduled]), "db")
+    run = store.materialize_run(schedule_id="s", trigger=TriggerIdentity("scheduled", NOW),
+                                now_utc=NOW, actor="worker")
+    assert run.run["state"] == "completed"
+    assert run.run["selection_counts"] == dict(eligible_count=0, missing_deadline_count=1, expired_count=0, selected_count=0)
+    item = run.items[0]
+    assert item["selection_reason"] == "missing_deadline" and item["expired_at_selection"] is False
+    assert item["phase1a_task_id"] is None and scheduled.audits[0][1] == "requirement_schedule.occurrence_selected"
+
+    manual = ScheduleStore(Registry([TxConnection(deadline=None)]), "db").materialize_run(
+        schedule_id="s", trigger=TriggerIdentity("manual", trigger_request_id="explicit"),
+        now_utc=NOW, actor="operator",
+    )
+    assert manual.run["selected_count"] == 1
+
+
+def test_enable_review_with_zero_selected_blocks_enable(monkeypatch):
+    from tests.requirement_test_support import ScriptedConnection
+    members = [[("item", "version", 1, 1, None, "ext")]]
+    read = ScriptedConnection(one=_schedule_enable_rows(), many=members)
+    write = ScriptedConnection(one=_schedule_enable_rows(), many=members)
+    store = ScheduleStore(_ScheduleEnableRegistry([read, write]), "control")
+    monkeypatch.setattr("requirement_scheduler.store._now", lambda: NOW)
+    review = store.review_sql_schedule_enable("s")
+    assert review["selection_counts"]["missing_deadline_count"] == 1
+    with pytest.raises(ValueError, match="schedule_no_selectable_occurrence"):
+        store.guarded_enable_reviewed_sql_schedule(
+            schedule_id="s", review_sha256=review["review_sha256"], actor="u", now_utc=NOW,
+        )
+    assert write.commits == 0
+
+
+def test_version_preview_reads_blocked_schema_without_arming_it():
+    from tests.requirement_test_support import ScriptedConnection
+    clock, recurrence, model, digest = version_columns(RunPolicy.ALL_ACTIVE, "review only")
+    conn = ScriptedConnection(one=[None,None,("set",),(clock,recurrence,"all_active",model,digest),
+                                   None,None,("src","sql_query","authoritative_snapshot",True),
+                                   ("set","src","snap"),("snap","set"),None,None,None],
+                              many=[[("a","va",1,1,NOW+timedelta(days=1),"A"),
+                                     ("b","vb",1,2,NOW+timedelta(days=2),"B"),("c","vc",1,3,None,"C")]])
+    review = ScheduleStore(Registry([conn]), "db").preview_sql_schedule_selection(
+        schedule_id="s", schedule_version_id="v", source_id="src", snapshot_id="snap", now_utc=NOW,
+    )
+    assert review["selection_counts"] == dict(eligible_count=1, missing_deadline_count=1, expired_count=1, selected_count=1)
+    assert review["config_sha256"] == digest and review["snapshot_id"] == "snap"
+    assert conn.commits == 0 and conn.rollbacks == 1 and conn.closed

@@ -15,6 +15,13 @@ class RequirementReconciler:
         for row in rows:
             try:
                 if row.get("remote_job_id") is None:
+                    if row.get("scheduled_missing_deadline"):
+                        # The previous POST may have reached the server. Preserve
+                        # the submission for manual inspection without a new POST.
+                        self.store.close_failed_or_recovery_item(
+                            lease, row["run_item_id"], "recovery_required", "missing_deadline",
+                        )
+                        continue
                     self.service.submit_prepared(row["prepared"],lease); continue
                 status=self.service.gateway.inspect(row["handle"])
                 self.store.record_reconciliation(row,status,lease)
@@ -26,7 +33,7 @@ class RequirementReconciler:
                     raise
                 deadline=datetime.fromisoformat(row["prepared"].manifest.execution_policy["deadline_at"].replace("Z","+00:00"))
                 observed=now_utc or datetime.now(timezone.utc)
-                if observed >= deadline or exc.category in {FailureCategory.ARTIFACT_INVALID,FailureCategory.ARTIFACT_PUBLICATION_FAILED,FailureCategory.INTERNAL_CONTRACT_VIOLATION}:
+                if observed >= deadline or exc.category in {FailureCategory.ARTIFACT_INVALID,FailureCategory.ARTIFACT_PUBLICATION_FAILED,FailureCategory.INTERNAL_CONTRACT_VIOLATION,FailureCategory.DEADLINE_EXCEEDED}:
                     self.store.close_failed_or_recovery_item(lease,row["run_item_id"],"recovery_required",exc.category.value)
                     continue
                 self.store.mark_reconciling(row["run_item_id"],lease,exc.category.value)

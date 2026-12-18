@@ -126,7 +126,6 @@ A new private offline comparator composes the actual legacy fallback worker and 
 
 ## Archived History (2026-12-15)
 
-- Exact pre-compaction known_issues: `.codex/archive/known_issues.md-20261215-pr822-pre-compaction.md` at archive commit `8f9acf6d9e5063ec85665ff661130efa9b6cc296`, blob `630ecd67e67e340164a9b2423dd980e26b34e5dd`; decoded text and Git blob equality independently verified before rewrite. Earlier archive links and full receipts remain inside this exact archive.
 
 - Reviewed first approval is not activation: strict live control DB concurrency/rollback, actual browser and authorization acceptance remain open. Existing legacy approval is not a digest-bound gate; new endpoint does not replace it.
 
@@ -167,4 +166,9 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - #853 schema 2 drafts are blocked from execution pending a fleet-wide deployment fence. Offline tests verify prompt delivery at the Agent router boundary. Live SQL, routing and report output await separate acceptance.
 
 - #856 managed startup records and the Handoff lease do not fence external control DB clients, Report Job admission/spool, or rollback. Schema 2 remains draft-only. Chromium verification uses fixtures. Live SQL/ES/H100 and DOCX execution remain open.
-- #856 archive-first: full pre-edit text at `.codex/archive/known_issues.md-20261218-015600.md` (verified against main baseline).
+
+## #858 SQL Demo v2 and recurring deadline safety
+
+- #858 bounded NULL overrides remain unavailable until a compatible schema and end-to-end fleet/remote cutoff can be proven. Legacy binary access and already accepted Report Jobs cannot be fenced by current manifests. Homogeneous Scheduler/Handoff/API/Worker rollout, synchronized clocks, strict reader grants, approved real-host parity and DOCX evidence remain operator gates.
+
+Exact pre-update active file: `.codex/archive/known_issues.md-20261218-075246.md`.

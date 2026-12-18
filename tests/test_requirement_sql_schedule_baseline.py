@@ -83,3 +83,23 @@ def test_review_drift_after_snapshot_rejected():
         return row
     api.get=drift
     with pytest.raises(VerificationError,match="enable_basis_changed"):capture(api)
+
+
+def test_v2_baseline_requires_the_exact_reviewed_cutoff_and_reports_selection():
+    from tools.seed_requirement_demo import demo_deadlines
+
+    api = Api()
+    dates = demo_deadlines("2030-01-01T08:00:00+08:00", "2030-01-02T00:00:00Z")
+    for item in api.rows[S + "/items"]["items"]:
+        date = dates[item["external_item_id"]]
+        item["expires_at"] = date.isoformat() if date else None
+    api.rows[R].update(
+        deadline_policy="finite_source_deadline_required", selection_at="2030-01-01T00:00:00Z",
+        selection_counts={"eligible_count":1, "selected_count":1, "expired_count":1, "missing_deadline_count":1},
+    )
+    receipt = capture_baseline(api, schedule_id="s", source_id="src", expected_model="m", deadlines=dates)
+    assert receipt["schema"] == "sraf_sql_schedule_baseline_v2"
+    assert receipt["selection_counts"]["selected_count"] == 1 and len(receipt["member_versions"]) == 3
+    api.rows[R]["selection_counts"]["selected_count"] = 3
+    with pytest.raises(VerificationError, match="deadline_selection_mismatch"):
+        capture_baseline(api, schedule_id="s", source_id="src", expected_model="m", deadlines=dates)
