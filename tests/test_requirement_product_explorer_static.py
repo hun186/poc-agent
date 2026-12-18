@@ -343,6 +343,9 @@ def test_requirement_package_has_actual_table_and_source_type_filter():
     assert 'id="sourceBrowserSnapshot"' in html
     assert 'id="sourceBrowserFirstImport" type="button" class="secondary" hidden disabled' in html
     assert 'id="sourceBrowserSchedules" type="button" disabled' in html
+    assert 'src="/static/requirement_schedule_wizard.js"' in html
+    assert editor_static_asset("requirement_schedule_wizard.js").media_type == "application/javascript"
+    assert 'id="scheduleAdvanced"' in html
     assert html.count('<details class="panel setup-disclosure">') == 2
 
 

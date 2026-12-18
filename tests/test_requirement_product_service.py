@@ -354,6 +354,11 @@ def _preview_profile(format="json"):
                 "required": True,
                 "type": "datetime",
             },
+            "expires_at": {
+                "source": "expires_at",
+                "required": False,
+                "type": "datetime",
+            },
         },
     }
     return ImportProfileDocument.model_validate(document)

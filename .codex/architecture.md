@@ -24,7 +24,7 @@
 - Full pre-compaction architecture: `.codex/archive/architecture.md-20261112-103600.md`, verified source SHA `f4637f782b33c39c410eff822fd1bc6a44d6c80b`.
 
 
-- Earlier #397–402 retrieval work: isolated opt-in same-hit strong-anchor/date-safe rescue (at most two weak citations), bounded source-only refill through the existing parser on retained source ordinals, and opt-in count-only builder/report traces. Source refill requires both rescue/refill flags; no extra ES/LLM calls or cross-index/UUID-only identity. Block-local Event/Timeline linkage, existing date filters, per-call caps and default legacy behavior retained. Trace IDs are per-builder or report-stage, not cross-refill/request-correlated; no raw evidence, IDs, dates, prompts, model responses, token estimates or public fields. Historical candidate detail retained in the exact archive.
+- Earlier #397–402 preserve default-off bounded same-hit rescue, source-only refill with both flags, canonical Event/Timeline and date fences, and count-only traces. Full constraints and prior trace contract are in the archive.
 
 ## Retained earlier retrieval and job architecture
 - #397 optional source-diverse report selection only between verified Evidence and compression; preserve canonical pick_doc_id/ref_no, strong-first, default-OFF and existing report caps. Count-only evidence_usage validated once for Word/Markdown; existing opt-in trace and offline numeric comparison independent of live queries. Shared source parser budget and fairness double opt-in preserve inner/source bounded union, numeric IDs and one-item text arrays; global 2048 scanned/parsed, 1 MiB, 1024 valid selected limits, structured block and date/source-hit identity, legacy unchanged. Not exhaustive recall or token budget.
@@ -180,3 +180,6 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - #852 Web session transport is shared by Editor, Report Jobs and Requirement Product. Editor is the account entry and links back to fixed destinations after identity verification. The Requirement inventory projects deployment-local exact source and snapshot attestations at the authenticated read boundary.
 
 - #853 Handoff joins the batch's ScheduleVersion and item's RequirementVersion, freezes the prefixed prompt plus canonical config digest in manifest v2, and validates persisted bytes on replay. The runtime gates keep v2 drafts out of mixed Worker fleets.
+
+- #856 connects the saved SQL Set and snapshot to a single reviewed schedule workflow. Reviewed version draft and approval can validate the snapshot with the existing source/Set locks. Enablement uses the existing independent review digest.
+- #856 archive-first: full pre-edit text at `.codex/archive/architecture.md-20261218-015600.md` (verified against main baseline).

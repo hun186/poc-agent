@@ -66,7 +66,8 @@ def _safe_error(exc: Exception) -> Exception:
         "requirement_task_conflict", "requirement_task_state_invalid",
         "requirement_task_update_incomplete", "requirement_task_version_invalid",
         "requirement_product_owned_schedule",
-        "requirement_product_owned_source", "schedule_draft_set_changed", "schedule_draft_set_ineligible",
+        "requirement_product_owned_source", "schedule_draft_name_exists",
+        "schedule_draft_set_changed", "schedule_draft_set_ineligible",
         "schedule_draft_version_changed", "schedule_approval_changed",
         "schedule_enable_changed", "schedule_enable_ineligible", "schedule_enable_registry_invalid",
         "schedule_maintenance_changed",
@@ -391,6 +392,14 @@ class ScheduleStore:
                 if schedule_id is not None:
                     raise ValueError("schedule_draft_set_ineligible")
                 self._guard_sql_draft_set_locked(c, requirement_set_id, *_reviewed_sql_set)
+                # The locked Set serializes reviewed creations for this package.
+                c.execute(
+                    f"SELECT TOP 1 schedule_id FROM {self.t}.[requirement_schedules] "
+                    f"WHERE requirement_set_id=? AND name=?",
+                    requirement_set_id, clean_name,
+                )
+                if c.fetchone() is not None:
+                    raise ValueError("schedule_draft_name_exists")
             else:
                 c.execute(
                     f"SELECT requirement_set_id FROM [{self.requirement_schema}].[requirement_sets] WHERE requirement_set_id=?",
@@ -2608,6 +2617,7 @@ class ScheduleStore:
     def guarded_create_reviewed_draft_version(
         self, *, schedule_id: str, config: ScheduleVersionCreate, actor: str,
         requirement_set_id: str, expected_active_version_id: str | None, latest_version_number: int,
+        sql_snapshot: tuple[str, str] | None = None,
     ) -> dict[str, Any]:
         if type(latest_version_number) is not int or latest_version_number < 0:
             raise ValueError("schedule_draft_version_changed")
@@ -2615,6 +2625,7 @@ class ScheduleStore:
             schedule_id=schedule_id, config=config, actor=actor,
             schedule_version_id=None, guard_low_level=True,
             _reviewed_draft=(requirement_set_id, expected_active_version_id, latest_version_number),
+            sql_snapshot=sql_snapshot,
         )
 
     def _create_version(
@@ -2626,6 +2637,7 @@ class ScheduleStore:
         schedule_version_id: str | None,
         guard_low_level: bool,
         _reviewed_draft: tuple[str, str | None, int] | None = None,
+        sql_snapshot: tuple[str, str] | None = None,
     ) -> dict[str, Any]:
         # Enforce domain invariants even for callers which bypass FastAPI validation.
         config = ScheduleVersionCreate(
@@ -2654,6 +2666,8 @@ class ScheduleStore:
                     raise KeyError("schedule_not_found")
                 if row[1] != _reviewed_draft[0] or row[2] != False or row[3] != _reviewed_draft[1]:
                     raise ValueError("schedule_draft_version_changed")
+                if sql_snapshot is not None:
+                    self._guard_sql_draft_set_locked(c, row[1], *sql_snapshot)
             else:
                 c.execute(
                     f"SELECT schedule_id FROM {self.t}.[requirement_schedules] WITH (UPDLOCK,HOLDLOCK) WHERE schedule_id=?",
@@ -2737,9 +2751,10 @@ class ScheduleStore:
         actor: str,
         now_utc: datetime,
         reviewed: tuple[str, str | None] | None = None,
+        sql_snapshot: tuple[str, str] | None = None,
     ) -> dict[str, Any]:
         c.execute(
-            f"SELECT enabled,active_version_id,next_run_at "
+            f"SELECT enabled,active_version_id,next_run_at,requirement_set_id "
             f"FROM {self.t}.[requirement_schedules] WITH (UPDLOCK,HOLDLOCK) "
             f"WHERE schedule_id=?",
             schedule_id,
@@ -2777,6 +2792,14 @@ class ScheduleStore:
             require_runnable_config_version(config.schema_version)
         else:
             raise ValueError("schedule_version_not_approved")
+        if sql_snapshot is not None:
+            self._guard_sql_draft_set_locked(c, schedule[3], *sql_snapshot)
+            c.execute(
+                f"SELECT MAX(version_number) FROM {self.t}.[requirement_schedule_versions] "
+                f"WITH (UPDLOCK,HOLDLOCK) WHERE schedule_id=?", schedule_id,
+            )
+            if c.fetchone()[0] != version_number:
+                raise ValueError("schedule_approval_changed")
         if status == "approved":
             return {
                 "schedule_version_id": schedule_version_id,
@@ -2844,6 +2867,7 @@ class ScheduleStore:
     def guarded_approve_reviewed_version(
         self, *, schedule_id: str, schedule_version_id: str, config_sha256: str,
         expected_active_version_id: str | None, actor: str, now_utc: datetime,
+        sql_snapshot: tuple[str, str] | None = None,
     ) -> dict[str, Any]:
         connection = self._connect()
         try:
@@ -2853,6 +2877,7 @@ class ScheduleStore:
                 c, schedule_id=schedule_id, schedule_version_id=schedule_version_id,
                 actor=actor, now_utc=now_utc,
                 reviewed=(config_sha256, expected_active_version_id),
+                sql_snapshot=sql_snapshot,
             )
             connection.commit()
         except Exception as exc:

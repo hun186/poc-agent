@@ -170,3 +170,5 @@
 - #852 Treat the deployment owner's reviewed local inventory attestations as the source of display labels. Match a source's immutable identifier and current stored definition digest, or match a package's exact active snapshot identity. Require an independent evidence reference and leave legacy names and unmatched revisions unknown. Classification grants no operational authority.
 
 - #853 empty common_instruction retains config and manifest v1 bytes and submission identity. A separate v2 envelope is unreadable to old recurrence readers. Block approval because approval changes the active version and the manual path can run a disabled schedule. A change of instruction leaves Requirement checkpoints intact.
+
+- #856 retained the schema 2 runnable fence. A same-host startup marker and the existing Handoff owner lease lack release admission authority over control DB clients or the Report Job spool. The deployment conditions and restart/rollback test matrix are in docs/operations/requirement-schedule-common-instruction.md.

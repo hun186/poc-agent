@@ -12,7 +12,7 @@ function harness({initial = '', hostname = 'sraf.test', protocol = 'https:', pro
   const storage = map => ({
     getItem: k => map.get(k), removeItem: k => map.delete(k), setItem: (k,v) => map.set(k,v)
   });
-  const dom = () => Object.assign(new EventTarget(), {value:'', hidden:false, textContent:''});
+  const dom = () => Object.assign(new EventTarget(), {value:'', hidden:false, textContent:'', dataset:{}});
   function getElementById(id) {
     if (id === 'loadTasks' && !product) return null;
     if (!nodes.has(id)) {
@@ -61,6 +61,7 @@ const drain = () => new Promise(resolve=>setImmediate(resolve));
   assert.equal(report.$('reportLoginLink').hidden,true);
   assert.equal(report.$('listJobsBtn').count,1);
   assert.equal(report.$('authToken').value,'first');
+  assert.equal(report.$('authToken').dataset.role,'data_reader');
   report.response('/v1/report/jobs',403,{});
   await report.window.SrafSession.request('/v1/report/jobs',{headers:{Authorization:'Bearer first'}});
   assert.equal(report.$('authToken').value,'first','RBAC denial is distinct from expiration');
@@ -68,6 +69,7 @@ const drain = () => new Promise(resolve=>setImmediate(resolve));
   await report.window.SrafSession.request('/v1/report/jobs',{headers:{Authorization:'Bearer first'}});
   assert.equal(report.local.has(report.key),false);
   assert.equal(report.$('authToken').value,'');
+  assert.equal(report.$('authToken').dataset.role,'');
   assert.match(report.$('reportAuthStatus').textContent,/登入已失效/);
 
   const product = harness({initial:'operator-token',product:true});

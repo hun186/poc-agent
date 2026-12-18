@@ -44,8 +44,12 @@
    if(!x||x.schedule_id!==q.id||x.schedule_version_id!==q.v||x.version_number!==v.version_number||x.status!=='draft'||x.config_sha256!==v.config_sha256||
      typeof x.timezone!=='string'||typeof x.model!=='string'||!x.recurrence||typeof x.recurrence!=='object'||Array.isArray(x.recurrence)||
      !['all_active','new_or_changed','changed_only'].includes(x.run_policy))throw new Error('changed');
-   review={token:t,selection:q,number:x.version_number,body:{config_sha256:x.config_sha256,expected_active_version_id:s.active_version_id}};
    $('scheduleApproveDetail').textContent=JSON.stringify({schedule_id:q.id,name:s.name,requirement_set_id:q.set,enabled:false,expected_active_version_id:s.active_version_id,version:x},null,2);
+   if(x.config_schema_version===2||x.activation_blocked_reason){
+    status('此版本含共同前置指令，部署能力尚未核對，僅可保存草稿。');
+    return;
+   }
+   review={token:t,selection:q,number:x.version_number,body:{config_sha256:x.config_sha256,expected_active_version_id:s.active_version_id}};
    status('已讀取實際草稿，確認後只核准此版本。');
   }catch(_){if(current(g,t)){clear();status('無法確認停用排程草稿資格，請重新讀取。');}}
   finally{busy=false;controls();}

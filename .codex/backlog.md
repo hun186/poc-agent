@@ -47,7 +47,7 @@
 - [ ] Product v4 immutable SQL authority/CAS/idempotency/owner fences and existing Report Job/Requirement/Handoff worker contract; separate P2.1 400/422, JT-1/workflow registry/LangGraph/HA/deferred work. Do not conflate synthetic tests with migration or production. Preserve open operator gates above.
 
 ## Recent delivered code (not live acceptance)
-- #615 measured optional HTTPS v2; #616 private human packet; #617 integrated Chat review; #618 frozen synthesis pair; #619 actual dual-verdict core callback comparison, 13/13 Hosted and formal code review clean. See memory.md for exact commits and evidence. These do not close private quality/cost, release, security or actual deployment work.
+- #615–619 delivered private ARC/Chat review and callback comparison. Exact integration evidence is archived. Private quality/cost, release, security and deployment remain open.
 - #607 changed-line Secret Scan independently enforced; explicit human security/CI change approval respected. Historical detailed merge receipts and candidate progression preserved in archive.
 
 ## Archived History
@@ -62,7 +62,7 @@ A valid `coverage_insufficient` result produces the standard no-evidence abstent
 
 
 ## Zero-strict A/B human review integration
-- [x] #630 VERIFIED MERGED `8965922a5133d1be22f72d46b108a476cb2a8366` (exact HEAD `053f452ec6a876c21cb16463c6492979b20755a5`): 8/8 Hosted workflows, Changed-line Secret Scan PASS, Codex Review clean, zero unresolved threads. Existing A9 selection and factuality packet paths accept sufficient and coverage-insufficient zero-strict report pairs; the latter keeps zero candidate citations and zero report callbacks.
+- [x] #630 merged A9 selection/factuality paths for sufficient and insufficient pairs. Insufficient results retain zero citations and model calls. Full merge and review evidence is in the archive.
 - [ ] Obtain actual private human labels and fixed-snapshot A/B evidence; validate final report factuality, source coverage, provider usage and latency. Empty candidate claim inventories remain INCOMPLETE; no same-snapshot proof, live provider measurement or production authority is supplied by the offline pair.
 
 ## Remaining integration and real acceptance
@@ -169,3 +169,6 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - #813 #843 merged (receipt 7761540698). Operator requested actual package table and fresh E2E. Candidate adds SQL/file package inventory and full-content table, no mutation. Existing XLSX live functional E2E plus separate SQL Web schedule E2E recommended; actual operator execution pending.
 
 - [ ] #853 follow-up: prove deployment/rollback fencing across Scheduler, Handoff and Report Job Workers/API before opening v2. Integrate the draft UI and review authorized Index/database scope and actual routing separately.
+
+- [ ] #856 deployment follow-up: isolate control DB credentials and Report Job admission/spool by managed release, reject stale or external consumers and unsafe rollback, then independently review before opening schema 2. The draft UI is implemented; real SQL-to-Word acceptance remains open.
+- #856 archive-first: full pre-edit text at `.codex/archive/backlog.md-20261218-015600.md` (verified against main baseline).

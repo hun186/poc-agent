@@ -195,6 +195,10 @@ def test_reviewed_schedule_version_draft_api_roles_and_recurrence(monkeypatch):
     assert client.post(path,json={k:v for k,v in body.items() if k!="expected_active_version_id"}).status_code==422
     assert client.post(path,json={**body,"recurrence":{"kind":"weekly","weekdays":[],"local_time":"08:00:00"}}).status_code==400
     assert len(calls)==4
+    assert client.post(path, json={**body, "common_instruction": "請使用慧雲資料庫\n請保留原文",
+                                   "sql_snapshot": {"source_id": "src", "snapshot_id": "snap"}}).status_code == 201
+    assert calls[-1]["sql_snapshot"] == ("src", "snap")
+    assert calls[-1]["config"].common_instruction == "請使用慧雲資料庫\n請保留原文"
     def stale(**kw):raise ValueError("schedule_draft_version_changed")
     monkeypatch.setattr(service.store,"guarded_create_reviewed_draft_version",stale)
     assert client.post(path,json=body).status_code==409
@@ -217,6 +221,8 @@ def test_reviewed_schedule_approval_requires_superuser_and_exact_digest(monkeypa
     assert not calls
     assert client.post(path,json=body).status_code==200
     assert {k:v for k,v in calls[0].items() if k!="now_utc"}=={**body,"schedule_id":"s","schedule_version_id":"v","actor":"u"}
+    assert client.post(path, json={**body, "sql_snapshot": {"source_id": "src", "snapshot_id": "snap"}}).status_code == 200
+    assert calls[-1]["sql_snapshot"] == ("src", "snap")
     def stale(**kwargs):raise ValueError("schedule_approval_changed")
     monkeypatch.setattr(service.store,"guarded_approve_reviewed_version",stale)
     assert client.post(path,json=body).status_code==409
@@ -371,10 +377,17 @@ def test_reviewed_enable_requires_current_worker_mode_on_both_reads_and_writes(m
     monkeypatch.setattr(store,"review_sql_schedule_enable",lambda sid:calls.append("review") or body,raising=False)
     monkeypatch.setattr(store,"guarded_enable_reviewed_sql_schedule",lambda **kw:calls.append("enable") or {"enabled":True},raising=False)
     client=TestClient(value)
+    status_path = "/v1/requirement-schedules/sql-refresh-status"
+    assert TestClient(app()).get(status_path).status_code == 401
+    reader = TestClient(app("data_reader"))
+    assert reader.get(status_path).json() == {
+        "local_sql_refresh_ready": False, "reason": "schedule_refresh_worker_unverified",
+    }
     for response in (client.get(path+"/enable-review"),client.post(path+"/enable-reviewed",json=body)):
         assert response.status_code==409 and response.json()=={"detail":{"code":"schedule_refresh_worker_unverified"}}
     assert not calls
     ready[0]=True
+    assert reader.get(status_path).json() == {"local_sql_refresh_ready": True, "reason": None}
     assert client.get(path+"/enable-review").json()["local_worker_refresh_observed"] is True
     ready[0]=False
     assert client.post(path+"/enable-reviewed",json=body).status_code==409

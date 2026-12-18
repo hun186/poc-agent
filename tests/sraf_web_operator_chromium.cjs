@@ -3,6 +3,7 @@
 // Offline Chromium scenario. The browser uses repository assets and an in-memory
 // API fixture. It never reaches an external server or a configured deployment.
 const assert = require('node:assert/strict');
+const {createHash} = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const {chromium} = require('playwright');
@@ -14,6 +15,8 @@ const origin = 'http://sraf.fixture.test';
 const profiles = '/v1/requirement-import-profiles';
 const sources = '/v1/requirement-sources';
 const sets = '/v1/requirement-sets';
+const schedules = '/v1/requirement-schedules';
+const schedulePath = schedules + '/nightly';
 const profile = {name:'既有八欄對應', profile_id:'profile', enabled:true, active_version_id:'version'};
 const version = {
   profile_id:'profile', profile_version_id:'version', version_number:1,
@@ -31,6 +34,7 @@ const source = {
   enabled:true, inventory_origin:'production'
 };
 const item = {external_item_id:'FIX-01',title:'操作驗證條目',prompt_content:'此為 Chromium 測試資料。'};
+const instruction = '請使用慧雲資料庫\n<em>以原文顯示</em> 🧪';
 const rows = [source,
   {name:'既有測試工作簿',source_id:'fixture',source_type:'manual_upload',enabled:true,inventory_origin:'test'},
   {name:'歷史 E2E 名稱',source_id:'unknown',source_type:'manual_upload',enabled:false,inventory_origin:'unknown'}
@@ -47,13 +51,44 @@ async function main() {
   try {
     const context = await browser.newContext({viewport:{width:1280,height:960}});
     const calls = [];
-    let user, expired = false, failPreview = true;
+    let user, schedule, expired = false, failPreview = true, lostCreate = true, refreshReady = true;
+    let supersedeDraft = false;
+    const importedPackage = () => packages.find(row => row.source_id === 'sql');
+    const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+    const configFields = body => ({
+      timezone:body.timezone, recurrence:body.recurrence, run_policy:body.run_policy, model:body.model
+    });
+    function addVersion(body) {
+      const common = body.common_instruction?.trim() || null;
+      const config = configFields(body);
+      const value = {
+        ...config, common_instruction:common, config_schema_version:common ? 2 : 1,
+        activation_blocked_reason:common ? 'schedule_common_instruction_worker_unverified' : null,
+        schedule_id:schedule.schedule_id, schedule_version_id:'version-' + (schedule.versions.length + 1),
+        version_number:schedule.versions.length + 1, status:'draft', config_sha256:digest([config,common])
+      };
+      schedule.versions.push(value);
+      return value;
+    }
+    function enableReview() {
+      const active = schedule.versions.find(value => value.schedule_version_id === schedule.active_version_id);
+      const review = {
+        ...configFields(active), schedule_id:schedule.schedule_id, name:schedule.name,
+        requirement_set_id:schedule.requirement_set_id, enabled:schedule.enabled,
+        schedule_version_id:active.schedule_version_id, version_number:active.version_number,
+        config_sha256:active.config_sha256, source_id:source.source_id, snapshot_id:importedPackage().active_snapshot_id,
+        source_config:source.source_config, profile_id:profile.profile_id,
+        profile_version_id:version.profile_version_id, profile_sha256:version.profile_sha256
+      };
+      return {...review,review_sha256:digest(review),api_refresh_configured:true,local_worker_refresh_observed:true};
+    }
     await context.route('**/*', async route => {
       const request = route.request();
       const url = new URL(request.url());
       if (url.origin !== origin) return route.abort();
       const routePath = url.pathname;
       const respond = (json,status=200) => route.fulfill({status,json});
+      const reject = (code,status=409) => respond({detail:{code}},status);
       if (!routePath.startsWith('/v1/')) {
         const entry = {'/editor':'editor.html','/report-jobs':'report_jobs.html','/requirement-product':'requirement_product_explorer.html'}[routePath];
         const filename = entry || (/^\/static\/[a-zA-Z0-9_.-]+$/.test(routePath) && path.basename(routePath));
@@ -65,7 +100,7 @@ async function main() {
       if (routePath==='/v1/auth/vercel-preview-login-enabled') return respond({enabled:false});
       if (routePath==='/v1/auth/login' && method==='POST') {
         const {username} = request.postDataJSON();
-        user = {username,role:username==='operator'?'db_operator':'data_reader'};
+        user = {username,role:{operator:'db_operator',admin:'superuser'}[username] || 'data_reader'};
         expired = false;
         return respond({access_token:'fixture-session',user});
       }
@@ -99,8 +134,71 @@ async function main() {
         packages.push({source_id:'sql',requirement_set_id:'imported_set',name:'已匯入要項包',active_snapshot_id:'imported',inventory_origin:'unknown'});
         return respond({status:'committed',snapshot_id:'imported',import_run_id:'import_run',accepted_count:1,rejected_count:0});
       }
-      if (routePath==='/v1/requirement-snapshots/imported') return respond({snapshot_id:'imported',requirement_set_id:'imported_set'});
-      if (routePath==='/v1/requirement-snapshots/imported/items') return respond({items:[{...item,snapshot_id:'imported'}]});
+      for (const snapshot_id of ['imported','refreshed']) {
+        const prefix = '/v1/requirement-snapshots/' + snapshot_id;
+        if (routePath===prefix) return respond({snapshot_id,requirement_set_id:'imported_set'});
+        if (routePath===prefix+'/items') return respond({items:[
+          {...item,snapshot_id,requirement_id:'item1',requirement_version_id:'item1-v1'},
+          {...item,snapshot_id,requirement_id:'item2',requirement_version_id:'item2-v1',
+            external_item_id:'FIX-02',title:'另一筆要項',prompt_content:'<b>保留的 SQL 原文</b>'}
+        ]});
+      }
+      if (routePath===schedules+'/sql-refresh-status' && method==='GET') return respond({
+        local_sql_refresh_ready:refreshReady,reason:refreshReady ? null : 'schedule_refresh_worker_unverified'
+      });
+      if (routePath===schedules && method==='GET') {
+        assert.equal(url.searchParams.get('requirement_set_id'),'imported_set');
+        return respond({items:schedule ? [schedule] : [],limit:Number(url.searchParams.get('limit')),
+          offset:Number(url.searchParams.get('offset'))});
+      }
+      if (routePath===schedules+'/drafts' && method==='POST') {
+        if (user.role==='data_reader') return reject('require_db_operator',403);
+        const body = request.postDataJSON();
+        assert.deepEqual(body,{name:'每週情報排程',source_id:'sql',requirement_set_id:'imported_set',snapshot_id:'imported'});
+        assert.equal(schedule,undefined,'a lost response must not cause duplicate drafts');
+        schedule = {schedule_id:'nightly',name:body.name,requirement_set_id:body.requirement_set_id,
+          enabled:false,active_version_id:null,next_run_at:null,versions:[]};
+        if (lostCreate) { lostCreate=false;return respond({},503); }
+        return respond(schedule,201);
+      }
+      if (routePath===schedulePath && method==='GET') return respond(schedule);
+      if (routePath===schedulePath+'/versions/drafts' && method==='POST') {
+        if (user.role==='data_reader') return reject('require_db_operator',403);
+        const body = request.postDataJSON();
+        assert.equal(body.requirement_set_id,schedule.requirement_set_id);
+        assert.equal(body.expected_active_version_id,schedule.active_version_id);
+        assert.equal(body.latest_version_number,schedule.versions.length);
+        assert.equal(body.sql_snapshot.source_id,'sql');
+        if (body.sql_snapshot.snapshot_id!==importedPackage().active_snapshot_id) return reject('schedule_draft_set_changed');
+        return respond(addVersion(body),201);
+      }
+      const versionMatch = /^\/v1\/requirement-schedules\/nightly\/versions\/(version-\d+)(\/approve-reviewed)?$/.exec(routePath);
+      if (versionMatch) {
+        const value = schedule.versions.find(row => row.schedule_version_id===versionMatch[1]);
+        if (!versionMatch[2] && method==='GET') return respond(value);
+        if (user.role!=='superuser') return reject('require_superuser',403);
+        if (value.config_schema_version===2) return reject('schedule_common_instruction_worker_unverified');
+        const body = request.postDataJSON();
+        assert.deepEqual(body.sql_snapshot,{source_id:'sql',snapshot_id:importedPackage().active_snapshot_id});
+        assert.equal(body.config_sha256,value.config_sha256);
+        if (supersedeDraft) { supersedeDraft=false;addVersion(value); }
+        if (value !== schedule.versions.at(-1) || body.expected_active_version_id !== schedule.active_version_id) {
+          return reject('schedule_approval_changed');
+        }
+        value.status = 'approved';
+        schedule.active_version_id = value.schedule_version_id;
+        return respond({...value,enabled:false,next_run_at:null});
+      }
+      if (routePath===schedulePath+'/enable-review' || routePath===schedulePath+'/enable-reviewed') {
+        if (user.role!=='superuser') return reject('require_superuser',403);
+        if (!refreshReady) return reject('schedule_refresh_worker_unverified');
+        const review = enableReview();
+        if (method==='GET') return respond(review);
+        if (request.postDataJSON().review_sha256 !== review.review_sha256) return reject('schedule_enable_changed');
+        schedule.enabled = true;
+        schedule.next_run_at = '2027-01-31T01:30:00Z';
+        return respond({...review,enabled:true,next_run_at:schedule.next_run_at});
+      }
       throw new Error('Unexpected fixture request ' + method + ' ' + routePath);
     });
 
@@ -112,6 +210,22 @@ async function main() {
     const text = (id, pattern) => page.waitForFunction(([id, pattern]) =>
       new RegExp(pattern).test(document.getElementById(id).textContent), [id, pattern.source]);
     const shot = filename => page.screenshot({path:path.join(output,filename),fullPage:true});
+    const writeCount = () => calls.filter(([method,url]) => method==='POST' && url.startsWith(schedules)).length;
+    const commit = async label => {
+      await text('swCommit',label);
+      assert.equal(await element('swCommit').isDisabled(),true,'confirmation must be explicit and fresh');
+      await element('swConfirm').check();
+      await element('swCommit').click();
+    };
+    const login = async username => {
+      await element('reportLoginLink').click();
+      await element('authUsername').fill(username);
+      await element('authPassword').fill('browser-fixture-password');
+      await element('editorHttpConsent').check();
+      await element('loginBtn').click();
+      await element('editorReturnLink').click();
+      await text('reportAuthUser',new RegExp(username));
+    };
 
     await page.goto(origin+'/requirement-product');
     await element('reportLoginLink').waitFor();
@@ -158,12 +272,60 @@ async function main() {
     await shot('04-import-complete.png');
     await element('sqlWizardOpenSchedules').click();
     await element('workspaceSchedulesPanel').waitFor();
+    await text('swPackageDetails',/已匯入要項包.*有效快照.*imported.*快照要項數2/);
+    assert.equal(await element('swSource').inputValue(),'sql');
+    await element('swContent').locator('summary').click();
+    await text('swItems',/保留的 SQL 原文/);
+    await shot('05-schedule-package-review.png');
+    await element('swName').fill('每週情報排程');
+    await commit(/建立停用排程/);
+    await text('swStatus',/不自動重送/);
+    assert.equal(writeCount(),1);
+    assert.equal(await element('swCommit').isDisabled(),true);
+    await element('swRead').click();
+    await text('swStatus',/已核對停用排程/);
+    await text('swScheduleDetails',/每週情報排程.*停用.*尚未核准/);
+    assert.equal(await element('swSchedule').inputValue(),'nightly');
+    assert.equal(writeCount(),1);
+    await element('swModel').fill('fixture-model');
+    await element('swKind').selectOption('weekly');
+    await element('swWeekly').locator('input[value="1"]').check();
+    await element('swWeekly').locator('input[value="5"]').check();
+    await element('swPolicy').selectOption('changed_only');
+    await element('swInstruction').fill('🧪'.repeat(2001));
+    await text('swInstructionLength',/2001 \/ 2000/);
+    assert.equal(await element('swConfirm').isDisabled(),true);
+    await element('swInstruction').fill('🧪'.repeat(2000));
+    await text('swInstructionLength',/2000 \/ 2000/);
+    assert.equal(await element('swConfirm').isEnabled(),true);
+    await element('swInstruction').fill(instruction);
+    await element('swContent').locator('summary').click();
+    await text('swItems',/以原文顯示/);
+    assert.equal(await element('swItems').locator('em, b').count(),0);
+    assert.equal(await element('swItems').locator('tr').first().locator('td').last().textContent(),instruction+'\n\n'+item.prompt_content);
+    importedPackage().active_snapshot_id = 'refreshed';
+    await commit(/保存版本草稿/);
+    await text('swStatus',/快照已變更.*不自動重送/);
+    assert.equal(schedule.versions.length,0);
+    assert.equal(writeCount(),2);
+    await element('swRead').click();
+    await text('swPackageDetails',/refreshed/);
+    await commit(/保存版本草稿/);
+    await text('swStatus',/已回讀含共同前置指令/);
+    await text('swVersionDetails',/schedule_common_instruction_worker_unverified/);
+    assert.deepEqual(schedule.versions[0].recurrence,{kind:'weekly',local_time:'08:00:00',weekdays:[1,5]});
+    assert.equal(schedule.versions[0].common_instruction,instruction);
+    assert.equal(schedule.versions[0].run_policy,'changed_only');
+    assert.equal(await element('swAction').isHidden(),true);
+    assert.equal(await element('swVersionDetails').locator('em').count(),0);
+    await element('swContent').locator('summary').click();
+    await shot('06-common-instruction-blocked.png');
     await element('workspaceSetup').click();
     await element('sqlWizardOpenPackage').click();
     await page.waitForFunction(()=>document.getElementById('sourceBrowserSelect').value==='sql');
     await element('sourceBrowserRead').click();
     await text('sourceBrowserRows',/此為 Chromium 測試資料/);
-    assert.deepEqual(calls.filter(([method,path])=>method==='POST' && path.startsWith('/v1/requirement')),
+    assert.deepEqual(calls.filter(([method,path])=>method==='POST' && path.startsWith(sources)),
       [['POST',sources+'/sql/preview'],['POST',sources+'/sql/preview'],['POST',sources+'/sql/first-sql-import']]);
     expired = true;
     await element('sourceBrowserLoad').click();
@@ -172,12 +334,7 @@ async function main() {
     assert.equal(await page.evaluate(()=>localStorage.getItem('sra_editor_token')),null);
 
     await page.goto(origin+'/report-jobs#job=fixture_1');
-    await element('reportLoginLink').click();
-    await element('authUsername').fill('reader');
-    await element('authPassword').fill('browser-fixture-password');
-    await element('editorHttpConsent').check();
-    await element('loginBtn').click();
-    await element('editorReturnLink').click();
+    await login('reader');
     await text('reportAuthUser',/data_reader/);
     assert.equal(new URL(page.url()).hash,'#job=fixture_1');
     await page.locator('.global-tree-nav a[href="/requirement-product"]').click();
@@ -187,10 +344,78 @@ async function main() {
     await element('sqlWizardInspect').click();
     await text('sqlWizardStatus',/權限不足/);
     assert.equal(await element('sqlWizardNext').isDisabled(),true);
+    await element('workspaceSchedules').click();
+    await element('swRead').click();
+    await text('swBlocked',/僅能保存草稿/);
+    assert.equal(await element('swAction').isHidden(),true);
+    assert.equal(await element('swNewVersion').isHidden(),true);
     await element('reportLogoutBtn').click();
     await text('reportAuthStatus',/已登出 SRAF/);
+
+    await login('admin');
+    await page.waitForFunction(() => Array.from(document.getElementById('sourceBrowserSelect').options).some(option => option.value==='sql'));
+    await element('sourceBrowserSelect').selectOption('sql');
+    await element('sourceBrowserScheduleWizard').click();
+    await text('swStatus',/已回讀含共同前置指令/);
+    assert.equal(await element('swAction').isHidden(),true);
+    assert.equal(writeCount(),3);
+    await element('swNewVersion').click();
+    assert.equal(await element('swInstruction').inputValue(),instruction);
+    await element('swKind').selectOption('monthly');
+    await element('swMonthDay').fill('31');
+    await element('swTime').fill('09:30');
+    await element('swPolicy').selectOption('new_or_changed');
+    await element('swInstruction').fill('  \n  ');
+    await commit(/保存版本草稿/);
+    await text('swStatus',/已回讀草稿/);
+    const plain = schedule.versions[1];
+    assert.equal(plain.config_schema_version,1);
+    assert.equal(plain.common_instruction,null);
+    assert.deepEqual(plain.recurrence,{kind:'monthly',local_time:'09:30:00',day:31,invalid_day:'last_day'});
+    assert.equal(plain.run_policy,'new_or_changed');
+    assert.equal(await element('swComposedHeading').isHidden(),true);
+    supersedeDraft = true;
+    await commit(/核准所審閱版本/);
+    await text('swStatus',/版本已變更.*不自動重送/);
+    assert.equal(schedule.active_version_id,null);
+    assert.equal(writeCount(),5);
+    await element('swRead').click();
+    await text('swVersionDetails',/第 3 版/);
+    await commit(/核准所審閱版本/);
+    await text('swStatus',/讀取伺服器啟用審閱/);
+    assert.equal(schedule.enabled,false);
+    assert.equal(schedule.active_version_id,'version-3');
+    await shot('07-schedule-enable-review.png');
+    refreshReady = false;
+    await commit(/啟用自動排程/);
+    await text('swStatus',/無法核對本機.*不自動重送/);
+    assert.equal(schedule.enabled,false);
+    assert.equal(writeCount(),7);
+    await element('swRead').click();
+    await text('swStatus',/保持停用.*無法核對本機/);
+    assert.equal(await element('swAction').isHidden(),true);
+    refreshReady = true;
+    await element('swRead').click();
+    await text('swStatus',/讀取伺服器啟用審閱/);
+    await commit(/啟用自動排程/);
+    await text('swStatus',/已啟用.*下次執行時間/);
+    await text('swScheduleDetails',/2027-01-31T01:30:00Z/);
+    assert.equal(schedule.enabled,true);
+    assert.equal(writeCount(),8);
+    assert.equal(schedule.versions[0].common_instruction,instruction);
+    await shot('08-schedule-enabled.png');
+    // Opening an already enabled schedule with a separate draft shows both versions.
+    const newerDraft = addVersion({...plain,common_instruction:instruction});
+    await element('swRead').click();
+    await text('swVersionDetails',new RegExp(newerDraft.schedule_version_id));
+    await text('swScheduleDetails',/已啟用.*目前使用版本.*version-3/);
+    await element('swActive').locator('summary').click();
+    await text('swActiveDetails',/第 3 版.*設定 schema1/);
+    assert.equal(await element('swAction').isHidden(),true);
+    assert.equal(writeCount(),8);
+    await shot('09-active-version-and-blocked-draft.png');
     assert.deepEqual(errors,[]);
-    console.log('Chromium operator fixture: PASS (login, expiry, RBAC, inventory, reviewed import)');
+    console.log('Chromium operator fixture: PASS (login, inventory, SQL import, schedule role handoff, drift and enablement)');
   } finally { await browser.close(); }
 }
 

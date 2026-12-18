@@ -39,6 +39,10 @@
     $('sourceBrowserRead').disabled=!selected;
     $('sourceBrowserLive').disabled=!selected||selected.source_type!=='sql_query'||selected.enabled!==true;
     $('sourceBrowserSchedules').disabled=!selected;
+    const wizard = $('sourceBrowserScheduleWizard');
+    wizard.hidden = wizard.disabled = !selected || selected.enabled !== true ||
+      selected.source_type !== 'sql_query' || selected.source_mode !== 'authoritative_snapshot' ||
+      !packages.some(set => set.source_id === selected.source_id && safeId(set.active_snapshot_id));
     const firstImport = $('sourceBrowserFirstImport');
     firstImport.hidden = firstImport.disabled = !canStartFirstImport(selected);
   }
@@ -281,6 +285,12 @@
   $('sourceBrowserRead').addEventListener('click',read);
   $('sourceBrowserLive').addEventListener('click',readLive);
   $('sourceBrowserSchedules').addEventListener('click',readScheduleLink);
+  $('sourceBrowserScheduleWizard').addEventListener('click', () => {
+    const source = selectedSource();
+    if (!source || $('sourceBrowserScheduleWizard').disabled) return;
+    show('Schedules');
+    window.dispatchEvent(new CustomEvent('sraf-open-schedule-wizard',{detail:{sourceId:source.source_id}}));
+  });
   $('sourceBrowserPrev').addEventListener('click',()=>{if(offset>=20){offset-=20;render();}});
   $('sourceBrowserNext').addEventListener('click',()=>{if(offset+20<items.length){offset+=20;render();}});
   $('authToken').addEventListener('input',reset);
