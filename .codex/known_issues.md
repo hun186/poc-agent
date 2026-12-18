@@ -110,7 +110,7 @@ A new private offline comparator composes the actual legacy fallback worker and 
 
 - #797–#802 private ordinary PIT chain now integrated only in explicit trusted loop pilot: exact owner-bound receipt, bounded strict replay, separate per-call authorization and time/ARC parent budget, local count-only advisory mapped only to independent missing aspects. Trusted canonical caller and actual transport/model authorization remain open; local advice is not report/ledger/stop authority. Unknown total, bounded preselection and model labels cannot prove corpus recall or independent quality.
 
-- Real disposable ES 8.17.3 paired ordinary PIT #803: five comparable pairs, 19-document multipassage fixture, 5/5 first-round parity, 3 guided/changed replans, 0 final target-support gains, identical 13 rounds/39 SDK attempts/8 planner/132 canonical callbacks per arm; 9 extra joint callbacks (one on already-sufficient first round), same 1/5 sufficient and 4/5 diminishing returns, sufficient report projection exact parity. Aggregate elapsed 257.743 vs 413.375 ms, controlled callbacks not provider latency, token count or quality. CI log 49332490252/151805171745; fixture digest 89124e0cf158074988e9cb2b414b4f1f7870c836eb25a5b3683e8dc4b489166a. No private data or actual LLM.
+- #803 paired ordinary PIT on disposable ES found zero target-support gains with extra joint callbacks. Results apply to the isolated fixture and controlled callbacks. Live provider latency, cost and quality remain open. Logs: 49332490252/151805171745. Exact comparisons are archived.
 
 - Candidate skip only when current complete canonical grant alone meets every target's distinct evidence/source minima. Not a coverage commit or live readiness proof. Cumulative sufficiency still may cause optional redundant work; invalid/partial/revoked/error states and raw mutation must fail closed or retain existing fallback. No live private data, actual provider cost/quality, production switch or deployment acceptance. CI/review pending.
 
@@ -165,3 +165,6 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - Live SQL preview candidate uses the existing bounded full-source acquisition before returning only a bounded prefix; not server-side SQL paging or import eligibility proof. Real SQL/browser E2E pending; no upstream writes.
 
 - #853 schema 2 drafts are blocked from execution pending a fleet-wide deployment fence. Offline tests verify prompt delivery at the Agent router boundary. Live SQL, routing and report output await separate acceptance.
+
+- #856 managed startup records and the Handoff lease do not fence external control DB clients, Report Job admission/spool, or rollback. Schema 2 remains draft-only. Chromium verification uses fixtures. Live SQL/ES/H100 and DOCX execution remain open.
+- #856 archive-first: full pre-edit text at `.codex/archive/known_issues.md-20261218-015600.md` (verified against main baseline).

@@ -135,7 +135,9 @@ def test_reviewed_sql_schedule_draft_checks_source_snapshot_and_only_creates_dis
     assert "requirement_product_tasks" in calls[0][0] and "requirement_product_requests" in calls[1][0]
     assert "UPDLOCK,HOLDLOCK" in calls[2][0] and "UPDLOCK,HOLDLOCK" in calls[3][0]
     assert "requirement_set_snapshots" in calls[4][0]
-    assert "requirement_schedules" in calls[5][0] and "0,NULL,NULL" in calls[5][0]
+    assert "requirement_set_id=? AND name=?" in calls[5][0]
+    assert calls[5][1] == ("set", "nightly")
+    assert "requirement_schedules" in calls[6][0] and "0,NULL,NULL" in calls[6][0]
     assert not any("requirement_batch_runs" in sql or "requirement_schedule_versions" in sql for sql,_ in calls)
     assert connection.commits == 1 and connection.rollbacks == 0 and connection.closed
 
@@ -146,6 +148,7 @@ def test_reviewed_sql_schedule_draft_checks_source_snapshot_and_only_creates_dis
     ([None,None,("src","sql_query","authoritative_snapshot",False)],"schedule_draft_set_ineligible"),
     ([None,None,("src","sql_query","authoritative_snapshot",True),("set","src","other")],"schedule_draft_set_changed"),
     ([None,None,("src","sql_query","authoritative_snapshot",True),("set","src","snap"),("snap","other")],"schedule_draft_set_changed"),
+    ([None,None,("src","sql_query","authoritative_snapshot",True),("set","src","snap"),("snap","set"),("existing",)],"schedule_draft_name_exists"),
 ])
 def test_reviewed_sql_schedule_draft_rejects_without_writes(rows,code):
     from tests.requirement_test_support import ScriptedConnection, ScriptedRegistry
@@ -197,6 +200,50 @@ def _reviewed_approval_version():
     config=ScheduleVersionCreate("Asia/Taipei",RecurrenceSpec.validate({"kind":"daily","local_time":"08:00:00"}),RunPolicy.ALL_ACTIVE,"m")
     encoded,digest=ScheduleStore.canonical_config(config)
     return (1,"draft",config.timezone,encoded,config.run_policy.value,config.model,digest)
+
+
+@pytest.mark.parametrize("action", ["draft", "approve"])
+def test_guided_version_write_rejects_sql_snapshot_drift_under_lock(action):
+    from tests.requirement_test_support import ScriptedConnection, ScriptedRegistry
+
+    version = _reviewed_approval_version()
+    schedule = [("s", "set", False, None)] if action == "draft" else [(False, None, None, "set"), version]
+    rows = [None, None, *schedule, None, None, ("src", "sql_query", "authoritative_snapshot", True),
+            ("set", "src", "new-snapshot")]
+    connection = ScriptedConnection(one=rows)
+    store = ScheduleStore(ScriptedRegistry(connection), "control")
+    with pytest.raises(ValueError, match="schedule_draft_set_changed"):
+        if action == "draft":
+            store.guarded_create_reviewed_draft_version(
+                schedule_id="s", config=store._validate_persisted_config(*version[2:]), actor="u",
+                requirement_set_id="set", expected_active_version_id=None, latest_version_number=0,
+                sql_snapshot=("src", "old-snapshot"),
+            )
+        else:
+            store.guarded_approve_reviewed_version(
+                schedule_id="s", schedule_version_id="v", config_sha256=version[-1],
+                expected_active_version_id=None, actor="u", now_utc=NOW, sql_snapshot=("src", "old-snapshot"),
+            )
+    assert connection.commits == 0 and connection.rollbacks == 1
+    assert not any(sql.startswith(("UPDATE ", "INSERT ")) for sql, _ in connection.cursor_value.calls)
+
+
+def test_guided_approval_rejects_draft_superseded_since_review():
+    from tests.requirement_test_support import ScriptedConnection, ScriptedRegistry
+
+    version = _reviewed_approval_version()
+    connection = ScriptedConnection(one=[
+        None, None, (False, None, None, "set"), version, None, None,
+        ("src", "sql_query", "authoritative_snapshot", True), ("set", "src", "snap"), ("snap", "set"), (2,),
+    ])
+    store = ScheduleStore(ScriptedRegistry(connection), "control")
+    with pytest.raises(ValueError, match="schedule_approval_changed"):
+        store.guarded_approve_reviewed_version(
+            schedule_id="s", schedule_version_id="v", config_sha256=version[-1],
+            expected_active_version_id=None, actor="u", now_utc=NOW, sql_snapshot=("src", "snap"),
+        )
+    assert connection.commits == 0 and connection.rollbacks == 1
+    assert not any(sql.startswith(("UPDATE ", "INSERT ")) for sql, _ in connection.cursor_value.calls)
 
 
 def test_reviewed_schedule_approval_locks_and_keeps_schedule_disabled(monkeypatch):

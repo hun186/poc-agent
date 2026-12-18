@@ -20,9 +20,10 @@
     $('reportAuthStatus').textContent = message;
     $('reportAuthStatus').hidden = !message;
   }
-  function credential(value) {
-    if (input.value === value) return;
+  function credential(value, role = '') {
+    if (input.value === value && (input.dataset.role || '') === role) return;
     input.value = value;
+    input.dataset.role = role;
     input.dispatchEvent(new Event('input'));
   }
   function signedOut(message) {
@@ -64,7 +65,7 @@
       if (!current()) return;
       if (!user || typeof user.username !== 'string' || !user.username ||
           typeof user.role !== 'string' || !user.role) throw new Error('session_invalid');
-      credential(token);
+      credential(token, user.role);
       $('reportAuthUser').textContent = '已登入：' + user.username + ' (' + user.role + ')';
       logout.hidden = false;
       status('');

@@ -236,7 +236,7 @@
     if(expected.snapshot&&!set)fail('existing_set');
     if(set){
       if(!source.enabled||!idOK(set.active_snapshot_id)||(expected.snapshot&&set.active_snapshot_id!==expected.snapshot))fail('existing_set');
-      completed={ctx,sourceId:sid};
+      completed={ctx,sourceId:sid,setId:set.requirement_set_id,snapshotId:set.active_snapshot_id};
       $('sqlWizardDone').hidden=false;
       text('sqlWizardProgress','4 / 4　已有要項快照');
       text('sqlWizardStatus',expected.snapshot?'首次匯入完成，已核對保存的要項快照。':
@@ -337,7 +337,11 @@
     }
   });
   $('sqlWizardOpenSchedules').addEventListener('click',()=>{
-    if(completed&&current(completed.ctx))$('workspaceSchedules').click();
+    if(completed&&current(completed.ctx)){
+      const {sourceId,setId,snapshotId}=completed;
+      $('workspaceSchedules').click();
+      window.dispatchEvent(new CustomEvent('sraf-open-schedule-wizard',{detail:{sourceId,setId,snapshotId}}));
+    }
   });
   $('authToken').addEventListener('input',()=>{
     $('sqlWizardName').value='';$('sqlWizardConnection').value='';

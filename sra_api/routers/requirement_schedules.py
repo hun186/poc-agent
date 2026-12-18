@@ -49,16 +49,28 @@ class ScheduleVersionBody(BaseModel):
         return ScheduleVersionCreate(self.timezone, RecurrenceSpec.validate(self.recurrence),
                                      self.run_policy, self.model, self.common_instruction)
 
+
+class SqlSnapshotReview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_id: str = Field(min_length=1, max_length=64)
+    snapshot_id: str = Field(min_length=1, max_length=64)
+
+    def identity(self) -> tuple[str, str]:
+        return self.source_id, self.snapshot_id
+
+
 class ReviewedScheduleVersionBody(ScheduleVersionBody):
     requirement_set_id: str = Field(min_length=1, max_length=64)
     expected_active_version_id: str | None = Field(..., min_length=1, max_length=64)
     latest_version_number: int = Field(ge=0, strict=True)
+    sql_snapshot: SqlSnapshotReview | None = None
 
 
 class ReviewedScheduleApprovalBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     config_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     expected_active_version_id: str | None = Field(..., min_length=1, max_length=64)
+    sql_snapshot: SqlSnapshotReview | None = None
 
 
 class ReviewedSqlScheduleEnableBody(BaseModel):
@@ -92,7 +104,7 @@ def _error(exc: Exception) -> HTTPException:
     code = str(exc.args[0] if exc.args else exc).strip("'").split(":", 1)[0]
     if isinstance(exc, KeyError): status = 404
     elif code == COMMON_INSTRUCTION_BLOCKED: status = 409
-    elif code in {"schedule_enabled", "schedule_version_not_approved", "schedule_version_conflict", "requirement_product_owned_schedule", "requirement_product_owned_source", "schedule_draft_set_changed", "schedule_draft_set_ineligible", "schedule_draft_version_changed", "schedule_approval_changed", "schedule_enable_changed", "schedule_enable_ineligible", "schedule_enable_registry_invalid", "schedule_maintenance_changed"}: status = 409
+    elif code in {"schedule_enabled", "schedule_version_not_approved", "schedule_version_conflict", "requirement_product_owned_schedule", "requirement_product_owned_source", "schedule_draft_name_exists", "schedule_draft_set_changed", "schedule_draft_set_ineligible", "schedule_draft_version_changed", "schedule_approval_changed", "schedule_enable_changed", "schedule_enable_ineligible", "schedule_enable_registry_invalid", "schedule_maintenance_changed"}: status = 409
     elif code == "persistence_error": status = 500
     elif isinstance(exc, ValueError): status = 400
     else: status, code = 500, "persistence_error"
@@ -111,6 +123,16 @@ def list_schedules(
         items = service.store.list_schedules(enabled=enabled, requirement_set_id=requirement_set_id, limit=limit, offset=offset)
         return {"items": items, "limit": limit, "offset": offset}
     except Exception as exc: raise _error(exc) from exc
+
+
+@router.get("/v1/requirement-schedules/sql-refresh-status")
+def get_sql_refresh_status(service=Depends(schedule_service), user: AuthUser = Depends(current_user)):
+    """Return the same local SQL refresh check used by reviewed enablement."""
+    try:
+        _require_local_sql_refresh_configuration()
+    except HTTPException as exc:
+        return {"local_sql_refresh_ready": False, "reason": exc.detail["code"]}
+    return {"local_sql_refresh_ready": True, "reason": None}
 
 
 @router.get("/v1/requirement-schedules/{schedule_id}")
@@ -262,6 +284,7 @@ def create_reviewed_version_draft(schedule_id: str, payload: ReviewedScheduleVer
             requirement_set_id=payload.requirement_set_id,
             expected_active_version_id=payload.expected_active_version_id,
             latest_version_number=payload.latest_version_number,
+            **({"sql_snapshot": payload.sql_snapshot.identity()} if payload.sql_snapshot else {}),
         )
     except Exception as exc:
         raise _error(exc) from exc
@@ -276,6 +299,7 @@ def approve_reviewed_schedule_version(schedule_id: str, schedule_version_id: str
             schedule_id=schedule_id, schedule_version_id=schedule_version_id,
             config_sha256=payload.config_sha256, expected_active_version_id=payload.expected_active_version_id,
             actor=user.username, now_utc=datetime.now(timezone.utc).replace(microsecond=0),
+            **({"sql_snapshot": payload.sql_snapshot.identity()} if payload.sql_snapshot else {}),
         )
     except Exception as exc:
         raise _error(exc) from exc

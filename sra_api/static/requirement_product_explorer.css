@@ -36,3 +36,10 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid #6baa
 .requirement-package-table td{white-space:pre-wrap;overflow-wrap:anywhere;vertical-align:top}
 .requirement-package-table tbody tr:nth-child(even){background:#f8fafc}
 .session-notice{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 12px;margin-bottom:8px}
+.schedule-wizard-items{table-layout:fixed}
+.schedule-wizard-items th:first-child{width:22%}
+.schedule-wizard-items td{white-space:pre-wrap}
+#swWeekly{display:flex;gap:14px;flex-wrap:wrap;border:1px solid #b6c8d8;border-radius:8px;max-width:620px}
+#swWeekly label{display:flex;align-items:center;gap:4px;margin:0}
+#swWeekly input{width:auto}
+#swBlocked{color:#8a4a15}

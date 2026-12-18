@@ -17,6 +17,7 @@
   <script src="/static/requirement_schedule_inventory.js" defer></script>
   <script src="/static/requirement_schedule_draft.js" defer></script>
   <script src="/static/requirement_schedule_version_draft.js" defer></script>
+  <script src="/static/requirement_schedule_wizard.js" defer></script>
   <script src="/static/requirement_schedule_approval.js" defer></script>
   <script src="/static/requirement_schedule_enable.js" defer></script>
   <script src="/static/requirement_schedule_maintenance.js" defer></script>
@@ -76,6 +77,7 @@
           <button id="sourceBrowserRead" type="button" disabled>查看已匯入要項</button>
           <button id="sourceBrowserLive" type="button" disabled>即時 SQL 預覽（不匯入）</button>
           <button id="sourceBrowserSchedules" type="button" disabled>查詢關聯排程</button>
+          <button id="sourceBrowserScheduleWizard" type="button" hidden disabled>開啟 SQL 排程精靈</button>
           <button id="sourceBrowserFirstImport" type="button" class="secondary" hidden disabled>前往 SQL 首次匯入</button>
         </div>
         <p class="hint">即時預覽僅適用於已啟用 SQL 來源及已核准資料對應規則，需 db_operator 權限。最多顯示 100 筆，受內容容量限制；不改變快照。</p>
@@ -245,6 +247,81 @@
     </section>
     </div>
     <div id="workspaceSchedulesPanel" hidden>
+    <section class="panel" aria-labelledby="scheduleWizardTitle">
+      <h2 id="scheduleWizardTitle">SQL 自動排程設定精靈</h2>
+      <p class="hint">從已匯入的 SQL 要項包建立或接續排程。資料庫操作者可建立草稿，管理員可核准及啟用。</p>
+      <label for="swSource">SQL 要項包</label>
+      <select id="swSource" disabled><option value="">請先讀取要項包</option></select>
+      <button id="swRead" type="button" disabled>讀取要項包及排程</button>
+      <p id="swStatus" role="status" aria-live="polite">請先登入 SRAF。</p>
+      <div id="swPackage" hidden>
+        <dl id="swPackageDetails" class="detail-grid"></dl>
+        <p id="swRefresh" class="hint"></p>
+        <details id="swContent">
+          <summary id="swContentTitle">檢視要項快照</summary>
+          <p id="swPreviewNote" class="hint"></p>
+          <div class="scroll"><table class="schedule-wizard-items">
+            <thead><tr><th>要項／期限</th><th>實際要項內容</th><th id="swComposedHeading" hidden>加入共同指令的預覽</th></tr></thead>
+            <tbody id="swItems"></tbody>
+          </table></div>
+          <div class="pager"><button id="swPrev" type="button" disabled>上一頁</button><span id="swPage"></span><button id="swNext" type="button" disabled>下一頁</button></div>
+        </details>
+        <label for="swSchedule">關聯排程</label>
+        <select id="swSchedule" disabled></select>
+        <dl id="swScheduleDetails" class="detail-grid" hidden></dl>
+        <details id="swActive" hidden>
+          <summary>檢視目前使用版本的設定</summary>
+          <dl id="swActiveDetails" class="detail-grid"></dl>
+        </details>
+        <div id="swNameSection" hidden>
+          <label for="swName">排程名稱</label>
+          <input id="swName" maxlength="240" autocomplete="off">
+        </div>
+        <div id="swConfig" hidden>
+          <label for="swModel">已設定模型名稱</label>
+          <input id="swModel" maxlength="240" autocomplete="off">
+          <label for="swKind">執行頻率</label>
+          <select id="swKind"><option value="daily">每日</option><option value="weekly">每週</option><option value="monthly">每月</option></select>
+          <label for="swTimezone">IANA 時區</label>
+          <input id="swTimezone" value="Asia/Taipei" maxlength="128" autocomplete="off">
+          <label for="swTime">當地執行時間</label>
+          <input id="swTime" type="time" value="08:00" step="1">
+          <fieldset id="swWeekly" hidden><legend>每週執行日</legend>
+            <label><input type="checkbox" value="1">一</label><label><input type="checkbox" value="2">二</label>
+            <label><input type="checkbox" value="3">三</label><label><input type="checkbox" value="4">四</label>
+            <label><input type="checkbox" value="5">五</label><label><input type="checkbox" value="6">六</label>
+            <label><input type="checkbox" value="7">日</label>
+          </fieldset>
+          <div id="swMonthly" hidden><label for="swMonthDay">每月第幾日</label>
+            <input id="swMonthDay" type="number" min="1" max="31" value="1">
+            <p class="hint">當月沒有指定日期時使用該月最後一天。</p>
+          </div>
+          <label for="swPolicy">要項選取策略</label>
+          <select id="swPolicy"><option value="all_active">所有有效要項</option><option value="new_or_changed">新增或變更</option><option value="changed_only">僅變更</option></select>
+          <label for="swInstruction">共同前置指令（選填）</label>
+          <textarea id="swInstruction" rows="4" aria-describedby="swInstructionHint swInstructionLength"></textarea>
+          <p id="swInstructionHint" class="hint">例：請使用慧雲資料庫。自然語言指令交給模型路由，無法強制指定檢索範圍。含指令版本目前可保存草稿。</p>
+          <p id="swInstructionLength" class="hint"></p>
+        </div>
+        <div id="swVersion" hidden>
+          <h3 id="swVersionTitle">實際版本設定</h3>
+          <dl id="swVersionDetails" class="detail-grid"></dl>
+          <p id="swBlocked" class="hint" hidden></p>
+        </div>
+        <div id="swEnableReview" hidden>
+          <h3>伺服器啟用審閱</h3>
+          <dl id="swEnableDetails" class="detail-grid"></dl>
+          <p class="hint">啟用會由伺服器計算下次時間。值班管理員須已確認所有排程 Worker 使用相同的 SQL 更新模式。</p>
+        </div>
+        <button id="swNewVersion" type="button" class="secondary" hidden>設定另一個版本</button>
+        <div id="swAction" class="actions" hidden>
+          <label class="sql-confirm"><input id="swConfirm" type="checkbox" disabled><span id="swConfirmText"></span></label>
+          <button id="swCommit" type="button" disabled></button>
+        </div>
+      </div>
+    </section>
+    <details class="panel setup-disclosure" id="scheduleAdvanced">
+      <summary>進階排程管理與執行批次</summary>
     <section class="panel" aria-labelledby="scheduleDraftTitle">
       <h2 id="scheduleDraftTitle">建立停用的 SQL 排程草稿（db_operator）</h2>
       <p class="hint">先完成 SQL 首次匯入。從已啟用 SQL 來源的現有 Set 選擇；將核對實際來源及 Active Snapshot。只建立停用排程，不建立版本、不執行報告。</p>
@@ -347,6 +424,7 @@
       </div>
       <p class="hint">每頁最多 20 筆，不推算總筆數，不自動輪詢。日期保留 API 原始時區表示；詳細版本與批次為分次查詢，不是原子快照。</p>
     </section>
+    </details>
     </div>
     <div id="workspaceRunsPanel" hidden>
       <div class="actions"><button id="loadTasks" type="button">重新整理任務</button><span id="message" role="status">尚未查詢。</span></div>
