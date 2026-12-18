@@ -13,6 +13,8 @@ import json
 from requirement_scheduler.execution import build_execution_manifest
 from requirement_scheduler.handoff import prepared_handoff
 from requirement_scheduler.lease import CONTROL_DOMAIN, LeaseProof
+from requirement_scheduler.models import RecurrenceSpec, RunPolicy, ScheduleVersionCreate
+from requirement_scheduler.store import ScheduleStore
 
 NOW = datetime(2026, 9, 7, 12, tzinfo=timezone.utc)
 TOKEN = "a" * 64
@@ -25,6 +27,8 @@ def lease(owner="worker", token=TOKEN, generation=1, expires_at=None):
 
 def initial_state(*, checkpoint=(None, None, None), item_state="handoff_pending",
                   remote_state=None, root=None, deadline=None):
+    config = ScheduleVersionCreate("UTC", RecurrenceSpec.validate(
+        {"kind": "daily", "local_time": "12:00:00"}), RunPolicy.ALL_ACTIVE, "approved-model")
     return {
         "now_values": [NOW, NOW],
         "lease": ["worker", TOKEN, 1, NOW + timedelta(minutes=5)],
@@ -38,6 +42,8 @@ def initial_state(*, checkpoint=(None, None, None), item_state="handoff_pending"
                  "remote_job_id": None, "path": None, "digest": None,
                  "reconciled_at": None, "deadline": deadline or NOW + timedelta(hours=1),
                  "expired_before_handoff": 0, "completed_at": None},
+        "schedule_versions": {("schedule-1", "sv-1"): ScheduleStore.canonical_config(config)},
+        "active_schedule_version": "sv-1",
         "other_items": [], "checkpoint": list(checkpoint), "submission": None,
         "audits": [], "locks": [], "commits": [], "rollbacks": [],
     }
@@ -108,10 +114,13 @@ class Cursor:
         elif "SELECT TOP 1 i.run_item_id" in normalized:
             i, r = self.s["item"], self.s["run"]
             if i["state"] == "handoff_pending" and r["state"] in {"handoff_pending", "running"}:
+                assert "sv.schedule_id=r.schedule_id AND sv.schedule_version_id=r.schedule_version_id" in normalized
+                encoded, digest = self.s["schedule_versions"][(r["schedule_id"], r["schedule_version_id"])]
                 self.results = [(i["run_item_id"], r["batch_run_id"], r["schedule_id"],
                     r["schedule_version_id"], r["snapshot_id"], i["requirement_id"],
                     i["requirement_version_id"], i["requirement_version_number"],
-                    "private requirement prompt", "approved-model", i["deadline"], r["root"], r["state"])]
+                    "private requirement prompt", "approved-model", i["deadline"], r["root"], r["state"],
+                    "UTC", encoded, "all_active", digest)]
         elif "SET execution_state='expired'" in normalized:
             self._fail("item_update")
             i = self.s["item"]
@@ -141,6 +150,12 @@ class Cursor:
             self._fail("after_item_update")
         elif "SET state='running',handoff_started_at" in normalized:
             self.s["run"]["state"]="running"; self.rowcount=1
+        elif "SELECT TOP (?) s.run_item_id" in normalized:
+            sub, i, r = self.s["submission"], self.s["item"], self.s["run"]
+            if sub and i["state"] in {"submitting", "pending", "running", "reconciling"}:
+                self.results = [(i["run_item_id"], sub["submission_id"], sub["workflow_id"], sub["manifest"],
+                    sub["fingerprint"], sub["session"], i["remote_job_id"], i["state"], r["batch_run_id"],
+                    r["schedule_id"], r["schedule_version_id"], r["root"])]
         elif "SELECT s.submission_id,s.workflow_id" in normalized:
             sub,i,r=self.s["submission"],self.s["item"],self.s["run"]
             if sub:

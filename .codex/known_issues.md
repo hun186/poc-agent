@@ -163,3 +163,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - #813 baseline-bound stop/history reads are non-atomic and receipt not signed; unchanged demo scope only, cannot establish continuous exclusivity, real Worker health or FULL_LIVE.
 
 - Live SQL preview candidate uses the existing bounded full-source acquisition before returning only a bounded prefix; not server-side SQL paging or import eligibility proof. Real SQL/browser E2E pending; no upstream writes.
+
+- #853 schema 2 drafts are blocked from execution pending a fleet-wide deployment fence. Offline tests verify prompt delivery at the Agent router boundary. Live SQL, routing and report output await separate acceptance.

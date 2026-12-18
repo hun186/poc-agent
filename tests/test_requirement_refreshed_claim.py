@@ -6,7 +6,7 @@ import json
 import pytest
 
 from data_ingestion.requirements.hashing import canonical_sha256
-from requirement_scheduler.models import RefreshedOccurrence
+from requirement_scheduler.models import RecurrenceSpec, RefreshedOccurrence, RunPolicy, ScheduleVersionCreate
 from requirement_scheduler.store import ScheduleStore
 from tests.requirement_test_support import ScriptedConnection, ScriptedRegistry
 
@@ -14,8 +14,9 @@ NOW = datetime(2026, 12, 15, tzinfo=timezone.utc)
 CONFIG = {"connection_ref": "upstream", "query_ref": "reviewed"}
 BINDING = RefreshedOccurrence("s", "sv", NOW, NOW, "src", "snap-fresh", "run-fresh",
                               "pv", "a" * 64, canonical_sha256(CONFIG))
-RECURRENCE = json.dumps({"recurrence": {"kind": "daily", "local_time": "00:00:00"}})
-DUE = ("s", "sv", NOW, "UTC", RECURRENCE, "all_active")
+RECURRENCE, DIGEST = ScheduleStore.canonical_config(ScheduleVersionCreate("UTC", RecurrenceSpec.validate(
+    {"kind": "daily", "local_time": "00:00:00"}), RunPolicy.ALL_ACTIVE, "model"))
+DUE = ("s", "sv", NOW, "UTC", RECURRENCE, "all_active", "model", DIGEST)
 
 
 def claim(connection, binding=BINDING):

@@ -20,7 +20,11 @@ from data_ingestion.requirements.models import ImportProfileDocument
 from data_ingestion.requirements.source_adapters import validate_source_config
 from data_ingestion.requirements.store import reviewed_sql_profile_document
 
-from .models import DueOccurrence, RefreshedOccurrence, MaterializedRun, RecurrenceSpec, RunPolicy, ScheduleAuditEvent, ScheduleVersionCreate, TriggerIdentity
+from .models import (
+    COMMON_INSTRUCTION_BLOCKED, DueOccurrence, RefreshedOccurrence, MaterializedRun,
+    RecurrenceSpec, RunPolicy, ScheduleAuditEvent, ScheduleVersionCreate,
+    TriggerIdentity, require_runnable_config_version,
+)
 from .lease import CONTROL_DOMAIN, LeaseProof, new_lease_token
 from .recurrence import next_occurrence
 from .recurrence import coalesce_latest
@@ -52,7 +56,8 @@ def _safe_error(exc: Exception) -> Exception:
         "schedule_not_found", "schedule_version_not_found", "schedule_enabled",
         "schedule_version_not_approved", "schedule_name_invalid", "recurrence_invalid",
         "timezone_naive", "timezone_invalid", "recurrence_second_precision_required",
-        "schedule_model_invalid", "requirement_set_not_found",
+        "schedule_model_invalid", "schedule_common_instruction_invalid",
+        COMMON_INSTRUCTION_BLOCKED, "requirement_set_not_found",
         "requirement_idempotency_conflict", "requirement_product_request_invalid",
         "requirement_product_request_terminal", "requirement_product_task_invalid",
         "requirement_product_task_conflict", "requirement_product_create_incomplete",
@@ -1081,6 +1086,7 @@ class ScheduleStore:
                         config = self._validate_persisted_config(
                             version[1], version[2], version[3], version[4], version[5]
                         )
+                        require_runnable_config_version(config.schema_version)
                         target_due = next_occurrence(
                             config.recurrence, config.timezone, now_utc
                         )
@@ -2114,13 +2120,15 @@ class ScheduleStore:
                 raise ValueError("requirement_product_create_incomplete")
 
             c.execute(
-                f"SELECT status,run_policy FROM {self.t}.[requirement_schedule_versions] WITH (UPDLOCK,HOLDLOCK) "
+                f"SELECT status,run_policy,timezone,recurrence_json,model,config_sha256 FROM {self.t}.[requirement_schedule_versions] WITH (UPDLOCK,HOLDLOCK) "
                 f"WHERE schedule_id=? AND schedule_version_id=?",
                 request["schedule_id"], request["schedule_version_id"],
             )
             version = c.fetchone()
             if version is None or version[0] != "approved":
                 raise ValueError("requirement_product_create_incomplete")
+            config = self._validate_persisted_config(version[2], version[3], version[1], version[4], version[5])
+            require_runnable_config_version(config.schema_version)
 
             c.execute(
                 f"SELECT active_snapshot_id FROM [{self.requirement_schema}].[requirement_sets] WITH (UPDLOCK,HOLDLOCK) "
@@ -2266,6 +2274,7 @@ class ScheduleStore:
             config = self._validate_persisted_config(
                 version[1], version[2], version[3], version[4], version[5]
             )
+            require_runnable_config_version(config.schema_version)
 
             c.execute(
                 f"SELECT active_snapshot_id FROM [{self.requirement_schema}].[requirement_sets] WITH (UPDLOCK,HOLDLOCK) "
@@ -2529,7 +2538,15 @@ class ScheduleStore:
 
     @staticmethod
     def canonical_config(config: ScheduleVersionCreate) -> tuple[str, str]:
-        document = {"schema_version": 1, "timezone": config.timezone, "recurrence": config.recurrence.as_dict(), "run_policy": config.run_policy.value, "model": config.model}
+        schedule = {"timezone": config.timezone, "recurrence": config.recurrence.as_dict(),
+                    "run_policy": config.run_policy.value, "model": config.model}
+        if config.common_instruction is None:
+            document = {"schema_version": 1, **schedule}
+        else:
+            # Do not expose a v1-shaped recurrence to old scheduled claim readers,
+            # which parse recurrence_json without checking the canonical digest.
+            document = {"schema_version": 2, "schedule": schedule,
+                        "common_instruction": config.common_instruction}
         encoded = json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         return encoded, hashlib.sha256(encoded.encode()).hexdigest()
 
@@ -2539,11 +2556,19 @@ class ScheduleStore:
                                    config_sha256: str | None = None) -> ScheduleVersionCreate:
         try:
             document = json.loads(recurrence_json)
-            recurrence_document = document["recurrence"] if "recurrence" in document else document
+            if not isinstance(document, dict):
+                raise ValueError
+            if document.get("schema_version") == 2:
+                recurrence_document = document["schedule"]["recurrence"]
+                instruction = document["common_instruction"]
+            else:
+                recurrence_document = document.get("recurrence", document)
+                instruction = None
             config = ScheduleVersionCreate(timezone_name, RecurrenceSpec.validate(recurrence_document),
-                                           RunPolicy(run_policy), model)
+                                           RunPolicy(run_policy), model, instruction)
             encoded, digest = cls.canonical_config(config)
-            if config_sha256 is not None and (recurrence_json != encoded or config_sha256 != digest):
+            if ((config_sha256 is not None or "schema_version" in document)
+                    and (recurrence_json != encoded or config_sha256 != digest)):
                 raise ValueError("recurrence_invalid")
             return config
         except (KeyError, TypeError, json.JSONDecodeError, ValueError):
@@ -2608,6 +2633,7 @@ class ScheduleStore:
             RecurrenceSpec.validate(config.recurrence.as_dict()),
             config.run_policy,
             config.model,
+            config.common_instruction,
         )
         encoded, digest = self.canonical_config(config)
         connection = self._connect()
@@ -2651,10 +2677,7 @@ class ScheduleStore:
                         "schedule_version_id": existing[0],
                         "schedule_id": existing[1],
                         "version_number": int(existing[2]),
-                        "timezone": persisted.timezone,
-                        "recurrence": persisted.recurrence.as_dict(),
-                        "run_policy": persisted.run_policy.value,
-                        "model": persisted.model,
+                        **persisted.api_fields(),
                         "config_sha256": existing[7],
                         "status": existing[8],
                         "created_by": existing[9],
@@ -2698,10 +2721,7 @@ class ScheduleStore:
             "schedule_version_id": vid,
             "schedule_id": schedule_id,
             "version_number": number,
-            "timezone": config.timezone,
-            "recurrence": config.recurrence.as_dict(),
-            "run_policy": config.run_policy.value,
-            "model": config.model,
+            **config.api_fields(),
             "config_sha256": digest,
             "status": "draft",
             "created_by": actor,
@@ -2750,7 +2770,14 @@ class ScheduleStore:
         ) = version
         if reviewed is not None and (status != "draft" or config_sha256 != reviewed[0]):
             raise ValueError("schedule_approval_changed")
-        if status == "approved" and schedule[1] == schedule_version_id:
+        if status == "draft" or (status == "approved" and schedule[1] == schedule_version_id):
+            config = self._validate_persisted_config(
+                timezone_name, recurrence_json, run_policy, model, config_sha256,
+            )
+            require_runnable_config_version(config.schema_version)
+        else:
+            raise ValueError("schedule_version_not_approved")
+        if status == "approved":
             return {
                 "schedule_version_id": schedule_version_id,
                 "status": "approved",
@@ -2758,16 +2785,6 @@ class ScheduleStore:
                 "enabled": bool(schedule[0]),
                 "next_run_at": schedule[2],
             }
-        if status != "draft":
-            raise ValueError("schedule_version_not_approved")
-
-        config = self._validate_persisted_config(
-            timezone_name,
-            recurrence_json,
-            run_policy,
-            model,
-            config_sha256,
-        )
         due = (
             next_occurrence(config.recurrence, config.timezone, now_utc)
             if bool(schedule[0])
@@ -2946,6 +2963,7 @@ class ScheduleStore:
         if version is None or version[0] != schedule[4] or version[2] != "approved":
             raise ValueError("schedule_enable_ineligible")
         config = self._validate_persisted_config(version[3], version[4], version[5], version[6], version[7])
+        require_runnable_config_version(config.schema_version)
         req = f"[{self.requirement_schema}]"
         # Discover identifiers, then use the same locked source/Set fence as draft creation.
         c.execute(f"SELECT source_id,active_snapshot_id FROM {req}.[requirement_sets] WHERE requirement_set_id=?", schedule[2])
@@ -3161,6 +3179,7 @@ class ScheduleStore:
                 config = self._validate_persisted_config(
                     version[1], version[2], version[3], version[4], version[5]
                 )
+                require_runnable_config_version(config.schema_version)
                 due = next_occurrence(
                     config.recurrence, config.timezone, now_utc
                 )
@@ -3237,7 +3256,7 @@ class ScheduleStore:
             params.extend((after[0], after[0], after[1]))
         rows = self._query(
             f"SELECT TOP 8 s.schedule_id,s.active_version_id,s.next_run_at,v.timezone,v.recurrence_json,"
-            f"src.source_id,src.source_type FROM {self.t}.[requirement_schedules] s "
+            f"src.source_id,src.source_type,v.run_policy,v.model,v.config_sha256 FROM {self.t}.[requirement_schedules] s "
             f"JOIN {self.t}.[requirement_schedule_versions] v ON v.schedule_version_id=s.active_version_id "
             f"JOIN {req}.[requirement_sets] rs ON rs.requirement_set_id=s.requirement_set_id "
             f"JOIN {req}.[requirement_sources] src ON src.source_id=rs.source_id "
@@ -3246,9 +3265,11 @@ class ScheduleStore:
         )
         candidates = []
         for row in rows:
-            document = json.loads(row["recurrence_json"])
-            spec = RecurrenceSpec.validate(document.get("recurrence", document))
-            latest, _ = coalesce_latest(spec, row["timezone"], row["next_run_at"], now_utc)
+            config = self._validate_persisted_config(
+                row["timezone"], row["recurrence_json"], row["run_policy"], row["model"], row["config_sha256"],
+            )
+            require_runnable_config_version(config.schema_version)
+            latest, _ = coalesce_latest(config.recurrence, config.timezone, row["next_run_at"], now_utc)
             candidates.append(DueOccurrence(
                 row["schedule_id"], row["active_version_id"], row["next_run_at"],
                 latest, row["source_id"], row["source_type"],
@@ -3264,12 +3285,12 @@ class ScheduleStore:
         try:
             c = connection.cursor()
             if expected_due is None:
-                c.execute(f"SELECT TOP 1 s.schedule_id,s.active_version_id,s.next_run_at,v.timezone,v.recurrence_json,v.run_policy FROM {self.t}.[requirement_schedules] s WITH (UPDLOCK,HOLDLOCK) JOIN {self.t}.[requirement_schedule_versions] v WITH (UPDLOCK,HOLDLOCK) ON v.schedule_version_id=s.active_version_id WHERE s.enabled=1 AND s.next_run_at<=? AND v.status='approved' ORDER BY s.next_run_at,s.schedule_id", now_utc)
+                c.execute(f"SELECT TOP 1 s.schedule_id,s.active_version_id,s.next_run_at,v.timezone,v.recurrence_json,v.run_policy,v.model,v.config_sha256 FROM {self.t}.[requirement_schedules] s WITH (UPDLOCK,HOLDLOCK) JOIN {self.t}.[requirement_schedule_versions] v WITH (UPDLOCK,HOLDLOCK) ON v.schedule_version_id=s.active_version_id WHERE s.enabled=1 AND s.next_run_at<=? AND v.status='approved' ORDER BY s.next_run_at,s.schedule_id", now_utc)
             else:
                 req = f"[{self.requirement_schema}]"
                 c.execute(
                     f"SELECT TOP 1 s.schedule_id,s.active_version_id,s.next_run_at,v.timezone,v.recurrence_json,v.run_policy,"
-                    f"src.source_id,src.source_type FROM {self.t}.[requirement_schedules] s WITH (UPDLOCK,HOLDLOCK) "
+                    f"v.model,v.config_sha256,src.source_id,src.source_type FROM {self.t}.[requirement_schedules] s WITH (UPDLOCK,HOLDLOCK) "
                     f"JOIN {self.t}.[requirement_schedule_versions] v WITH (UPDLOCK,HOLDLOCK) ON v.schedule_version_id=s.active_version_id "
                     f"JOIN {req}.[requirement_sets] rs WITH (UPDLOCK,HOLDLOCK) ON rs.requirement_set_id=s.requirement_set_id "
                     f"JOIN {req}.[requirement_sources] src WITH (UPDLOCK,HOLDLOCK) ON src.source_id=rs.source_id "
@@ -3281,20 +3302,22 @@ class ScheduleStore:
                 if expected_refresh is not None or expected_due is not None:
                     raise ValueError("sql_refresh_occurrence_conflict")
                 connection.commit(); return None
-            schedule_id, version_id, persisted_due, timezone_name, recurrence_json, policy = tuple(row)[:6]
-            document = json.loads(recurrence_json); spec = RecurrenceSpec.validate(document.get("recurrence", document))
-            latest, following = coalesce_latest(spec, timezone_name, persisted_due, now_utc)
+            schedule_id, version_id, persisted_due, timezone_name, recurrence_json, policy, model, digest = row[:8]
+            config = self._validate_persisted_config(timezone_name, recurrence_json, policy, model, digest)
+            require_runnable_config_version(config.schema_version)
+            latest, following = coalesce_latest(config.recurrence, config.timezone, persisted_due, now_utc)
             if expected_due is not None:
-                if (schedule_id, version_id, persisted_due, latest, row[6], row[7]) != (
+                source_id, source_type = row[8:]
+                if (schedule_id, version_id, persisted_due, latest, source_id, source_type) != (
                     expected_due.schedule_id, expected_due.schedule_version_id,
                     expected_due.persisted_due, expected_due.scheduled_for,
                     expected_due.source_id, expected_due.source_type,
                 ):
                     raise ValueError("sql_refresh_occurrence_conflict")
-                if row[7] == "sql_query":
-                    if expected_refresh is None or expected_refresh.source_id != row[6]:
+                if source_type == "sql_query":
+                    if expected_refresh is None or expected_refresh.source_id != source_id:
                         raise ValueError("sql_refresh_occurrence_conflict")
-                elif row[7] not in {"manual_upload", "file_path"} or expected_refresh is not None:
+                elif source_type not in {"manual_upload", "file_path"} or expected_refresh is not None:
                     raise ValueError("sql_refresh_occurrence_conflict")
             if expected_refresh is not None:
                 if (schedule_id, version_id, persisted_due, latest) != (
@@ -3475,13 +3498,15 @@ class ScheduleStore:
             if not schedule or not schedule[0]:
                 raise KeyError("schedule_not_found")
             c.execute(
-                f"SELECT run_policy,status FROM {self.t}.[requirement_schedule_versions] "
+                f"SELECT run_policy,status,timezone,recurrence_json,model,config_sha256 FROM {self.t}.[requirement_schedule_versions] "
                 f"WITH (UPDLOCK,HOLDLOCK) WHERE schedule_version_id=?",
                 schedule[0],
             )
             version = c.fetchone()
             if not version or version[1] != "approved":
                 raise ValueError("schedule_version_not_approved")
+            config = self._validate_persisted_config(version[2], version[3], version[0], version[4], version[5])
+            require_runnable_config_version(config.schema_version)
             result = self._materialize_locked(
                 c,
                 schedule_id,
@@ -3551,7 +3576,7 @@ class ScheduleStore:
             # now_utc is intentionally not expiry authority; it is accepted only for
             # compatibility with callers and deterministic tests. SQL time wins.
             c.execute(
-                f"SELECT TOP 1 i.run_item_id,i.batch_run_id,r.schedule_id,r.schedule_version_id,r.snapshot_id,i.requirement_id,i.requirement_version_id,i.requirement_version_number,v.prompt_content,sv.model,v.expires_at,r.phase1a_output_root_fingerprint,r.state "
+                f"SELECT TOP 1 i.run_item_id,i.batch_run_id,r.schedule_id,r.schedule_version_id,r.snapshot_id,i.requirement_id,i.requirement_version_id,i.requirement_version_number,v.prompt_content,sv.model,v.expires_at,r.phase1a_output_root_fingerprint,r.state,sv.timezone,sv.recurrence_json,sv.run_policy,sv.config_sha256 "
                 f"FROM {self.t}.[requirement_batch_run_items] i WITH (UPDLOCK,READPAST,READCOMMITTEDLOCK) "
                 f"JOIN {self.t}.[requirement_batch_runs] r WITH (UPDLOCK,HOLDLOCK) ON r.batch_run_id=i.batch_run_id "
                 f"JOIN {self.t}.[requirement_schedule_versions] sv WITH (HOLDLOCK) ON sv.schedule_id=r.schedule_id AND sv.schedule_version_id=r.schedule_version_id "
@@ -3566,6 +3591,9 @@ class ScheduleStore:
                 return None
             source = self._handoff_source(row)
             frozen_root, run_state = row[11], row[12]
+            config_sha256 = row[16]
+            config = self._validate_persisted_config(row[13], row[14], row[15], row[9], config_sha256)
+            require_runnable_config_version(config.schema_version)
             # Required second database-time check is deliberately after all identity locks.
             expiry_now = _sql_utc_now(c)
             if source["deadline_at"] is not None and source["deadline_at"] <= expiry_now:
@@ -3593,7 +3621,10 @@ class ScheduleStore:
                 frozen_root = output_root_fingerprint
             if frozen_root != output_root_fingerprint:
                 raise RuntimeError("output_root_fingerprint_mismatch")
-            candidate = prepared_handoff(source["run_item_id"], build_execution_manifest(source))
+            candidate = prepared_handoff(
+                source["run_item_id"],
+                build_execution_manifest(source, schedule_config=config, schedule_config_sha256=config_sha256),
+            )
             c.execute(
                 f"SELECT submission_id,workflow_id,semantic_manifest_json,semantic_fingerprint,legacy_session_id FROM {self.t}.[requirement_handoff_submissions] WITH (UPDLOCK,HOLDLOCK) WHERE run_item_id=?",
                 source["run_item_id"],
@@ -3619,10 +3650,7 @@ class ScheduleStore:
                     existing = c.fetchone()
                     if existing is None: raise
             if existing is not None:
-                stored_manifest = ExecutionManifest(**json.loads(existing[2]))
-                stored = PreparedHandoff(source["run_item_id"], existing[0], stored_manifest,
-                                         existing[2], existing[3], existing[4])
-                if existing[1] != "report_v1": raise RuntimeError("submission_semantic_drift")
+                stored = self._prepared_from_submission(source["run_item_id"], existing)
                 verify_prepared(stored, candidate)
             c.execute(
                 f"UPDATE {self.t}.[requirement_batch_run_items] SET execution_state='submitting',handoff_started_at=COALESCE(handoff_started_at,?),updated_at=? WHERE run_item_id=? AND execution_state='handoff_pending'",
@@ -3658,10 +3686,16 @@ class ScheduleStore:
 
     @staticmethod
     def _prepared_from_submission(run_item_id: str, row) -> PreparedHandoff:
-        try: manifest = ExecutionManifest(**json.loads(row[2]))
-        except (TypeError, ValueError, json.JSONDecodeError) as exc:
+        try:
+            manifest = ExecutionManifest(**json.loads(row[2]))
+            candidate = prepared_handoff(run_item_id, manifest)
+            if row[1] != "report_v1" or manifest.workflow_id != row[1]:
+                raise ValueError
+            stored = PreparedHandoff(run_item_id, row[0], manifest, row[2], row[3], row[4])
+            verify_prepared(stored, candidate)
+        except (AttributeError, ExecutionFailure, TypeError, ValueError) as exc:
             raise RuntimeError("submission_semantic_drift") from exc
-        return PreparedHandoff(run_item_id, row[0], manifest, row[2], row[3], row[4])
+        return stored
 
     def acknowledge_submission(self, prepared: PreparedHandoff, handle: ExecutionHandle,
                                lease: LeaseProof, expected_state: str | None = None) -> None:

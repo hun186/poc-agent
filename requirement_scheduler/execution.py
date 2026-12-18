@@ -8,6 +8,8 @@ from typing import Any, Protocol
 
 from python_compat import StrEnum
 
+from .models import ScheduleVersionCreate
+
 
 class ExecutionState(StrEnum):
     PENDING = "pending"
@@ -99,7 +101,10 @@ def _utc_seconds(value: datetime) -> str:
     return value.astimezone(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-def build_execution_manifest(source: dict[str, Any]) -> ExecutionManifest:
+def build_execution_manifest(
+    source: dict[str, Any], *, schedule_config: ScheduleVersionCreate | None = None,
+    schedule_config_sha256: str | None = None,
+) -> ExecutionManifest:
     required = ("schedule_id", "schedule_version_id", "batch_run_id", "run_item_id", "snapshot_id",
                 "requirement_id", "requirement_version_id", "requirement_version_number", "resolved_prompt",
                 "resolved_model", "deadline_at")
@@ -111,10 +116,22 @@ def build_execution_manifest(source: dict[str, Any]) -> ExecutionManifest:
         raise ExecutionFailure(FailureCategory.INTERNAL_CONTRACT_VIOLATION, "requirement_version_invalid")
     safe_id = "".join(c if c.isalnum() or c in "-_" else "-" for c in str(source["requirement_id"]))[:120]
     logical = source.get("logical_filename") or f"requirement-{safe_id}-v{number}.docx"
+    identity = {key: source[key] for key in required[:8]}
+    prompt = source["resolved_prompt"]
+    contract_version = 1
+    if schedule_config is not None and schedule_config.common_instruction is not None:
+        if (not isinstance(schedule_config_sha256, str) or len(schedule_config_sha256) != 64
+                or any(char not in "0123456789abcdef" for char in schedule_config_sha256)
+                or not isinstance(prompt, str)):
+            raise ExecutionFailure(FailureCategory.INTERNAL_CONTRACT_VIOLATION, "schedule_execution_config_invalid")
+        identity["schedule_config_sha256"] = schedule_config_sha256
+        prompt = schedule_config.common_instruction + "\n\n" + prompt
+        contract_version = 2
     return ExecutionManifest(
-        source_identity={key: source[key] for key in required[:8]},
-        execution_input={"resolved_prompt": source["resolved_prompt"], "resolved_model": source["resolved_model"],
+        source_identity=identity,
+        execution_input={"resolved_prompt": prompt, "resolved_model": source["resolved_model"],
                          "output_contract": "docx_v1", "logical_filename": logical},
         execution_policy={"deadline_at": _utc_seconds(source["deadline_at"]),
                           "legacy_session_id": "requirement-handoff:" + sid},
+        contract_version=contract_version,
     )

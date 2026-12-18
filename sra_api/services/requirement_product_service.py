@@ -1263,6 +1263,7 @@ class RequirementProductService:
                 if normalized_policy is not None
                 else base_config.run_policy,
                 clean_model if clean_model is not None else base_config.model,
+                base_config.common_instruction,
             )
             version = self.schedule_store.create_version(
                 schedule_id=request["schedule_id"],

@@ -7,6 +7,7 @@ import requests
 from .config import RequirementHandoffConfig
 from .execution import (ExecutionFailure, ExecutionHandle, ExecutionManifest, ExecutionState,
                         ExecutionStatus, FailureCategory)
+from .models import require_runnable_config_version
 
 _TRANSIENT = {429, 502, 503, 504}
 
@@ -56,6 +57,10 @@ class LegacyReportJobGateway:
         raise AssertionError(last)
 
     def submit(self, manifest: ExecutionManifest, *, idempotency_key: str) -> ExecutionHandle:
+        try:
+            require_runnable_config_version(manifest.contract_version)
+        except ValueError as exc:
+            raise ExecutionFailure(FailureCategory.INTERNAL_CONTRACT_VIOLATION, str(exc)) from exc
         if idempotency_key != "rhsub_" + __import__("hashlib").sha256(("requirement-handoff-v1\0" + str(manifest.source_identity["run_item_id"])).encode()).hexdigest()[:48]:
             raise ExecutionFailure(FailureCategory.INTERNAL_CONTRACT_VIOLATION, "submission_identity_mismatch")
         payload = {"prompt": manifest.execution_input["resolved_prompt"], "filename": manifest.execution_input["logical_filename"],

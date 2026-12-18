@@ -2,10 +2,17 @@ from datetime import datetime, timezone
 
 import pytest
 
-from requirement_scheduler.models import TriggerIdentity
+from requirement_scheduler.models import RecurrenceSpec, RunPolicy, ScheduleVersionCreate, TriggerIdentity
 from requirement_scheduler.store import ScheduleStore
 
 NOW = datetime(2026, 9, 5, tzinfo=timezone.utc)
+RECURRENCE = RecurrenceSpec.validate({"kind": "daily", "local_time": "00:00:00"})
+
+
+def version_columns(policy, common_instruction=None):
+    config = ScheduleVersionCreate("UTC", RECURRENCE, policy, "model", common_instruction)
+    encoded, digest = ScheduleStore.canonical_config(config)
+    return (config.timezone, encoded, config.model, digest)
 
 
 class TxConnection:
@@ -17,7 +24,7 @@ class TxConnection:
     def execute(self, sql, *params):
         if self.fail_marker and self.fail_marker in sql: raise RuntimeError("injected transaction failure")
         if "SELECT active_version_id" in sql: self.current=("sv-1",)
-        elif "SELECT run_policy,status" in sql: self.current=("changed_only","approved")
+        elif "SELECT run_policy,status" in sql: self.current=("changed_only","approved", *version_columns(RunPolicy.CHANGED_ONLY))
         elif "SELECT batch_run_id" in sql: self.current=None
         elif "SELECT active_snapshot_id" in sql: self.current=(self.snapshot,) if self.snapshot else None
         elif "SELECT i.requirement_id" in sql:
@@ -88,8 +95,8 @@ class RaceConnection:
         if self.reread:
             self.current=("br-first",) if "SELECT batch_run_id" in sql else (datetime(2026,9,6,tzinfo=timezone.utc),)
         elif "SELECT TOP 1" in sql:
-            recurrence='{"recurrence":{"kind":"daily","local_time":"00:00:00"}}'
-            self.current=("s","sv-1",NOW,"UTC",recurrence,"all_active")
+            timezone_name, recurrence, model, digest = version_columns(RunPolicy.ALL_ACTIVE)
+            self.current=("s","sv-1",NOW,timezone_name,recurrence,"all_active",model,digest)
         elif "SELECT batch_run_id" in sql: self.current=None
         elif "SELECT active_snapshot_id" in sql: self.current=None
         elif "INSERT INTO" in sql:

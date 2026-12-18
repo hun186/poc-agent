@@ -139,6 +139,7 @@ def test_scan_keyset_order_and_limit(monkeypatch):
         assert "s.next_run_at>? OR (s.next_run_at=? AND s.schedule_id>?)" in sql
         assert params == (NOW, NOW - timedelta(days=1), NOW - timedelta(days=1), "old")
         return [{"schedule_id": "s", "active_version_id": "sv", "next_run_at": NOW,
-                 "timezone": "UTC", "recurrence_json": DUE[4], "source_id": "src", "source_type": "sql_query"}]
+                 "timezone": "UTC", "recurrence_json": DUE[4], "source_id": "src", "source_type": "sql_query",
+                 "run_policy": DUE[5], "model": DUE[6], "config_sha256": DUE[7]}]
     monkeypatch.setattr(store, "_query", query)
     assert store.list_due_occurrences(now_utc=NOW, after=(NOW - timedelta(days=1), "old")) == (SQL,)

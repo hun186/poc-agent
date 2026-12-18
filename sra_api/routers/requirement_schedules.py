@@ -10,7 +10,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from api.routers.editor_dependencies import authorize_role, current_user, require_db_operator, require_superuser
 from api.services.auth_store import ROLE_DB_OPERATOR, ROLE_SUPERUSER, AuthUser
-from requirement_scheduler.models import RecurrenceSpec, RunPolicy, ScheduleVersionCreate, TriggerIdentity
+from requirement_scheduler.models import (
+    COMMON_INSTRUCTION_BLOCKED, COMMON_INSTRUCTION_MAX_LENGTH, RecurrenceSpec, RunPolicy,
+    ScheduleVersionCreate, TriggerIdentity,
+)
 from requirement_scheduler.schedule_worker import parse_sql_refresh_enabled
 from sra_api.services.requirement_schedule_refresh_evidence import local_sql_refresh_worker_observed
 
@@ -40,6 +43,11 @@ class ScheduleVersionBody(BaseModel):
     recurrence: dict[str, Any]
     run_policy: RunPolicy
     model: str = Field(min_length=1, max_length=240)
+    common_instruction: str | None = Field(default=None, strict=True, max_length=COMMON_INSTRUCTION_MAX_LENGTH)
+
+    def to_schedule_config(self) -> ScheduleVersionCreate:
+        return ScheduleVersionCreate(self.timezone, RecurrenceSpec.validate(self.recurrence),
+                                     self.run_policy, self.model, self.common_instruction)
 
 class ReviewedScheduleVersionBody(ScheduleVersionBody):
     requirement_set_id: str = Field(min_length=1, max_length=64)
@@ -83,6 +91,7 @@ def schedule_service(request: Request):
 def _error(exc: Exception) -> HTTPException:
     code = str(exc.args[0] if exc.args else exc).strip("'").split(":", 1)[0]
     if isinstance(exc, KeyError): status = 404
+    elif code == COMMON_INSTRUCTION_BLOCKED: status = 409
     elif code in {"schedule_enabled", "schedule_version_not_approved", "schedule_version_conflict", "requirement_product_owned_schedule", "requirement_product_owned_source", "schedule_draft_set_changed", "schedule_draft_set_ineligible", "schedule_draft_version_changed", "schedule_approval_changed", "schedule_enable_changed", "schedule_enable_ineligible", "schedule_enable_registry_invalid", "schedule_maintenance_changed"}: status = 409
     elif code == "persistence_error": status = 500
     elif isinstance(exc, ValueError): status = 400
@@ -122,9 +131,7 @@ def get_schedule_version(schedule_id: str, schedule_version_id: str,
         return {
             "schedule_id": schedule_id, "schedule_version_id": schedule_version_id,
             "version_number": row["version_number"], "status": row["status"],
-            "config_sha256": row["config_sha256"], "timezone": config.timezone,
-            "recurrence": config.recurrence.as_dict(), "run_policy": config.run_policy.value,
-            "model": config.model,
+            "config_sha256": row["config_sha256"], **config.api_fields(),
         }
     except KeyError:
         raise HTTPException(404, detail={"code": "schedule_version_not_found"}) from None
@@ -237,7 +244,7 @@ def patch_schedule(schedule_id: str, payload: SchedulePatchBody, service=Depends
 @router.post("/v1/requirement-schedules/{schedule_id}/versions", status_code=201)
 def create_version(schedule_id: str, payload: ScheduleVersionBody, service=Depends(schedule_service), user: AuthUser = Depends(require_db_operator)):
     try:
-        config = ScheduleVersionCreate(payload.timezone, RecurrenceSpec.validate(payload.recurrence), payload.run_policy, payload.model)
+        config = payload.to_schedule_config()
         result = service.store.guarded_create_version(
             schedule_id=schedule_id, config=config, actor=user.username
         )
@@ -249,7 +256,7 @@ def create_version(schedule_id: str, payload: ScheduleVersionBody, service=Depen
 def create_reviewed_version_draft(schedule_id: str, payload: ReviewedScheduleVersionBody,
                                   service=Depends(schedule_service), user: AuthUser = Depends(require_db_operator)):
     try:
-        config = ScheduleVersionCreate(payload.timezone, RecurrenceSpec.validate(payload.recurrence), payload.run_policy, payload.model)
+        config = payload.to_schedule_config()
         return service.store.guarded_create_reviewed_draft_version(
             schedule_id=schedule_id, config=config, actor=user.username,
             requirement_set_id=payload.requirement_set_id,

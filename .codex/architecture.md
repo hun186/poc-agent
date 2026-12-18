@@ -178,3 +178,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - #813 optional baseline-bound verifier reuses existing read-only paths; exact unchanged demo evidence and stopped single-batch observation around artifact GET, no queue mutation.
 
 - #852 Web session transport is shared by Editor, Report Jobs and Requirement Product. Editor is the account entry and links back to fixed destinations after identity verification. The Requirement inventory projects deployment-local exact source and snapshot attestations at the authenticated read boundary.
+
+- #853 Handoff joins the batch's ScheduleVersion and item's RequirementVersion, freezes the prefixed prompt plus canonical config digest in manifest v2, and validates persisted bytes on replay. The runtime gates keep v2 drafts out of mixed Worker fleets.
