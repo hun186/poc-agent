@@ -59,7 +59,7 @@ python -m operator_e2e.capture_sql_schedule_baseline \
   --near-deadline "$NEAR" --later-deadline "$LATER" --output "$BASELINE"
 ```
 
-4. 待整合門檻及獨立實機授權齊備，才由操作者在 Web 核准該次啟用審閱。記錄回傳 `next_run_at`，應和 baseline 的 `selection_at` 一致；若時刻已變，保持停用並重新做 baseline。等待自動 claim 與實際 Word，經 reviewed stop 停止後續派工，等原批次對帳完成再執行下列唯讀命令。每次用新檔名及新輸出目錄。
+4. 待整合門檻及獨立實機授權齊備，先比較 Web 啟用審閱的執行時刻與 baseline 的 `selection_at`。若時刻或選取筆數有變，保持停用，另存一份新 baseline。兩者一致才由操作者確認啟用並記錄回傳的 `next_run_at`。若回讀結果與 baseline 不一致，立即走 reviewed stop 並保存已觀測到的批次證據，停止本次驗收。等待自動 claim 與實際 Word，完成後經 reviewed stop 停止後續派工，等原批次對帳完成再執行下列唯讀命令。每次用新檔名及新輸出目錄。
 
 ```sh
 SCHEDULED_FOR='REPLACE_WITH_EXACT_SERVER_NEXT_RUN_AT'
