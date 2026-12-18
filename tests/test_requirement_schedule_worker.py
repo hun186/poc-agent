@@ -13,6 +13,7 @@ from requirement_scheduler.schedule_worker import (
     parse_poll_interval,
 )
 from requirement_scheduler import cli
+from requirement_scheduler.models import RecurrenceSpec, RunPolicy, ScheduleVersionCreate
 from requirement_scheduler.store import ScheduleStore
 
 
@@ -329,8 +330,11 @@ class ExistingStoreRegistry:
 
 
 def _due_row(schedule_id, due=NOW):
-    recurrence = '{"recurrence":{"kind":"daily","local_time":"12:00:00"}}'
-    return (schedule_id, f"sv-{schedule_id}", due, "UTC", recurrence, "all_active")
+    config = ScheduleVersionCreate("UTC", RecurrenceSpec.validate(
+        {"kind": "daily", "local_time": "12:00:00"}), RunPolicy.ALL_ACTIVE, "model")
+    encoded, digest = ScheduleStore.canonical_config(config)
+    return (schedule_id, f"sv-{schedule_id}", due, config.timezone, encoded,
+            config.run_policy.value, config.model, digest)
 
 
 def test_existing_store_materializes_one_scheduled_occurrence_per_claim():

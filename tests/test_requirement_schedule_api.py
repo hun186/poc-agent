@@ -134,7 +134,8 @@ def test_read_exact_schedule_version_config_is_authenticated_and_sanitized(monke
     assert result.json() == {"schedule_id":"s","schedule_version_id":"v","version_number":1,
         "status":"draft","config_sha256":"a"*64,"timezone":"Asia/Taipei",
         "recurrence":{"kind":"weekly","weekdays":[1,3],"local_time":"09:00:00"},
-        "run_policy":"all_active","model":"model-a"}
+        "run_policy":"all_active","model":"model-a", "config_schema_version":1,
+        "common_instruction":None, "activation_blocked_reason":None}
     assert calls == [("s","v")]
     assert client.get("/v1/requirement-schedules/other/versions/v").status_code == 404
     def corrupt(*args):

@@ -574,9 +574,11 @@ def test_recurring_product_finalizer_terminalizes_when_first_due_has_no_selectab
 
 
 class ClaimDueSelectionConnection:
-    def __init__(self, *, persisted_due, recurrence_json):
+    def __init__(self, *, persisted_due, recurrence_json, model, digest):
         self.persisted_due = persisted_due
         self.recurrence_json = recurrence_json
+        self.model = model
+        self.digest = digest
         self.calls = []
         self.last_sql = ""
         self.one = None
@@ -598,6 +600,8 @@ class ClaimDueSelectionConnection:
                 "UTC",
                 self.recurrence_json,
                 RunPolicy.ALL_ACTIVE.value,
+                self.model,
+                self.digest,
             )
         else:
             self.one = None
@@ -621,12 +625,14 @@ class ClaimDueSelectionConnection:
 
 def test_claim_due_evaluates_scheduled_run_at_occurrence_time(monkeypatch):
     config = _version_config()
-    recurrence_json, _ = ScheduleStore.canonical_config(config)
+    recurrence_json, digest = ScheduleStore.canonical_config(config)
     persisted_due = datetime(2026, 10, 7, 9, 0, tzinfo=timezone.utc)
     claim_time = datetime(2026, 10, 7, 9, 5, tzinfo=timezone.utc)
     connection = ClaimDueSelectionConnection(
         persisted_due=persisted_due,
         recurrence_json=recurrence_json,
+        model=config.model,
+        digest=digest,
     )
     store = ScheduleStore(RecurringFinalizeRegistry(connection), "control")
     observed = {}

@@ -167,3 +167,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - #813 live UI feedback: excessive single-page controls, HTTP checkbox alignment, unclear legacy sources. Candidate groups sections, adds GET-only saved SQL source/snapshot browser, default enabled filter (not proof of actual use). Live upstream content preview before import, guided setup, dependency-aware historical classification/archive and real browser remain open. No deletion or automatic activation.
 
 - #813 #843 merged (receipt 7761540698). Operator requested actual package table and fresh E2E. Candidate adds SQL/file package inventory and full-content table, no mutation. Existing XLSX live functional E2E plus separate SQL Web schedule E2E recommended; actual operator execution pending.
+
+- [ ] #853 follow-up: prove deployment/rollback fencing across Scheduler, Handoff and Report Job Workers/API before opening v2. Integrate the draft UI and review authorized Index/database scope and actual routing separately.

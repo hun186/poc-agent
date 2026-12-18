@@ -3,9 +3,20 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, time
 from typing import Any
+from unicodedata import category
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from python_compat import StrEnum
+
+COMMON_INSTRUCTION_MAX_LENGTH = 2000
+COMMON_INSTRUCTION_BLOCKED = "schedule_common_instruction_worker_unverified"
+
+
+def require_runnable_config_version(schema_version: int) -> None:
+    # Local worker observations do not fence an old worker on another host.
+    # Keep schema 2 draft-only until the deployment can enforce that fence.
+    if type(schema_version) is not int or schema_version != 1:
+        raise ValueError(COMMON_INSTRUCTION_BLOCKED)
 
 
 class RunPolicy(StrEnum):
@@ -79,6 +90,7 @@ class ScheduleVersionCreate:
     recurrence: RecurrenceSpec
     run_policy: RunPolicy
     model: str
+    common_instruction: str | None = None
 
     def __post_init__(self):
         try:
@@ -87,6 +99,28 @@ class ScheduleVersionCreate:
             raise ValueError("timezone_invalid") from None
         if not isinstance(self.model, str) or not self.model.strip() or len(self.model) > 240:
             raise ValueError("schedule_model_invalid")
+        instruction = self.common_instruction
+        if instruction is not None:
+            if (not isinstance(instruction, str) or len(instruction) > COMMON_INSTRUCTION_MAX_LENGTH
+                    or any(category(char) in {"Cc", "Cs"} and char not in "\t\r\n" for char in instruction)):
+                raise ValueError("schedule_common_instruction_invalid")
+            instruction = instruction.strip() or None
+        object.__setattr__(self, "common_instruction", instruction)
+
+    @property
+    def schema_version(self) -> int:
+        return 2 if self.common_instruction is not None else 1
+
+    def api_fields(self) -> dict[str, Any]:
+        return {
+            "timezone": self.timezone,
+            "recurrence": self.recurrence.as_dict(),
+            "run_policy": self.run_policy.value,
+            "model": self.model,
+            "config_schema_version": self.schema_version,
+            "common_instruction": self.common_instruction,
+            "activation_blocked_reason": COMMON_INSTRUCTION_BLOCKED if self.common_instruction else None,
+        }
 
 
 @dataclass(frozen=True)
