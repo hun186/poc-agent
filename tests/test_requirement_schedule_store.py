@@ -2023,3 +2023,24 @@ def test_input_complete_does_not_finalize_uncommitted_import():
         )
     assert connection.commits == 0
     assert connection.rollbacks == 1
+
+
+@pytest.mark.parametrize(("trigger", "selected", "skipped", "missing", "expired", "eligible"), [
+    ("manual", 1, 0, 0, 0, 1),
+    ("scheduled", 1, 0, 0, 0, 1),  # Historical scheduled selection of a NULL deadline.
+    ("scheduled", 1, 2, 1, 1, 1),
+])
+def test_batch_deadline_counts_describe_the_persisted_selection(monkeypatch, trigger, selected, skipped, missing, expired, eligible):
+    store = ScheduleStore(Registry(), "control")
+
+    def query(sql, *params):
+        assert "i.selection_reason='missing_deadline'" in sql
+        assert "i.expired_at_selection=1" in sql and "expires_at IS NULL" not in sql
+        assert params == ("schedule", "batch")
+        return [{"state": "completed", "trigger_type": trigger, "selected_count": selected,
+                 "skipped_count": skipped, "missing_deadline_count": missing, "expired_count": expired}]
+
+    monkeypatch.setattr(store, "_query", query)
+    run = store.get_batch_run(schedule_id="schedule", batch_run_id="batch", include_items=False)
+    assert run["selected_count"] == selected and run["eligible_count"] == eligible
+    assert run["missing_deadline_count"] == missing and run["expired_count"] == expired

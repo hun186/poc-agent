@@ -3977,8 +3977,7 @@ class ScheduleStore:
     def get_batch_run(self, *, schedule_id: str, batch_run_id: str, include_items: bool = True):
         runs=self._query(f"SELECT batch_run_id,schedule_id,schedule_version_id,trigger_type,trigger_request_id,scheduled_for,snapshot_id,phase1a_output_root_fingerprint,state,selected_count,skipped_count,success_count,failure_count,error_code,deadline_elapsed_during_execution,created_at,materialized_at,handoff_started_at,handed_off_at,reconciled_at,completed_at,created_by,run_policy,"
             f"(SELECT COUNT(*) FROM {self.t}.[requirement_batch_run_items] i "
-            f"JOIN [{self.requirement_schema}].[requirement_versions] v ON v.requirement_version_id=i.requirement_version_id "
-            f"WHERE i.batch_run_id=r.batch_run_id AND v.expires_at IS NULL) AS missing_deadline_count,"
+            f"WHERE i.batch_run_id=r.batch_run_id AND i.selection_reason='missing_deadline') AS missing_deadline_count,"
             f"(SELECT COUNT(*) FROM {self.t}.[requirement_batch_run_items] i WHERE i.batch_run_id=r.batch_run_id AND i.expired_at_selection=1) AS expired_count "
             f"FROM {self.t}.[requirement_batch_runs] r WHERE schedule_id=? AND batch_run_id=?",schedule_id,batch_run_id)
         if not runs: raise KeyError("batch_run_not_found")

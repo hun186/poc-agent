@@ -143,7 +143,7 @@
 ## #858 SQL Demo v2 and recurring deadline safety
 
 - #858 operator observation: v1 SQL Demo preserved three true source items with blank DeadlineDT and an observed committed snapshot. Implemented guided four-step readback, explicit one-operation consent, safe expandable content and UTC+08 list, fail-closed recurring deadline selection, exact SQL refresh, v2 seed/parity and versioned baseline/DOCX tools. Review, deployment, SQL/H100 and real-host Word acceptance are separate. Keep #614 HOLD and #853/#856 rollout gates.
-- Local Requirement suite completed 1161 passes. OFF-0 schema-only validation completed 19 checks and changed Python modules compiled. Chromium fixture covers sign-in, role boundaries, confirmation consumption, failed preview readback, exact imported count, saved-list selection, deadline counts and safe full-text rendering. The v1 workbook and historical source match in every non-deadline cell and keep independent pinned digests.
+- Local Requirement suite completed 1164 passes. OFF-0 schema-only validation completed 19 checks and changed Python modules compiled. Chromium fixture covers sign-in, role boundaries, confirmation consumption, failed preview readback, exact imported count, saved-list selection, deadline counts and safe full-text rendering. The v1 workbook and historical source match in every non-deadline cell and keep independent pinned digests. Formal review identified a batch readback discrepancy; counts now derive from recorded selection reasons, with regressions for deliberate manual and historical scheduled selections.
 
 Exact pre-update active file: `.codex/archive/memory.md-20261218-075246.md`.
 

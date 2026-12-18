@@ -18,6 +18,7 @@ on:
       - 'requirement_scheduler/handoff.py'
       - 'requirement_scheduler/reconciliation.py'
       - 'tests/test_requirement_schedule_deadlines.py'
+      - 'tests/test_requirement_schedule_store.py'
       - 'tests/test_requirement_e2e_real_content.py'
       - 'tests/test_requirement_report_job_gateway.py'
       - 'tests/test_requirement_handoff_prepare.py'
@@ -124,7 +125,7 @@ jobs:
       - name: Test guarded SQL refresh and existing import transactions
         run: python -m pytest -q tests/test_requirement_sql_refresh.py tests/test_requirement_import_service.py tests/test_requirement_store.py tests/test_requirement_sql_first_import.py tests/test_requirement_api.py
       - name: Test exact refresh claim and existing schedule transaction behavior
-        run: python -m pytest -q tests/test_requirement_refreshed_claim.py tests/test_requirement_schedule_transactions.py tests/test_requirement_schedule_api.py tests/test_requirement_sql_observed_batch.py tests/test_requirement_sql_schedule_baseline.py tests/test_requirement_refresh_mode_evidence.py tests/test_requirement_schedule_worker.py tests/test_requirement_sql_refresh_worker.py tests/test_requirement_schedule_deadlines.py
+        run: python -m pytest -q tests/test_requirement_refreshed_claim.py tests/test_requirement_schedule_transactions.py tests/test_requirement_schedule_api.py tests/test_requirement_sql_observed_batch.py tests/test_requirement_sql_schedule_baseline.py tests/test_requirement_refresh_mode_evidence.py tests/test_requirement_schedule_worker.py tests/test_requirement_sql_refresh_worker.py tests/test_requirement_schedule_deadlines.py tests/test_requirement_schedule_store.py
       - name: Test schedule instruction versioning, Handoff and Report Job routing (offline)
         run: python -m pytest -q tests/test_requirement_schedule_common_instruction.py tests/test_requirement_handoff_prepare.py tests/test_requirement_handoff_manifest.py tests/test_requirement_handoff_reconciliation.py tests/test_requirement_report_job_gateway.py
       - name: Test Product browser and explicit SQL first import UI
