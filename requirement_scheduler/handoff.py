@@ -43,9 +43,16 @@ class RequirementHandoffService:
     def prepare_next(self, lease: LeaseProof, now_utc=None):
         return self.store.prepare_next_handoff(lease=lease, now_utc=now_utc,
             output_root_fingerprint=output_root_fingerprint(self.output_root))
-    def submit_prepared(self, prepared: PreparedHandoff, lease: LeaseProof) -> ExecutionHandle:
+    def submit_prepared(self, prepared: PreparedHandoff, lease: LeaseProof) -> ExecutionHandle | None:
         try: handle=self.gateway.submit(prepared.manifest,idempotency_key=prepared.submission_id)
         except ExecutionFailure as exc:
+            if exc.category == FailureCategory.DEADLINE_EXCEEDED:
+                # A prior attempt may have reached the receiver. Close the
+                # local item for investigation and preserve the frozen intent.
+                self.store.close_failed_or_recovery_item(
+                    lease, prepared.run_item_id, "recovery_required", exc.category.value,
+                )
+                return None
             if exc.category == FailureCategory.TRANSPORT_AMBIGUOUS: self.store.mark_reconciling(prepared.run_item_id,lease,exc.category.value)
             raise
         self.store.acknowledge_submission(prepared,handle,lease)

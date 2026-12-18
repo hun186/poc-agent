@@ -38,11 +38,19 @@ def _harness(tmp_path: Path) -> Harness:
     return Harness(config, DEFAULT_EXCEL.resolve(), "real-content", result_document("real-content"))
 
 
-def test_canonical_workbook_is_exact_real_source_and_has_three_business_rows():
+def test_canonical_workbook_matches_historical_content_with_blank_deadlines():
     canonical = DEFAULT_EXCEL.read_bytes()
-    assert canonical == REAL_SOURCE.read_bytes()
+    assert hashlib.sha256(REAL_SOURCE.read_bytes()).hexdigest() == "816ffac9039530a86955c590b0fa68830757a620229d85630f5e42c12f542403"
     assert hashlib.sha256(canonical).hexdigest() == CANONICAL_SOURCE_SHA256
     headers, rows = _workbook_rows(DEFAULT_EXCEL)
+    historical_headers, historical_rows = _workbook_rows(REAL_SOURCE)
+    assert historical_headers == headers
+    deadline_column = headers.index("DeadlineDT")
+    assert all(row[deadline_column] is not None for row in historical_rows)
+    assert all(row[deadline_column] is None for row in rows)
+    assert [row[:deadline_column] + row[deadline_column + 1:] for row in rows] == [
+        row[:deadline_column] + row[deadline_column + 1:] for row in historical_rows
+    ]
     assert headers == [
         "ITEMNO", "TITLE", "CONTENT ", "UPDT", "DeadlineDT",
         "CreateApeno", "UpdateApeno", "CrtDT",

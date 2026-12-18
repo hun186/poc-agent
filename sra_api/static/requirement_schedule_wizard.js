@@ -134,7 +134,7 @@
     if (editing || !latest) return 'draft';
     if (!admin() || latest.config_schema_version !== 1 || latest.activation_blocked_reason !== null) return null;
     if (latest.status === 'draft') return 'approve';
-    if (review) return 'enable';
+    if (review && review.selection_counts.selected_count > 0) return 'enable';
     return null;
   }
   function renderControls() {
@@ -176,10 +176,22 @@
     $('swPreviewNote').textContent = instruction
       ? '合成預覽尚未執行。後續執行依最新 SQL 刷新結果、要項期限與選取策略決定。'
       : '此為所審閱快照。後續執行依最新 SQL 刷新結果、要項期限與選取策略決定。';
+    const selection = review || latest?.selection;
+    const evaluation = selection ? Date.parse(selection.selection_at) : Date.now();
+    const deadlineStatus = item => item.expires_at == null ? '未設定，排除循環派工' :
+      !Number.isFinite(Date.parse(item.expires_at)) ? '期限無法辨識' :
+      Date.parse(item.expires_at) <= evaluation ? '已到期，排除循環派工' : '符合期限';
+    const missing = items.filter(item => item.expires_at == null).length;
+    const expired = items.filter(item => item.expires_at != null && Date.parse(item.expires_at) <= evaluation).length;
+    const eligible = items.filter(item => item.expires_at != null && Date.parse(item.expires_at) > evaluation).length;
+    $('swDeadlineCounts').textContent = '符合期限 '+eligible+'｜未設定 '+missing+'｜已到期 '+expired+'｜'+
+      (selection ? '策略選取 '+selection.selection_counts.selected_count+'（'+selection.selection_at+'）' :
+        '以目前時間檢視；選取筆數以伺服器啟用審閱為準。');
+    $('swDeadlineCounts').textContent += ' 缺少期限的要項暫不提供例外派工。';
     $('swItems').replaceChildren();
     for (const item of items.slice(offset, offset + PAGE)) {
       const row = document.createElement('tr');
-      const values = [item.title + '\n' + item.external_item_id + '\n期限：' + (item.expires_at ?? '無'),
+      const values = [item.title + '\n' + item.external_item_id + '\n期限：' + (item.expires_at ?? '未設定') + '\n' + deadlineStatus(item),
         item.prompt_content];
       if (instruction) values.push(instruction + '\n\n' + item.prompt_content);
       for (const value of values) {
@@ -328,17 +340,25 @@
   }
   async function readVersion(ctx, url, metadata) {
     if (!metadata) return null;
-    const value = await request(ctx, path(url + '/versions', metadata.schedule_version_id));
+    const versionPath = path(url + '/versions', metadata.schedule_version_id);
+    const value = await request(ctx, versionPath);
     if (value?.schedule_id !== desiredSchedule || value.schedule_version_id !== metadata.schedule_version_id ||
         value.version_number !== metadata.version_number || value.status !== metadata.status ||
         value.config_sha256 !== metadata.config_sha256 || typeof value.model !== 'string' ||
         typeof value.timezone !== 'string' || !value.recurrence || !Object.hasOwn(policies,value.run_policy) ||
         (value.recurrence.kind === 'weekly' && !Array.isArray(value.recurrence.weekdays))) fail();
-    if (value.config_schema_version === 1 && value.common_instruction === null && value.activation_blocked_reason === null) return value;
-    if (value.config_schema_version === 2 && typeof value.common_instruction === 'string' &&
-        value.common_instruction && validInstruction(value.common_instruction) &&
-        typeof value.activation_blocked_reason === 'string' && value.activation_blocked_reason) return value;
-    return fail();
+    const runnable = value.config_schema_version === 1 && value.common_instruction === null && value.activation_blocked_reason === null;
+    const blocked = value.config_schema_version === 2 && typeof value.common_instruction === 'string' &&
+      value.common_instruction && validInstruction(value.common_instruction) &&
+      typeof value.activation_blocked_reason === 'string' && value.activation_blocked_reason;
+    if (!runnable && !blocked) fail();
+    const sourceId = packageView.source.source_id, snapshotId = packageView.set.active_snapshot_id;
+    const selection = await request(ctx, versionPath+'/selection-preview?source_id='+encodeURIComponent(sourceId)+
+      '&snapshot_id='+encodeURIComponent(snapshotId));
+    if (selection?.schedule_id !== desiredSchedule || selection.schedule_version_id !== value.schedule_version_id ||
+        selection.config_sha256 !== value.config_sha256 || selection.source_id !== sourceId ||
+        selection.snapshot_id !== snapshotId || !validSelection(selection)) fail();
+    return {...value,selection};
   }
   async function loadSchedule(ctx, id, expected = {}) {
     clearReview();
@@ -388,6 +408,15 @@
       }
     } else note('請在進階排程管理中查看各歷史版本。');
   }
+  function validSelection(value) {
+    const counts = value.selection_counts;
+    return value.deadline_policy === 'finite_source_deadline_required' &&
+      Number.isFinite(Date.parse(value.selection_at)) &&
+      ['eligible_count','missing_deadline_count','expired_count','selected_count'].every(key =>
+        Number.isSafeInteger(counts?.[key]) && counts[key] >= 0) &&
+      counts.selected_count <= counts.eligible_count &&
+      counts.eligible_count + counts.missing_deadline_count + counts.expired_count === packageView.items.length;
+  }
   async function readEnableReview(ctx, url) {
     const value = await request(ctx, url + '/enable-review');
     const {source, set} = packageView;
@@ -400,10 +429,12 @@
         value.api_refresh_configured !== true || value.local_worker_refresh_observed !== true ||
         !refOK(value.source_config?.connection_ref) || !refOK(value.source_config?.query_ref) ||
         value.source_config.connection_ref !== source.source_config?.connection_ref ||
-        value.source_config?.query_ref !== source.source_config?.query_ref) fail();
+        value.source_config?.query_ref !== source.source_config?.query_ref ||
+        !validSelection(value)) fail();
     review = value;
     packageView.refresh = {local_sql_refresh_ready:true,reason:null};
-    note('排程仍停用。已讀取伺服器啟用審閱，請確認後再啟用。');
+    note(value.selection_counts.selected_count ? '排程仍停用。已讀取伺服器啟用審閱，請確認後再啟用。' :
+      '下一次到期時間沒有可派工要項，排程維持停用。');
   }
   function snapshotIdentity() {
     return {source_id:packageView.source.source_id, snapshot_id:packageView.set.active_snapshot_id};

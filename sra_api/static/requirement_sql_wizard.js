@@ -99,17 +99,29 @@
   const current=ctx=>ctx.g===generation&&ctx.t===token()&&equal(ctx.c,config());
   function controls(){
     $('sqlWizardInspect').disabled=busy||!token()||!valid(config());
-    $('sqlWizardNext').disabled=busy||!plan||!current(plan.ctx);
+    $('sqlWizardNext').disabled=busy||!plan||!current(plan.ctx)||(plan.mutation&&!$('sqlWizardConfirm').checked);
+    $('sqlWizardAction').hidden=!plan&&!busy;
+    $('sqlWizardConfirmLabel').hidden=!plan?.mutation;
+    $('sqlWizardConfirm').disabled=busy;
+    $('sqlWizardAction').setAttribute('aria-busy',String(busy));
     text('sqlWizardNext',plan?.label||'下一步');
     for(const id of inputs)$(id).disabled=busy;
+  }
+  function stage(active, done=false) {
+    for(let step=1;step<=4;step++){
+      const indicator=$('sqlWizardStep'+step);
+      indicator.setAttribute('aria-current',step===active?'step':'false');
+      indicator.dataset.state=step<active||done?'complete':step===active?'current':'pending';
+    }
   }
   function clear(){
     plan=null;completed=null;$('sqlWizardDone').hidden=true;
     $('sqlWizardPreview').hidden=true;$('sqlWizardRows').replaceChildren();
     $('sqlWizardMapping').hidden=true;$('sqlWizardMappingRows').replaceChildren();text('sqlWizardDetails','');
-    text('sqlWizardProgress','');
+    $('sqlWizardMapping').open=false; $('sqlWizardConfirm').checked=false;
+    text('sqlWizardProgress',''); stage(0);
   }
-  function reset(){generation++;clear();text('sqlWizardStatus','設定已變更，請查核設定進度。已送出的操作不會因此取消。');controls();}
+  function reset(){generation++;clear();text('sqlWizardResult','');text('sqlWizardStatus','設定已變更，請查核設定進度。已送出的操作不會因此取消。');controls();}
   async function request(ctx,url,method='GET',body){
     if(!current(ctx))fail('stale');
     const opts={method,headers:{Authorization:'Bearer '+ctx.t},credentials:'omit',cache:'no-store',redirect:'error'};
@@ -141,7 +153,13 @@
     text('sqlWizardDetails',JSON.stringify(details??document,null,2));$('sqlWizardMapping').hidden=false;
   }
   function next(ctx,label,message,action,progress){
-    plan={ctx,label,action};text('sqlWizardStatus',message);text('sqlWizardProgress',progress);controls();
+    plan={ctx,label,action,mutation:label!=='讀取並預覽 SQL'};
+    $('sqlWizardConfirm').checked=false;
+    text('sqlWizardConfirmText','我已審閱這一步，並確認「'+label+'」。');
+    stage(Number(progress[0]));
+    text('sqlWizardStatus',message);
+    text('sqlWizardProgress',progress+'｜'+label);
+    controls();
   }
   function confirmedMapping(review,v,p){
     if(!review||review.profile_id!==p.profile_id||review.profile_version_id!==v.profile_version_id||
@@ -236,11 +254,19 @@
     if(expected.snapshot&&!set)fail('existing_set');
     if(set){
       if(!source.enabled||!idOK(set.active_snapshot_id)||(expected.snapshot&&set.active_snapshot_id!==expected.snapshot))fail('existing_set');
+      const snapshotPath=path('/v1/requirement-snapshots',set.active_snapshot_id);
+      const snapshot=await request(ctx,snapshotPath);
+      const saved=await request(ctx,snapshotPath+'/items');
+      if(snapshot?.snapshot_id!==set.active_snapshot_id||snapshot.requirement_set_id!==set.requirement_set_id||
+         (expected.importRun&&snapshot.import_run_id!==expected.importRun)||!Array.isArray(saved?.items)||
+         (expected.itemCount!==undefined&&saved.items.length!==expected.itemCount)||
+         saved.items.some(item=>item?.snapshot_id!==set.active_snapshot_id||
+           typeof item.external_item_id!=='string'||typeof item.prompt_content!=='string'))fail('existing_set');
       completed={ctx,sourceId:sid,setId:set.requirement_set_id,snapshotId:set.active_snapshot_id};
       $('sqlWizardDone').hidden=false;
-      text('sqlWizardProgress','4 / 4　已有要項快照');
-      text('sqlWizardStatus',expected.snapshot?'首次匯入完成，已核對保存的要項快照。':
-        '此來源已有有效快照，未重新匯入。');
+      stage(4,true);
+      text('sqlWizardStatus',(expected.snapshot?'首次匯入完成。':'此來源已有有效快照，未重新匯入。')+
+        ' 已回讀有效快照，共 '+saved.items.length+' 筆。');
       return;
     }
     if(!source.enabled){
@@ -281,7 +307,7 @@
         const result=await request(ctx,sp+'/first-sql-import','POST',body);
         if(result?.status!=='committed'||!idOK(result.snapshot_id)||!idOK(result.import_run_id)||
            result.accepted_count!==r.accepted_count||result.rejected_count!==0)fail('invalid');
-        return {...bound,snapshot:result.snapshot_id};
+        return {...bound,snapshot:result.snapshot_id,importRun:result.import_run_id,itemCount:result.accepted_count};
       },'3 / 4　要項預覽');
       return null;
     },'3 / 4　要項預覽');
@@ -290,21 +316,27 @@
   async function execute(action,ctx){
     busy=true;controls();
     try{await action();}
-    catch(error){if(current(ctx)){clear();text('sqlWizardStatus',(messages[error.message]||'操作未能確認完成。')+' 請重新查核設定進度；不自動重送。');}}
+    catch(error){if(current(ctx)){clear();text('sqlWizardResult','');text('sqlWizardStatus',(messages[error.message]||'操作未能確認完成。')+' 請重新查核設定進度；不自動重送。');}}
     finally{busy=false;controls();}
   }
   $('sqlWizardInspect').addEventListener('click',()=>{
     if(busy||!token()||!valid(config()))return;
+    text('sqlWizardResult','');
     const ctx={t:token(),c:config(),g:++generation};
     return execute(()=>inspect(ctx),ctx);
   });
+  $('sqlWizardConfirm').addEventListener('change',controls);
   $('sqlWizardNext').addEventListener('click',()=>{
-    if(busy||!plan||!current(plan.ctx))return;
+    if(busy||!plan||!current(plan.ctx)||(plan.mutation&&!$('sqlWizardConfirm').checked))return;
     const {ctx,label,action}=plan;
-    if(label!=='讀取並預覽 SQL'&&!window.confirm(label+'？'))return;
-    if(!current(ctx))return;
     plan=null;
-    return execute(async()=>{const expected=await action();if(expected&&current(ctx))await inspect(ctx,expected);},ctx);
+    $('sqlWizardConfirm').checked=false;
+    text('sqlWizardResult','正在執行「'+label+'」…');
+    return execute(async()=>{
+      const expected=await action();
+      if(expected&&current(ctx))await inspect(ctx,expected);
+      if(current(ctx))text('sqlWizardResult','已完成「'+label+'」'+(expected?'並回讀設定進度。':'，請查看預覽結果。'));
+    },ctx);
   });
   for(const id of inputs)$(id).addEventListener(id==='sqlWizardProfile'?'change':'input',reset);
   async function loadProfileChoices() {

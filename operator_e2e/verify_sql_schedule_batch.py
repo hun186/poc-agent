@@ -18,6 +18,8 @@ from urllib.parse import urlsplit
 
 import requests
 
+from tools.seed_requirement_demo import DEMO_IDS, SeedError, demo_deadlines
+
 from operator_e2e.requirement_e2e_support import load_e2e_environment, validate_downloaded_artifact, HarnessFailure
 
 _ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -183,8 +185,40 @@ def _baseline_pairs(baseline):
 BASELINE_ID_FIELDS = ("schedule_id","set_id","source_id","schedule_version_id","profile_version_id","before_snapshot_id")
 
 
+def _deadline_expectations(baseline, scheduled_for):
+    if baseline is None or baseline.get("schema") != "sraf_sql_schedule_baseline_v2":
+        return None
+    rows = baseline["member_versions"]
+    require(all(isinstance(row.get("external_item_id"), str) and "expires_at" in row for row in rows),
+            "baseline_deadline_invalid")
+    dates = {row["external_item_id"]: row["expires_at"] for row in rows}
+    require(set(dates) == set(DEMO_IDS) and dates[DEMO_IDS[2]] is None
+            and all(isinstance(dates[key], str) for key in DEMO_IDS[:2]),
+            "baseline_deadline_invalid")
+    try:
+        deadlines = demo_deadlines(dates[DEMO_IDS[0]], dates[DEMO_IDS[1]])
+    except SeedError:
+        raise VerificationError("baseline_deadline_invalid") from None
+    due = instant(scheduled_for)
+    require(instant(baseline.get("selection_at")) == due, "baseline_occurrence_mismatch")
+    expected = {}
+    for row in rows:
+        deadline = deadlines[row["external_item_id"]]
+        reason = "missing_deadline" if deadline is None else "expired_at_selection" if deadline <= due else "all_active"
+        expected[(row["requirement_id"],row["requirement_version_id"])] = (reason, row["external_item_id"], deadline)
+    return expected
+
+
+def _check_deadline_members(items, expected):
+    for row in items:
+        reason, item_id, deadline = expected[(row["requirement_id"], row["requirement_version_id"])]
+        require(row.get("external_item_id") == item_id and "expires_at" in row, "baseline_deadline_invalid")
+        actual = None if row["expires_at"] is None else instant(row["expires_at"])
+        require(actual == deadline, "baseline_deadline_changed")
+
+
 def _baseline_fields(baseline, scheduled_for):
-    require(isinstance(baseline,dict) and baseline.get("schema")=="sraf_sql_schedule_baseline_v1"
+    require(isinstance(baseline,dict) and baseline.get("schema") in {"sraf_sql_schedule_baseline_v1", "sraf_sql_schedule_baseline_v2"}
             and baseline.get("result")=="PASS" and baseline.get("scope")=="DISABLED_UNUSED_BASELINE_ONLY"
             and baseline.get("activation_authorized") is False and baseline.get("full_live_acceptance") is False
             and type(baseline.get("control_plane_writes")) is int and baseline["control_plane_writes"]==0
@@ -195,6 +229,13 @@ def _baseline_fields(baseline, scheduled_for):
             and baseline.get("run_policy")=="all_active","baseline_receipt_invalid")
     require(instant(baseline.get("observed_at")) < instant(scheduled_for),"baseline_occurrence_mismatch")
     _baseline_pairs(baseline)
+    expectations = _deadline_expectations(baseline, scheduled_for)
+    if expectations is not None:
+        eligible = sum(row[0] == "all_active" for row in expectations.values())
+        require(eligible > 0 and baseline.get("selection_counts") == {
+            "eligible_count": eligible, "missing_deadline_count": 1,
+            "expired_count": 2 - eligible, "selected_count": eligible,
+        }, "baseline_deadline_invalid")
     return {k:baseline[k] for k in BASELINE_ID_FIELDS}
 
 
@@ -265,8 +306,10 @@ def verify_observed_batch(api, expected: ExpectedBatch, output: Path, *, baselin
     require(batch.get("batch_run_id") == e.batch_id and batch.get("schedule_id") == e.schedule_id
             and batch.get("schedule_version_id") == e.schedule_version_id and batch.get("trigger_type") == "scheduled"
             and instant(batch.get("scheduled_for")) == instant(e.scheduled_for), "batch_identity_mismatch")
+    deadline_expected = _deadline_expectations(baseline, e.scheduled_for)
+    selected = 3 if deadline_expected is None else sum(row[0] == "all_active" for row in deadline_expected.values())
     require(batch.get("state") == "completed" and all(type(batch.get(k)) is int and batch[k] == n
-            for k, n in (("selected_count", 3), ("skipped_count", 0), ("success_count", 3), ("failure_count", 0))),
+            for k, n in (("selected_count", selected), ("skipped_count", 3-selected), ("success_count", selected), ("failure_count", 0))),
             "batch_not_successful")
     sid = batch.get("snapshot_id")
     require(safe_id(sid) and sid != e.before_snapshot_id, "fresh_snapshot_missing")
@@ -291,7 +334,8 @@ def verify_observed_batch(api, expected: ExpectedBatch, output: Path, *, baselin
             and instant(e.scheduled_for) <= instant(imp.get("started_at")) <= instant(imp.get("completed_at"))
             and instant(imp.get("started_at")) <= instant(snap.get("activated_at")) <= instant(batch.get("completed_at"))
             and instant(imp.get("completed_at")) <= instant(batch.get("completed_at")), "refresh_time_mismatch")
-    members = three_members(api.get("/v1/requirement-snapshots/" + sid + "/items").get("items"), sid)
+    fresh_items = api.get("/v1/requirement-snapshots/" + sid + "/items").get("items")
+    members = three_members(fresh_items, sid)
     if baseline is not None:
         require(batch.get("created_by")=="requirement-schedule-worker" and batch.get("run_policy")=="all_active",
                 "baseline_batch_actor_mismatch")
@@ -299,31 +343,54 @@ def verify_observed_batch(api, expected: ExpectedBatch, output: Path, *, baselin
                 and before.get("source_snapshot_sha256")==baseline["source_snapshot_sha256"]
                 and snap["source_snapshot_sha256"]==baseline["source_snapshot_sha256"],
                 "baseline_source_changed")
-        prior=three_members(api.get("/v1/requirement-snapshots/"+e.before_snapshot_id+"/items").get("items"),e.before_snapshot_id)
+        prior_items=api.get("/v1/requirement-snapshots/"+e.before_snapshot_id+"/items").get("items")
+        prior=three_members(prior_items,e.before_snapshot_id)
         require(prior==members==baseline_members,"baseline_membership_changed")
+        if deadline_expected is not None:
+            _check_deadline_members(prior_items, deadline_expected)
+            _check_deadline_members(fresh_items, deadline_expected)
     items = batch.get("items")
     require(isinstance(items,list) and len(items)==3, "batch_item_count_mismatch")
-    pairs, item_ids, remote_ids = set(), set(), set()
+    pairs, item_ids, remote_ids, selected_items = set(), set(), set(), []
+    outcomes = []
     for item in items:
         require(isinstance(item,dict) and all(safe_id(item.get(k)) for k in
-                ("run_item_id","requirement_id","requirement_version_id","remote_job_id"))
-                and item.get("selection_status")=="selected" and item.get("execution_state")=="completed"
-                and item.get("remote_job_state")=="completed" and not item.get("error_code")
-                and item.get("artifact_reconciled_at") is not None and sha(item.get("artifact_sha256")),
+                ("run_item_id","requirement_id","requirement_version_id")), "item_not_successful")
+        pair = (item["requirement_id"],item["requirement_version_id"])
+        require(pair in members, "batch_membership_mismatch")
+        pairs.add(pair)
+        item_ids.add(item["run_item_id"])
+        expected_reason = deadline_expected[pair][0] if deadline_expected is not None else "all_active"
+        if deadline_expected is not None:
+            require(item.get("selection_reason") == expected_reason
+                    and item.get("expired_at_selection") is (expected_reason == "expired_at_selection"),
+                    "deadline_selection_mismatch")
+            outcomes.append({"external_item_id": deadline_expected[pair][1], "reason": expected_reason})
+        if expected_reason != "all_active":
+            require(item.get("selection_status") == "skipped" and item.get("execution_state") == "not_selected"
+                    and all(key in item and item[key] is None for key in
+                            ("remote_job_id","remote_job_state","artifact_sha256","artifact_reconciled_at","dispatched_at")),
+                    "deadline_skip_has_dispatch")
+            continue
+        require(safe_id(item.get("remote_job_id")) and item.get("selection_status")=="selected"
+                and item.get("execution_state")=="completed" and item.get("remote_job_state")=="completed"
+                and not item.get("error_code") and item.get("artifact_reconciled_at") is not None and sha(item.get("artifact_sha256")),
                 "item_not_successful")
-        pairs.add((item["requirement_id"],item["requirement_version_id"]))
-        item_ids.add(item["run_item_id"]);remote_ids.add(item["remote_job_id"])
-    require(pairs==members and len(item_ids)==len(remote_ids)==3, "batch_membership_mismatch")
+        remote_ids.add(item["remote_job_id"])
+        selected_items.append(item)
+    require(pairs==members and len(item_ids)==3 and len(remote_ids)==len(selected_items)==selected,
+            "batch_membership_mismatch")
     output.mkdir(parents=True, exist_ok=False)
     evidence = []
-    for item in items:
+    for item in selected_items:
         identity = item["run_item_id"]
         data = api.get_bytes("/v1/operator-e2e/batches/" + e.batch_id + "/items/" + identity + "/artifact")
         verified = validate_downloaded_artifact(data, identity + ".docx", item["artifact_sha256"], output / (identity + ".docx"))
         evidence.append({"run_item_id": identity, "sha256": verified["actual_sha256"]})
     if baseline is not None:
         _require_stopped_single_run(api,e)
-    return {"schema":"sraf_sql_observed_batch_v1","result":"PASS",
+    return {"schema": "sraf_sql_observed_batch_v2" if deadline_expected is not None else "sraf_sql_observed_batch_v1",
+            "result":"PASS", **({"selection_outcomes":outcomes} if deadline_expected is not None else {}),
             "scope":"OBSERVED_STOPPED_UNCHANGED_DEMO" if baseline is not None else "OBSERVED_BATCH_ONLY",
             **({"baseline_receipt_sha256":baseline_sha256,"single_stopped_batch_observed":True,
                 "baseline_attestation":False} if baseline is not None else {}),

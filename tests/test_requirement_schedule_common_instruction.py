@@ -218,7 +218,7 @@ def test_instruction_edit_alone_preserves_requirement_checkpoint_policy(monkeypa
                 self.current = (policy.value, "approved", *version_columns(policy, SECOND))
             return self
 
-    connection = ApprovedVersion(checkpoints={"internal-1": ("rv-2", 2, "rv-2", 2)})
+    connection = ApprovedVersion(checkpoints={"internal-1": ("rv-2", 2, "rv-2", 2)}, deadline=None)
     run = ScheduleStore(Registry([connection]), "control").materialize_run(
         schedule_id="s", trigger=TriggerIdentity("manual", trigger_request_id="m"), now_utc=NOW, actor="u")
     assert run.items[0]["selection_reason"] == reason
@@ -254,7 +254,7 @@ def test_lost_response_reconcile_delivers_full_instruction_to_the_agent_router(t
     transport = InProcessTransport()
     gateway = legacy_report_job_gateway.LegacyReportJobGateway(
         RequirementHandoffConfig("https://reports.test", "scheduler", lambda _: credential,
-                                 tmp_path, request_retries=1), session=transport)
+                                 tmp_path, request_retries=1), session=transport, clock=lambda: NOW)
     service = RequirementHandoffService(control, gateway, tmp_path)
     prepared = service.prepare_next(lease())
     with pytest.raises(ExecutionFailure, match="remote_transport_ambiguous"):

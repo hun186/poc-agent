@@ -33,7 +33,8 @@ const source = {
   source_config:{connection_ref:'reviewed_local', query_ref:'reviewed_items'}, import_profile_id:'profile',
   enabled:true, inventory_origin:'production'
 };
-const item = {external_item_id:'FIX-01',title:'操作驗證條目',prompt_content:'此為 Chromium 測試資料。'};
+const item = {external_item_id:'FIX-01',title:'操作驗證條目',prompt_content:'此為 Chromium 測試資料。',expires_at:'2028-01-31T01:30:00Z',source_updated_at:'2026-12-16T08:30:00Z'};
+const item2 = {...item,external_item_id:'FIX-02',title:'另一筆要項',prompt_content:'<b>保留的 SQL 原文</b>\n下一行',expires_at:null};
 const instruction = '請使用慧雲資料庫\n<em>以原文顯示</em> 🧪';
 const rows = [source,
   {name:'既有測試工作簿',source_id:'fixture',source_type:'manual_upload',enabled:true,inventory_origin:'test'},
@@ -78,7 +79,9 @@ async function main() {
         schedule_version_id:active.schedule_version_id, version_number:active.version_number,
         config_sha256:active.config_sha256, source_id:source.source_id, snapshot_id:importedPackage().active_snapshot_id,
         source_config:source.source_config, profile_id:profile.profile_id,
-        profile_version_id:version.profile_version_id, profile_sha256:version.profile_sha256
+        profile_version_id:version.profile_version_id, profile_sha256:version.profile_sha256,
+        deadline_policy:'finite_source_deadline_required',selection_at:'2027-01-31T01:30:00Z',
+        selection_counts:{eligible_count:1,missing_deadline_count:1,expired_count:0,selected_count:1}
       };
       return {...review,review_sha256:digest(review),api_refresh_configured:true,local_worker_refresh_observed:true};
     }
@@ -120,10 +123,10 @@ async function main() {
         if (failPreview) { failPreview=false;return respond({},503); }
         return respond({
           source_id:'sql',profile_version_id:'version',profile_sha256:version.profile_sha256,
-          source_sha256:'b'.repeat(64),source_config_sha256:'c'.repeat(64),row_count:1,
-          accepted_count:1,rejected_count:0,has_errors:false,
-          classifications:[{external_item_id:'FIX-01',classification:'new'}],
-          sql_content_preview:{returned_count:1,truncated:false,items:[item]}
+          source_sha256:'b'.repeat(64),source_config_sha256:'c'.repeat(64),row_count:2,
+          accepted_count:2,rejected_count:0,has_errors:false,
+          classifications:[item,item2].map(row=>({external_item_id:row.external_item_id,classification:'new'})),
+          sql_content_preview:{returned_count:2,truncated:false,items:[item,item2]}
         });
       }
       if (routePath===sources+'/sql/first-sql-import' && method==='POST') {
@@ -132,15 +135,14 @@ async function main() {
         });
         assert.equal(packages.some(entry=>entry.source_id==='sql'),false);
         packages.push({source_id:'sql',requirement_set_id:'imported_set',name:'已匯入要項包',active_snapshot_id:'imported',inventory_origin:'unknown'});
-        return respond({status:'committed',snapshot_id:'imported',import_run_id:'import_run',accepted_count:1,rejected_count:0});
+        return respond({status:'committed',snapshot_id:'imported',import_run_id:'import_run',accepted_count:2,rejected_count:0});
       }
       for (const snapshot_id of ['imported','refreshed']) {
         const prefix = '/v1/requirement-snapshots/' + snapshot_id;
-        if (routePath===prefix) return respond({snapshot_id,requirement_set_id:'imported_set'});
+        if (routePath===prefix) return respond({snapshot_id,requirement_set_id:'imported_set',import_run_id:'import_run'});
         if (routePath===prefix+'/items') return respond({items:[
           {...item,snapshot_id,requirement_id:'item1',requirement_version_id:'item1-v1'},
-          {...item,snapshot_id,requirement_id:'item2',requirement_version_id:'item2-v1',
-            external_item_id:'FIX-02',title:'另一筆要項',prompt_content:'<b>保留的 SQL 原文</b>'}
+          {...item2,snapshot_id,requirement_id:'item2',requirement_version_id:'item2-v1'}
         ]});
       }
       if (routePath===schedules+'/sql-refresh-status' && method==='GET') return respond({
@@ -188,6 +190,18 @@ async function main() {
         value.status = 'approved';
         schedule.active_version_id = value.schedule_version_id;
         return respond({...value,enabled:false,next_run_at:null});
+      }
+      const selectionRoute = routePath.match(/^\/v1\/requirement-schedules\/nightly\/versions\/(version-\d+)\/selection-preview$/);
+      if (selectionRoute && method==='GET') {
+        assert.equal(url.searchParams.get('source_id'),'sql');
+        const snapshot_id = url.searchParams.get('snapshot_id');
+        assert.equal(snapshot_id,importedPackage().active_snapshot_id);
+        const selected = schedule.versions.find(value=>value.schedule_version_id===selectionRoute[1]);
+        return respond({schedule_id:schedule.schedule_id,schedule_version_id:selected.schedule_version_id,
+          config_sha256:selected.config_sha256,source_id:'sql',snapshot_id,
+          deadline_policy:'finite_source_deadline_required',selection_at:'2027-01-31T01:30:00Z',
+          selection_counts:{eligible_count:1,missing_deadline_count:1,expired_count:0,selected_count:1}
+        });
       }
       if (routePath===schedulePath+'/enable-review' || routePath===schedulePath+'/enable-reviewed') {
         if (user.role!=='superuser') return reject('require_superuser',403);
@@ -267,8 +281,15 @@ async function main() {
     await text('sqlWizardRows',/此為 Chromium 測試資料/);
     await text('sqlWizardNext',/確認並匯入/);
     await shot('03-reviewed-sql-preview.png');
-    await element('sqlWizardNext').click();
-    await text('sqlWizardStatus',/首次匯入完成/);
+    assert.equal(await element('sqlWizardNext').isDisabled(),true);
+    assert.equal(await element('sqlWizardStep3').getAttribute('aria-current'),'step');
+    assert.equal(await element('sqlSetupAdvanced').getAttribute('open'),null);
+    await element('sqlWizardConfirm').check();
+    await element('sqlWizardNext').evaluate(button=>{button.click();button.click();});
+    await text('sqlWizardStatus',/首次匯入完成.*2 筆/);
+    assert.equal(calls.filter(([,p])=>p.endsWith('/first-sql-import')).length,1);
+    assert.equal(await element('sqlWizardStep4').getAttribute('aria-current'),'step');
+    assert.equal(await element('sqlWizardMapping').getAttribute('open'),null);
     await shot('04-import-complete.png');
     await element('sqlWizardOpenSchedules').click();
     await element('workspaceSchedulesPanel').waitFor();
@@ -323,8 +344,16 @@ async function main() {
     await element('workspaceSetup').click();
     await element('sqlWizardOpenPackage').click();
     await page.waitForFunction(()=>document.getElementById('sourceBrowserSelect').value==='sql');
-    await element('sourceBrowserRead').click();
     await text('sourceBrowserRows',/此為 Chromium 測試資料/);
+    await text('sourceBrowserRows',/2026-12-16 16:30:00 \(UTC\+08:00\)/);
+    await text('sourceBrowserRows',/未設定/);
+    const content = element('sourceBrowserRows').locator('details').nth(1);
+    assert.equal(await content.getAttribute('open'),null);
+    await content.locator('summary').click();
+    assert.equal(await content.locator('.requirement-content-text').textContent(),item2.prompt_content);
+    assert.equal(await content.locator('b').count(),0);
+    assert.equal(await element('sourceBrowserTechnical').getAttribute('open'),null);
+    await shot('10-saved-items-and-deadlines.png');
     assert.deepEqual(calls.filter(([method,path])=>method==='POST' && path.startsWith(sources)),
       [['POST',sources+'/sql/preview'],['POST',sources+'/sql/preview'],['POST',sources+'/sql/first-sql-import']]);
     expired = true;
@@ -385,6 +414,7 @@ async function main() {
     await text('swStatus',/讀取伺服器啟用審閱/);
     assert.equal(schedule.enabled,false);
     assert.equal(schedule.active_version_id,'version-3');
+    await text('swDeadlineCounts',/符合期限 1.*未設定 1.*策略選取 1/);
     await shot('07-schedule-enable-review.png');
     refreshReady = false;
     await commit(/啟用自動排程/);

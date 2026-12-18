@@ -28,7 +28,7 @@ from .models import (
 from .lease import CONTROL_DOMAIN, LeaseProof, new_lease_token
 from .recurrence import next_occurrence
 from .recurrence import coalesce_latest
-from .policy import Checkpoint, evaluate_selection
+from .policy import Checkpoint, evaluate_selection, selection_counts
 from .execution import (
     ExecutionFailure, ExecutionHandle, ExecutionManifest, ExecutionState, ExecutionStatus, FailureCategory,
     build_execution_manifest,
@@ -70,6 +70,7 @@ def _safe_error(exc: Exception) -> Exception:
         "schedule_draft_set_changed", "schedule_draft_set_ineligible",
         "schedule_draft_version_changed", "schedule_approval_changed",
         "schedule_enable_changed", "schedule_enable_ineligible", "schedule_enable_registry_invalid",
+        "schedule_no_selectable_occurrence",
         "schedule_maintenance_changed",
         "requirement_product_input_incomplete",
         "sql_refresh_occurrence_conflict",
@@ -112,7 +113,7 @@ class ScheduleStore:
             "requirement_schedule.created", "requirement_schedule.updated",
             "requirement_schedule.version_created", "requirement_schedule.version_approved",
             "requirement_schedule.version_retired", "requirement.task.updated",
-            "requirement_schedule.enabled", "requirement_schedule.disabled",
+            "requirement_schedule.enabled", "requirement_schedule.disabled", "requirement_schedule.occurrence_selected",
             "requirement_handoff.prepared", "requirement_handoff.dispatched",
             "requirement_handoff.reconciled", "requirement_handoff.remote_authorization_failed",
             "requirement_handoff.artifact_reconciled", "requirement_handoff.item_completed",
@@ -129,7 +130,8 @@ class ScheduleStore:
             "requirement_schedule.version_approved": {"version_number"},
             "requirement_schedule.version_retired": {"version_number"},
             "requirement.task.updated": {"task_id", "revision", "operation"},
-            "requirement_schedule.enabled": set(),
+            "requirement_schedule.enabled": {"eligible_count", "missing_deadline_count", "expired_count", "selected_count"},
+            "requirement_schedule.occurrence_selected": {"batch_run_id", "eligible_count", "missing_deadline_count", "expired_count", "selected_count"},
             "requirement_schedule.disabled": set(),
             "requirement_handoff.prepared": {"batch_run_id", "run_item_id", "submission_id", "workflow_id", "output_root_fingerprint", "fencing_generation"},
             "requirement_handoff.dispatched": {"batch_run_id", "run_item_id", "submission_id", "workflow_id", "fencing_generation", "neutral_state"},
@@ -2304,7 +2306,7 @@ class ScheduleStore:
                 f"FROM [{self.requirement_schema}].[requirement_snapshot_items] i WITH (HOLDLOCK) "
                 f"JOIN [{self.requirement_schema}].[requirement_versions] v WITH (HOLDLOCK) "
                 f"ON v.requirement_version_id=i.requirement_version_id "
-                f"WHERE i.snapshot_id=? AND (v.expires_at IS NULL OR v.expires_at>?)",
+                f"WHERE i.snapshot_id=? AND v.expires_at>?",
                 request["snapshot_id"],
                 next_run_at,
             )
@@ -2967,7 +2969,58 @@ class ScheduleStore:
             "version_number": result["version_number"],
         }
 
-    def _review_sql_schedule_enable_locked(self, c, schedule_id: str) -> tuple[dict[str, Any], ScheduleVersionCreate]:
+    def preview_sql_schedule_selection(
+        self, *, schedule_id: str, schedule_version_id: str, source_id: str,
+        snapshot_id: str, now_utc: datetime,
+    ) -> dict[str, Any]:
+        """Read the proposed next occurrence against one exact saved version and snapshot."""
+        connection = self._connect()
+        try:
+            c = connection.cursor()
+            self._guard_low_level_schedule_mutation_locked(c, schedule_id)
+            c.execute(
+                f"SELECT requirement_set_id FROM {self.t}.[requirement_schedules] "
+                f"WITH (HOLDLOCK) WHERE schedule_id=?", schedule_id,
+            )
+            schedule = c.fetchone()
+            if schedule is None:
+                raise KeyError("schedule_not_found")
+            c.execute(
+                f"SELECT timezone,recurrence_json,run_policy,model,config_sha256 "
+                f"FROM {self.t}.[requirement_schedule_versions] WITH (HOLDLOCK) "
+                f"WHERE schedule_id=? AND schedule_version_id=?",
+                schedule_id, schedule_version_id,
+            )
+            version = c.fetchone()
+            if version is None:
+                raise KeyError("schedule_version_not_found")
+            config = self._validate_persisted_config(*version)
+            self._guard_sql_draft_set_locked(c, schedule[0], source_id, snapshot_id)
+            return {
+                "schedule_id": schedule_id, "schedule_version_id": schedule_version_id,
+                "config_sha256": version[4], "source_id": source_id, "snapshot_id": snapshot_id,
+                **self._next_deadline_selection_locked(c, schedule_id, snapshot_id, config, now_utc),
+            }
+        except Exception as exc:
+            raise _safe_error(exc) from exc
+        finally:
+            try:
+                connection.rollback()
+            finally:
+                connection.close()
+
+    def _next_deadline_selection_locked(self, c, schedule_id, snapshot_id, config, now_utc):
+        due = next_occurrence(config.recurrence, config.timezone, now_utc)
+        items = self._evaluate_snapshot_locked(
+            c, schedule_id, snapshot_id, config.run_policy.value, due, require_deadline=True,
+        )
+        return {
+            "selection_at": due.isoformat(),
+            "selection_counts": selection_counts(items),
+            "deadline_policy": "finite_source_deadline_required",
+        }
+
+    def _review_sql_schedule_enable_locked(self, c, schedule_id: str, now_utc: datetime) -> tuple[dict[str, Any], ScheduleVersionCreate]:
         self._guard_low_level_schedule_mutation_locked(c, schedule_id)
         c.execute(
             f"SELECT schedule_id,name,requirement_set_id,enabled,active_version_id,next_run_at "
@@ -3035,12 +3088,13 @@ class ScheduleStore:
             "source_id": source_id, "snapshot_id": snapshot_id, "source_config": source_config,
             "profile_id": profile[2], "profile_version_id": profile[5], "profile_sha256": profile[10],
         }
+        review.update(self._next_deadline_selection_locked(c, schedule_id, snapshot_id, config, now_utc))
         return {**review, "review_sha256": canonical_sha256(review)}, config
 
     def review_sql_schedule_enable(self, schedule_id: str) -> dict[str, Any]:
         connection = self._connect()
         try:
-            review, _ = self._review_sql_schedule_enable_locked(connection.cursor(), schedule_id)
+            review, _ = self._review_sql_schedule_enable_locked(connection.cursor(), schedule_id, _now())
             return review
         except Exception as exc:
             raise _safe_error(exc) from exc
@@ -3055,9 +3109,11 @@ class ScheduleStore:
         connection = self._connect()
         try:
             c = connection.cursor()
-            review, config = self._review_sql_schedule_enable_locked(c, schedule_id)
+            review, config = self._review_sql_schedule_enable_locked(c, schedule_id, now_utc)
             if review["review_sha256"] != review_sha256:
                 raise ValueError("schedule_enable_changed")
+            if not review["selection_counts"]["selected_count"]:
+                raise ValueError("schedule_no_selectable_occurrence")
             due = next_occurrence(config.recurrence, config.timezone, now_utc)
             c.execute(
                 f"UPDATE {self.t}.[requirement_schedules] SET enabled=1,next_run_at=?,updated_by=?,updated_at=? "
@@ -3066,7 +3122,10 @@ class ScheduleStore:
             )
             if getattr(c, "rowcount", 1) != 1:
                 raise ValueError("schedule_enable_changed")
-            self._enqueue_audit_event(c, self._audit_event("requirement_schedule.enabled", actor, schedule_id, created_at=now_utc))
+            self._enqueue_audit_event(c, self._audit_event(
+                "requirement_schedule.enabled", actor, schedule_id, schedule_version_id=review["schedule_version_id"],
+                payload=review["selection_counts"], created_at=now_utc,
+            ))
             connection.commit()
         except Exception as exc:
             connection.rollback()
@@ -3310,7 +3369,14 @@ class ScheduleStore:
         try:
             c = connection.cursor()
             if expected_due is None:
-                c.execute(f"SELECT TOP 1 s.schedule_id,s.active_version_id,s.next_run_at,v.timezone,v.recurrence_json,v.run_policy,v.model,v.config_sha256 FROM {self.t}.[requirement_schedules] s WITH (UPDLOCK,HOLDLOCK) JOIN {self.t}.[requirement_schedule_versions] v WITH (UPDLOCK,HOLDLOCK) ON v.schedule_version_id=s.active_version_id WHERE s.enabled=1 AND s.next_run_at<=? AND v.status='approved' ORDER BY s.next_run_at,s.schedule_id", now_utc)
+                req = f"[{self.requirement_schema}]"
+                freshness_filter = (
+                    f"AND NOT EXISTS (SELECT 1 FROM {req}.[requirement_sets] rs WITH (HOLDLOCK) "
+                    f"JOIN {req}.[requirement_sources] src WITH (HOLDLOCK) ON src.source_id=rs.source_id "
+                    f"WHERE rs.requirement_set_id=s.requirement_set_id AND src.source_type='sql_query') "
+                    if expected_refresh is None else ""
+                )
+                c.execute(f"SELECT TOP 1 s.schedule_id,s.active_version_id,s.next_run_at,v.timezone,v.recurrence_json,v.run_policy,v.model,v.config_sha256 FROM {self.t}.[requirement_schedules] s WITH (UPDLOCK,HOLDLOCK) JOIN {self.t}.[requirement_schedule_versions] v WITH (UPDLOCK,HOLDLOCK) ON v.schedule_version_id=s.active_version_id WHERE s.enabled=1 AND s.next_run_at<=? AND v.status='approved' {freshness_filter}ORDER BY s.next_run_at,s.schedule_id", now_utc)
             else:
                 req = f"[{self.requirement_schema}]"
                 c.execute(
@@ -3365,6 +3431,7 @@ class ScheduleStore:
             )
             run_id = materialized.run["batch_run_id"]
             c.execute(f"UPDATE {self.t}.[requirement_schedules] SET next_run_at=?,updated_by=?,updated_at=? WHERE schedule_id=? AND active_version_id=?", following, actor, now_utc, schedule_id, version_id); connection.commit()
+            self._drain_best_effort()
             return {"batch_run_id": run_id, "schedule_id": schedule_id, "schedule_version_id": version_id, "scheduled_for": latest, "next_run_at": following}
         except Exception as exc:
             connection.rollback()
@@ -3415,6 +3482,16 @@ class ScheduleStore:
         if row is None or canonical_sha256(json.loads(row[0])) != binding.source_config_sha256:
             raise ValueError("sql_refresh_occurrence_conflict")
 
+    def _evaluate_snapshot_locked(self, c, schedule_id, snapshot_id, policy, selection_at, *, require_deadline):
+        c.execute(f"SELECT i.requirement_id,i.requirement_version_id,v.version_number,i.source_order,v.expires_at,r.external_item_id FROM [{self.requirement_schema}].[requirement_snapshot_items] i WITH (HOLDLOCK) JOIN [{self.requirement_schema}].[requirement_versions] v WITH (HOLDLOCK) ON v.requirement_version_id=i.requirement_version_id JOIN [{self.requirement_schema}].[requirements] r WITH (HOLDLOCK) ON r.requirement_id=i.requirement_id WHERE i.snapshot_id=? ORDER BY i.source_order", snapshot_id); source_items = tuple(c.fetchall())
+        items = []
+        for requirement_id, rv_id, rv_number, source_order, expires_at, external_item_id in source_items:
+            c.execute(f"SELECT last_seen_requirement_version_id,last_seen_requirement_version_number,last_successful_requirement_version_id,last_successful_requirement_version_number FROM {self.t}.[requirement_schedule_item_state] WITH (UPDLOCK,HOLDLOCK) WHERE schedule_id=? AND requirement_id=?", schedule_id, requirement_id); cp = c.fetchone()
+            checkpoint = Checkpoint(*(cp or (None, None, None, None)))
+            decision = evaluate_selection(policy, rv_id, int(rv_number), checkpoint, expires_at, selection_at, require_deadline=require_deadline)
+            items.append({"requirement_id": requirement_id, "external_item_id": external_item_id, "requirement_version_id": rv_id, "requirement_version_number": int(rv_number), "source_order": int(source_order), "selection_status": "selected" if decision.selected else "skipped", "selection_reason": decision.reason, "expired_at_selection": decision.expired_at_selection})
+        return items
+
     def _materialize_locked(
         self,
         c,
@@ -3428,7 +3505,7 @@ class ScheduleStore:
         selection_time: datetime | None = None,
         expected_snapshot_id: str | None = None,
     ) -> MaterializedRun:
-        selection_at = selection_time or now_utc
+        selection_at = selection_time or trigger.scheduled_for or now_utc
         if selection_at.tzinfo is None:
             raise ValueError("datetime_not_aware")
         identity_value = trigger.scheduled_for if trigger.trigger_type == "scheduled" else trigger.trigger_request_id
@@ -3447,17 +3524,15 @@ class ScheduleStore:
             phase1a_batch_id = f"reqrun-{run_id}"
             c.execute(f"INSERT INTO {self.t}.[requirement_batch_runs](batch_run_id,schedule_id,schedule_version_id,trigger_type,trigger_request_id,scheduled_for,snapshot_id,run_policy,phase1a_batch_id,state,selected_count,skipped_count,success_count,failure_count,error_code,error_message,deadline_elapsed_during_execution,created_by,created_at,materialized_at,updated_at) VALUES (?,?,?,?,?,?,NULL,?,?,'blocked_no_snapshot',0,0,0,0,'no_active_snapshot','No active Requirement snapshot',0,?,?,?,?)", run_id, schedule_id, version_id, trigger.trigger_type, trigger.trigger_request_id, trigger.scheduled_for, policy, phase1a_batch_id, actor, now_utc, now_utc, now_utc)
             return MaterializedRun({"batch_run_id": run_id, "phase1a_batch_id": phase1a_batch_id, "schedule_id": schedule_id, "schedule_version_id": version_id, "snapshot_id": None, "state": "blocked_no_snapshot"}, ())
-        c.execute(f"SELECT i.requirement_id,i.requirement_version_id,v.version_number,i.source_order,v.expires_at,r.external_item_id FROM [{self.requirement_schema}].[requirement_snapshot_items] i WITH (HOLDLOCK) JOIN [{self.requirement_schema}].[requirement_versions] v WITH (HOLDLOCK) ON v.requirement_version_id=i.requirement_version_id JOIN [{self.requirement_schema}].[requirements] r WITH (HOLDLOCK) ON r.requirement_id=i.requirement_id WHERE i.snapshot_id=? ORDER BY i.source_order", snapshot_id); source_items = tuple(c.fetchall())
-        items = []
-        for requirement_id, rv_id, rv_number, source_order, expires_at, external_item_id in source_items:
-            c.execute(f"SELECT last_seen_requirement_version_id,last_seen_requirement_version_number,last_successful_requirement_version_id,last_successful_requirement_version_number FROM {self.t}.[requirement_schedule_item_state] WITH (UPDLOCK,HOLDLOCK) WHERE schedule_id=? AND requirement_id=?", schedule_id, requirement_id); cp = c.fetchone()
-            checkpoint = Checkpoint(*(cp or (None, None, None, None)))
-            decision = evaluate_selection(policy, rv_id, int(rv_number), checkpoint, expires_at, selection_at)
-            items.append({"run_item_id": _id("ri"), "requirement_id": requirement_id, "external_item_id": external_item_id, "requirement_version_id": rv_id, "requirement_version_number": int(rv_number), "source_order": int(source_order), "selection_status": "selected" if decision.selected else "skipped", "selection_reason": decision.reason, "expired_at_selection": decision.expired_at_selection})
-        selected = sum(x["selection_status"] == "selected" for x in items); skipped = len(items) - selected
+        recurring = trigger.trigger_type == "scheduled"
+        items = self._evaluate_snapshot_locked(c, schedule_id, snapshot_id, policy, selection_at, require_deadline=recurring)
+        counts = selection_counts(items)
+        selected = counts["selected_count"]
+        skipped = len(items) - selected
         phase1a_batch_id = f"reqrun-{run_id}"
         c.execute(f"INSERT INTO {self.t}.[requirement_batch_runs](batch_run_id,schedule_id,schedule_version_id,trigger_type,trigger_request_id,scheduled_for,snapshot_id,run_policy,phase1a_batch_id,state,selected_count,skipped_count,success_count,failure_count,deadline_elapsed_during_execution,created_by,created_at,materialized_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,'handoff_pending',?,?,0,0,0,?,?,?,?)", run_id, schedule_id, version_id, trigger.trigger_type, trigger.trigger_request_id, trigger.scheduled_for, snapshot_id, policy, phase1a_batch_id, selected, skipped, actor, now_utc, now_utc, now_utc)
         for item in items:
+            item["run_item_id"] = _id("ri")
             phase1a_task_id = item["external_item_id"] if item["selection_status"] == "selected" else None
             item["phase1a_task_id"] = phase1a_task_id
             c.execute(f"INSERT INTO {self.t}.[requirement_batch_run_items](run_item_id,batch_run_id,requirement_id,requirement_version_id,requirement_version_number,source_order,selection_status,selection_reason,phase1a_task_id,execution_state,expired_at_selection,expired_before_handoff,deadline_elapsed_during_execution,created_at,evaluated_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,0,0,?,?,?)", item["run_item_id"], run_id, item["requirement_id"], item["requirement_version_id"], item["requirement_version_number"], item["source_order"], item["selection_status"], item["selection_reason"], phase1a_task_id, "handoff_pending" if item["selection_status"] == "selected" else "not_selected", item["expired_at_selection"], now_utc, selection_at, now_utc)
@@ -3466,7 +3541,17 @@ class ScheduleStore:
         if selected == 0:
             self._terminal_run_recompute(c, run_id, now_utc)
             run_state = "completed"
-        return MaterializedRun({"batch_run_id": run_id, "phase1a_batch_id": phase1a_batch_id, "schedule_id": schedule_id, "schedule_version_id": version_id, "snapshot_id": snapshot_id, "state": run_state, "selected_count": selected, "skipped_count": skipped}, tuple(items))
+            if recurring:
+                c.execute(
+                    f"UPDATE {self.t}.[requirement_batch_runs] SET error_code='no_selectable_items' WHERE batch_run_id=?",
+                    run_id,
+                )
+        if recurring:
+            self._enqueue_audit_event(c, self._audit_event(
+                "requirement_schedule.occurrence_selected", actor, schedule_id,
+                schedule_version_id=version_id, payload={"batch_run_id": run_id, **counts}, created_at=now_utc,
+            ))
+        return MaterializedRun({"batch_run_id": run_id, "phase1a_batch_id": phase1a_batch_id, "schedule_id": schedule_id, "schedule_version_id": version_id, "snapshot_id": snapshot_id, "state": run_state, "selected_count": selected, "skipped_count": skipped, "selection_counts": counts}, tuple(items))
 
     def materialize_run(
         self,
@@ -3532,6 +3617,17 @@ class ScheduleStore:
                 raise ValueError("schedule_version_not_approved")
             config = self._validate_persisted_config(version[2], version[3], version[0], version[4], version[5])
             require_runnable_config_version(config.schema_version)
+            if trigger.trigger_type == "scheduled":
+                req = f"[{self.requirement_schema}]"
+                c.execute(
+                    f"SELECT src.source_type FROM {self.t}.[requirement_schedules] sch "
+                    f"JOIN {req}.[requirement_sets] rs WITH (HOLDLOCK) ON rs.requirement_set_id=sch.requirement_set_id "
+                    f"JOIN {req}.[requirement_sources] src WITH (HOLDLOCK) ON src.source_id=rs.source_id "
+                    f"WHERE sch.schedule_id=?", schedule_id,
+                )
+                source = c.fetchone()
+                if source is None or source[0] not in {"manual_upload", "file_path"}:
+                    raise ValueError("sql_refresh_occurrence_conflict")
             result = self._materialize_locked(
                 c,
                 schedule_id,
@@ -3601,7 +3697,7 @@ class ScheduleStore:
             # now_utc is intentionally not expiry authority; it is accepted only for
             # compatibility with callers and deterministic tests. SQL time wins.
             c.execute(
-                f"SELECT TOP 1 i.run_item_id,i.batch_run_id,r.schedule_id,r.schedule_version_id,r.snapshot_id,i.requirement_id,i.requirement_version_id,i.requirement_version_number,v.prompt_content,sv.model,v.expires_at,r.phase1a_output_root_fingerprint,r.state,sv.timezone,sv.recurrence_json,sv.run_policy,sv.config_sha256 "
+                f"SELECT TOP 1 i.run_item_id,i.batch_run_id,r.schedule_id,r.schedule_version_id,r.snapshot_id,i.requirement_id,i.requirement_version_id,i.requirement_version_number,v.prompt_content,sv.model,v.expires_at,r.phase1a_output_root_fingerprint,r.state,sv.timezone,sv.recurrence_json,sv.run_policy,sv.config_sha256,r.trigger_type "
                 f"FROM {self.t}.[requirement_batch_run_items] i WITH (UPDLOCK,READPAST,READCOMMITTEDLOCK) "
                 f"JOIN {self.t}.[requirement_batch_runs] r WITH (UPDLOCK,HOLDLOCK) ON r.batch_run_id=i.batch_run_id "
                 f"JOIN {self.t}.[requirement_schedule_versions] sv WITH (HOLDLOCK) ON sv.schedule_id=r.schedule_id AND sv.schedule_version_id=r.schedule_version_id "
@@ -3621,10 +3717,14 @@ class ScheduleStore:
             require_runnable_config_version(config.schema_version)
             # Required second database-time check is deliberately after all identity locks.
             expiry_now = _sql_utc_now(c)
-            if source["deadline_at"] is not None and source["deadline_at"] <= expiry_now:
+            missing = source["deadline_at"] is None and row[17] == "scheduled"
+            expired = source["deadline_at"] is not None and source["deadline_at"] <= expiry_now
+            if missing or expired:
+                category = "deadline_exceeded" if expired else "missing_deadline"
+                state = "expired" if expired else "failed"
                 c.execute(
-                    f"UPDATE {self.t}.[requirement_batch_run_items] SET execution_state='expired',expired_before_handoff=1,error_code='deadline_exceeded',error_message='deadline_exceeded',completed_at=?,updated_at=? WHERE run_item_id=? AND execution_state='handoff_pending'",
-                    expiry_now, expiry_now, source["run_item_id"],
+                    f"UPDATE {self.t}.[requirement_batch_run_items] SET execution_state=?,expired_before_handoff=?,error_code=?,error_message=?,completed_at=?,updated_at=? WHERE run_item_id=? AND execution_state='handoff_pending'",
+                    state, expired, category, category, expiry_now, expiry_now, source["run_item_id"],
                 )
                 if getattr(c, "rowcount", 0) != 1: raise RuntimeError("handoff_state_conflict")
                 self._terminal_run_recompute(c, source["batch_run_id"], expiry_now)
@@ -3632,7 +3732,7 @@ class ScheduleStore:
                     source["schedule_id"], schedule_version_id=source["schedule_version_id"],
                     payload={"batch_run_id": source["batch_run_id"], "run_item_id": source["run_item_id"],
                              "workflow_id": "report_v1", "fencing_generation": lease.fencing_generation,
-                             "neutral_state": "expired", "category": "deadline_exceeded"}, created_at=expiry_now)
+                             "neutral_state": state, "category": category}, created_at=expiry_now)
                 self._enqueue_audit_event(c, event)
                 connection.commit(); self._drain_best_effort(); return None
             if source["deadline_at"] is None:
@@ -3765,11 +3865,11 @@ class ScheduleStore:
         limit=max(1,min(int(limit),100)); connection=self._connect()
         try:
             c=connection.cursor(); self._prove_lease(c,self.t,lease)
-            c.execute(f"SELECT TOP (?) s.run_item_id,s.submission_id,s.workflow_id,s.semantic_manifest_json,s.semantic_fingerprint,s.legacy_session_id,i.remote_job_id,i.execution_state,i.batch_run_id,r.schedule_id,r.schedule_version_id,r.phase1a_output_root_fingerprint FROM {self.t}.[requirement_handoff_submissions] s JOIN {self.t}.[requirement_batch_run_items] i ON i.run_item_id=s.run_item_id JOIN {self.t}.[requirement_batch_runs] r ON r.batch_run_id=i.batch_run_id WHERE i.execution_state IN ('submitting','pending','running','reconciling') ORDER BY i.handoff_started_at,i.run_item_id",limit)
+            c.execute(f"SELECT TOP (?) s.run_item_id,s.submission_id,s.workflow_id,s.semantic_manifest_json,s.semantic_fingerprint,s.legacy_session_id,i.remote_job_id,i.execution_state,i.batch_run_id,r.schedule_id,r.schedule_version_id,r.phase1a_output_root_fingerprint,r.trigger_type,v.expires_at FROM {self.t}.[requirement_handoff_submissions] s JOIN {self.t}.[requirement_batch_run_items] i ON i.run_item_id=s.run_item_id JOIN {self.t}.[requirement_batch_runs] r ON r.batch_run_id=i.batch_run_id JOIN [{self.requirement_schema}].[requirement_versions] v ON v.requirement_version_id=i.requirement_version_id WHERE i.execution_state IN ('submitting','pending','running','reconciling') ORDER BY i.handoff_started_at,i.run_item_id",limit)
             result=[]
             for row in c.fetchall():
                 prepared=self._prepared_from_submission(row[0],(row[1],row[2],row[3],row[4],row[5]))
-                result.append({"run_item_id":row[0],"prepared":prepared,"remote_job_id":row[6],"execution_state":row[7],"batch_run_id":row[8],"schedule_id":row[9],"schedule_version_id":row[10],"output_root_fingerprint":row[11],"handle":ExecutionHandle(row[1],row[6]) if row[6] else None})
+                result.append({"run_item_id":row[0],"prepared":prepared,"remote_job_id":row[6],"execution_state":row[7],"batch_run_id":row[8],"schedule_id":row[9],"schedule_version_id":row[10],"output_root_fingerprint":row[11],"scheduled_missing_deadline":row[12]=="scheduled" and row[13] is None,"handle":ExecutionHandle(row[1],row[6]) if row[6] else None})
             connection.commit(); return result
         except Exception: connection.rollback(); raise
         finally: connection.close()
@@ -3875,8 +3975,17 @@ class ScheduleStore:
         return self._query(f"SELECT batch_run_id,schedule_id,schedule_version_id,trigger_type,trigger_request_id,scheduled_for,state,selected_count,skipped_count,success_count,failure_count,error_code,deadline_elapsed_during_execution,created_at,materialized_at,handoff_started_at,handed_off_at,reconciled_at,completed_at FROM {self.t}.[requirement_batch_runs] WHERE schedule_id=? ORDER BY created_at DESC,batch_run_id OFFSET ? ROWS FETCH NEXT ? ROWS ONLY",schedule_id,offset,limit)
 
     def get_batch_run(self, *, schedule_id: str, batch_run_id: str, include_items: bool = True):
-        runs=self._query(f"SELECT batch_run_id,schedule_id,schedule_version_id,trigger_type,trigger_request_id,scheduled_for,snapshot_id,phase1a_output_root_fingerprint,state,selected_count,skipped_count,success_count,failure_count,error_code,deadline_elapsed_during_execution,created_at,materialized_at,handoff_started_at,handed_off_at,reconciled_at,completed_at,created_by,run_policy FROM {self.t}.[requirement_batch_runs] WHERE schedule_id=? AND batch_run_id=?",schedule_id,batch_run_id)
+        runs=self._query(f"SELECT batch_run_id,schedule_id,schedule_version_id,trigger_type,trigger_request_id,scheduled_for,snapshot_id,phase1a_output_root_fingerprint,state,selected_count,skipped_count,success_count,failure_count,error_code,deadline_elapsed_during_execution,created_at,materialized_at,handoff_started_at,handed_off_at,reconciled_at,completed_at,created_by,run_policy,"
+            f"(SELECT COUNT(*) FROM {self.t}.[requirement_batch_run_items] i "
+            f"WHERE i.batch_run_id=r.batch_run_id AND i.selection_reason='missing_deadline') AS missing_deadline_count,"
+            f"(SELECT COUNT(*) FROM {self.t}.[requirement_batch_run_items] i WHERE i.batch_run_id=r.batch_run_id AND i.expired_at_selection=1) AS expired_count "
+            f"FROM {self.t}.[requirement_batch_runs] r WHERE schedule_id=? AND batch_run_id=?",schedule_id,batch_run_id)
         if not runs: raise KeyError("batch_run_not_found")
+        run = runs[0]
+        if "missing_deadline_count" in run and "expired_count" in run:
+            run["eligible_count"] = (
+                run["selected_count"] + run["skipped_count"] - run["missing_deadline_count"] - run["expired_count"]
+            )
         if include_items:
             runs[0]["items"]=self._query(f"SELECT run_item_id,requirement_id,requirement_version_id,requirement_version_number,source_order,selection_status,selection_reason,execution_state,remote_job_id,remote_job_state,error_code,expired_at_selection,expired_before_handoff,deadline_elapsed_during_execution,artifact_relative_path,artifact_sha256,handoff_started_at,dispatched_at,remote_completed_at,artifact_reconciled_at,completed_at FROM {self.t}.[requirement_batch_run_items] WHERE batch_run_id=? ORDER BY source_order",batch_run_id)
         elif runs[0]["state"] == "completed_with_failures":

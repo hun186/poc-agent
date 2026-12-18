@@ -13,7 +13,6 @@
 - **Truth boundary:** 19 OFF-0 schema checks, synthetic Hosted OFF-1/2 and operator E2E, local `PASS_PARTIAL` observations, target ABI read-only and accurate resource evidence cannot attest SQL/ES identities, live report fidelity, signed complete artifacts, fully disconnected installation/upgrade or OFF-5 restore. Keep `full_live`, unresolved ODBC native load/dependency resolution, `wheelhouse_compatibility` and `production_release_ready` explicitly **NOT_TESTED/false** until real independent proof.
 
 ## Open Handoffs / No Inferred Acceptance
-- Re-verify PR #362 updated exact HEAD with Hosted Python3.10/3.11 OFF-0/1/2/operator jobs and completed clean formal Codex review; reply/resolve the architecture compaction finding only after exact archive SHA verification, and conditionally merge if fully gated.
 - Run the latest operator `target-platform` on the real SRAF CPython3.10 Linux host only after merged deployment, obtain one-line sanitized v3 JSON, and do not interpret static DT_NEEDED references as dynamic-library load or dependency resolution.
 - Independently review full target CPython3.10 x86_64 transitive lock, actual Wheelhouse/native ODBC18/pyodbc and model assets, provenance/signatures/licensing; conduct disconnected installation, upgrade and OFF-5 restore; separately authorized SQL/ES/LLM/Agent/Handoff/Word FULL_LIVE and browser acceptance. No credentials, hidden live probes or production changes through ordinary quick/diagnostic mode.
 
@@ -117,7 +116,6 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - Standalone initial history uses owner-bound metadata-only pages and independently verified exact snapshot Word, no new queue or table.
 
 - #768–773 verified merged exact cohort, immutable terminal outcomes, attested checkpoints/censoring and explicit private Worker progress. External provenance/custody required; no automatic closure, provider liveness inference or runtime ETA. Park ETA/GLM; details in exact archive. 
-- Archive-first compaction: exact full prior backlog/architecture/decisions saved in `.codex/archive/{backlog,architecture,decisions}.md-20261213-ordinary-history-ui.md` at 534b5fe478ed37ab18108c44182f99040ae61d84, readback exact SHA/content (50b69da0e1d50d3c461d2d3b4c1fb6ae3867f15e, 1becfa75ccc5d96d8eb0f70e5fbd1bbb787ef897, 896a77610372b1ab78d8ebf1e74db905ad68bf5b). Preserve earlier archive references and all unresolved gates.
 - Candidate existing report manager history selector: Report Job/paired vs independent ordinary archive, explicit owner-scoped separate 20-row pages, status filter only for Jobs, no cross-list merge or title extraction. Strict standalone ID/metadata validation, selected exact Word via existing shared download controller with auth/token/history generation fence; switching view/account clears rows and aborts archive download. No new API/schema/model/ES calls or activation. Old backend fails standalone view safely; no proof that metadata is valid report content. Node and existing HTTP regressions pending. Retention pilot remains off; actual startup/config, titles, unified cross-mode search/order/dedup, browser and private E2E open.
 
 - Optional initial title projection insert-only with exact snapshot digest, no prompt or BLOB list reads; fallback filename/ID, no new runtime activation.
@@ -141,7 +139,6 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 
 - #803 disposable real ES ordinary PIT paired benchmark merged; independent truth and controlled callbacks, unchanged corpus, no actual provider. New candidate keeps this entire chain but short-circuits the optional joint review on current canonical grant sufficient per target (distinct evidence and distinct sources); no new component/phase or ledger mutation. Owner/raw integrity/remaining-time rechecks, canonical replay and actual commit unchanged. Current-round-only proof intentionally ignores prior support, so may conservatively still review in some cases. No API or default change.
 
-- Exact previous architecture: `.codex/archive/architecture.md-20261215-pr803-pre-compaction.md` at archive commit `8e5e3fcf625c6de76b66cd8bac032750359a028b`; original blob and decoded content verified before active compaction. Earlier archive links and all detailed historical receipts remain in that exact archive.
 
 - #813 Product Web reviewed SQL Profile approval uses a separate explicit panel and existing control store, not a new queue or identity authority. Actual canonical JSON/digest read and version/profile locked write are separate; no SQL upstream or schedule action.
 
@@ -183,3 +180,9 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 
 - #856 connects the saved SQL Set and snapshot to a single reviewed schedule workflow. Reviewed version draft and approval can validate the snapshot with the existing source/Set locks. Enablement uses the existing independent review digest.
 - #856 archive-first: full pre-edit text at `.codex/archive/architecture.md-20261218-015600.md` (verified against main baseline).
+
+## #858 SQL Demo v2 and recurring deadline safety
+
+- #858 retains one Schedule/Handoff chain. Scheduled selection requires finite source expiry in the immutable refreshed snapshot at the occurrence timestamp; prepare uses locked SQL UTC and the gateway fences every POST attempt. Frozen in-flight work and original submissions retain identity. NULL one-time request behavior stays compatible. See docs/operations/requirement-deadline-acceptance.md.
+
+Exact pre-update active file: `.codex/archive/architecture.md-20261218-075246.md`.

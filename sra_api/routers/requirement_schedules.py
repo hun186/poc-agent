@@ -104,7 +104,7 @@ def _error(exc: Exception) -> HTTPException:
     code = str(exc.args[0] if exc.args else exc).strip("'").split(":", 1)[0]
     if isinstance(exc, KeyError): status = 404
     elif code == COMMON_INSTRUCTION_BLOCKED: status = 409
-    elif code in {"schedule_enabled", "schedule_version_not_approved", "schedule_version_conflict", "requirement_product_owned_schedule", "requirement_product_owned_source", "schedule_draft_name_exists", "schedule_draft_set_changed", "schedule_draft_set_ineligible", "schedule_draft_version_changed", "schedule_approval_changed", "schedule_enable_changed", "schedule_enable_ineligible", "schedule_enable_registry_invalid", "schedule_maintenance_changed"}: status = 409
+    elif code in {"schedule_enabled", "schedule_version_not_approved", "schedule_version_conflict", "requirement_product_owned_schedule", "requirement_product_owned_source", "schedule_draft_name_exists", "schedule_draft_set_changed", "schedule_draft_set_ineligible", "schedule_draft_version_changed", "schedule_approval_changed", "schedule_enable_changed", "schedule_enable_ineligible", "schedule_no_selectable_occurrence", "schedule_enable_registry_invalid", "schedule_maintenance_changed"}: status = 409
     elif code == "persistence_error": status = 500
     elif isinstance(exc, ValueError): status = 400
     else: status, code = 500, "persistence_error"
@@ -161,6 +161,23 @@ def get_schedule_version(schedule_id: str, schedule_version_id: str,
         raise HTTPException(409, detail={"code": "schedule_version_invalid"}) from None
     except Exception:
         raise HTTPException(500, detail={"code": "persistence_error"}) from None
+
+
+@router.get("/v1/requirement-schedules/{schedule_id}/versions/{schedule_version_id}/selection-preview")
+def preview_sql_schedule_selection(
+    schedule_id: str, schedule_version_id: str,
+    source_id: str = Query(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$"),
+    snapshot_id: str = Query(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$"),
+    service=Depends(schedule_service), user: AuthUser = Depends(current_user),
+):
+    try:
+        return service.store.preview_sql_schedule_selection(
+            schedule_id=schedule_id, schedule_version_id=schedule_version_id,
+            source_id=source_id, snapshot_id=snapshot_id,
+            now_utc=datetime.now(timezone.utc).replace(microsecond=0),
+        )
+    except Exception as exc:
+        raise _error(exc) from exc
 
 
 @router.post("/v1/requirement-schedules", status_code=201)
@@ -337,6 +354,7 @@ def get_run(schedule_id: str,batch_run_id: str,service=Depends(schedule_service)
 _RUN_MONITOR_FIELDS = (
     "batch_run_id", "schedule_id", "schedule_version_id", "snapshot_id", "trigger_type",
     "scheduled_for", "state", "selected_count", "skipped_count", "success_count",
+    "eligible_count", "missing_deadline_count", "expired_count",
     "failure_count", "error_code", "deadline_elapsed_during_execution",
     "created_at", "materialized_at", "handoff_started_at", "handed_off_at", "reconciled_at", "completed_at",
 )
@@ -353,6 +371,8 @@ def _operator_item_triage(item: dict[str, Any]) -> str:
     """Conservative read-only guidance, never a retry or reset authorization."""
     state, selection, error = (item.get(k) for k in ("execution_state", "selection_status", "error_code"))
     if selection == "skipped" and state == "not_selected":
+        if item.get("selection_reason") == "missing_deadline":
+            return "deadline_review"
         if item.get("expired_at_selection") is True and item.get("selection_reason") == "expired_at_selection":
             return "deadline_review"
         if item.get("expired_at_selection") is False and item.get("selection_reason") in ("unchanged_since_success", "unchanged_since_seen"):
@@ -374,7 +394,7 @@ def _operator_item_triage(item: dict[str, Any]) -> str:
             return "identity_contract_review"
         if error in ("artifact_invalid", "artifact_publication_failed"):
             return "artifact_review"
-        if error == "deadline_exceeded":
+        if error in ("deadline_exceeded", "missing_deadline"):
             return "deadline_review"
         if error in ("transport_ambiguous", "remote_unavailable", "reconciliation_unknown"):
             return "original_handoff_review"
@@ -396,6 +416,8 @@ def _operator_batch_triage(row: dict[str, Any]) -> str:
     if state == "completed_with_failures":
         return "inspect_failed_items"
     if state == "completed":
+        if row.get("error_code") == "no_selectable_items":
+            return "no_selectable_items"
         return "inspect_recorded_results"
     if state in ("handoff_pending", "running"):
         return "observe_existing_work"

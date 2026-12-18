@@ -34,7 +34,7 @@ def initial_state(*, checkpoint=(None, None, None), item_state="handoff_pending"
         "lease": ["worker", TOKEN, 1, NOW + timedelta(minutes=5)],
         "run": {"batch_run_id": "run-1", "schedule_id": "schedule-1",
                 "schedule_version_id": "sv-1", "snapshot_id": "snapshot-1",
-                "root": root, "state": "handoff_pending", "success_count": 0,
+                "root": root, "trigger_type": "scheduled", "state": "handoff_pending", "success_count": 0,
                 "failure_count": 0, "completed_at": None},
         "item": {"run_item_id": "item-1", "requirement_id": "requirement-1",
                  "requirement_version_id": "rv-1", "requirement_version_number": 2,
@@ -120,12 +120,12 @@ class Cursor:
                     r["schedule_version_id"], r["snapshot_id"], i["requirement_id"],
                     i["requirement_version_id"], i["requirement_version_number"],
                     "private requirement prompt", "approved-model", i["deadline"], r["root"], r["state"],
-                    "UTC", encoded, "all_active", digest)]
-        elif "SET execution_state='expired'" in normalized:
+                    "UTC", encoded, "all_active", digest, r["trigger_type"])]
+        elif "SET execution_state=?,expired_before_handoff=?" in normalized:
             self._fail("item_update")
             i = self.s["item"]
             self.rowcount = int(i["state"] == "handoff_pending")
-            if self.rowcount: i.update(state="expired", expired_before_handoff=1, completed_at=p[0])
+            if self.rowcount: i.update(state=p[0], expired_before_handoff=p[1], error_code=p[2], completed_at=p[4])
         elif "SET phase1a_output_root_fingerprint=?" in normalized:
             self._fail("root_bind")
             r = self.s["run"]; self.rowcount = int(r["root"] is None and r["state"] == p[3])
@@ -155,7 +155,7 @@ class Cursor:
             if sub and i["state"] in {"submitting", "pending", "running", "reconciling"}:
                 self.results = [(i["run_item_id"], sub["submission_id"], sub["workflow_id"], sub["manifest"],
                     sub["fingerprint"], sub["session"], i["remote_job_id"], i["state"], r["batch_run_id"],
-                    r["schedule_id"], r["schedule_version_id"], r["root"])]
+                    r["schedule_id"], r["schedule_version_id"], r["root"], r["trigger_type"], i["deadline"])]
         elif "SELECT s.submission_id,s.workflow_id" in normalized:
             sub,i,r=self.s["submission"],self.s["item"],self.s["run"]
             if sub:

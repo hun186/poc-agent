@@ -225,3 +225,7 @@ An attestation file has this shape. Angle-bracketed values below are placeholder
 ```
 
 For the source digest, apply `source_definition_sha256` from `sra_api.services.requirement_inventory_provenance` to the authorized GET source response. The function hashes the stored type, mode, source configuration and Profile ID. Use the existing authenticated inventory to obtain the exact identifiers. An absent, invalid, ambiguous, stale or unconfigured attestation displays **未知** for the affected records. The API exposes only the label. These labels support display and filtering. They confer no scheduling, archiving or data-operation permissions.
+
+## #858 期限感知 Demo v2
+
+新版維持 v1 工作簿、歷史來源與驗收證據。期限政策、隔離部署前置檢查、v2 專屬建表、實際查詢讀回、快照回讀、只讀 baseline 與 DOCX 最終驗證見 [SQL Demo v2 實機驗收](requirement-deadline-acceptance.md)。

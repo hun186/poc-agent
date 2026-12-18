@@ -172,3 +172,8 @@
 - #853 empty common_instruction retains config and manifest v1 bytes and submission identity. A separate v2 envelope is unreadable to old recurrence readers. Block approval because approval changes the active version and the manual path can run a disabled schedule. A change of instruction leaves Requirement checkpoints intact.
 
 - #856 retained the schema 2 runnable fence. A same-host startup marker and the existing Handoff owner lease lack release admission authority over control DB clients or the Report Job spool. The deployment conditions and restart/rollback test matrix are in docs/operations/requirement-schedule-common-instruction.md.
+
+## #858 recurring deadline policy
+
+- Keep source deadlines immutable and nullable. Exclude NULL from all scheduled policies and preserve explicit one-shot compatibility. Hold finite overrides until they can be enforced across the entire handoff chain. Cutoff is exclusive at schedule selection, DB-time prepare and each outbound POST. Preserve in-flight identity and separate historical NULL/expired outcomes.
+- Demo v2 layers explicit near/later deadlines on the pinned three canonical business rows and uses a separate table and isolated control/spool. v1 historical tools keep their original membership contract. Snapshot provenance remains owner-attested for exact scope.

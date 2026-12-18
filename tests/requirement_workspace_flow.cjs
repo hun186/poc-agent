@@ -38,19 +38,19 @@ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../sra_api/static/requir
  $('sourceBrowserAll').checked=true;$('sourceBrowserAll').events.change();assert.equal($('sourceBrowserSelect').children.length,3);
  $('sourceBrowserSelect').value='src';$('sourceBrowserSelect').events.change();
  await $('sourceBrowserRead').events.click();assert.equal($('sourceBrowserRows').children.length,20);
- assert.equal($('sourceBrowserRows').children[0].children[2].textContent,'內容0');
+ assert.equal($('sourceBrowserRows').children[0].children[2].children[0].children[1].textContent,'內容0');
  $('sourceBrowserNext').events.click();assert.equal($('sourceBrowserRows').children.length,1);
- assert.equal($('sourceBrowserRows').children[0].children[2].textContent,'內容20');
+ assert.equal($('sourceBrowserRows').children[0].children[2].children[0].children[1].textContent,'內容20');
  await $('sourceBrowserLive').events.click();
  assert.equal($('sourceBrowserItemsTitle').textContent,'即時 SQL 預覽（未匯入）');
- assert.equal($('sourceBrowserRows').children[0].children[2].textContent,'即時內容');
+ assert.equal($('sourceBrowserRows').children[0].children[2].children[0].children[1].textContent,'即時內容');
  assert.match($('sourceBrowserStatus').textContent,/容量限制/);
  $('sourceBrowserType').value='manual_upload';$('sourceBrowserType').events.change();
  assert.equal($('sourceBrowserSelect').children.length,2);
  $('sourceBrowserSelect').value='excel';$('sourceBrowserSelect').events.change();
  assert.equal($('sourceBrowserLive').disabled,true);
  await $('sourceBrowserRead').events.click();
- assert.equal($('sourceBrowserRows').children[0].children[2].textContent,'Excel 全文');
+ assert.equal($('sourceBrowserRows').children[0].children[2].children[0].children[1].textContent,'Excel 全文');
  assert.equal(calls.length,13);
 
  const authoritative={source_type:'sql_query',source_mode:'authoritative_snapshot',enabled:true};

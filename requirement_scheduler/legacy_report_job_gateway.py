@@ -27,8 +27,9 @@ def translate_native_state(value: str, observed_at: datetime | None = None) -> E
     return ExecutionStatus(states[value], observed_at or datetime.now(timezone.utc), failure)
 
 class LegacyReportJobGateway:
-    def __init__(self, config: RequirementHandoffConfig, session: Any = None, sleep=time.sleep):
+    def __init__(self, config: RequirementHandoffConfig, session: Any = None, sleep=time.sleep, *, clock=None):
         self.config, self.session, self.sleep = config, session or requests.Session(), sleep
+        self.clock = clock or (lambda: datetime.now(timezone.utc))
 
     def _headers(self, *, idempotency_key: str | None = None) -> dict[str, str]:
         credential = self.config.credential_provider(self.config.logical_principal)
@@ -37,9 +38,11 @@ class LegacyReportJobGateway:
         if idempotency_key: result["Idempotency-Key"] = idempotency_key
         return result
 
-    def _request(self, method: str, path: str, **kwargs):
+    def _request(self, method: str, path: str, *, deadline=None, **kwargs):
         last = None
         for attempt in range(self.config.request_retries):
+            if deadline is not None and self.clock() >= deadline:
+                raise ExecutionFailure(FailureCategory.DEADLINE_EXCEEDED, "deadline_exceeded")
             try:
                 response = self.session.request(method, self.config.api_base_url.rstrip("/") + path,
                     timeout=(self.config.connect_timeout, self.config.read_timeout), **kwargs)
@@ -66,7 +69,14 @@ class LegacyReportJobGateway:
         payload = {"prompt": manifest.execution_input["resolved_prompt"], "filename": manifest.execution_input["logical_filename"],
                    "session_id": manifest.execution_policy["legacy_session_id"], "model": manifest.execution_input["resolved_model"],
                    "options": {}, "metadata": {"submission_id": idempotency_key, "workflow_id": "report_v1"}}
-        response = self._request("POST", "/v1/report/jobs", headers=self._headers(idempotency_key=idempotency_key), json=payload)
+        try:
+            deadline = datetime.fromisoformat(manifest.execution_policy["deadline_at"].replace("Z", "+00:00"))
+            if deadline.utcoffset() is None:
+                raise ValueError
+        except (KeyError, AttributeError, TypeError, ValueError):
+            raise ExecutionFailure(FailureCategory.INTERNAL_CONTRACT_VIOLATION, "deadline_invalid") from None
+        response = self._request("POST", "/v1/report/jobs", deadline=deadline,
+                                 headers=self._headers(idempotency_key=idempotency_key), json=payload)
         if response.status_code not in {200, 201, 202}: raise ExecutionFailure(FailureCategory.REMOTE_UNAVAILABLE, "remote_response_invalid")
         try: body=response.json(); job_id=body["job_id"]
         except Exception as exc: raise ExecutionFailure(FailureCategory.INTERNAL_CONTRACT_VIOLATION, "remote_response_invalid") from exc

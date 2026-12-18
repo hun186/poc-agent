@@ -18,7 +18,7 @@ class FakeCursor:
         self.commands = []
     def execute(self, sql, *params):
         self.commands.append(sql)
-        if sql == demo.INSERT:
+        if sql in (demo.INSERT, demo.demo_statement(demo.INSERT, v2=True)):
             self.rows.append(params)
     def fetchone(self):
         return ("DemoDB", self.existing)
@@ -116,3 +116,28 @@ def test_connection_check_only_reads_metadata(tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "WARNING" in out and "DEMO_TABLE_EXISTS: False" in out
     assert "secret-example" not in out
+
+
+def test_deadline_fixture_preserves_v1_and_seeds_only_v2():
+    deadlines = demo.demo_deadlines("2027-01-01T08:00:00+08:00", "2027-01-02T00:00:00Z")
+    profile, values, expected = demo.load_deadline_fixture(deadlines)
+    _, original, _ = demo.load_fixture()
+    assert [row[4] for row in values] == [datetime(2027, 1, 1, 8), datetime(2027, 1, 2, 8), None]
+    assert [row[:4] + row[5:] for row in values] == [row[:4] + row[5:] for row in original]
+    assert all(row[4] is None for row in original)
+    conn = FakeConnection()
+    demo.seed(conn, "DemoDB", profile, values, expected, v2=True)
+    assert conn.committed and conn.cur.rows == values
+    assert demo.DDL not in conn.cur.commands and demo.INSERT not in conn.cur.commands
+    assert demo.demo_statement(demo.DDL, v2=True) in conn.cur.commands
+
+
+@pytest.mark.parametrize(("near", "later"), [
+    ("2027-01-01", "2027-01-02T00:00:00Z"),
+    ("2027-02-30T00:00:00Z", "2027-03-01T00:00:00Z"),
+    ("2027-01-01T08:00:00+08:00", "2027-01-01T00:00:00Z"),
+    (None, "2027-01-01T00:00:00Z"),
+])
+def test_deadline_arguments_fail_closed(near, later):
+    with pytest.raises(demo.SeedError, match="demo_deadlines_invalid"):
+        demo.demo_deadlines(near, later)

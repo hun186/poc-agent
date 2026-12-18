@@ -430,3 +430,19 @@ def test_batch_detail_real_store_projection_exposes_persisted_actor_and_policy()
     assert result.json()["run_policy"]=="all_active"
     assert result.json()["items"]==[]
     assert conn.closed and items.closed and conn.commits==items.commits==0
+
+
+def test_version_selection_preview_authenticates_and_binds_the_exact_snapshot(monkeypatch):
+    path = "/v1/requirement-schedules/s/versions/v/selection-preview"
+    params = {"source_id":"src","snapshot_id":"snap"}
+    assert TestClient(app()).get(path, params=params).status_code == 401
+    value = app("data_reader")
+    service = value.dependency_overrides[schedule_service]()
+    def preview(*, schedule_id, schedule_version_id, source_id, snapshot_id, now_utc):
+        assert (schedule_id, schedule_version_id, source_id, snapshot_id) == ("s","v","src","snap")
+        assert now_utc.utcoffset().total_seconds() == 0
+        return {"selection_counts":{"selected_count":1}, "snapshot_id":snapshot_id}
+    monkeypatch.setattr(service.store,"preview_sql_schedule_selection",preview,raising=False)
+    client = TestClient(value)
+    assert client.get(path, params=params).json() == {"selection_counts":{"selected_count":1},"snapshot_id":"snap"}
+    assert client.get(path, params={**params,"source_id":"../bad"}).status_code == 422

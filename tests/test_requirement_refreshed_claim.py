@@ -70,7 +70,7 @@ def test_refreshed_claim_binds_exact_snapshot_and_existing_version_in_same_trans
     run = next(p for s, p in calls if s.startswith("INSERT") and "[requirement_batch_runs]" in s)
     assert run[6] == "snap-fresh"
     item = next(p for s, p in calls if s.startswith("INSERT") and "[requirement_batch_run_items]" in s)
-    assert item[3] == "rv"
+    assert item[3] == "rv" and item[6:11] == ("skipped", "missing_deadline", None, "not_selected", False)
     assert any(s.startswith("UPDATE") and "SET next_run_at" in s for s, _ in calls)
 
 
@@ -79,3 +79,44 @@ def test_refreshed_claim_does_not_bypass_product_ownership():
     with pytest.raises(ValueError, match="requirement_product_owned_schedule"):
         claim(connection)
     assert connection.rollbacks == 1 and connection.commits == 0
+
+
+@pytest.mark.parametrize("near_offset, expected_count", [(1,2),(0,1),(-1,1)])
+def test_worker_automatically_claims_fresh_three_item_occurrence(near_offset, expected_count):
+    from requirement_scheduler.schedule_worker import RequirementScheduleWorker
+
+    connection = ScriptedConnection(
+        one=[(*DUE,"src","sql_query"), None, None, (json.dumps(CONFIG),), None, ("snap-fresh",), None, None, None],
+        many=[[("a","va",1,1,NOW+timedelta(seconds=near_offset),"ITEM-A"),
+               ("b","vb",1,2,NOW+timedelta(minutes=10),"ITEM-B"),
+               ("c","vc",1,3,None,"ITEM-C")]],
+    )
+    store = ScheduleStore(ScriptedRegistry(connection), "control")
+    due_scan = []
+    metadata = dict(zip(
+        ("schedule_id","active_version_id","next_run_at","timezone","recurrence_json","run_policy","model","config_sha256"), DUE,
+    ), source_id="src", source_type="sql_query")
+    def query(sql, *params):
+        due_scan.append((sql,params))
+        return [metadata]
+    store._query = query
+    class Importer:
+        def refresh_sql_source(self, source_id, *, actor):
+            assert due_scan and source_id == "src" and actor == "requirement-schedule-worker"
+            return {"source_id":"src","status":"committed","snapshot_id":"snap-fresh","import_run_id":"run-fresh",
+                    "profile_version_id":"pv","profile_sha256":"a"*64,"source_config_sha256":canonical_sha256(CONFIG)}
+    result = RequirementScheduleWorker(store, 1, clock=lambda: NOW, importer=Importer()).run_once()
+    assert result["scheduled_for"] == NOW and result["next_run_at"] == NOW + timedelta(days=1)
+    calls = connection.cursor_value.calls
+    rows = [params for sql,params in calls if sql.startswith("INSERT") and "[requirement_batch_run_items]" in sql]
+    assert [row[7] for row in rows] == ["all_active" if expected_count == 2 else "expired_at_selection","all_active","missing_deadline"]
+    assert sum(row[6] == "selected" for row in rows) == expected_count and connection.commits == 1
+    assert any(sql.startswith("INSERT") and "requirement_schedule_audit_outbox" in sql for sql,_ in calls)
+
+
+def test_snapshot_only_claim_filters_sql_schedules():
+    connection = ScriptedConnection(one=[None])
+    store = ScheduleStore(ScriptedRegistry(connection), "control")
+    assert store.claim_due(now_utc=NOW, actor="worker") is None
+    sql, params = connection.cursor_value.calls[0]
+    assert "AND NOT EXISTS" in sql and "src.source_type='sql_query'" in sql and params == (NOW,)

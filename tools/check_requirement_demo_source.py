@@ -11,7 +11,10 @@ from data_ingestion.requirements.connections import SqlRegistry
 from data_ingestion.requirements.models import ImportProfileDocument
 from data_ingestion.requirements.profile import normalize_rows
 from data_ingestion.requirements.source_adapters import acquire_source, SqlSourceReadError, SQL_LOGIN_TIMEOUT, SQL_QUERY_TIMEOUT
-from tools.seed_requirement_demo import ROOT, SELECT, load_fixture
+from tools.seed_requirement_demo import (
+    ROOT, SELECT, deadline_options, demo_deadlines, demo_statement, load_deadline_fixture,
+    load_fixture, print_deadlines, COLUMNS,
+)
 
 PROFILE = ROOT / "config/requirements/import_profile.requirement_demo.sql_rows.v1.example.json"
 SOURCE = {"source_type": "sql_query", "source_config": {
@@ -38,7 +41,7 @@ class ReaderPolicyError(ValueError):
     pass
 
 
-def check_reader_permissions(registry: SqlRegistry) -> None:
+def check_reader_permissions(registry: SqlRegistry, *, v2=False) -> None:
     """Scoped effective-permission screen, not proof of every possible privilege."""
     connection = cursor = None
     try:
@@ -46,7 +49,7 @@ def check_reader_permissions(registry: SqlRegistry) -> None:
         connection.timeout = SQL_QUERY_TIMEOUT
         cursor = connection.cursor()
         for scope, sql, allowed, required in _PERMISSION_SCOPES:
-            cursor.execute(sql)
+            cursor.execute(demo_statement(sql, v2=v2))
             found = set()
             count = 0
             while True:
@@ -75,21 +78,27 @@ def main(argv=None):
     parser.add_argument("--config", type=Path,
                         default=ROOT / "config/requirements/private/requirement_source.json")
     parser.add_argument('--strict-reader', action='store_true', help='Require verified TLS configuration and conservative scoped effective permission checks before parity')
+    deadline_options(parser)
     args = parser.parse_args(argv)
     stage = "FIXTURE"
     try:
-        _, _, expected = load_fixture()
+        deadlines = demo_deadlines(args.near_deadline, args.later_deadline)
+        v2 = deadlines is not None
+        _, values, expected = load_deadline_fixture(deadlines) if v2 else load_fixture()
         profile = ImportProfileDocument.model_validate_json(PROFILE.read_text(encoding="utf-8"))
         stage = "CONFIG"
         registry = SqlRegistry.for_private_source(args.config)
-        if registry.query("requirement_upstream_all")["sql"] != SELECT:
+        if registry.query("requirement_upstream_all")["sql"] != demo_statement(SELECT, v2=v2):
             print("FAIL: demo_table_must_be_fixed")
             return 1
         if args.strict_reader:
             stage = "STRICT_TLS"
             registry.require_private_source_strict_tls()
             stage = "READER_PERMISSIONS"
-            check_reader_permissions(registry)
+            if v2:
+                check_reader_permissions(registry, v2=True)
+            else:
+                check_reader_permissions(registry)
         stage = "SQL_READ"
         acquired = acquire_source(SOURCE, profile, registry=registry, max_rows=3)
         stage = "NORMALIZE_COMPARE"
@@ -98,7 +107,14 @@ def main(argv=None):
         if candidate.has_errors or len(acquired.rows) != 3 or actual != expected:
             print("FAIL: demo_source_parity_mismatch")
             return 1
-        print("PASS: SRAF SQL adapter read 3 rows; canonical Excel/SQL parity verified.")
+        if v2:
+            if {row["ITEMNO"]: row["DeadlineDT"] for row in acquired.rows} != {row[0]: row[4] for row in values}:
+                print("FAIL: demo_raw_deadline_mismatch")
+                return 1
+            print_deadlines([tuple(row[column] for column in COLUMNS) for row in acquired.rows], deadlines)
+            print("PASS: V2 raw SQL deadlines and UTC normalized rows verified.")
+        else:
+            print("PASS: SRAF SQL adapter read 3 rows; canonical Excel/SQL parity verified.")
         if args.strict_reader:
             print("STRICT_READER_SCREEN: PASS; TLS certificate validation configured; scoped effective permissions passed.")
             print("LIMIT: separate DBA grants/roles review and deployed Worker identity verification required.")
