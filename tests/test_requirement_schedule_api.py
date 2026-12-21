@@ -473,3 +473,10 @@ def test_completed_schedule_word_hint_uses_report_job_authority(monkeypatch):
         assert result["word_job_id"] == expected
         assert result["title"] == "歷史要項" and result["external_item_id"] == "A"
         assert "remote_job_id" not in result and "private" not in str(result)
+
+    def unavailable(job_id):
+        raise OSError("report store offline")
+
+    value.state.report_job_store = SimpleNamespace(get=unavailable)
+    result = client.get("/v1/requirement-schedules/s/runs/b/items").json()["items"][0]
+    assert result["title"] == "歷史要項" and result["word_job_id"] is None

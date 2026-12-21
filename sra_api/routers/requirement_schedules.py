@@ -8,6 +8,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from api.routers.report_jobs import _authorized as report_job_authorized
 from api.security.principal import optional_principal
 from api.security.scopes import REPORT_JOB_DOWNLOAD
 from api.routers.editor_dependencies import authorize_role, current_user, require_db_operator, require_superuser
@@ -489,9 +490,8 @@ def _downloadable_job(request, principal, job_id):
     if not job_id or not principal or REPORT_JOB_DOWNLOAD not in principal.scopes:
         return None
     try:
-        from api.routers.report_jobs import _authorized
         job = request.app.state.report_job_store.get(job_id)
-        if job and job.job_id == job_id and job.status == "completed" and _authorized(job, principal):
+        if job and job.job_id == job_id and job.status == "completed" and report_job_authorized(job, principal):
             return job_id
     except Exception:
         # An unavailable report store must not hide schedule history.
