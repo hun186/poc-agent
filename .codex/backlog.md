@@ -174,3 +174,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - [ ] #858 isolated operator acceptance after successful integration gates: protect v1 custody, verify v2 strict reader/DBA and exact cutoff before/at/after, observed automatic claim and correct actual DOCX output. Reconcile legacy ambiguous submissions. Require homogeneous rollout and independent approval. #614 HOLD and #853/#856 gates remain.
 
 Exact pre-update active file: `.codex/archive/backlog.md-20261218-075246.md`.
+
+- [ ] #860 owner walkthrough after approved deployment. #858/#813 single observed SQL to Word batch passed (see memory), do not repeat. Multi-report, zero-selection and recovery live evidence still open. #614 HOLD and #853/#856 isolation remain.

@@ -148,3 +148,7 @@
 Exact pre-update active file: `.codex/archive/memory.md-20261218-075246.md`.
 
 The archive-first pass preserved memory, architecture, API, known issues and backlog. Each copy matched the original bytes and `git show origin/main:<path>` before the active entry was updated.
+
+## #860 Schedule management
+- Main 153773cbc. #858/#813 owner evidence retained, no rerun. Batch br_cf5e0fcbed8341d5a4e385ad6b5eb874 (Asia/Taipei 14:15), one success, expired and missing deadlines skipped. OBSERVED_STOPPED_UNCHANGED_DEMO PASS, zero control writes, DOCX SHA-256 8183abec66b8747d2003649e8b1b72b43558969ff84b97302fbe4c4b1bdb8048. No FULL_LIVE, baseline/source attestation, strict reader or TLS claim.
+- Shared list, reviewed SQL edits, scoped Word discovery. Offline P2.1 751 passed and Chromium fixture passed. No deployment or live writes. Hosted receipts belong on the PR.

@@ -256,8 +256,71 @@
     </details>
     </div>
     <div id="workspaceSchedulesPanel" hidden>
-    <section class="panel" aria-labelledby="scheduleWizardTitle">
-      <h2 id="scheduleWizardTitle">SQL 自動排程設定精靈</h2>
+    <section id="manager" class="panel" aria-labelledby="scheduleInventoryTitle">
+      <h2 id="scheduleInventoryTitle">報告排程</h2>
+      <p>選擇排程查看各次執行結果。停用只會停止後續派工，既有批次仍會繼續。</p>
+      <button id="newSchedule" type="button">新增排程</button>
+      <div class="schedule-filters">
+      <label>搜尋排程或要項包<input type="search" id="scheduleSearch" maxlength="240"></label>
+      <label for="scheduleFilterEnabled">啟用狀態<select id="scheduleFilterEnabled"><option value="">全部</option><option value="true">已啟用</option><option value="false">未啟用／停用</option></select></label>
+      <details><summary>進階篩選</summary><label for="scheduleFilterSet">Requirement Set ID（選填）</label>
+      <input id="scheduleFilterSet" maxlength="64" autocomplete="off" spellcheck="false"></details>
+      <button id="scheduleLoad" type="button">查詢排程</button></div>
+      <p id="scheduleMessage" role="status" aria-live="polite">尚未讀取排程。</p>
+      <div class="scroll"><table><thead><tr><th>名稱</th><th>要項包</th><th>狀態</th><th>週期</th><th>下次執行</th><th>最近批次</th><th>操作</th></tr></thead><tbody id="scheduleRows"></tbody></table></div>
+      <div class="pager"><button id="schedulePrev" type="button" disabled>上一頁</button><span id="schedulePage">第 1 頁</span><button id="scheduleNext" type="button" disabled>下一頁</button></div>
+      <div id="scheduleDetails" hidden>
+        <h3 id="selectedTitle"></h3><details id="scheduleTechnical"><summary>進階詳情與版本管理</summary>
+        <pre id="scheduleMetadata" class="preview-diagnostics"></pre>
+        <label for="scheduleVersion">已保存版本（含草稿）</label>
+        <select id="scheduleVersion"><option value="">請選擇</option></select>
+        <button id="scheduleReadVersion" type="button" disabled>讀取實際版本設定</button>
+        <pre id="scheduleVersionDetail" class="preview-diagnostics"></pre>
+        <h3>停用排程版本核准（superuser）</h3>
+        <p class="hint">選擇上方草稿後重新讀取核准資格及實際設定。只核准指定草稿；若有舊 Active Version，會依既有規則退役。排程保持停用，不產生下次執行時間。</p>
+        <button id="scheduleApproveRead" type="button">重新讀取所選草稿供核准</button>
+        <pre id="scheduleApproveDetail" class="preview-diagnostics"></pre>
+        <label class="sql-confirm"><input id="scheduleApproveConfirm" type="checkbox" disabled> 確認實際版本及原 Active Version，只核准、不啟用</label>
+        <button id="scheduleApproveCommit" type="button" disabled>核准所審閱版本</button>
+        <p id="scheduleApproveMessage" role="status" aria-live="polite">尚未審閱。</p>
+        <p class="hint">每次核准嘗試後必須重新讀取排程及版本；不自動重送。</p>
+        <h3>獨立啟用 SQL 排程（superuser）</h3>
+        <p class="hint">先選擇已核准 Active Version，讀取目前 SQL 來源、Profile、快照及排程設定。確認啟用後，伺服器計算下一次執行時間；Worker 可依原有規則自動派工。此操作不是手動立即執行。</p>
+        <button id="scheduleEnableRead" type="button">讀取啟用資格</button>
+        <pre id="scheduleEnableDetail" class="preview-diagnostics"></pre>
+        <label class="sql-confirm"><input id="scheduleEnableConfirm" type="checkbox" disabled> 已審閱目前設定，並確認所有 Schedule Worker 的更新模式一致；明確同意啟用自動排程</label>
+        <button id="scheduleEnableCommit" type="button" disabled>啟用所審閱排程</button>
+        <p id="scheduleEnableMessage" role="status" aria-live="polite">尚未審閱。</p>
+        <p class="hint">API 必須已設定 SQL 自動更新模式，並核對本機受管理 Schedule Worker 的實際啟動模式；操作前仍須獨立確認所有其他 Worker 均已升級並使用相同設定。本機觀測不代表 Worker 心跳或跨主機一致性。連線參照驗證並非實際 TLS、SQL 權限或 Worker 健康檢查。送出後請重新讀取排程及下次執行時間；不自動重送。啟用快照不永久固定後續更新。</p>
+        </details><details id="maintenance"><summary>停用或更名所選排程</summary>
+        <p class="hint">停用需要 superuser，僅停止後續自動派工；已建立或執行中的批次不取消。更名需要 db_operator 且排程已停用。週期修改請使用獨立版本草稿。</p>
+        <button id="scheduleMaintainRead" type="button">重新讀取排程狀態</button>
+        <details><summary>進階詳情</summary><pre id="scheduleMaintainDetail" class="preview-diagnostics"></pre></details>
+        <label for="scheduleMaintainName">新名稱（僅停用排程）</label>
+        <input id="scheduleMaintainName" maxlength="240" autocomplete="off" disabled>
+        <label class="sql-confirm"><input id="scheduleMaintainConfirm" type="checkbox" disabled> 確認目前狀態及下方適用操作</label>
+        <button id="scheduleMaintainDisable" type="button" disabled>停用未來自動排程</button>
+        <button id="scheduleMaintainRename" type="button" disabled>更名停用排程</button>
+        <p id="scheduleMaintainMessage" role="status" aria-live="polite">尚未讀取。</p>
+        </details><h3>執行紀錄</h3>
+        <button id="scheduleLoadRuns" type="button" disabled>讀取批次狀態</button>
+        <div class="scroll"><table><thead><tr><th>建立時間</th><th>狀態</th><th>觸發／排程時間</th><th>選取／略過</th><th>成功／失敗</th><th>錯誤分類</th><th>操作</th></tr></thead><tbody id="scheduleRunRows"></tbody></table></div>
+        <div class="pager"><button id="scheduleRunPrev" type="button" disabled>上一頁</button><span id="scheduleRunPage">第 1 頁</span><button id="scheduleRunNext" type="button" disabled>下一頁</button></div>
+        <div id="scheduleBatchDetail" hidden>
+          <h3>所選批次詳細狀態</h3>
+          <p id="batchResult"></p><details><summary>進階詳情</summary><pre id="scheduleBatchSummary" class="preview-diagnostics"></pre><pre id="itemTechnical"></pre></details>
+          <p id="scheduleBatchTriage" class="hint" aria-live="polite"></p>
+          <button id="scheduleItemLoad" type="button" disabled>讀取情報要項執行狀態</button>
+          <div class="scroll"><table><thead><tr><th>要項／外部編號</th><th>選取狀態</th><th>執行／遠端狀態</th><th>錯誤／期限</th><th>成果證據紀錄</th><th>處置指引（唯讀）</th></tr></thead><tbody id="scheduleItemRows"></tbody></table></div>
+          <div class="pager"><button id="scheduleItemPrev" type="button" disabled>上一頁</button><span id="scheduleItemPage">第 1 頁</span><button id="scheduleItemNext" type="button" disabled>下一頁</button></div>
+          <p class="hint">成果證據紀錄僅代表已保存路徑及有效格式雜湊，不代表檔案仍存在、已驗證或可下載。處置指引只根據已保存狀態分類，不授權任何重送、重置或取消。請先核對原工作及證據，避免重複產製。</p>
+        </div>
+      </div>
+      <p class="hint">每頁最多 20 筆，不推算總筆數，不自動輪詢。詳細版本與批次為分次查詢，不是原子快照。</p>
+    </section>
+    <section id="editor" hidden class="panel" aria-labelledby="scheduleWizardTitle">
+      <button id="backSchedules" type="button" class="secondary">返回排程清單</button>
+      <h2 id="scheduleWizardTitle">設定報告排程</h2>
       <p class="hint">從已匯入的 SQL 要項包建立或接續排程。資料庫操作者可建立草稿，管理員可核准及啟用。</p>
       <label for="swSource">SQL 要項包</label>
       <select id="swSource" disabled><option value="">請先讀取要項包</option></select>
@@ -266,9 +329,10 @@
       <div id="swPackage" hidden>
         <dl id="swPackageDetails" class="detail-grid"></dl>
         <p id="swRefresh" class="hint"></p>
+        <p id="swDeadlineCounts" class="hint" role="status"></p>
         <details id="swContent">
           <summary id="swContentTitle">檢視要項快照</summary>
-          <p id="swDeadlineCounts" class="hint" role="status"></p>
+
         <p id="swPreviewNote" class="hint"></p>
           <div class="scroll"><table class="schedule-wizard-items">
             <thead><tr><th>要項／期限</th><th>實際要項內容</th><th id="swComposedHeading" hidden>加入共同指令的預覽</th></tr></thead>
@@ -288,13 +352,13 @@
           <input id="swName" maxlength="240" autocomplete="off">
         </div>
         <div id="swConfig" hidden>
-          <label for="swModel">已設定模型名稱</label>
-          <input id="swModel" maxlength="240" autocomplete="off">
+          <label for="swModel">報告服務</label>
+          <input id="swModel" readonly maxlength="240" autocomplete="off">
           <label for="swKind">執行頻率</label>
           <select id="swKind"><option value="daily">每日</option><option value="weekly">每週</option><option value="monthly">每月</option></select>
-          <label for="swTimezone">IANA 時區</label>
+          <label for="swTimezone">執行時區</label>
           <input id="swTimezone" value="Asia/Taipei" maxlength="128" autocomplete="off">
-          <label for="swTime">當地執行時間</label>
+          <label for="swTime">當地執行時間（例如 14:00 或下午 2:00）</label>
           <input id="swTime" type="time" value="08:00" step="1">
           <fieldset id="swWeekly" hidden><legend>每週執行日</legend>
             <label><input type="checkbox" value="1">一</label><label><input type="checkbox" value="2">二</label>
@@ -320,10 +384,10 @@
         </div>
         <div id="swEnableReview" hidden>
           <h3>伺服器啟用審閱</h3>
-          <dl id="swEnableDetails" class="detail-grid"></dl>
+          <p id="enableSummary"></p><details><summary>進階審閱證據</summary><dl id="swEnableDetails" class="detail-grid"></dl></details>
           <p class="hint">啟用會由伺服器計算下次時間。值班管理員須已確認所有排程 Worker 使用相同的 SQL 更新模式。</p>
         </div>
-        <button id="swNewVersion" type="button" class="secondary" hidden>設定另一個版本</button>
+        <button id="swNewVersion" type="button" class="secondary" hidden>修改設定</button>
         <div id="swAction" class="actions" hidden>
           <label class="sql-confirm"><input id="swConfirm" type="checkbox" disabled><span id="swConfirmText"></span></label>
           <button id="swCommit" type="button" disabled></button>
@@ -354,7 +418,7 @@
       <label for="svDraftSchedule">選擇排程</label><select id="svDraftSchedule"><option value="">請先讀取</option></select>
       <button id="svDraftRead" type="button" disabled>核對排程與現有版本</button>
       <pre id="svDraftBasis" class="preview-diagnostics"></pre>
-      <label for="svDraftTimezone">IANA 時區</label><input id="svDraftTimezone" value="Asia/Taipei" maxlength="128" autocomplete="off" disabled>
+      <label for="svDraftTimezone">執行時區</label><input id="svDraftTimezone" value="Asia/Taipei" maxlength="128" autocomplete="off" disabled>
       <label for="svDraftKind">週期</label><select id="svDraftKind" disabled><option value="daily">每日</option><option value="weekly">每週</option><option value="monthly">每月</option><option value="interval">固定間隔</option></select>
       <div id="svDraftLocal"><label for="svDraftTime">當地時間</label><input id="svDraftTime" type="time" value="08:00" step="1" disabled></div>
       <div id="svDraftWeekly" hidden><p>每週執行日</p>
@@ -367,79 +431,20 @@
         <label for="svDraftUnit">單位</label><select id="svDraftUnit" disabled><option value="minutes">分鐘</option><option value="hours">小時</option><option value="days">天</option></select>
         <label for="svDraftAnchor">基準時間（ISO 8601，含時區偏移）</label><input id="svDraftAnchor" placeholder="2027-01-01T08:00:00+08:00" maxlength="25" disabled></div>
       <label for="svDraftPolicy">要項選取策略</label><select id="svDraftPolicy" disabled><option value="all_active">所有有效要項</option><option value="new_or_changed">新增或變更</option><option value="changed_only">僅變更</option></select>
-      <label for="svDraftModel">已設定模型名稱</label><input id="svDraftModel" maxlength="240" autocomplete="off" disabled>
+      <label for="svDraftModel">報告服務</label><input id="svDraftModel" maxlength="240" autocomplete="off" disabled>
       <pre id="svDraftPreview" class="preview-diagnostics"></pre>
       <label class="sql-confirm"><input id="svDraftConfirm" type="checkbox" disabled> 已核對設定，只建立版本草稿</label>
       <button id="svDraftCreate" type="button" disabled>建立週期版本草稿</button>
       <p id="svDraftMessage" role="status" aria-live="polite">尚未讀取。</p>
       <p class="hint">後端仍驗證時區、週期及實際版本基準，拒絕 Product 排程或已啟用排程。模型名稱不代表模型服務實測通過。送出後必須重新讀取，失敗或回應遺失不自動重送。</p>
     </section>
-    <section class="panel" aria-labelledby="scheduleInventoryTitle">
-      <h2 id="scheduleInventoryTitle">自動排程管理：查詢及獨立確認操作</h2>
-      <p class="hint">此區查閱既有低階排程（含非 Product 任務排程）。查詢不代表 Worker 正常；下方各項修改必須獨立確認，Product 所有排程由後端拒絕低階修改。</p>
-      <label for="scheduleFilterEnabled">啟用狀態</label>
-      <select id="scheduleFilterEnabled"><option value="">全部</option><option value="true">已啟用</option><option value="false">停用</option></select>
-      <label for="scheduleFilterSet">Requirement Set ID（選填）</label>
-      <input id="scheduleFilterSet" maxlength="64" autocomplete="off" spellcheck="false">
-      <button id="scheduleLoad" type="button">讀取排程清單</button>
-      <p id="scheduleMessage" role="status" aria-live="polite">尚未讀取排程。</p>
-      <div class="scroll"><table><thead><tr><th>名稱／ID</th><th>Set ID</th><th>啟用狀態</th><th>Active Version</th><th>下次執行（API 時間）</th><th>操作</th></tr></thead><tbody id="scheduleRows"></tbody></table></div>
-      <div class="pager"><button id="schedulePrev" type="button" disabled>上一頁</button><span id="schedulePage">第 1 頁</span><button id="scheduleNext" type="button" disabled>下一頁</button></div>
-      <div id="scheduleDetails" hidden>
-        <h3>所選排程與版本</h3>
-        <pre id="scheduleMetadata" class="preview-diagnostics"></pre>
-        <label for="scheduleVersion">已保存版本（含草稿）</label>
-        <select id="scheduleVersion"><option value="">請選擇</option></select>
-        <button id="scheduleReadVersion" type="button" disabled>讀取實際版本設定</button>
-        <pre id="scheduleVersionDetail" class="preview-diagnostics"></pre>
-        <h3>停用排程版本核准（superuser）</h3>
-        <p class="hint">選擇上方草稿後重新讀取核准資格及實際設定。只核准指定草稿；若有舊 Active Version，會依既有規則退役。排程保持停用，不產生下次執行時間。</p>
-        <button id="scheduleApproveRead" type="button">重新讀取所選草稿供核准</button>
-        <pre id="scheduleApproveDetail" class="preview-diagnostics"></pre>
-        <label class="sql-confirm"><input id="scheduleApproveConfirm" type="checkbox" disabled> 確認實際版本及原 Active Version，只核准、不啟用</label>
-        <button id="scheduleApproveCommit" type="button" disabled>核准所審閱版本</button>
-        <p id="scheduleApproveMessage" role="status" aria-live="polite">尚未審閱。</p>
-        <p class="hint">每次核准嘗試後必須重新讀取排程及版本；不自動重送。</p>
-        <h3>獨立啟用 SQL 排程（superuser）</h3>
-        <p class="hint">先選擇已核准 Active Version，讀取目前 SQL 來源、Profile、快照及排程設定。確認啟用後，伺服器計算下一次執行時間；Worker 可依原有規則自動派工。此操作不是手動立即執行。</p>
-        <button id="scheduleEnableRead" type="button">讀取啟用資格</button>
-        <pre id="scheduleEnableDetail" class="preview-diagnostics"></pre>
-        <label class="sql-confirm"><input id="scheduleEnableConfirm" type="checkbox" disabled> 已審閱目前設定，並確認所有 Schedule Worker 的更新模式一致；明確同意啟用自動排程</label>
-        <button id="scheduleEnableCommit" type="button" disabled>啟用所審閱排程</button>
-        <p id="scheduleEnableMessage" role="status" aria-live="polite">尚未審閱。</p>
-        <p class="hint">API 必須已設定 SQL 自動更新模式，並核對本機受管理 Schedule Worker 的實際啟動模式；操作前仍須獨立確認所有其他 Worker 均已升級並使用相同設定。本機觀測不代表 Worker 心跳或跨主機一致性。連線參照驗證並非實際 TLS、SQL 權限或 Worker 健康檢查。送出後請重新讀取排程及下次執行時間；不自動重送。啟用快照不永久固定後續更新。</p>
-        <h3>停用或更名所選排程</h3>
-        <p class="hint">停用需要 superuser，僅停止後續自動派工；已建立或執行中的批次不取消。更名需要 db_operator 且排程已停用。週期修改請使用獨立版本草稿。</p>
-        <button id="scheduleMaintainRead" type="button">重新讀取排程狀態</button>
-        <pre id="scheduleMaintainDetail" class="preview-diagnostics"></pre>
-        <label for="scheduleMaintainName">新名稱（僅停用排程）</label>
-        <input id="scheduleMaintainName" maxlength="240" autocomplete="off" disabled>
-        <label class="sql-confirm"><input id="scheduleMaintainConfirm" type="checkbox" disabled> 確認目前狀態及下方適用操作</label>
-        <button id="scheduleMaintainDisable" type="button" disabled>停用未來自動排程</button>
-        <button id="scheduleMaintainRename" type="button" disabled>更名停用排程</button>
-        <p id="scheduleMaintainMessage" role="status" aria-live="polite">尚未讀取。</p>
-        <h3>所選排程執行批次</h3>
-        <button id="scheduleLoadRuns" type="button" disabled>讀取批次狀態</button>
-        <div class="scroll"><table><thead><tr><th>批次 ID</th><th>狀態</th><th>觸發／排程時間</th><th>選取／略過</th><th>成功／失敗</th><th>錯誤分類</th><th>操作</th></tr></thead><tbody id="scheduleRunRows"></tbody></table></div>
-        <div class="pager"><button id="scheduleRunPrev" type="button" disabled>上一頁</button><span id="scheduleRunPage">第 1 頁</span><button id="scheduleRunNext" type="button" disabled>下一頁</button></div>
-        <div id="scheduleBatchDetail" hidden>
-          <h3>所選批次詳細狀態</h3>
-          <pre id="scheduleBatchSummary" class="preview-diagnostics"></pre>
-          <p id="scheduleBatchTriage" class="hint" aria-live="polite"></p>
-          <button id="scheduleItemLoad" type="button" disabled>讀取情報要項執行狀態</button>
-          <div class="scroll"><table><thead><tr><th>要項／版本</th><th>選取狀態</th><th>執行／遠端狀態</th><th>錯誤／期限</th><th>成果證據紀錄</th><th>處置指引（唯讀）</th></tr></thead><tbody id="scheduleItemRows"></tbody></table></div>
-          <div class="pager"><button id="scheduleItemPrev" type="button" disabled>上一頁</button><span id="scheduleItemPage">第 1 頁</span><button id="scheduleItemNext" type="button" disabled>下一頁</button></div>
-          <p class="hint">成果證據紀錄僅代表已保存路徑及有效格式雜湊，不代表檔案仍存在、已驗證或可下載。處置指引只根據已保存狀態分類，不授權任何重送、重置或取消。保留 Schedule、Batch、Run Item 及 Requirement Version ID；請先核對原工作及證據，避免重複產製。</p>
-        </div>
-      </div>
-      <p class="hint">每頁最多 20 筆，不推算總筆數，不自動輪詢。日期保留 API 原始時區表示；詳細版本與批次為分次查詢，不是原子快照。</p>
-    </section>
     </details>
     </div>
     <div id="workspaceRunsPanel" hidden>
+      <details class="panel"><summary>其他任務與跨任務紀錄（進階）</summary>
       <div class="actions"><button id="loadTasks" type="button">重新整理任務</button><span id="message" role="status">尚未查詢。</span></div>
     <section class="panel">
-      <h2>任務</h2>
+      <h2>其他任務（Product）</h2><p>此清單只列任務。SQL 排程與批次請從上方排程清單查看。</p>
       <div class="scroll"><table><thead><tr><th>任務</th><th>類型／狀態</th><th>排程</th><th>下一次執行</th><th>操作</th></tr></thead><tbody id="taskRows"></tbody></table></div>
       <div class="pager"><button id="taskPrev" type="button" disabled>上一頁</button><span id="taskPage">第 1 頁</span><button id="taskNext" type="button" disabled>下一頁</button></div>
     </section>
@@ -468,6 +473,7 @@
       <div class="pager"><button id="itemPrev" type="button" disabled>上一頁</button><span id="itemPage">第 1 頁</span><button id="itemNext" type="button" disabled>下一頁</button></div>
     </section>
     <p class="hint">僅顯示各頁取得的資料，每頁最多 20 筆。若沒有取得資料，不代表底層 SQL／Worker 一定正常；仍須實機驗證。</p>
+    </details>
     </div>
   </main>
 </body>

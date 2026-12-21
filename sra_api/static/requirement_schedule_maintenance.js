@@ -28,7 +28,7 @@
    if(!x||x.schedule_id!==q.id||x.requirement_set_id!==q.set||typeof x.name!=='string'||!x.name||x.name.length>240||
       typeof x.enabled!=='boolean'||!(x.active_version_id===null||idOK(x.active_version_id))||(x.enabled===false&&x.next_run_at!==null))throw Error('state');
    review={token:t,selection:q,row:x};$('scheduleMaintainDetail').textContent=JSON.stringify({schedule_id:q.id,requirement_set_id:q.set,name:x.name,enabled:x.enabled,active_version_id:x.active_version_id,next_run_at:x.next_run_at},null,2);
-   status(x.enabled?'已讀取啟用排程；停用不會取消既有批次。':'已讀取停用排程；可更名。');
+   status(x.name+'｜'+(x.enabled?'已讀取啟用排程；停用不會取消既有批次。':'已讀取停用排程；可更名。'));
   }catch(_){if(current(g,t)){clear();status('無法確認排程狀態。');}}finally{busy=false;controls();}
  }
  async function mutate(rename){
@@ -39,7 +39,14 @@
    if(!current(g,t))return;
    if(!r||r.schedule_id!==x.selection.id||r.requirement_set_id!==x.selection.set||r.name!==(rename?body.new_name:body.expected_name)||
       r.active_version_id!==body.expected_active_version_id||r.enabled!==false||r.next_run_at!==null)throw Error('result');
-   status(rename?'已更名；請重新讀取排程。':'已停用未來自動排程；既有批次未取消，請重新讀取排程。');
+   const saved=await request(base+'/'+encodeURIComponent(x.selection.id),t);
+   if(!current(g,t))return;
+   for(const key of ['schedule_id','requirement_set_id','name','active_version_id','enabled','next_run_at']){
+    if(saved[key]!==r[key])throw Error('changed');
+   }
+   const message=rename?'已更名並核對。':'已停用未來自動排程；既有批次未取消。';
+   status(message);
+   window.dispatchEvent(new CustomEvent('sraf-maintained',{detail:message}));
   }catch(_){if(current(g,t))status('無法確認操作結果；請重新讀取，不自動重送。');}finally{busy=false;controls();}
  }
  for(const id of ['scheduleLoad','schedulePrev','scheduleNext','scheduleRows'])$(id).addEventListener('click',reset);

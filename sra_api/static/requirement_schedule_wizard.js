@@ -33,7 +33,7 @@
     drift:'來源、快照、版本或回讀結果已變更，請重新核對。'
   };
   const controls = {
-    create:['建立停用排程','我已核對要項快照及名稱，同意建立停用排程。'],
+    create:['建立排程草稿','我已核對要項快照及名稱，同意建立排程草稿。'],
     draft:['保存版本草稿','我已核對要項快照、執行設定及共同指令，同意保存草稿。'],
     approve:['核准所審閱版本','我已核對要項快照、草稿及目前使用版本，同意核准；排程仍停用。'],
     enable:['啟用自動排程','我已核對啟用審閱內容及所有排程 Worker 的 SQL 刷新模式，同意啟用。']
@@ -59,12 +59,18 @@
   function details(id, fields) {
     const target = $(id);
     target.replaceChildren();
+    const extra = document.createElement('details');
+    const label = document.createElement('summary');
+    label.textContent = '進階詳情';
+    extra.append(label);
     for (const [key, value] of fields) {
       const dt = document.createElement('dt'), dd = document.createElement('dd');
       dt.textContent = key;
       dd.textContent = String(value ?? '—');
-      target.append(dt, dd);
+      (/版本|schema|SHA|代碼|有效快照|識別碼|UTC/.test(key) ? extra : target).append(dt, dd);
+
     }
+    if (extra.children.length > 1) target.append(extra);
   }
   async function request(ctx, url, body) {
     if (ctx.generation !== generation || ctx.token !== token()) fail('session_changed');
@@ -143,6 +149,7 @@
     const duplicate = action === 'create' && packageView.schedules.some(value => value.name === name);
     const valid = action && !(action === 'create' && (!name || duplicate)) &&
       !(action === 'draft' && !draftConfig());
+    $('backSchedules').disabled = busy;
     $('swRead').disabled = busy || !token();
     $('swSource').disabled = busy || $('swSource').options.length < 2;
     $('swSchedule').disabled = busy || !packageView;
@@ -176,22 +183,27 @@
     $('swPreviewNote').textContent = instruction
       ? '合成預覽尚未執行。後續執行依最新 SQL 刷新結果、要項期限與選取策略決定。'
       : '此為所審閱快照。後續執行依最新 SQL 刷新結果、要項期限與選取策略決定。';
-    const selection = review || latest?.selection;
+    const selection = configuring ? null : review || latest?.selection;
+    const local = value => window.scheduleLocal(value, configuring ? $('swTimezone').value : latest?.timezone);
     const evaluation = selection ? Date.parse(selection.selection_at) : Date.now();
     const deadlineStatus = item => item.expires_at == null ? '未設定，排除循環派工' :
       !Number.isFinite(Date.parse(item.expires_at)) ? '期限無法辨識' :
       Date.parse(item.expires_at) <= evaluation ? '已到期，排除循環派工' : '符合期限';
-    const missing = items.filter(item => item.expires_at == null).length;
-    const expired = items.filter(item => item.expires_at != null && Date.parse(item.expires_at) <= evaluation).length;
-    const eligible = items.filter(item => item.expires_at != null && Date.parse(item.expires_at) > evaluation).length;
+    const missing = selection?.selection_counts.missing_deadline_count ?? items.filter(item => item.expires_at == null).length;
+    const expired = selection?.selection_counts.expired_count ?? items.filter(item => item.expires_at != null && Date.parse(item.expires_at) <= evaluation).length;
+    const eligible = selection?.selection_counts.eligible_count ?? items.filter(item => item.expires_at != null && Date.parse(item.expires_at) > evaluation).length;
     $('swDeadlineCounts').textContent = '符合期限 '+eligible+'｜未設定 '+missing+'｜已到期 '+expired+'｜'+
-      (selection ? '策略選取 '+selection.selection_counts.selected_count+'（'+selection.selection_at+'）' :
+      (selection ? '策略選取 '+selection.selection_counts.selected_count+'（'+local(selection.selection_at)+'）' :
         '以目前時間檢視；選取筆數以伺服器啟用審閱為準。');
     $('swDeadlineCounts').textContent += ' 缺少期限的要項暫不提供例外派工。';
+    if (review && !configuring) $('enableSummary').textContent =
+      '預計執行 ' + local(review.selection_at) + '｜預計產出 ' + review.selection_counts.selected_count +
+      ' 份報告｜' + latest.model + '｜' + policies[latest.run_policy] + '｜' + $('swDeadlineCounts').textContent +
+      ' 執行前會重新讀取 SQL，實際結果可能變動。' + $('swRefresh').textContent;
     $('swItems').replaceChildren();
     for (const item of items.slice(offset, offset + PAGE)) {
       const row = document.createElement('tr');
-      const values = [item.title + '\n' + item.external_item_id + '\n期限：' + (item.expires_at ?? '未設定') + '\n' + deadlineStatus(item),
+      const values = [item.title + '\n' + item.external_item_id + '\n期限：' + (item.expires_at ? local(item.expires_at) : '未設定') + '\n' + deadlineStatus(item),
         item.prompt_content];
       if (instruction) values.push(instruction + '\n\n' + item.prompt_content);
       for (const value of values) {
@@ -217,7 +229,7 @@
       weekly:() => '每週' + recurrence.weekdays.map(day => days[day - 1]).join('、') + ' ' + recurrence.local_time,
       monthly:() => '每月 ' + recurrence.day + ' 日 ' + recurrence.local_time + '（短月份於最後一天執行）',
       interval:() => '固定間隔：' + recurrence.every + ({minutes:' 分鐘',hours:' 小時',days:' 天'}[recurrence.unit]) +
-        '，基準時間 ' + recurrence.anchor_at
+        '，基準時間 ' + window.scheduleLocal(recurrence.anchor_at,value.timezone)
     };
     details(id, [['版本',versionLabel(value)], ['設定 schema',value.config_schema_version],
       ['設定 SHA-256',value.config_sha256], ['模型',value.model], ['時區',value.timezone],
@@ -228,21 +240,21 @@
   function render() {
     $('swPackage').hidden = !packageView;
     $('swScheduleDetails').hidden = !schedule;
-    $('swVersion').hidden = !latest;
+    $('swVersion').hidden = editing || !latest;
     $('swActive').hidden = !active || active === latest;
     $('swEnableReview').hidden = !review;
     if (packageView) {
       const {source, set, items, refresh} = packageView;
-      details('swPackageDetails', [['SQL 來源',source.name + ' ｜ ' + source.source_id],
-        ['要項包',set.name + ' ｜ ' + set.requirement_set_id], ['有效快照',set.active_snapshot_id],
+      details('swPackageDetails', [['SQL 來源',source.name], ['SQL 來源識別碼',source.source_id],
+        ['要項包',set.name], ['要項包識別碼',set.requirement_set_id], ['有效快照',set.active_snapshot_id],
         ['快照要項數',items.length]]);
       $('swRefresh').textContent = refresh.local_sql_refresh_ready
         ? 'SQL 每次執行前刷新：API 設定與本機受管理 Schedule Worker 的啟動模式已核對。'
         : 'SQL 每次執行前刷新：' + (refreshReasons[refresh.reason] || '尚無法確認。');
     }
-    if (schedule) details('swScheduleDetails', [['排程',schedule.name + ' ｜ ' + schedule.schedule_id],
+    if (schedule) details('swScheduleDetails', [['排程',schedule.name], ['排程識別碼',schedule.schedule_id],
       ['狀態',schedule.enabled ? '已啟用' : '停用'], ['目前使用版本',active ? versionLabel(active) : '尚未核准'],
-      ['下次執行（API 時間）',schedule.next_run_at]]);
+      ['下次執行',window.scheduleLocal(schedule.next_run_at,active?.timezone)], ['UTC',schedule.next_run_at]]);
     if (active && active !== latest) versionDetails('swActiveDetails', active);
     if (latest) {
       $('swVersionTitle').textContent = latest.status === 'draft' ? '已保存的版本草稿' : '伺服器保存的版本';
@@ -268,6 +280,7 @@
     $('swActive').open = false;
     $('swItems').replaceChildren();
     $('swSchedule').replaceChildren();
+    $('enableSummary').textContent = $('swDeadlineCounts').textContent = '';
     for (const id of ['swPackageDetails','swScheduleDetails','swActiveDetails','swVersionDetails','swEnableDetails']) $(id).replaceChildren();
     clearReview();
   }
@@ -327,7 +340,7 @@
     const scheduleChooser = $('swSchedule');
     scheduleChooser.replaceChildren(option('', operator() ? '建立新排程' : '選擇既有排程'));
     for (const row of associated) {
-      scheduleChooser.appendChild(option(row.schedule_id, row.name + ' ｜ ' + row.schedule_id + (row.enabled ? '（已啟用）' : '（停用）')));
+      scheduleChooser.appendChild(option(row.schedule_id, row.name + (row.enabled ? '（已啟用）' : '（停用）')));
     }
     const match = pendingName ? associated.filter(row => row.name === pendingName) : [];
     if (match.length > 1) fail('schedule_draft_name_exists');
@@ -364,7 +377,7 @@
     clearReview();
     desiredSchedule = id;
     if (!id) {
-      note(packageView.items.length ? '已讀取有效快照。可選擇既有排程，或建立新的停用排程。' :
+      note(packageView.items.length ? '已讀取有效快照。可選擇既有排程，或建立排程草稿。' :
         '有效快照沒有要項，請先確認來源資料。');
       return;
     }
@@ -395,7 +408,7 @@
     latest = observedLatest;
     active = observedActive;
     if (value.enabled) note('排程已啟用，已從伺服器核對下次執行時間。');
-    else if (!latest) note('已核對停用排程。請設定執行週期及模型。');
+    else if (!latest) note('已核對停用排程。請設定執行週期。');
     else if (latest.activation_blocked_reason) note('已回讀含共同前置指令的草稿。此版本目前無法核准或啟用。');
     else if (!admin()) note('已回讀版本。核准及啟用需要管理員，重新登入後可從此要項包接續。');
     else if (latest.status === 'draft') note('已回讀草稿，請審閱版本內容及要項快照後再核准。');
@@ -483,7 +496,13 @@
     $('swConfirm').checked = false;
     renderControls();
     note(write ? '送出已確認的操作並回讀，請勿重送。' : '從伺服器讀取要項快照與排程…');
-    try { await work(ctx); }
+    try {
+      await work(ctx);
+      if (write && ctx.generation === generation) {
+        note('操作成功，已核對儲存結果。' + $('swStatus').textContent);
+        $('swStatus').scrollIntoView({block:'center'});
+      }
+    }
     catch (error) {
       if (ctx.generation !== generation) return;
       clearPackage();
@@ -502,10 +521,12 @@
     desiredSchedule = pendingName = '';
     const sourceId = $('swSource').value;
     clearPackage();
-    return run(ctx => loadPackage(ctx,{sourceId}));
+    defaults();
+    return run(ctx => loadPackage(ctx,{sourceId,newSchedule:true}));
   });
   $('swSchedule').addEventListener('change', () => {
     pendingName = '';
+    defaults();
     desiredSchedule = $('swSchedule').value;
     const {source, set} = packageView;
     return run(ctx => loadPackage(ctx,{sourceId:source.source_id,setId:set.requirement_set_id,
@@ -513,17 +534,37 @@
   });
   window.addEventListener('sraf-open-schedule-wizard', event => {
     if (busy || !idOK(event.detail?.sourceId)) return;
-    desiredSchedule = pendingName = '';
-    return run(ctx => loadPackage(ctx,event.detail));
+    reset();
+    $('editor').hidden = false;
+    $('manager').hidden = true;
+    desiredSchedule = event.detail.scheduleId || '';
+    return run(ctx => loadPackage(ctx,event.detail)).then(() => {
+      if (event.detail.edit && schedule?.schedule_id === event.detail.scheduleId && !$('swNewVersion').hidden)
+        $('swNewVersion').click();
+    });
   });
+  $('newSchedule').addEventListener('click', () => {
+    if (busy) return;
+    reset();
+    $('editor').hidden = false;
+    $('manager').hidden = true;
+    return run(ctx => loadPackage(ctx,{newSchedule:true}));
+  });
+  $('backSchedules').addEventListener('click', () => $('workspaceSchedules').click());
+  window.addEventListener('sraf-close-editor', reset);
   $('swNewVersion').addEventListener('click', () => {
     if (busy || !operator() || !schedule || schedule.enabled) return;
+    if (!['daily','weekly','monthly'].includes(latest.recurrence.kind)) {
+      note('固定間隔排程需從進階管理修改，以免改變執行週期。');
+      return;
+    }
+    note('已帶入最近保存的設定。修改會另存草稿，核准後才會取代原設定，歷史執行紀錄會保留。');
     $('swModel').value = latest.model;
     $('swTimezone').value = latest.timezone;
     $('swPolicy').value = latest.run_policy;
     $('swInstruction').value = latest.common_instruction ?? '';
     const recurrence = latest.recurrence;
-    $('swKind').value = ['daily','weekly','monthly'].includes(recurrence.kind) ? recurrence.kind : 'daily';
+    $('swKind').value = recurrence.kind;
     $('swTime').value = recurrence.local_time ?? '08:00';
     $('swMonthDay').value = recurrence.day ?? '1';
     for (const input of $('swWeekly').querySelectorAll('input')) input.checked = recurrence.weekdays?.includes(Number(input.value)) ?? false;
@@ -543,16 +584,19 @@
   });
   $('swPrev').addEventListener('click', () => { offset -= PAGE; renderItems(); });
   $('swNext').addEventListener('click', () => { offset += PAGE; renderItems(); });
+  function defaults() {
+    for (const [id,value] of [['swName',''],['swModel','SRA-Structured Retrieval Agent'],['swTimezone','Asia/Taipei'],
+      ['swKind','daily'],['swTime','08:00'],['swMonthDay','1'],['swPolicy','all_active'],['swInstruction','']]) {
+      $(id).value = value;
+    }
+    for (const input of $('swWeekly').querySelectorAll('input')) input.checked = false;
+  }
   function reset() {
     generation++;
     desiredSchedule = pendingName = '';
     clearPackage();
     $('swSource').replaceChildren(option('','請先讀取要項包'));
-    for (const [id,value] of [['swName',''],['swModel',''],['swTimezone','Asia/Taipei'],
-      ['swKind','daily'],['swTime','08:00'],['swMonthDay','1'],['swPolicy','all_active'],['swInstruction','']]) {
-      $(id).value = value;
-    }
-    for (const input of $('swWeekly').querySelectorAll('input')) input.checked = false;
+    defaults();
     note(token() ? '請讀取要項包及排程。' : '請先登入 SRAF。');
     render();
   }

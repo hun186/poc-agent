@@ -8,6 +8,8 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from api.security.principal import optional_principal
+from api.security.scopes import REPORT_JOB_DOWNLOAD
 from api.routers.editor_dependencies import authorize_role, current_user, require_db_operator, require_superuser
 from api.services.auth_store import ROLE_DB_OPERATOR, ROLE_SUPERUSER, AuthUser
 from requirement_scheduler.models import (
@@ -113,6 +115,8 @@ def _error(exc: Exception) -> HTTPException:
 
 @router.get("/v1/requirement-schedules")
 def list_schedules(
+    overview: bool = False,
+    search: str = Query(default="", max_length=240),
     enabled: bool | None = None,
     requirement_set_id: str | None = Query(default=None, max_length=64),
     limit: int = Query(default=50, ge=1, le=100),
@@ -120,7 +124,10 @@ def list_schedules(
     service=Depends(schedule_service), user: AuthUser = Depends(current_user),
 ):
     try:
-        items = service.store.list_schedules(enabled=enabled, requirement_set_id=requirement_set_id, limit=limit, offset=offset)
+        options = {"overview": True, "search": search.strip()} if overview else {}
+        items = service.store.list_schedules(
+            enabled=enabled, requirement_set_id=requirement_set_id, limit=limit, offset=offset, **options
+        )
         return {"items": items, "limit": limit, "offset": offset}
     except Exception as exc: raise _error(exc) from exc
 
@@ -359,6 +366,7 @@ _RUN_MONITOR_FIELDS = (
     "created_at", "materialized_at", "handoff_started_at", "handed_off_at", "reconciled_at", "completed_at",
 )
 _ITEM_MONITOR_FIELDS = (
+    "title", "external_item_id",
     "run_item_id", "requirement_id", "requirement_version_id", "requirement_version_number",
     "source_order", "selection_status", "selection_reason", "execution_state",
     "remote_job_state", "error_code", "expired_at_selection", "expired_before_handoff",
@@ -445,7 +453,8 @@ def get_run_monitor_summary(schedule_id: str, batch_run_id: str,
 
 
 @router.get("/v1/requirement-schedules/{schedule_id}/runs/{batch_run_id}/items")
-def list_run_monitor_items(schedule_id: str, batch_run_id: str,
+def list_run_monitor_items(schedule_id: str, batch_run_id: str, request: Request,
+                           principal=Depends(optional_principal),
                            limit: int=Query(default=20, ge=1, le=100), offset: int=Query(default=0, ge=0),
                            service=Depends(schedule_service), user: AuthUser = Depends(current_user)):
     try:
@@ -464,6 +473,8 @@ def list_run_monitor_items(schedule_id: str, batch_run_id: str,
                 and len(digest) == 64 and all(ch in "0123456789abcdef" for ch in digest)
             )
             item["operator_triage"] = _operator_item_triage(item)
+            if item["operator_triage"] == "artifact_recorded":
+                item["word_job_id"] = _downloadable_job(request, principal, row.get("remote_job_id"))
             items.append(item)
         return {"schedule_id": schedule_id, "batch_run_id": batch_run_id,
                 "items": items, "limit": limit, "offset": offset}
@@ -471,3 +482,18 @@ def list_run_monitor_items(schedule_id: str, batch_run_id: str,
         raise HTTPException(404, detail={"code": "batch_run_not_found"}) from None
     except Exception:
         raise HTTPException(500, detail={"code": "persistence_error"}) from None
+
+
+def _downloadable_job(request, principal, job_id):
+    # This hint never confers access. The existing Word route checks again at download.
+    if not job_id or not principal or REPORT_JOB_DOWNLOAD not in principal.scopes:
+        return None
+    try:
+        from api.routers.report_jobs import _authorized
+        job = request.app.state.report_job_store.get(job_id)
+        if job and job.job_id == job_id and job.status == "completed" and _authorized(job, principal):
+            return job_id
+    except Exception:
+        # An unavailable report store must not hide schedule history.
+        return None
+    return None
