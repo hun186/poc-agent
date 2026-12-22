@@ -2413,11 +2413,49 @@ class ScheduleStore:
         except Exception as exc: raise _safe_error(exc) from exc
         finally: connection.close()
 
-    def list_schedules(self, *, enabled: bool | None = None, requirement_set_id: str | None = None, limit: int = 50, offset: int = 0):
+    def list_schedules(self, *, overview: bool = False, search: str = "", enabled: bool | None = None, requirement_set_id: str | None = None, limit: int = 50, offset: int = 0):
         limit = max(1, min(int(limit), 100)); offset = max(0, int(offset)); where=[]; params=[]
         if enabled is not None: where.append("enabled=?"); params.append(enabled)
         if requirement_set_id is not None: where.append("requirement_set_id=?"); params.append(requirement_set_id)
+        if overview and search:
+            where.append(
+                "(CHARINDEX(?,name)>0 OR requirement_set_id IN "
+                f"(SELECT requirement_set_id FROM [{self.requirement_schema}].[requirement_sets] "
+                "WHERE CHARINDEX(?,name)>0))"
+            )
+            params.extend((search, search))
         clause = " WHERE " + " AND ".join(where) if where else ""
+        if overview:
+            req = f"[{self.requirement_schema}]"
+            rows = self._query(
+                f"SELECT s.*,rs.name AS package_name,src.source_id,src.source_type,"
+                f"CASE WHEN EXISTS (SELECT 1 FROM {self.t}.[requirement_product_tasks] t "
+                "WHERE t.schedule_id=s.schedule_id) THEN 1 ELSE 0 END AS product_owned,"
+                f"CASE WHEN EXISTS (SELECT 1 FROM {self.t}.[requirement_batch_runs] live "
+                "WHERE live.schedule_id=s.schedule_id AND live.state IN ('running','handoff_pending')) "
+                "THEN 1 ELSE 0 END AS in_progress,"
+                "v.timezone,v.recurrence_json,v.run_policy,v.model,v.config_sha256,d.status AS latest_status,b.state AS last_state "
+                f"FROM (SELECT created_at,schedule_id,name,requirement_set_id,enabled,active_version_id,next_run_at "
+                f"FROM {self.t}.[requirement_schedules]{clause} ORDER BY created_at,schedule_id "
+                "OFFSET ? ROWS FETCH NEXT ? ROWS ONLY) s "
+                f"LEFT JOIN {req}.[requirement_sets] rs ON rs.requirement_set_id=s.requirement_set_id "
+                f"LEFT JOIN {req}.[requirement_sources] src ON src.source_id=rs.source_id "
+                f"OUTER APPLY (SELECT TOP 1 schedule_version_id,status FROM {self.t}.[requirement_schedule_versions] "
+                "WHERE schedule_id=s.schedule_id ORDER BY version_number DESC) d "
+                f"LEFT JOIN {self.t}.[requirement_schedule_versions] v ON v.schedule_id=s.schedule_id "
+                "AND v.schedule_version_id=COALESCE(s.active_version_id,d.schedule_version_id) "
+                f"OUTER APPLY (SELECT TOP 1 state FROM {self.t}.[requirement_batch_runs] "
+                "WHERE schedule_id=s.schedule_id ORDER BY created_at DESC,batch_run_id) b "
+                "ORDER BY s.created_at,s.schedule_id", *params, offset, limit,
+            )
+            for row in rows:
+                try:
+                    config = [row.pop(k) for k in ("recurrence_json", "run_policy", "model", "config_sha256")]
+                    row["recurrence"] = (self._validate_persisted_config(row["timezone"], *config)
+                                         .recurrence.as_dict() if config[0] else None)
+                except ValueError:
+                    row["recurrence"] = None
+            return rows
         return self._query(f"SELECT schedule_id,name,requirement_set_id,enabled,active_version_id,next_run_at,created_by,created_at,updated_by,updated_at FROM {self.t}.[requirement_schedules]{clause} ORDER BY created_at,schedule_id OFFSET ? ROWS FETCH NEXT ? ROWS ONLY", *params, offset, limit)
     def get_schedule(self, schedule_id: str):
         rows = self._query(f"SELECT schedule_id,name,requirement_set_id,enabled,active_version_id,next_run_at,created_by,created_at,updated_by,updated_at FROM {self.t}.[requirement_schedules] WHERE schedule_id=?", schedule_id)
@@ -4014,9 +4052,12 @@ class ScheduleStore:
             f"i.error_code,i.expired_at_selection,i.expired_before_handoff,"
             f"i.deadline_elapsed_during_execution,i.artifact_relative_path,"
             f"i.artifact_sha256,i.handoff_started_at,i.dispatched_at,"
-            f"i.remote_completed_at,i.artifact_reconciled_at,i.completed_at "
+            f"i.remote_completed_at,i.artifact_reconciled_at,i.completed_at,v.title,q.external_item_id "
             f"FROM {self.t}.[requirement_batch_run_items] i "
             f"JOIN {self.t}.[requirement_batch_runs] r ON r.batch_run_id=i.batch_run_id "
+            f"LEFT JOIN [{self.requirement_schema}].[requirement_versions] v "
+            "ON v.requirement_version_id=i.requirement_version_id AND v.requirement_id=i.requirement_id "
+            f"LEFT JOIN [{self.requirement_schema}].[requirements] q ON q.requirement_id=i.requirement_id "
             f"WHERE r.schedule_id=? AND r.batch_run_id=? "
             f"ORDER BY i.source_order,i.run_item_id "
             f"OFFSET ? ROWS FETCH NEXT ? ROWS ONLY",

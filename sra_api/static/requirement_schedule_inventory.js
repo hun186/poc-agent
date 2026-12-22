@@ -6,8 +6,92 @@
   const safeId = x => typeof x === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(x);
   const shaOK = x => typeof x === 'string' && /^[a-f0-9]{64}$/.test(x);
   const token = () => $('authToken').value.trim();
-  const filters = () => ({enabled: $('scheduleFilterEnabled').value, set: $('scheduleFilterSet').value.trim()});
+  const filters = () => ({search: $('scheduleSearch').value.trim(),enabled: $('scheduleFilterEnabled').value, set: $('scheduleFilterSet').value.trim()});
   const text = x => x === null || x === undefined || x === '' ? '—' : String(x);
+  const local = window.scheduleLocal = (value, zone) => {
+    if (!value) return '—';
+    try {
+      return new Intl.DateTimeFormat('sv-SE', {timeZone:zone || 'Asia/Taipei',year:'numeric',
+        month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
+        .format(new Date(value)) + '（' + (zone || 'Asia/Taipei') + '）';
+    } catch { return '時間或時區無法辨識'; }
+  };
+  const state = window.scheduleState = key => ({
+    completed:'已完成',completed_with_failures:'部分失敗',failed:'失敗',running:'執行中',
+    recovery_required:'需人工確認',blocked_no_snapshot:'缺少要項資料',handoff_pending:'等待派工',
+    pending:'等待中',submitting:'送出中',reconciling:'核對成果中',expired:'已到期',
+    scheduled:'自動排程',manual:'手動',selected:'已選取',skipped:'略過',not_selected:'未執行',
+    all_active:'所有有效要項',changed_only:'僅變更',new_or_changed:'新增或變更',
+    unchanged_since_success:'上次成功後未變更',unchanged_since_seen:'上次檢視後未變更',
+    missing_deadline:'未設定期限',expired_at_selection:'選取時已到期',no_selectable_items:'沒有符合要項',
+    cancelled:'已取消',queued:'已排隊',succeeded:'成功',active:'使用中',disabled:'已停用',
+    draft:'草稿',approved:'已核准',enabled:'已啟用',one_time:'單次',once:'單次',recurring:'循環'
+  })[key] || (key ? '待確認（見進階詳情）' : '—');
+  function cadence(row) {
+    const r = row.recurrence;
+    if (!r) return '未設定或無法確認';
+    const prefix = {daily:'每日',weekly:'每週' + r.weekdays?.map(n=>' 一二三四五六日'[n]).join('、'),
+      monthly:'每月 ' + r.day + ' 日'}[r.kind];
+    return (prefix ? prefix + ' ' + r.local_time : '固定間隔') + '（' + row.timezone + '）';
+  }
+  function button(cell,label,action) {
+    const b = document.createElement('button');
+    if (label === '停用') b.className = 'stop';
+    b.type = 'button'; b.textContent = label;
+    b.addEventListener('click',action);
+    cell.appendChild(b);
+  }
+  function actions(cell,row) {
+    button(cell,'查看執行紀錄',async () => {
+      await openSchedule(row);
+      if (ready() && selected?.schedule_id === row.schedule_id) {
+        await loadRuns();
+        if (ready() && runs.length) await showBatch(runs[0]);
+      }
+    });
+    if ($('workspaceSchedulesPanel').hidden || row.product_owned || row.source_type !== 'sql_query' || !safeId(row.source_id)) return;
+    const role = $('authToken').dataset.role;
+    if (row.enabled && role === 'superuser') button(cell,'停用',async () => {
+      await openSchedule(row);
+      if (!ready() || selected?.schedule_id !== row.schedule_id) return;
+      $('maintenance').open = true;
+      $('scheduleMaintainRead').click();
+    });
+    if (row.enabled || !['superuser','db_operator'].includes(role)) return;
+    const edit = editing => {
+      if (!ready() || !rows.includes(row)) return;
+      window.dispatchEvent(new CustomEvent('sraf-open-schedule-wizard',{detail:{
+        sourceId:row.source_id,setId:row.requirement_set_id,scheduleId:row.schedule_id,edit:editing
+      }}));
+    };
+    button(cell,'編輯',()=>edit(true));
+    if (role === 'superuser' && row.latest_status)
+      button(cell,row.latest_status === 'draft' ? '審閱草稿' : '啟用',()=>edit(false));
+  }
+  async function showBatch(row) {
+    await openBatch(row);
+    if (ready() && batch?.batch_run_id === row.batch_run_id) await loadItems();
+  }
+  async function download(item) {
+    if (!ready() || !items.includes(item) || !safeId(item.word_job_id)) return;
+    const t = auth, g = generation;
+    status('正在確認下載權限…');
+    try {
+      const response = await fetch('/v1/report/jobs/' + encodeURIComponent(item.word_job_id) + '/word',{headers:{Authorization:'Bearer '+t},
+        credentials:'omit',cache:'no-store',redirect:'error'});
+      if (!response.ok || !response.headers.get('content-type')?.includes('wordprocessingml.document'))
+        throw Error(String(response.status));
+      const blob = await response.blob();
+      if (!current(g,t)) return;
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob); link.download = (item.external_item_id || '報告') + '.docx';
+      link.click(); setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+      status('已送出 Word 下載，未比對原始檔案雜湊。');
+    } catch (error) {
+      if (current(g,t)) status(['401','403','404'].includes(error.message) ?
+        '目前帳號沒有下載權限或找不到報告。' : '文件尚未就緒或下載失敗。');
+    }
+  }
   const triageMessages = new Map([
     ['deadline_review','核對要項期限；不可沿用已到期工作直接重送。'],
     ['policy_skip','依既有選取策略略過，不是失敗。'],
@@ -32,7 +116,13 @@
   const current = (g, t) => g === generation && t === token();
   const versionId = () => $('scheduleVersion').value;
   const selectedVersion = () => versions.find(x => x.schedule_version_id === versionId());
+  let reloadPending = false;
   function controls() {
+    if (!busy && reloadPending) {
+      reloadPending = false;
+      return loadSchedules();
+    }
+    for (const control of $('manager').querySelectorAll?.('tbody button') || []) control.disabled = busy;
     $('scheduleLoad').disabled = busy;
     $('schedulePrev').disabled = !ready() || offset === 0;
     $('scheduleNext').disabled = !ready() || rows.length < LIMIT;
@@ -45,7 +135,7 @@
     $('scheduleItemNext').disabled = !ready() || !batch || !itemLoaded || items.length < LIMIT;
   }
   function clearItems() {
-    itemOffset = 0; items = []; itemLoaded = false;
+    $('itemTechnical').textContent = ''; itemOffset = 0; items = []; itemLoaded = false;
     $('scheduleItemRows').replaceChildren(); $('scheduleItemPage').textContent = '第 1 頁';
   }
   function clearBatch() {
@@ -66,6 +156,7 @@
   }
   function reset() {
     generation++; auth = null; filter = null; offset = 0; rows = [];
+    $('selectedTitle').textContent = $('batchResult').textContent = '';
     $('scheduleRows').replaceChildren(); $('schedulePage').textContent = '第 1 頁';
     clearDetail(); controls(); status('驗證或篩選已變更，請重新讀取。');
   }
@@ -96,8 +187,13 @@
       if (onSelect) {
         const td = document.createElement('td'), button = document.createElement('button');
         button.type = 'button'; button.textContent = '查看';
-        button.addEventListener('click', () => onSelect(row)); td.appendChild(button); tr.appendChild(td);
+        button.addEventListener('click', () => onSelect(row)); td.appendChild(button);
+        if (id === 'scheduleRows') actions(td,row);
+        tr.appendChild(td);
       }
+      if (id === 'scheduleItemRows' && row.operator_triage === 'artifact_recorded' && safeId(row.word_job_id))
+        button(tr.children[4],'下載 Word',()=>download(row));
+      if (id === 'scheduleRows') tr.className = row.enabled ? 'enabled' : 'inactive';
       target.appendChild(tr);
     }
   }
@@ -109,13 +205,14 @@
     if (busy) return;
     const t = token(), q = filters();
     if (!t || !['', 'true', 'false'].includes(q.enabled) || (q.set && !safeId(q.set))) {
-      reset(); status('請輸入有效 Token 及 Set ID。'); return;
+      reset(); status('請先登入並確認篩選條件。'); return;
     }
     const g = ++generation;
     auth = null; filter = null; rows = []; clearDetail(); $('scheduleRows').replaceChildren();
     busy = true; controls(); status('讀取排程中…');
     try {
-      let url = base + '?limit=' + LIMIT + '&offset=' + nextOffset;
+      let url = base + '?overview=true&limit=' + LIMIT + '&offset=' + nextOffset;
+      if (q.search) url += '&search=' + encodeURIComponent(q.search);
       if (q.enabled) url += '&enabled=' + q.enabled;
       if (q.set) url += '&requirement_set_id=' + encodeURIComponent(q.set);
       const r = await request(url, t);
@@ -124,11 +221,16 @@
       if (list.some(x => !safeId(x.requirement_set_id) || typeof x.enabled !== 'boolean' ||
           (q.enabled && x.enabled !== (q.enabled === 'true')) || (q.set && x.requirement_set_id !== q.set))) throw new Error('invalid_scope');
       auth = t; filter = q; offset = nextOffset; rows = list;
-      table('scheduleRows', rows, [x => text(x.name) + ' / ' + x.schedule_id, x => x.requirement_set_id,
-        x => x.enabled ? '已啟用' : '停用', x => x.active_version_id, x => x.next_run_at], openSchedule);
+      table('scheduleRows', rows, [x => x.name, x => (x.package_name || '未知') +
+        (x.product_owned ? '（任務）' : x.source_type === 'sql_query' ? '（SQL）' : x.source_type === 'manual_upload' ? '（檔案）' : '（來源未知）'),
+        x => x.enabled ? '已啟用' : x.latest_status === 'draft' ? '待核准' :
+          x.active_version_id ? '未啟用／停用（歷史未確認）' : '草稿',
+        cadence, x => local(x.next_run_at,x.timezone), x => (x.last_state ? state(x.last_state) : '尚無批次') + (x.in_progress ? '・仍有批次進行中' : '')], openSchedule);
       $('schedulePage').textContent = '第 ' + (offset/LIMIT + 1) + ' 頁';
-      status('排程清單已讀取；尚未驗證 Worker 或實際執行能力。');
-    } catch (_) { if (current(g,t)) status('無法讀取排程清單，未執行寫入。'); }
+      status(rows.length ? '已讀取排程。最近批次僅顯示最後一次執行狀態。' :
+        offset ? '本頁沒有排程，請回上一頁。' : q.enabled === 'true' ? '此範圍沒有已啟用排程。' : '此範圍尚無排程。');
+    } catch (error) { if (current(g,t)) status(/http_40[13]/.test(error.message) ?
+      '請登入或確認排程查閱權限。' : '無法讀取排程清單，未執行寫入。'); }
     finally { busy = false; controls(); }
   }
   async function openSchedule(row) {
@@ -143,6 +245,8 @@
           r.versions.some(v => !v || !safeId(v.schedule_version_id) ||
             !Number.isSafeInteger(v.version_number) || v.version_number < 1 || !shaOK(v.config_sha256)) ||
           new Set(r.versions.map(v => v.schedule_version_id)).size !== r.versions.length) throw new Error('invalid_detail');
+      $('selectedTitle').textContent = r.name + (r.enabled ? '・已啟用，修改前請先停用' : '・目前未啟用');
+      $('scheduleTechnical').open = $('maintenance').open = false;
       selected = r; versions = r.versions;
       $('scheduleMetadata').textContent = JSON.stringify(scheduleFields(r), null, 2);
       for (const v of versions) {
@@ -151,7 +255,7 @@
           (v.schedule_version_id === r.active_version_id ? '（Active）' : '');
         $('scheduleVersion').appendChild(option);
       }
-      $('scheduleDetails').hidden = false; status('排程詳細已讀取；可另行查看實際版本與批次。');
+      $('scheduleDetails').hidden = false; status('排程詳細已讀取。'); $('selectedTitle').scrollIntoView?.();
     } catch (_) { if (current(g,t)) {clearDetail(); status('無法確認排程詳細，請重新讀取。');} }
     finally { busy = false; controls(); }
   }
@@ -173,6 +277,7 @@
     } catch (_) { if (current(g,t)) status('版本已變更或無法讀取，請重新查看排程詳細。'); }
     finally { busy = false; controls(); }
   }
+  const zone = run => versions.find(v=>v.schedule_version_id === run.schedule_version_id)?.timezone;
   async function loadRuns(nextOffset = 0) {
     if (!ready() || !selected) return;
     const id = selected.schedule_id, t = auth, g = ++generation;
@@ -183,10 +288,10 @@
       const list = pageItems(r, nextOffset, 'batch_run_id');
       if (list.some(x => x.schedule_id !== id)) throw new Error('invalid_scope');
       runs = list; runOffset = nextOffset; runLoaded = true;
-      table('scheduleRunRows', runs, [x => x.batch_run_id, x => x.state,
-        x => text(x.trigger_type) + ' / ' + text(x.scheduled_for),
+      table('scheduleRunRows', runs, [x => local(x.created_at,zone(x)), x => state(x.state),
+        x => state(x.trigger_type) + ' / ' + local(x.scheduled_for,zone(x)),
         x => text(x.selected_count) + ' / ' + text(x.skipped_count),
-        x => text(x.success_count) + ' / ' + text(x.failure_count), x => x.error_code], openBatch);
+        x => text(x.success_count) + ' / ' + text(x.failure_count), x => state(x.error_code)], showBatch);
       $('scheduleRunPage').textContent = '第 ' + (runOffset/LIMIT + 1) + ' 頁';
       status('批次狀態已讀取；僅代表 API 回報。');
     } catch (_) { if (current(g,t)) status('無法讀取所選排程批次。'); }
@@ -201,6 +306,8 @@
       if (!current(g,t) || !selected || selected.schedule_id !== id) return;
       if (!x || x.schedule_id !== id || x.batch_run_id !== bid || typeof x.state !== 'string') throw new Error('scope');
       batch = x;
+      $('batchResult').textContent = state(x.state) + '｜完成時間 ' + local(x.completed_at,zone(x)) +
+        '｜成功 ' + text(x.success_count) + '｜略過 ' + text(x.skipped_count) + '｜失敗 ' + text(x.failure_count);
       const fields = ['batch_run_id','schedule_id','schedule_version_id','snapshot_id','trigger_type','scheduled_for','state',
         'eligible_count','missing_deadline_count','expired_count','selected_count','skipped_count','success_count','failure_count','error_code','deadline_elapsed_during_execution',
         'created_at','materialized_at','handoff_started_at','handed_off_at','reconciled_at','completed_at'];
@@ -221,16 +328,34 @@
       const list = pageItems(x,nextOffset,'run_item_id');
       if (list.some(v => !safeId(v.requirement_id) || !safeId(v.requirement_version_id) || typeof v.artifact_evidence_recorded !== 'boolean')) throw new Error('item');
       items = list; itemOffset = nextOffset; itemLoaded = true;
-      table('scheduleItemRows',items,[v => v.run_item_id + ' / ' + v.requirement_id + ' / ' + text(v.requirement_version_number) + ' / ' + v.requirement_version_id,
-        v => text(v.selection_status) + ' / ' + ({missing_deadline:'未設定期限',expired_at_selection:'選取時已到期'}[v.selection_reason] || text(v.selection_reason)),
-        v => text(v.execution_state) + ' / ' + text(v.remote_job_state),
-        v => text(v.error_code) + (v.expired_at_selection===true?' / 選取時到期':'') + (v.expired_before_handoff===true?' / 派工前到期':'') + (v.deadline_elapsed_during_execution===true?' / 執行中到期':''),
-        v => v.artifact_evidence_recorded?'有紀錄（未驗檔）':'無紀錄', v => triageText(v.operator_triage)]);
+      $('itemTechnical').textContent = JSON.stringify(items,null,2);
+      table('scheduleItemRows',items,[v => [v.title,v.external_item_id].filter(Boolean).join(' ／ ') || '名稱未提供',
+        v => state(v.selection_status) + ' / ' + state(v.selection_reason),
+        v => state(v.execution_state) + ' / ' + state(v.remote_job_state),
+        v => state(v.error_code) + (v.expired_at_selection?' / 選取時到期':'') + (v.expired_before_handoff?' / 派工前到期':'') + (v.deadline_elapsed_during_execution?' / 執行中到期':''),
+        v => v.artifact_evidence_recorded?'有紀錄（未驗檔）' + (safeId(v.word_job_id)?'':'，權限或文件狀態未確認'):v.selection_status==='skipped'?'未產製':'尚無成果紀錄', v => triageText(v.operator_triage)]);
       $('scheduleItemPage').textContent = '第 ' + (itemOffset/LIMIT+1) + ' 頁';
       status('已讀取要項狀態，未執行復原或重送。');
     } catch (_) { if (current(g,t)) status('無法讀取此批次要項。'); }
     finally {busy = false; controls();}
   }
+  for (const tab of ['workspaceSchedules','workspaceRuns']) $(tab).addEventListener('click', () => {
+    const history = tab === 'workspaceRuns';
+    $(tab+'Panel').prepend($('manager'));
+    $('manager').hidden = false;
+    $('scheduleFilterSet').dispatchEvent?.(new Event('input'));
+    $('editor').hidden = true;
+    $('newSchedule').hidden = history || !['db_operator','superuser'].includes($('authToken').dataset.role);
+    $('scheduleSearch').value = $('scheduleFilterEnabled').value = $('scheduleFilterSet').value = '';
+    window.dispatchEvent(new CustomEvent('sraf-close-editor'));
+    reset();
+    if (busy) reloadPending = true; else loadSchedules();
+  });
+  window.addEventListener('sraf-maintained',async event=>{
+    const t = token();
+    await loadSchedules();
+    if (ready() && t === auth) status(event.detail);
+  });
   $('scheduleItemLoad').addEventListener('click', () => loadItems());
   $('scheduleItemPrev').addEventListener('click', () => {if (ready() && batch && itemLoaded && itemOffset>0) return loadItems(itemOffset-LIMIT);});
   $('scheduleItemNext').addEventListener('click', () => {if (ready() && batch && itemLoaded && items.length===LIMIT) return loadItems(itemOffset+LIMIT);});
@@ -242,6 +367,8 @@
   $('scheduleLoadRuns').addEventListener('click', () => loadRuns());
   $('scheduleRunPrev').addEventListener('click', () => { if (ready() && runLoaded && runOffset > 0) return loadRuns(runOffset-LIMIT); });
   $('scheduleRunNext').addEventListener('click', () => { if (ready() && runLoaded && runs.length === LIMIT) return loadRuns(runOffset+LIMIT); });
+  $('scheduleSearch').addEventListener('input',reset);
+  $('scheduleSearch').addEventListener('keydown',event=>{if(event.key==='Enter' && !event.isComposing) loadSchedules();});
   $('scheduleFilterEnabled').addEventListener('change', reset);
   $('scheduleFilterSet').addEventListener('input', reset);
   $('authToken').addEventListener('input', reset); window.addEventListener('pagehide', reset);

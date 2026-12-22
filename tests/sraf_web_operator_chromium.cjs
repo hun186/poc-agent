@@ -149,6 +149,18 @@ async function main() {
         local_sql_refresh_ready:refreshReady,reason:refreshReady ? null : 'schedule_refresh_worker_unverified'
       });
       if (routePath===schedules && method==='GET') {
+        if (url.searchParams.has('overview')) {
+          const search = url.searchParams.get('search');
+          const offset = Number(url.searchParams.get('offset'));
+          const list = schedule ? [{...schedule,source_id:'sql',package_name:'已匯入要項包',
+            source_type:'sql_query',timezone:'Asia/Taipei',latest_status:'draft',in_progress:1,
+            recurrence:schedule.versions.at(-1)?.recurrence,last_state:'completed'}] : [];
+          if (search==='同名') for (let i=0;i<21;i++)
+            list.push({schedule_id:'same'+i,requirement_set_id:'set'+i,name:'同名',enabled:false});
+          const matches = list.filter(row=>(!search || row.name.includes(search)) &&
+            (!url.searchParams.has('enabled') || String(row.enabled)===url.searchParams.get('enabled')));
+          return respond({items:matches.slice(offset,offset+20),limit:20,offset});
+        }
         assert.equal(url.searchParams.get('requirement_set_id'),'imported_set');
         return respond({items:schedule ? [schedule] : [],limit:Number(url.searchParams.get('limit')),
           offset:Number(url.searchParams.get('offset'))});
@@ -213,12 +225,26 @@ async function main() {
         schedule.next_run_at = '2027-01-31T01:30:00Z';
         return respond({...review,enabled:true,next_run_at:schedule.next_run_at});
       }
+      const batch = {schedule_id:'nightly',batch_run_id:'b',schedule_version_id:'version-3',
+        created_at:'2027-01-31T18:30:00Z',state:'completed',success_count:1,skipped_count:2,failure_count:0};
+      if (routePath===schedulePath+'/runs') return respond({items:[batch],limit:20,offset:0});
+      if (routePath===schedulePath+'/runs/b/summary') return respond(batch);
+      if (routePath===schedulePath+'/runs/b/items') return respond({...batch,limit:20,offset:0,
+        items:['all_active','expired_at_selection','missing_deadline'].map((reason,i)=>({
+          run_item_id:'i'+i,requirement_id:'r'+i,requirement_version_id:'v'+i,title:'測試要項'+i,external_item_id:'FIX-'+i,
+          execution_state:i?'not_selected':'completed',selection_reason:reason,selection_status:i?'skipped':'selected',
+          artifact_evidence_recorded:!i,word_job_id:i?null:'fixture',operator_triage:i?'deadline_review':'artifact_recorded'}))});
+      if (routePath==='/v1/report/jobs/fixture/word') return reject('denied',403);
+      if (routePath===schedulePath+'/disable-reviewed' && method==='POST') {
+        schedule.enabled=false; schedule.next_run_at=null; return respond(schedule);
+      }
       throw new Error('Unexpected fixture request ' + method + ' ' + routePath);
     });
 
     const page = await context.newPage();
     const errors = [];
-    page.on('pageerror',error=>errors.push(error.message));
+    page.on('pageerror',error=>{console.error(error);errors.push(error.message);});
+    page.setDefaultTimeout(6000);
     page.on('dialog',dialog=>dialog.accept());
     const element = id => page.locator('#'+id);
     const text = (id, pattern) => page.waitForFunction(([id, pattern]) =>
@@ -293,13 +319,13 @@ async function main() {
     await shot('04-import-complete.png');
     await element('sqlWizardOpenSchedules').click();
     await element('workspaceSchedulesPanel').waitFor();
-    await text('swPackageDetails',/已匯入要項包.*有效快照.*imported.*快照要項數2/);
+    await text('swPackageDetails',/已匯入要項包.*快照要項數2.*有效快照.*imported/);
     assert.equal(await element('swSource').inputValue(),'sql');
     await element('swContent').locator('summary').click();
     await text('swItems',/保留的 SQL 原文/);
     await shot('05-schedule-package-review.png');
     await element('swName').fill('每週情報排程');
-    await commit(/建立停用排程/);
+    await commit(/建立排程草稿/);
     await text('swStatus',/不自動重送/);
     assert.equal(writeCount(),1);
     assert.equal(await element('swCommit').isDisabled(),true);
@@ -308,7 +334,7 @@ async function main() {
     await text('swScheduleDetails',/每週情報排程.*停用.*尚未核准/);
     assert.equal(await element('swSchedule').inputValue(),'nightly');
     assert.equal(writeCount(),1);
-    await element('swModel').fill('fixture-model');
+    assert.equal(await element('swModel').inputValue(),'SRA-Structured Retrieval Agent');
     await element('swKind').selectOption('weekly');
     await element('swWeekly').locator('input[value="1"]').check();
     await element('swWeekly').locator('input[value="5"]').check();
@@ -373,8 +399,9 @@ async function main() {
     await element('sqlWizardInspect').click();
     await text('sqlWizardStatus',/權限不足/);
     assert.equal(await element('sqlWizardNext').isDisabled(),true);
-    await element('workspaceSchedules').click();
-    await element('swRead').click();
+    await element('workspaceSources').click();
+    await element('sourceBrowserSelect').selectOption('sql');
+    await element('sourceBrowserScheduleWizard').click();
     await text('swBlocked',/僅能保存草稿/);
     assert.equal(await element('swAction').isHidden(),true);
     assert.equal(await element('swNewVersion').isHidden(),true);
@@ -429,7 +456,7 @@ async function main() {
     await text('swStatus',/讀取伺服器啟用審閱/);
     await commit(/啟用自動排程/);
     await text('swStatus',/已啟用.*下次執行時間/);
-    await text('swScheduleDetails',/2027-01-31T01:30:00Z/);
+    await text('swScheduleDetails',/2027-01-31 09:30/);
     assert.equal(schedule.enabled,true);
     assert.equal(writeCount(),8);
     assert.equal(schedule.versions[0].common_instruction,instruction);
@@ -439,11 +466,48 @@ async function main() {
     await element('swRead').click();
     await text('swVersionDetails',new RegExp(newerDraft.schedule_version_id));
     await text('swScheduleDetails',/已啟用.*目前使用版本.*version-3/);
-    await element('swActive').locator('summary').click();
+    await element('swActive').locator(':scope > summary').click();
     await text('swActiveDetails',/第 3 版.*設定 schema1/);
     assert.equal(await element('swAction').isHidden(),true);
     assert.equal(writeCount(),8);
     await shot('09-active-version-and-blocked-draft.png');
+    await element('workspaceRuns').click();
+    await element('scheduleRows').getByText('查看執行紀錄').click();
+    await text('scheduleRunRows',/2027-02-01 02:30/);
+    await text('scheduleItemRows',/測試要項0.*有紀錄.*選取時已到期.*未設定期限/);
+    await element('scheduleItemRows').getByText('下載 Word').click();
+    await text('scheduleMessage',/沒有下載權限/);
+    await shot('09-history.png');
+    await element('workspaceSchedules').click();
+    await text('scheduleRows',/仍有批次進行中/);
+    await shot('11-manager.png');
+    await element('scheduleSearch').fill('同名');
+    await element('scheduleLoad').click();
+    await text('scheduleRows',/來源未知/);
+    assert.equal(await element('scheduleRows').locator('tr').count(),20);
+    await element('scheduleNext').click();
+    await text('schedulePage',/第 2 頁/);
+    assert.equal(await element('scheduleRows').locator('tr').count(),1);
+    await element('scheduleFilterEnabled').selectOption('true');
+    await element('scheduleLoad').click();
+    await text('scheduleMessage',/沒有已啟用排程/);
+    await element('workspaceSchedules').click();
+    await element('scheduleRows').getByRole('button',{name:'停用',exact:true}).click();
+    await text('scheduleMaintainMessage',/停用不會取消/);
+    await shot('12-stop.png');
+    await element('scheduleMaintainConfirm').check();
+    await element('scheduleMaintainDisable').click();
+    await text('scheduleMessage',/已停用未來/);
+    await element('scheduleRows').getByText('編輯').click();
+    await element('swConfig').waitFor();
+    assert.equal(await element('swTimezone').inputValue(),newerDraft.timezone);
+    await shot('13-edit.png');
+    await element('backSchedules').click();
+    await element('newSchedule').click();
+    await element('swName').waitFor();
+    assert.equal(await element('swSchedule').inputValue(),'');
+    assert.equal(await element('swInstruction').inputValue(),'');
+    assert.equal(writeCount(),9);
     assert.deepEqual(errors,[]);
     console.log('Chromium operator fixture: PASS (login, inventory, SQL import, schedule role handoff, drift and enablement)');
   } finally { await browser.close(); }

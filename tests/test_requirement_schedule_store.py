@@ -2044,3 +2044,19 @@ def test_batch_deadline_counts_describe_the_persisted_selection(monkeypatch, tri
     run = store.get_batch_run(schedule_id="schedule", batch_run_id="batch", include_items=False)
     assert run["selected_count"] == selected and run["eligible_count"] == eligible
     assert run["missing_deadline_count"] == missing and run["expired_count"] == expired
+
+
+def test_schedule_overview_bounded_search_and_redaction(monkeypatch):
+    store = ScheduleStore(Registry(), "control")
+    encoded, digest = store.canonical_config(_version_config())
+
+    def query(sql, *params):
+        assert "CHARINDEX(?,name)" in sql and "同名" not in sql
+        assert params[-4:] == ("同名", "同名", 20, 20)
+        return [dict(timezone="UTC", recurrence_json=encoded, config_sha256=value,
+                     run_policy="all_active", model="model-a") for value in (digest, "b"*64)]
+
+    monkeypatch.setattr(store, "_query", query)
+    good, bad = store.list_schedules(overview=True, search="同名", limit=20, offset=20)
+    assert good == {"timezone": "UTC", "recurrence": _version_config().recurrence.as_dict()}
+    assert bad == {"timezone": "UTC", "recurrence": None}

@@ -177,3 +177,5 @@
 
 - Keep source deadlines immutable and nullable. Exclude NULL from all scheduled policies and preserve explicit one-shot compatibility. Hold finite overrides until they can be enforced across the entire handoff chain. Cutoff is exclusive at schedule selection, DB-time prepare and each outbound POST. Preserve in-flight identity and separate historical NULL/expired outcomes.
 - Demo v2 layers explicit near/later deadlines on the pinned three canonical business rows and uses a separate table and isolated control/spool. v1 historical tools keep their original membership contract. Snapshot provenance remains owner-attested for exact scope.
+
+- #860 Use the configured SRAF logical default for new drafts. Preserve existing models on edit. Disabled alone cannot prove activation history. Separate confirmations remain for draft, approval, enable and stop. A report record does not prove current file integrity.

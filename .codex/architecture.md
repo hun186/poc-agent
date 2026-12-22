@@ -186,3 +186,5 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 - #858 retains one Schedule/Handoff chain. Scheduled selection requires finite source expiry in the immutable refreshed snapshot at the occurrence timestamp; prepare uses locked SQL UTC and the gateway fences every POST attempt. Frozen in-flight work and original submissions retain identity. NULL one-time request behavior stays compatible. See docs/operations/requirement-deadline-acceptance.md.
 
 Exact pre-update active file: `.codex/archive/architecture.md-20261218-075246.md`.
+
+- #860 Schedule and History share one paged inventory. Product task reads alone omit independent SQL schedules. Use persisted version time zones and historical requirement versions. Reviewed maintenance verifies the GET after POST. Keep the LAN connection policy, refresh and deployment fences unchanged.

@@ -446,3 +446,37 @@ def test_version_selection_preview_authenticates_and_binds_the_exact_snapshot(mo
     client = TestClient(value)
     assert client.get(path, params=params).json() == {"selection_counts":{"selected_count":1},"snapshot_id":"snap"}
     assert client.get(path, params={**params,"source_id":"../bad"}).status_code == 422
+
+
+def test_completed_schedule_word_hint_uses_report_job_authority(monkeypatch):
+    from types import SimpleNamespace
+    from api.security.models import AuthPrincipal
+    from api.security.scopes import REPORT_JOB_DOWNLOAD
+    from api.security.principal import optional_principal
+
+    value = app("data_reader")
+    store = value.dependency_overrides[schedule_service]().store
+    monkeypatch.setattr(store, "get_batch_run", lambda **kw: kw, raising=False)
+    item = dict(title="歷史要項", external_item_id="A", selection_status="selected",
+                execution_state="completed", remote_job_state="completed", remote_job_id="job123",
+                artifact_relative_path="private", artifact_sha256="a"*64, artifact_reconciled_at="2027")
+    monkeypatch.setattr(store, "list_batch_run_items", lambda **kw: [item], raising=False)
+    job = SimpleNamespace(job_id="job123", options={}, status="completed", owner_kind="user", owner_id="u")
+    value.state.report_job_store = SimpleNamespace(get=lambda key: job)
+    client = TestClient(value)
+    for subject, scopes, expected in [
+        ("u", [], None), ("other", [REPORT_JOB_DOWNLOAD], None), ("u", [REPORT_JOB_DOWNLOAD], "job123")
+    ]:
+        principal = AuthPrincipal("user", subject, "data_reader", frozenset(scopes))
+        value.dependency_overrides[optional_principal] = lambda: principal
+        result = client.get("/v1/requirement-schedules/s/runs/b/items").json()["items"][0]
+        assert result["word_job_id"] == expected
+        assert result["title"] == "歷史要項" and result["external_item_id"] == "A"
+        assert "remote_job_id" not in result and "private" not in str(result)
+
+    def unavailable(job_id):
+        raise OSError("report store offline")
+
+    value.state.report_job_store = SimpleNamespace(get=unavailable)
+    result = client.get("/v1/requirement-schedules/s/runs/b/items").json()["items"][0]
+    assert result["title"] == "歷史要項" and result["word_job_id"] is None

@@ -54,3 +54,16 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid #6baa
 .requirement-content-text { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: .5rem; }
 .requirement-timestamp { white-space: nowrap; }
 #sqlWizardInspect, #sqlWizardOpenSchedules { color: #245479; background: #fff; border-color: #9bb0c3; }
+.schedule-filters{display:flex;gap:16px;align-items:end;flex-wrap:wrap;margin:12px 0}
+.schedule-filters label:first-child{flex:1 1 240px}
+.panel .schedule-filters label,.panel .schedule-filters select{margin:0}
+#manager summary,#editor summary{cursor:pointer;color:#205b90;padding:8px 0}
+#manager td button{margin:2px;padding:6px 9px}
+#scheduleRows td:last-child{min-width:155px;max-width:250px}
+#scheduleRows td:nth-child(3){min-width:76px;font-weight:600}
+#scheduleRows .enabled td:nth-child(3){color:#126642}
+#scheduleRows .inactive td:nth-child(3){color:#80500c}
+#scheduleRows button:first-child,#scheduleRows button.stop{background:white;color:#205b90}
+#scheduleRows button.stop,#scheduleMaintainDisable{color:#952e20;border-color:#952e20;background:#fff7f5}
+#editor .detail-grid details{grid-column:1/-1}
+#enableSummary,#batchResult,#swDeadlineCounts{background:#edf6fa;padding:12px;border-left:4px solid #316c92}

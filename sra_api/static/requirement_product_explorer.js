@@ -6,6 +6,7 @@
   const safeId = (id) => typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id);
   const state = {revision: 0, taskId: '', runId: '', taskOffset: 0, runOffset: 0, itemOffset: 0, allRunOffset: 0, taskDetailRev: 0, runDetailRev: 0};
 
+  const label = value => window.scheduleState?.(value) ?? text(value);
   function note(text) { $('message').textContent = text; }
   function text(value) {
     return value === null || value === undefined || value === '' ? '—' : String(value);
@@ -24,7 +25,7 @@
       const tr = document.createElement('tr');
       const td = document.createElement('td');
       td.colSpan = columns.length + (onSelect ? 1 : 0);
-      td.textContent = '此頁沒有資料';
+      td.textContent = '本頁沒有任務資料。排程批次請從上方排程清單查閱。';
       tr.appendChild(td);
       body.appendChild(tr);
       return;
@@ -185,8 +186,8 @@
         throw new Error('invalid_contract');
       }
       table('allRunRows', runs, [
-        run => run.run_id, run => run.task_id, run => run.status,
-        run => run.trigger && run.trigger.type,
+        run => run.run_id, run => run.task_id, run => label(run.status),
+        run => label(run.trigger?.type),
         run => text(run.counts && run.counts.succeeded) + ' / ' +
           text(run.counts && run.counts.failed)
       ], '查看項目', {
@@ -242,9 +243,9 @@
       if (rev !== state.revision) return;
       table('taskRows', items, [
         task => task.name || task.task_id,
-        task => text(task.execution_kind) + ' / ' + text(task.product_state),
+        task => label(task.execution_kind) + ' / ' + label(task.product_state),
         task => task.schedule && task.schedule.enabled ? '啟用' : '未啟用',
-        task => task.schedule && task.schedule.next_run_at
+        task => window.scheduleLocal?.(task.schedule?.next_run_at,task.schedule?.timezone) ?? task.schedule?.next_run_at
       ], '查看批次', {
         id: task => task.task_id,
         open: task => loadRuns(task.task_id, 0)
@@ -273,8 +274,8 @@
       if (rev !== state.revision) return;
       table('runsRows', items, [
         run => run.run_id,
-        run => run.status,
-        run => run.trigger && run.trigger.type,
+        run => label(run.status),
+        run => label(run.trigger?.type),
         run => text(run.counts && run.counts.succeeded) + ' / ' +
           text(run.counts && run.counts.failed)
       ], '查看項目', {
@@ -304,8 +305,8 @@
       table('itemRows', items, [
         item => item.run_item_id,
         item => item.requirement_id,
-        item => item.selection_status,
-        item => item.status,
+        item => label(item.selection_status),
+        item => label(item.status),
         item => item.artifact && item.artifact.available ? '有成果' : '未確認成果'
       ], '', null);
       page('item', offset, items.length);
