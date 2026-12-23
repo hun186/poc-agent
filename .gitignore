@@ -184,6 +184,7 @@ cython_debug/
 .env.dev
 .env.local
 .env.*.local
+/config/indexes.local.yaml
 /.sra_runtime/
 /logs
 SRA-API_output.txt

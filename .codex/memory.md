@@ -152,3 +152,10 @@ The archive-first pass preserved memory, architecture, API, known issues and bac
 ## #860 Schedule management
 - Main 153773cbc. #858/#813 owner evidence retained, no rerun. Batch br_cf5e0fcbed8341d5a4e385ad6b5eb874 (Asia/Taipei 14:15), one success, expired and missing deadlines skipped. OBSERVED_STOPPED_UNCHANGED_DEMO PASS, zero control writes, DOCX SHA-256 8183abec66b8747d2003649e8b1b72b43558969ff84b97302fbe4c4b1bdb8048. No FULL_LIVE, baseline/source attestation, strict reader or TLS claim.
 - Shared list, reviewed SQL edits, scoped Word discovery. Offline P2.1 751 passed and Chromium fixture passed. No deployment or live writes. Hosted receipts belong on the PR.
+
+## 2026-12-23 OpenWebUI 422, `indexes.local.yaml` & ES mapping check
+- `sra_api/services/sessions.py` `ChatMessage`: normalize `content` `None`/omitted→`""` and OpenAI `list` text parts→`"\n"`-joined `str`; invalid types still 422; handoff strict check unchanged.
+- `shared/runtime_provenance.py` `index_config_paths`: append `config/indexes.local.yaml` after `indexes.<APP_ENV>.yaml` (deduped; explicit `INDEX*_CONFIG*` unchanged); `.gitignore` ignores `/config/indexes.local.yaml`.
+- `agent/es/mapping_health.py` wired into `sra_api/main.py` (`es_mapping_check` phase), default on via `sra_api/run_api.py` and `run_sra_api.sh` (`ES_STARTUP_MAPPING_CHECK`), documented in `.env.example`; non-blocking read-only nested check with sanitized warnings.
+- Tests: `py_compile`, `bash -n run_sra_api.sh` PASS; pytest 319 passed, 1 skipped (`test_chat_message_content_compat.py` 7, `test_index_loader_local.py` 8, `test_es_mapping_health.py` 16, lifespan/launcher/OFF-1B/provenance/security). Prior unrelated `test_turn_execution_service.py` `dict.getlist` failure noted.
+

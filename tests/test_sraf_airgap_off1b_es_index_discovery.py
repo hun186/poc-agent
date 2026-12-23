@@ -364,6 +364,26 @@ default_indexes: [new_default]
     assert notes == []
 
 
+def test_index_loader_merges_local_override_after_environment(tmp_path):
+    _write_config(tmp_path, """topic_index_map:
+  sea: {indexes: [ship_a]}
+default_indexes: [default_yaml]
+""")
+    _write_config(tmp_path, """topic_index_map:
+  sea: {indexes: [ship_b]}
+default_indexes: [env_default]
+""", "indexes.production.yaml")
+    _write_config(tmp_path, """topic_index_map:
+  sea: {indexes: [ship_local, ship_a]}
+default_indexes: [local_default]
+""", "indexes.local.yaml")
+    targets, notes = discovery.discover(_cfg(ES_INDEX=""), tmp_path)
+    assert [x["_selector"] for x in targets] == [
+        "local_default", "ship_a", "ship_b", "ship_local",
+    ]
+    assert notes == []
+
+
 @pytest.mark.parametrize("override_key", [
     "INDEXES_CONFIG", "INDEX_CONFIG", "INDEXES_CONFIGS",
 ])

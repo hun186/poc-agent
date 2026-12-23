@@ -12,6 +12,7 @@ from api.core.proctitle import init_proctitle
 # 啟動時先設定 process title
 init_proctitle(app_name="SRA-API")
 
+import asyncio
 import os
 import logging
 from contextlib import asynccontextmanager
@@ -37,6 +38,7 @@ from sra_api.middleware.product_preview_body_limit import ProductPreviewBodyLimi
 from shared.runtime_provenance import requirement_sql_registry_path
 from sra_api.startup_diagnostics import startup_phase
 from api.services.sraf_deep_startup_config import load_deep_startup_config, DeepStartupConfigError
+from agent.es.mapping_health import run_startup_es_mapping_check, startup_mapping_check_enabled
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -160,6 +162,12 @@ async def lifespan(app: FastAPI):
             worker.start()
             if composition is not None:
                 app.state.deep_startup_status = "CONFIGURED"
+        if startup_mapping_check_enabled(
+            env_snapshot,
+            default=bool(getattr(app.state, "default_es_startup_mapping_check", False)),
+        ):
+            with startup_phase("es_mapping_check"):
+                await asyncio.to_thread(run_startup_es_mapping_check, environ=env_snapshot)
         if env_snapshot.get("SRAF_HANDOFF_ENABLED", "0") != "0":
             from api.security.sraf_handoff_lifecycle import start_optional_handoff
             handoff = await start_optional_handoff(
