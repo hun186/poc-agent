@@ -61,6 +61,15 @@ def test_selected_environment_index_requires_membership_but_stale_other_does_not
                    monkeypatch, APP_ENV="prod")["identity_verified"]
 
 
+def test_local_index_override_requires_provenance_membership(tmp_path, monkeypatch):
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config/indexes.local.yaml").write_text("default_indexes: [local]")
+    with pytest.raises(RuntimeError, match="unexpected_runtime_input"):
+        _verify(tmp_path, {}, monkeypatch, APP_ENV="prod")
+    assert _verify(tmp_path, {"config/indexes.local.yaml": b"default_indexes: [local]"},
+                   monkeypatch, APP_ENV="prod")["identity_verified"]
+
+
 @pytest.mark.parametrize("selector", ["INDEXES_CONFIG", "INDEXES_CONFIGS"])
 def test_explicit_project_index_selector_requires_membership(tmp_path, monkeypatch, selector):
     path = tmp_path / "config/custom.yaml"

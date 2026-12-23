@@ -5,6 +5,7 @@ set -euo pipefail
 # the port-kill audit is permanent and is never truncated here.
 BASE_DIR="${BASE_DIR:-/mntCZJ/TopicClassification/poc-agent}"
 PORT="${PORT:-9002}"
+export ES_STARTUP_MAPPING_CHECK="${ES_STARTUP_MAPPING_CHECK:-1}"
 # Explicit shell-only opt-in: preserve the existing Uvicorn HTTP launcher
 # unless the operator selects the single-process handoff-capable launcher.
 SRAF_HANDOFF_SUPERVISED_LAUNCH="${SRAF_HANDOFF_SUPERVISED_LAUNCH:-0}"

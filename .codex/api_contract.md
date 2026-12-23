@@ -199,3 +199,5 @@
 Exact pre-update active file: `.codex/archive/api_contract.md-20261218-075246.md`.
 
 - #860 GET /v1/requirement-schedules?overview=true&search=… adds package/name search before pagination, source, ownership, cadence, latest batch and in-progress hints. Monitor items add title, external_item_id and optional word_job_id only on recorded completion with Report Job download scope and matching authorization. GET /v1/report/jobs/{id}/word reauthorizes. No artifact path or new download route.
+- 2026-12-23 `ChatMessage.content` (public `POST /v1/chat/completions`, `POST /v1/report/word`): accepts `str`, `None`/omitted (`""`), or OpenAI content-part `list` (extracts `text`/`input_text`/`output_text`/bare `text` or `str` joined by `"\n"`); invalid types stay HTTP 422. Private handoff ingress strict `str` check unchanged.
+

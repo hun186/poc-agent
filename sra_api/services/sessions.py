@@ -4,7 +4,7 @@ import os
 import hashlib
 from collections import defaultdict, deque, OrderedDict
 from typing import Deque, Dict
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from api.services.api_state_store import API_STORE
 
 _persist_loaded = False
@@ -76,8 +76,31 @@ MAX_SESSIONS = int(os.getenv("MAX_SESSIONS", "100"))
 
 class ChatMessage(BaseModel):
     role: str
-    content: str
+    content: str = ""
     format: str | None = "markdown"   # ← 新增
+
+    @field_validator("content", mode="before")
+    @classmethod
+    def _normalize_content(cls, value):
+        if value is None:
+            return ""
+        if isinstance(value, str):
+            return value
+        if isinstance(value, list):
+            parts: list[str] = []
+            for item in value:
+                if isinstance(item, str):
+                    if item:
+                        parts.append(item)
+                elif isinstance(item, dict):
+                    if item.get("type") in (None, "text", "input_text", "output_text"):
+                        text = item.get("text")
+                        if isinstance(text, str) and text:
+                            parts.append(text)
+                else:
+                    raise ValueError("content part must be a string or object")
+            return "\n".join(parts)
+        return value
 
 
 _sessions: dict[str, deque[ChatMessage]] = defaultdict(lambda: deque(maxlen=SESSION_MAX_TURNS))

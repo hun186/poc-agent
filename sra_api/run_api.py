@@ -23,6 +23,7 @@ def main():
     # Actual single-process public port, not an environment hint. Optional
     # handoff startup refuses to bind this port before public Uvicorn starts.
     app.state.handoff_public_listener_port = args.port
+    app.state.default_es_startup_mapping_check = True
     host_ip = "0.0.0.0" if args.public else "127.0.0.1"
     use_https = not args.http and should_use_https(force_ssl=args.ssl)
 

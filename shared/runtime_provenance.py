@@ -96,10 +96,16 @@ def index_config_paths(root: Path, environ: Mapping[str, str] | None = None, *,
         base = root if selector_base is None else selector_base
         return [_resolve_selector_path(base, item) for item in normalized.split(os.pathsep) if item.strip()]
     app_env = env.get("APP_ENV") or env.get("ENV") or env.get("PY_ENV") or ""
-    paths = [root / "config/indexes.yaml"]
+    candidates = [root / "config/indexes.yaml"]
     if app_env:
-        paths.append(root / f"config/indexes.{app_env}.yaml")
-    return [path.resolve(strict=False) for path in paths]
+        candidates.append(root / f"config/indexes.{app_env}.yaml")
+    candidates.append(root / "config/indexes.local.yaml")
+    resolved: list[Path] = []
+    for path in candidates:
+        item = path.resolve(strict=False)
+        if item not in resolved:
+            resolved.append(item)
+    return resolved
 
 
 def requirement_sql_registry_path(root: Path, environ: Mapping[str, str] | None = None) -> Path:
