@@ -54,6 +54,8 @@ def find_nested_mapping_issues(
     index: str,
 ) -> dict[str, list[str]]:
     """Inspect a get_mapping response and return incompatible nested paths per index."""
+    if not isinstance(mapping_response, Mapping) and hasattr(mapping_response, "body"):
+        mapping_response = mapping_response.body
     if not isinstance(mapping_response, Mapping) or not mapping_response:
         return {index: [f"{path}(missing)" for path in REQUIRED_NESTED_PATHS]}
 

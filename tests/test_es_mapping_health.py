@@ -55,6 +55,13 @@ def test_find_nested_mapping_issues_valid_returns_empty():
     assert mapping_health.find_nested_mapping_issues(_valid_mapping("news_test"), "news_test") == {}
 
 
+def test_find_nested_mapping_issues_unwraps_object_api_response():
+    from elastic_transport import ObjectApiResponse
+
+    response = ObjectApiResponse(meta=None, body=_valid_mapping("news_test"))
+    assert mapping_health.find_nested_mapping_issues(response, "news_test") == {}
+
+
 def test_find_nested_mapping_issues_flags_object_and_missing_paths():
     bad = {
         "legacy_idx": {
