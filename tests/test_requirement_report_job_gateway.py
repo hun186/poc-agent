@@ -113,6 +113,27 @@ def test_submit_accepts_report_job_202_and_preserves_payload_identity(tmp_path):
     assert "owner" not in kwargs["json"] and "runtime-only" not in str(kwargs["json"])
 
 
+def test_managed_peer_failure_stops_report_job_post_retry(tmp_path, monkeypatch):
+    report_gateway, session = gateway(tmp_path)
+    report_gateway.managed_runtime = str(tmp_path)
+    available = iter([True, False])
+    monkeypatch.setattr(
+        "requirement_scheduler.legacy_report_job_gateway.dispatch_allowed", lambda _: next(available),
+    )
+    calls = []
+
+    def transient(*args, **kwargs):
+        calls.append(kwargs["headers"]["Idempotency-Key"])
+        return Response(503)
+
+    monkeypatch.setattr(session, "request", transient)
+    report_gateway.sleep = lambda _: None
+    sid = submission_id("i")
+    with pytest.raises(RuntimeError, match="^requirement_dispatch_unavailable$"):
+        report_gateway.submit(manifest(), idempotency_key=sid)
+    assert calls == [sid]
+
+
 @pytest.mark.parametrize("job_id", [None, "", 7, "x" * 65])
 def test_submit_202_still_validates_remote_job_id(tmp_path, job_id):
     report_gateway, _ = gateway(tmp_path, Response(202, {"job_id": job_id}))

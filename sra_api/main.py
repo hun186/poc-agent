@@ -36,9 +36,80 @@ from api.security.signed_urls import validate_signing_config
 from api.services.auth_support import PRODUCTION_ENVS
 from sra_api.middleware.product_preview_body_limit import ProductPreviewBodyLimitMiddleware
 from shared.runtime_provenance import requirement_sql_registry_path
+from shared.requirement_runtime import MANAGED_RUNTIME_ENV, requirement_enabled
 from sra_api.startup_diagnostics import startup_phase
 from api.services.sraf_deep_startup_config import load_deep_startup_config, DeepStartupConfigError
 from agent.es.mapping_health import run_startup_es_mapping_check, startup_mapping_check_enabled
+
+def _initialize_requirements(pipeline_enabled, scheduler_enabled, runtime):
+    from data_ingestion.requirements.connections import SqlRegistry
+    from data_ingestion.requirements.service import RequirementImportService
+    from data_ingestion.requirements.store import RequirementStore
+    from requirement_scheduler.service import ScheduleService
+    from requirement_scheduler.store import ScheduleStore
+    from sra_api.services.editor_audit import append_audit_event
+    from sra_api.services.requirement_product_service import RequirementProductService
+
+    logger = logging.getLogger("uvicorn.error")
+    control_ref = os.getenv("REQUIREMENT_CONTROL_DB_CONNECTION", "requirement_control")
+    requirement_schema = os.getenv("REQUIREMENT_DB_SCHEMA", "sra_requirement")
+    schedule_schema = os.getenv("REQUIREMENT_SCHEDULE_DB_SCHEMA", "sra_schedule")
+    try:
+        registry = SqlRegistry.load_control(requirement_sql_registry_path(Path.cwd()), control_ref)
+    except Exception as exc:
+        reason = str(exc) if isinstance(exc, ValueError) and str(exc).startswith("requirement_control_") else "requirement_control_unavailable"
+        logger.warning("Requirement extensions unavailable: %s", reason)
+        return None, None, None
+
+    if registry.external_source_error is not None:
+        logger.warning("External Requirement SQL source unavailable: %s", registry.external_source_error)
+    importer = scheduler = product = None
+    if pipeline_enabled:
+        try:
+            with startup_phase("requirement_pipeline"):
+                requirement_store = RequirementStore(
+                    registry, control_ref, requirement_schema,
+                    # Keep the existing Product fence even when the scheduler fails to start.
+                    schedule_schema=schedule_schema if scheduler_enabled else None,
+                )
+                requirement_store.initialize()
+                importer = RequirementImportService(requirement_store, registry)
+        except Exception:
+            logger.warning("Requirement pipeline unavailable: requirement_control_initialization_failed")
+
+    if scheduler_enabled and runtime != "blocked" and (not pipeline_enabled or importer is not None):
+        try:
+            with startup_phase("schedule_pipeline"):
+                schedule_store = ScheduleStore(
+                    registry, control_ref, schedule_schema, requirement_schema, audit_sink=append_audit_event,
+                )
+                schedule_store.initialize()
+                scheduler = ScheduleService(schedule_store)
+                if importer is not None:
+                    product = RequirementProductService(requirement_import_service=importer, schedule_store=schedule_store)
+        except Exception:
+            logger.warning("Requirement scheduler unavailable: requirement_control_initialization_failed")
+            scheduler = None
+    return importer, scheduler, product
+
+
+async def _start_requirements(app, pipeline_enabled, scheduler_enabled, runtime):
+    try:
+        importer, scheduler, product = await asyncio.to_thread(
+            _initialize_requirements, pipeline_enabled, scheduler_enabled, runtime,
+        )
+    except Exception:
+        logging.getLogger("uvicorn.error").warning("Requirement extensions unavailable: startup failed")
+        importer = scheduler = product = None
+    app.state.requirement_import_service = importer
+    app.state.requirement_schedule_service = scheduler
+    app.state.requirement_product_service = product
+    if runtime and runtime != "blocked":
+        try:
+            (Path(runtime) / ("api.ready" if scheduler is not None else "api.failed")).touch(exist_ok=False)
+        except OSError:
+            logging.getLogger("uvicorn.error").warning("Requirement scheduler unavailable: startup status publication failed")
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -79,43 +150,13 @@ async def lifespan(app: FastAPI):
     app.state.requirement_import_service = None
     app.state.requirement_schedule_service = None
     app.state.requirement_product_service = None
-    pipeline_enabled = os.getenv("REQUIREMENT_PIPELINE_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}
-    scheduler_enabled = os.getenv("REQUIREMENT_SCHEDULER_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}
-    if pipeline_enabled:
-        with startup_phase("requirement_pipeline"):
-            from data_ingestion.requirements.connections import SqlRegistry
-            from data_ingestion.requirements.service import RequirementImportService
-            from data_ingestion.requirements.store import RequirementStore
-            registry_file = requirement_sql_registry_path(Path.cwd())
-            registry = SqlRegistry.load(registry_file)
-            requirement_store = RequirementStore(
-                registry,
-                os.getenv("REQUIREMENT_CONTROL_DB_CONNECTION", "requirement_control"),
-                os.getenv("REQUIREMENT_DB_SCHEMA", "sra_requirement"),
-                schedule_schema=(
-                    os.getenv("REQUIREMENT_SCHEDULE_DB_SCHEMA", "sra_schedule")
-                    if scheduler_enabled
-                    else None
-                ),
-            )
-            requirement_store.initialize()
-            app.state.requirement_import_service = RequirementImportService(requirement_store, registry)
-    if scheduler_enabled:
-        with startup_phase("schedule_pipeline"):
-            from data_ingestion.requirements.connections import SqlRegistry
-            from requirement_scheduler.service import ScheduleService
-            from requirement_scheduler.store import ScheduleStore
-            from sra_api.services.editor_audit import append_audit_event
-            registry = SqlRegistry.load(requirement_sql_registry_path(Path.cwd()))
-            schedule_store = ScheduleStore(registry, os.getenv("REQUIREMENT_CONTROL_DB_CONNECTION", "requirement_control"), os.getenv("REQUIREMENT_SCHEDULE_DB_SCHEMA", "sra_schedule"), os.getenv("REQUIREMENT_DB_SCHEMA", "sra_requirement"), audit_sink=append_audit_event)
-            schedule_store.initialize()
-            app.state.requirement_schedule_service = ScheduleService(schedule_store)
-            if app.state.requirement_import_service is not None:
-                from sra_api.services.requirement_product_service import RequirementProductService
-                app.state.requirement_product_service = RequirementProductService(
-                    requirement_import_service=app.state.requirement_import_service,
-                    schedule_store=schedule_store,
-                )
+    pipeline_enabled = requirement_enabled(env_snapshot, "REQUIREMENT_PIPELINE_ENABLED")
+    scheduler_enabled = requirement_enabled(env_snapshot, "REQUIREMENT_SCHEDULER_ENABLED")
+    app.state.requirement_pipeline_enabled = pipeline_enabled
+    app.state.requirement_scheduler_enabled = scheduler_enabled
+    runtime = env_snapshot.get(MANAGED_RUNTIME_ENV, "")
+    app.state.requirement_scheduler_runtime = runtime
+    requirement_startup = None
     composition = None
     worker = None
     handoff = None
@@ -172,8 +213,18 @@ async def lifespan(app: FastAPI):
             from api.security.sraf_handoff_lifecycle import start_optional_handoff
             handoff = await start_optional_handoff(
                 app, env_snapshot, project_root=Path(__file__).resolve().parents[1])
+        if pipeline_enabled or (scheduler_enabled and runtime != "blocked"):
+            requirement_startup = asyncio.create_task(
+                _start_requirements(app, pipeline_enabled, scheduler_enabled, runtime)
+            )
         yield
     finally:
+        if requirement_startup is not None:
+            requirement_startup.cancel()
+            try:
+                await requirement_startup
+            except asyncio.CancelledError:
+                pass
         if handoff is not None:
             await handoff.stop()
         app.state.deep_scope_policy = None

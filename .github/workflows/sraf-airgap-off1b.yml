@@ -4,6 +4,10 @@ on:
   pull_request:
     paths:
       - 'sra_api/main.py'
+      - 'run_sra_api.sh'
+      - 'config/deployment_bootstrap.py'
+      - 'shared/requirement_runtime.py'
+      - 'tests/test_requirement_startup.py'
       - 'sra_api/routers/operator_e2e.py'
       - 'sra_api/services/operator_preflight_state.py'
       - 'sra_api/services/requirement_e2e_runtime_evidence.py'

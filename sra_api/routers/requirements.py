@@ -16,7 +16,10 @@ router = APIRouter(tags=["requirements"])
 
 def requirement_service(request: Request):
     service = getattr(request.app.state, "requirement_import_service", None)
-    if service is None: raise HTTPException(status_code=503, detail={"code": "requirement_pipeline_disabled"})
+    if service is None:
+        code = ("requirement_pipeline_unavailable" if getattr(request.app.state, "requirement_pipeline_enabled", False)
+                else "requirement_pipeline_disabled")
+        raise HTTPException(status_code=503, detail={"code": code})
     return service
 
 

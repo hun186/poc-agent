@@ -360,6 +360,8 @@ Excel→SQL 匯入已移到 `data_ingestion/excel_to_sql/`，SQL→ES 匯入已�
 
 ## 環境變數（.env）與 Index 多環境設定
 
+核心代理人可直接使用 `./run_sra_api.sh` 啟動。要項管理與排程旗標預設關閉，核心只需既有登入、ES 與 LLM 設定。Excel→SQL 和 SQL→ES 仍可各自執行。啟用要項功能時，請參考 [要項排程部署設定](docs/operations/requirement-scheduling.md)。
+
 ### .env 載入優先順序
 專案使用 `config/bootstrap.py` 的 `bootstrap_env()` 載入環境變數，優先順序如下（高 → 低）：
 

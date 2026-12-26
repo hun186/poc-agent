@@ -33,6 +33,7 @@ def launcher_env(tmp_path: Path) -> tuple[dict[str, str], Path]:
         "printf '\\n%s LISTEN\\n' \"$BASHPID\" >> \"$FAKE_PORT_PID_FILE\"; "
         'if [ "${FAKE_UVICORN_SPACED_COMM:-0}" = 1 ]; then '
         'printf "SRAF API title" > "/proc/$BASHPID/comm"; fi; '
+        'if [ -d "${SRAF_MANAGED_REQUIREMENT_RUNTIME:-}" ]; then touch "$SRAF_MANAGED_REQUIREMENT_RUNTIME/api.ready"; fi; '
         'echo "api:$*" >> "$TEST_EVENTS"; '
         'trap \'echo api-term >> "$TEST_EVENTS"; exit 0\' TERM INT; '
         'while :; do sleep 0.05; done',
@@ -40,6 +41,7 @@ def launcher_env(tmp_path: Path) -> tuple[dict[str, str], Path]:
     _write_executable(
         bin_dir / "python",
         'case "$*" in *config.deployment_bootstrap*) '
+        'if [ "${REQUIREMENT_SCHEDULER_ENABLED:-false}" = false ]; then echo requirement_scheduler_disabled; exit 0; fi; '
         'state_dir="${BOOTSTRAP_STATE_DIR:-$SRA_DEPLOYMENT_STATE_DIR}"; mkdir -m 700 -p "$state_dir"; '
         'cat > "$state_dir/requirement_handoff.env" <<EOF\n'
         'SRA_BOOTSTRAP_STATE_VERSION=1\nSRA_BOOTSTRAP_HANDOFF_KEY_ID=test-key\n'
@@ -53,11 +55,15 @@ def launcher_env(tmp_path: Path) -> tuple[dict[str, str], Path]:
         'echo "deployment_bootstrap_state_path=$state_dir/requirement_handoff.env"; exit 0;; esac; '
         'if [ "$*" = "-m api.run_api --public --http --port ${PORT:-9002}" ]; then '
         "printf '\\n%s LISTEN\\n' \"$BASHPID\" >> \"$FAKE_PORT_PID_FILE\"; "
+        'if [ -d "${SRAF_MANAGED_REQUIREMENT_RUNTIME:-}" ]; then touch "$SRAF_MANAGED_REQUIREMENT_RUNTIME/api.ready"; fi; '
         'echo "api:$*" >> "$TEST_EVENTS"; '
         'trap \'echo api-term >> "$TEST_EVENTS"; exit 0\' TERM INT; '
         'while :; do sleep 0.05; done; fi; '
         'echo "python:$*" >> "$TEST_EVENTS"; '
-        'case "$*:$FAIL_SCHEDULE" in *schedule-worker:1) sleep .2; exit 7;; esac; '
+        'case "$*" in *schedule-worker) role=schedule;; *handoff-worker) role=handoff;; esac; '
+        'if [ -d "${SRAF_MANAGED_REQUIREMENT_RUNTIME:-}" ]; then touch "$SRAF_MANAGED_REQUIREMENT_RUNTIME/$role.ready"; fi; '
+        'case "${FAIL_WORKER:-}" in "$role") '
+        'while [ ! -f "$SRAF_MANAGED_REQUIREMENT_RUNTIME/dispatch" ]; do sleep .05; done; exit 7;; esac; '
         'trap \'echo "worker-term:$*" >> "$TEST_EVENTS"; exit 0\' TERM INT; '
         'while :; do sleep 0.05; done',
     )
@@ -85,7 +91,7 @@ def launcher_env(tmp_path: Path) -> tuple[dict[str, str], Path]:
         SRA_DEPLOYMENT_STATE_DIR=str(tmp_path / ".sra_runtime"),
         FAKE_PORT_PID_FILE=str(tmp_path / "port.pid"),
         API_READINESS_TIMEOUT_SECONDS="2",
-        FAIL_SCHEDULE="0",
+        REQUIREMENT_SCHEDULER_ENABLED="true",
         LSOF_CALLS=str(tmp_path / "lsof.calls"),
     )
     return env, events
@@ -673,16 +679,33 @@ def test_signal_cleans_up_every_owned_child(launcher_env, sig: int) -> None:
     assert content.count("worker-term:") == 2
 
 
-def test_unexpected_child_exit_cleans_up_siblings(launcher_env) -> None:
+@pytest.mark.parametrize("role", ["schedule", "handoff"])
+def test_worker_exit_withdraws_dispatch_and_stops_peer_but_keeps_api(launcher_env, role) -> None:
     env, events = launcher_env
-    env["FAIL_SCHEDULE"] = "1"
+    env["FAIL_WORKER"] = role
     proc = _start(env)
-    output, _ = proc.communicate(timeout=5)
-    content = events.read_text(encoding="utf-8")
-    assert proc.returncode != 0
-    assert "Schedule Worker" in output and "status 7" in output
-    assert "api-term" in content
-    assert "worker-term:" in content
+    deployment = Path(env["BASE_DIR"])
+    try:
+        _wait_for(deployment / "SRA-API_kill_audit.log", f"{role}_worker_exited")
+        content = _wait_for(events, "worker-term:")
+        assert "api-term" not in content
+        assert proc.poll() is None
+        assert not list(deployment.glob(".run_sra_api.requirements.*/dispatch"))
+    finally:
+        _stop(proc)
+
+
+def test_core_only_skips_worker_spawn_and_identity_bootstrap(launcher_env) -> None:
+    env, events = launcher_env
+    env["REQUIREMENT_SCHEDULER_ENABLED"] = "false"
+    proc = _start(env)
+    try:
+        _wait_for(events, "api:")
+        assert not (Path(env["BASE_DIR"]) / ".sra_runtime").exists()
+        assert not list(Path(env["BASE_DIR"]).glob(".run_sra_api.requirements.*"))
+    finally:
+        _stop(proc)
+    assert "worker" not in events.read_text()
 
 
 def test_runtime_logs_use_ten_megabyte_cap_semantics() -> None:

@@ -255,8 +255,8 @@ def test_main_registration_and_safe_product_dependency_wiring():
     source = Path("sra_api/main.py").read_text(encoding="utf-8")
     assert "app.include_router(requirement_tasks.router)" in source
     assert "app.add_middleware(ProductPreviewBodyLimitMiddleware)" in source
-    assert "if app.state.requirement_import_service is not None:" in source
-    assert "app.state.requirement_product_service = RequirementProductService(" in source
+    assert "if importer is not None:" in source
+    assert "product = RequirementProductService(requirement_import_service=importer, schedule_store=schedule_store)" in source
 
 
 def test_store_product_query_guards_use_finalized_state_in_sql():

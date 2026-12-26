@@ -172,3 +172,7 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - #858 bounded NULL overrides remain unavailable until a compatible schema and end-to-end fleet/remote cutoff can be proven. Legacy binary access and already accepted Report Jobs cannot be fenced by current manifests. Homogeneous Scheduler/Handoff/API/Worker rollout, synchronized clocks, strict reader grants, approved real-host parity and DOCX evidence remain operator gates.
 
 Exact pre-update active file: `.codex/archive/known_issues.md-20261218-075246.md`.
+
+## #864 optional Requirement runtime
+
+- Native ODBC/TLS, private SQL grants, real ES/LLM and updated host acceptance remain operator checks. Local launcher evidence covers isolated HTTP and fixture SQL failures. The same-host dispatch check permits work already in flight to finish under existing fences.

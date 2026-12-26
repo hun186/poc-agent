@@ -391,7 +391,7 @@ def test_invalid_direct_sql_configuration_fails_preflight(deployment: Path, conn
     Path(os.environ["REQUIREMENT_SQL_REGISTRY_FILE"]).write_text(
         json.dumps({"connections": {"requirement_control": connection}, "queries": {}}), encoding="utf-8",
     )
-    with pytest.raises(DeploymentBootstrapError, match="sql_connection_invalid"):
+    with pytest.raises(DeploymentBootstrapError, match="requirement_control_connection_invalid"):
         bootstrap(project_root=deployment, port=9002)
 
 
@@ -403,11 +403,22 @@ def test_production_signing_configuration_fails_before_state(deployment: Path, m
     assert not (deployment / ".sra_runtime").exists()
 
 
+def test_launcher_core_preflight_preserves_signing_check_without_requirements(deployment, monkeypatch, capsys):
+    monkeypatch.setenv("REQUIREMENT_SCHEDULER_ENABLED", "false")
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("SRA_SIGNED_URL_SECRET", "too-short")
+    monkeypatch.setattr("config.deployment_bootstrap.SqlRegistry.load_control", lambda *_: pytest.fail("SQL preflight ran"))
+    assert main(["launcher-plan", "--project-root", str(deployment)]) == 2
+    result = capsys.readouterr()
+    assert result.out == "" and "core_preflight_failed" in result.err
+    assert not (deployment / ".sra_runtime").exists()
+
+
 def test_missing_referenced_site_environment_fails_before_state(deployment: Path) -> None:
     registry = Path(os.environ["REQUIREMENT_SQL_REGISTRY_FILE"])
     registry.write_text(json.dumps({"connections": {"requirement_control": {
         "server_env": "ABSENT_SQL_HOST", "database": "sra", "trusted_connection": "true",
     }}, "queries": {}}))
-    with pytest.raises(DeploymentBootstrapError, match="environment_missing:ABSENT_SQL_HOST"):
+    with pytest.raises(DeploymentBootstrapError, match="requirement_control_connection_invalid"):
         bootstrap(project_root=deployment, port=9002)
     assert not (deployment / ".sra_runtime").exists()

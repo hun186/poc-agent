@@ -19,6 +19,7 @@ from sra_api.security.file_lock import exclusive_file_lock
 from sra_api.security.service_key_store import ServiceKeyStore
 from sra_api.security.signed_urls import validate_signing_config
 from shared.runtime_provenance import requirement_sql_registry_path
+from shared.requirement_runtime import requirement_enabled
 
 
 STATE_VERSION = "1"
@@ -183,21 +184,11 @@ def _remove_repair_journal(path: Path) -> None:
 
 def _validate_site(project_root: Path) -> None:
     registry_path = requirement_sql_registry_path(project_root)
-    registry = SqlRegistry.load(registry_path)
     connection_name = os.getenv("REQUIREMENT_CONTROL_DB_CONNECTION", "requirement_control")
     try:
-        connection = registry._document["connections"][connection_name]
-    except KeyError as exc:
-        raise _fail("sql_connection_missing") from exc
-    for key, value in connection.items():
-        if key.endswith("_env") and str(value).strip() and not os.getenv(str(value).strip()):
-            raise _fail(f"environment_missing:{value}")
-    try:
-        registry.validate_named_connection(connection_name)
-    except KeyError as exc:
-        raise _fail("sql_connection_missing") from exc
-    except (ValueError, RuntimeError) as exc:
-        raise _fail(f"sql_connection_invalid:{exc}") from exc
+        SqlRegistry.load_control(registry_path, connection_name, load_source=False)
+    except ValueError as exc:
+        raise _fail(str(exc)) from None
     validate_signing_config()
 
 
@@ -407,18 +398,28 @@ def bootstrap(*, project_root: Path, port: int, repair: bool = False) -> Path:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m config.deployment_bootstrap")
     subcommands = parser.add_subparsers(dest="command", required=True)
-    for name in ("bootstrap", "repair-handoff-credential"):
+    for name in ("launcher-plan", "bootstrap", "repair-handoff-credential"):
         command = subcommands.add_parser(name)
         command.add_argument("--project-root", type=Path, default=Path.cwd())
         command.add_argument("--port", type=int, default=int(os.getenv("PORT", "9002")))
     args = parser.parse_args(argv)
+    project_root = args.project_root.resolve()
+    if args.command == "launcher-plan":
+        try:
+            with redirect_stdout(sys.stderr):
+                bootstrap_env(project_root=project_root)
+                validate_signing_config()
+        except Exception:
+            print("deployment_bootstrap_error:core_preflight_failed", file=sys.stderr)
+            return 2
+        if not requirement_enabled(os.environ, "REQUIREMENT_SCHEDULER_ENABLED"):
+            print("requirement_scheduler_disabled")
+            return 0
     try:
         # Keep stdout a single machine-readable non-secret record for Bash.
         with redirect_stdout(sys.stderr):
-            state = bootstrap(
-                project_root=args.project_root.resolve(), port=args.port,
-                repair=args.command == "repair-handoff-credential",
-            )
+            state = bootstrap(project_root=project_root, port=args.port,
+                              repair=args.command == "repair-handoff-credential")
     except Exception as exc:
         reason = str(exc) if isinstance(exc, DeploymentBootstrapError) else "deployment_bootstrap_error:preflight_failed"
         print(reason, file=sys.stderr)
