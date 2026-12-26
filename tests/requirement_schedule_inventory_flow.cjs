@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const script=fs.readFileSync(path.join(__dirname,'../sra_api/static/requirement_schedule_inventory.js'),'utf8');
-function node(){return {value:'',textContent:'',disabled:false,hidden:false,children:[],handlers:{},replaceChildren(){this.children=[];},appendChild(x){this.children.push(x);},addEventListener(k,f){this.handlers[k]=f;}};}
+function node(){return {value:'',textContent:'',disabled:false,hidden:false,dataset:{},children:[],handlers:{},replaceChildren(){this.children=[];},appendChild(x){this.children.push(x);},addEventListener(k,f){this.handlers[k]=f;}};}
 const nodes={},$=id=>nodes[id]??(nodes[id]=node()),calls=[],replies=[],events={};
 vm.runInNewContext(script,{document:{getElementById:$,createElement:node},window:{addEventListener:(k,f)=>events[k]=f},encodeURIComponent,
  fetch:async(url,options)=>{calls.push({url,options});assert.equal(options.method,'GET');assert.equal(options.credentials,'omit');assert.equal(options.redirect,'error');assert.equal(options.cache,'no-store');assert.ok(replies.length);const x=await replies.shift();return {ok:x!==403,status:x===403?403:200,json:async()=>x};}});
@@ -15,13 +15,13 @@ async function load(){replies.push(page([s]));await fire('scheduleLoad');}
 async function open(){replies.push({...s,versions:[v]});await rowButton();$('scheduleVersion').value='v';fire('scheduleVersion','change');}
 (async()=>{
  await fire('scheduleLoad');assert.equal(calls.length,0);
- $('authToken').value='test-a';fire('authToken','input');
+ $('authToken').value='test-a';$('authToken').dataset.role='data_reader';fire('authToken','input');
  $('scheduleFilterEnabled').value='false';fire('scheduleFilterEnabled','change');
  $('scheduleFilterSet').value='set';fire('scheduleFilterSet','input');
  await load();assert.equal(calls.at(-1).url,'/v1/requirement-schedules?overview=true&limit=20&offset=0&enabled=false&requirement_set_id=set');
  assert.match($('scheduleRows').children[0].children[0].textContent,/<actual>/);
  assert.equal($('scheduleNext').disabled,true);
- await open();assert.equal($('scheduleDetails').hidden,false);
+ await open();assert.equal($('scheduleDetails').hidden,false);assert.equal($('maintenance').hidden,true);
  replies.push({...config,config_sha256:'b'.repeat(64)});await fire('scheduleReadVersion');
  assert.equal($('scheduleVersionDetail').textContent,'');
  replies.push(config);await fire('scheduleReadVersion');

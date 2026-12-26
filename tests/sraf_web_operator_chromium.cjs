@@ -499,7 +499,7 @@ async function main() {
     await text('scheduleRunRows',/2027-02-01 02:30/);
     await text('scheduleItemRows',/測試要項0.*下載 Word.*選取時已到期.*未設定期限/);
     await element('scheduleItemRows').getByText('下載 Word').click();
-    await text('scheduleMessage',/沒有下載權限/);
+    await text('scheduleWordMessage',/沒有下載權限/);
     await shot('09-history.png');
     await element('workspaceSchedules').click();
     await text('scheduleRows',/仍有批次進行中/);
@@ -555,7 +555,7 @@ async function main() {
     const downloaded = page.waitForEvent('download');
     await element('scheduleItemRows').getByText('下載 Word').click();
     assert.deepEqual(fs.readFileSync(await (await downloaded).path()),wordBytes);
-    await text('scheduleMessage',/已開始下載/);
+    await text('scheduleWordMessage',/已開始下載/);
 
     scheduleMode = 'disabled';
     await element('workspaceSchedules').click();

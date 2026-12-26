@@ -77,7 +77,8 @@
     const t = auth, g = generation;
     const url = base + '/' + encodeURIComponent(selected.schedule_id) + '/runs/' + encodeURIComponent(batch.batch_run_id) +
       '/items/' + encodeURIComponent(item.run_item_id) + '/word';
-    busy = true; controls(); status('正在驗證 Word 檔案…');
+    const feedback = $('scheduleWordMessage');
+    busy = true; controls(); feedback.textContent = '正在驗證 Word 檔案…';
     try {
       const response = await (window.SrafSession?.request ?? fetch)(url,{headers:{Authorization:'Bearer '+t},
         credentials:'omit',cache:'no-store',redirect:'error'});
@@ -89,10 +90,10 @@
       link.href = URL.createObjectURL(blob);
       link.download = (item.external_item_id || '排程報告').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').slice(0,120) + '.docx';
       link.click(); setTimeout(()=>URL.revokeObjectURL(link.href),30000);
-      status('已開始下載 Word。');
+      feedback.textContent = '已開始下載 Word。';
     } catch (error) {
-      if (current(g,t)) status([401,403].includes(error.status) ? '目前帳號沒有下載權限。' :
-        wordLabels.get(error.code) || window.SrafSession?.requirementUnavailable?.(error) || '目前無法下載 Word。');
+      if (current(g,t)) feedback.textContent = [401,403].includes(error.status) ? '目前帳號沒有下載權限。' :
+        wordLabels.get(error.code) || window.SrafSession?.requirementUnavailable?.(error) || '目前無法下載 Word。';
     } finally {
       busy = false; controls();
     }
@@ -148,6 +149,7 @@
   }
   function clearItems() {
     $('itemTechnical').textContent = ''; itemOffset = 0; items = []; itemLoaded = false;
+    $('scheduleWordMessage').textContent = '';
     $('scheduleItemRows').replaceChildren(); $('scheduleItemPage').textContent = '第 1 頁';
   }
   function clearBatch() {
