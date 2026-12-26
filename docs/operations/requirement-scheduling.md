@@ -2,7 +2,15 @@
 
 Phase 1C-A provides the `sra_schedule` SQL Server control plane, structured `daily`, `weekly`, `monthly`, and elapsed-duration `interval` recurrence, and `coalesce_latest` for downtime while a schedule remains enabled. Disable is an intentional pause and clears `next_run_at`; re-enable starts strictly after server transaction UTC.
 
-Set `REQUIREMENT_SCHEDULER_ENABLED=true`, `REQUIREMENT_CONTROL_DB_CONNECTION`, `REQUIREMENT_SCHEDULE_DB_SCHEMA` (default `sra_schedule`), `REQUIREMENT_DB_SCHEMA` (default `sra_requirement`), and the existing named SQL registry. Startup creates canonical schema v2 directly, validates existing v2 without DDL, and recognizes only the exact reviewed PR #200/#201 v1 catalogs for transactional migration. The marker changes to 2 last. The SQL principal needs read/reference access to Phase 1B and DDL/DML only in Phase 1C.
+## Deployment settings
+
+For the core agent, leave `REQUIREMENT_PIPELINE_ENABLED` and `REQUIREMENT_SCHEDULER_ENABLED` unset or `false`. The launcher skips Requirement SQL configuration and both workers. Login, OpenWebUI, ES/LLM retrieval and Word reports use the existing core configuration and local JSON, SQLite and files. The existing Excel→SQL and SQL→ES text jobs use their own configuration and can run independently.
+
+To use Requirement management, set `REQUIREMENT_PIPELINE_ENABLED=true` and copy `config/requirements/sql_registry.example.json` to the ignored `config/requirements/sql_registry.json` (or set `REQUIREMENT_SQL_REGISTRY_FILE`). Fill the `requirement_control` entry with the SRAF-owned database and account. Set `REQUIREMENT_SCHEDULER_ENABLED=true` when using automated reports. The launcher provisions the scoped Handoff key using the existing local state. Existing installations with the scheduler flag enabled keep that startup path.
+
+The control account owns the required DDL/DML in the `sra_requirement` and `sra_schedule` control schemas. You can use an existing SRAF-owned database on the same SQL Server. The schema names and control connection ref can be overridden with `REQUIREMENT_DB_SCHEMA`, `REQUIREMENT_SCHEDULE_DB_SCHEMA` and `REQUIREMENT_CONTROL_DB_CONNECTION`. Existing schema validation and transactional migrations apply, including validation of the published schema version.
+
+For external SQL import, set `REQUIREMENT_SOURCE_CONFIG_FILE` to a private copy of `config/requirements/requirement_source.example.json`. Set `table_name` to the existing `schema.table` or `schema.View` and use an account with `SELECT` on that object. The reader selects the mapped columns and keeps the existing row and timeout limits. Keep that account separate from the control login. `tools/seed_requirement_demo.py` is a separate, explicitly invoked PoC data preparation tool. Import, refresh and normal startup perform no seed operation. Automatic source refresh uses the existing `REQUIREMENT_SCHEDULE_SQL_REFRESH_ENABLED=true` setting and reviewed enablement requirements.
 
 Authenticated readers may inspect schedules. `db_operator` creates disabled schedules, renames disabled metadata, and creates immutable draft versions. `superuser` approves/activates versions and enables/disables automation. Successful lifecycle mutations enqueue immutable evidence in the same SQL transaction; the bounded projector forwards it to the canonical JSONL audit sink at least once. Projection uses the outbox creation instant as `ts`, and both success and failure delivery updates compare-and-set only pending rows. Authorization denial continues to use the canonical direct audit path.
 
@@ -14,13 +22,9 @@ The repository launcher is the single operator-facing startup command:
 ./run_sra_api.sh
 ```
 
-It remains in the foreground and supervises the SRA API, the separate
-`schedule-worker`, and the separate `handoff-worker`. The Report Job Worker is
-not a fourth launcher child: it remains owned by the API lifespan. The launcher
-bootstraps the project `.env` files before invoking each Requirement worker,
-keeps separate capped runtime logs, and shuts down its other owned children if
-one child exits. Do not use a FastAPI lifespan task or the obsolete generic
-`worker` command for Requirement scheduling.
+The launcher runs the core API in the foreground and starts the optional `schedule-worker` and `handoff-worker` after the API's control store is ready. Both workers initialize before managed dispatch opens. The Report Job Worker stays in the API process. Core API exit shuts down the managed workers. If either optional worker exits, the launcher closes scheduling admission, stops the peer, reports the failure in the launcher and worker logs, and leaves the core API running. Correct the cause and use the same launcher to restart. Previously accepted Report Jobs and durable SQL intents retain their existing recovery semantics.
+
+`/healthz` reports core liveness. Requirement APIs return HTTP 503 while disabled or unavailable. Inspect `SRA-API_output.txt` for `requirement_control_*` initialization errors and `requirement_source_config_*` source configuration errors. External read failures appear as `sql_read_error`. The refresh worker defers the affected occurrence without dispatching from an older snapshot. The same-launch worker check applies to this launcher and leaves existing leases, authorization, version fences and #853/#856 restrictions in force.
 
 `schedule-worker` only initializes and validates `ScheduleStore`, then calls its
 existing due-claim boundary. It performs no HTTP, Report Job, Agent,

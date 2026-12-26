@@ -5,6 +5,8 @@ run triggering, artifact or service-key routes before their separate safety gate
 """
 from __future__ import annotations
 
+from shared.requirement_runtime import dispatch_allowed
+
 import json
 from typing import Any
 
@@ -53,7 +55,7 @@ class PreviewTaskBody(BaseModel):
 
 def product_service(request: Request):
     service = getattr(request.app.state, "requirement_product_service", None)
-    if service is None:
+    if service is None or not dispatch_allowed(getattr(request.app.state, "requirement_scheduler_runtime", "")):
         raise HTTPException(status_code=503, detail={"code": "requirement_dependency_unavailable"})
     return service
 

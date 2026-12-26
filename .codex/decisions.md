@@ -179,3 +179,7 @@
 - Demo v2 layers explicit near/later deadlines on the pinned three canonical business rows and uses a separate table and isolated control/spool. v1 historical tools keep their original membership contract. Snapshot provenance remains owner-attested for exact scope.
 
 - #860 Use the configured SRAF logical default for new drafts. Preserve existing models on edit. Disabled alone cannot prove activation history. Separate confirmations remain for draft, approval, enable and stop. A report record does not prove current file integrity.
+
+## #864 optional Requirement runtime
+
+- Separate core startup, SRAF-owned control schemas and the external SELECT-only source. Keep the existing Handoff key, leases, SQL transactions and SQLite Report Job Worker. Withdraw managed dispatch on worker exit and recover durable intents through the existing reconciliation path.

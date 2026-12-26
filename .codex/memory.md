@@ -159,3 +159,9 @@ The archive-first pass preserved memory, architecture, API, known issues and bac
 - `agent/es/mapping_health.py` wired into `sra_api/main.py` (`es_mapping_check` phase), default on via `sra_api/run_api.py` and `run_sra_api.sh` (`ES_STARTUP_MAPPING_CHECK`), documented in `.env.example`; non-blocking read-only nested check with sanitized warnings.
 - Tests: `py_compile`, `bash -n run_sra_api.sh` PASS; pytest 319 passed, 1 skipped (`test_chat_message_content_compat.py` 7, `test_index_loader_local.py` 8, `test_es_mapping_health.py` 16, lifespan/launcher/OFF-1B/provenance/security). Prior unrelated `test_turn_execution_service.py` `dict.getlist` failure noted.
 
+
+## #864 core-only startup and optional Requirement SQL
+
+- Based on main `9adcb552cdc734f2ce36405d4114b7c98fc05ef9`. The real launcher and API isolate control SQL and optional worker startup from the core. Both managed workers must initialize before scheduling accepts or dispatches work. Withdrawal preserves the existing Handoff identity, leases, durable intents and Report Job recovery.
+- The configured external table/View uses a SELECT-only login. The SRAF-owned connection handles control schema DDL/DML and can reuse an existing SQL Server. Text ETL and local JSON/SQLite/files keep their existing paths.
+- Local coverage includes actual launcher HTTP and login, OpenWebUI payload and Word rendering at a controlled Agent boundary, unavailable control SQL, peer exit after startup, and the restricted external view with isolated control writes. Regression evidence and exact-HEAD Hosted CI, Secret Scan and formal review belong on the PR. OFF-0 schema-only passed 19 checks. Preserve #813/#858 historical receipts, #614 HOLD and #853/#856 live and deployment restrictions.

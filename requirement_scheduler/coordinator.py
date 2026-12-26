@@ -4,6 +4,8 @@ import threading
 import time
 from typing import Any
 
+from shared.requirement_runtime import dispatch_allowed, wait_for_dispatch
+
 
 _RECOVERABLE_COORDINATION_ERRORS = frozenset({"lease_lost", "lease_unavailable"})
 
@@ -46,6 +48,7 @@ class RequirementHandoffCoordinator:
         )
         self.owner_id, self.sleep = owner_id, sleep
         self.lease = None
+        self.managed_runtime = ""
         self._lease_lock = threading.Lock()
 
     def _current_lease(self):
@@ -143,7 +146,8 @@ class RequirementHandoffCoordinator:
                 self._assert_current_authority(lease)
 
             result = self._do_authoritative_work(
-                lease, authority_check, stop_event.is_set
+                lease, authority_check,
+                lambda: stop_event.is_set() or not dispatch_allowed(self.managed_runtime),
             )
         except BaseException as exc:
             work_error = exc
@@ -160,10 +164,14 @@ class RequirementHandoffCoordinator:
     def run(self, stop_event: threading.Event) -> None:
         try:
             self.store.initialize()
+            if not wait_for_dispatch(self.managed_runtime, "handoff", stop_event):
+                return
             while not stop_event.is_set():
+                if not dispatch_allowed(self.managed_runtime):
+                    break
                 try:
                     lease = self._ensure_lease()
-                    if stop_event.is_set():
+                    if stop_event.is_set() or not dispatch_allowed(self.managed_runtime):
                         break
                     self._run_with_heartbeat(lease, stop_event)
                 except RuntimeError as exc:

@@ -176,3 +176,7 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 Exact pre-update active file: `.codex/archive/backlog.md-20261218-075246.md`.
 
 - [ ] #860 owner walkthrough after approved deployment. #858/#813 single observed SQL to Word batch passed (see memory), do not repeat. Multi-report, zero-selection and recovery live evidence still open. #614 HOLD and #853/#856 isolation remain.
+
+## #864 optional Requirement runtime
+
+- After the owner updates, verify core-only startup and one authorized fixture schedule with a SELECT-only source and SRAF-owned control schemas. Reuse #813/#858 historical Word and deadline evidence. Keep #614 HOLD and #853/#856 execution and deployment limits.

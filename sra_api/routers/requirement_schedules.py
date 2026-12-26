@@ -18,6 +18,7 @@ from requirement_scheduler.models import (
     ScheduleVersionCreate, TriggerIdentity,
 )
 from requirement_scheduler.schedule_worker import parse_sql_refresh_enabled
+from shared.requirement_runtime import dispatch_allowed
 from sra_api.services.requirement_schedule_refresh_evidence import local_sql_refresh_worker_observed
 
 router = APIRouter(tags=["requirement-schedules"])
@@ -99,7 +100,10 @@ class ManualRunBody(BaseModel):
 
 def schedule_service(request: Request):
     service = getattr(request.app.state, "requirement_schedule_service", None)
-    if service is None: raise HTTPException(503, detail={"code": "requirement_scheduler_disabled"})
+    if service is None or not dispatch_allowed(getattr(request.app.state, "requirement_scheduler_runtime", "")):
+        code = ("requirement_scheduler_unavailable" if getattr(request.app.state, "requirement_scheduler_enabled", False)
+                else "requirement_scheduler_disabled")
+        raise HTTPException(503, detail={"code": code})
     return service
 
 

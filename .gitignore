@@ -217,3 +217,4 @@ REQUIREMENT_E2E_PROVENANCE.json
 
 # Local initialized schedule worker mode evidence, never package or commit
 /.run_sra_api_schedule.refresh-mode.json*
+/.run_sra_api.requirements.*/

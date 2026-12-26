@@ -23,6 +23,7 @@ from requirement_scheduler.schedule_worker import (
 )
 from shared.runtime_provenance import requirement_sql_registry_path
 from shared.requirement_refresh_mode import publish_refresh_mode
+from shared.requirement_runtime import MANAGED_RUNTIME_ENV
 
 
 def _registry_path() -> Path:
@@ -35,10 +36,13 @@ def build_schedule_worker_from_env() -> RequirementScheduleWorker:
     refresh_enabled = parse_sql_refresh_enabled()
     if refresh_enabled and not os.getenv("REQUIREMENT_SOURCE_CONFIG_FILE", "").strip():
         raise ValueError("schedule_worker_config_invalid")
-    registry = SqlRegistry.load(_registry_path())
+    control_ref = os.getenv("REQUIREMENT_CONTROL_DB_CONNECTION", "requirement_control")
+    registry = SqlRegistry.load_control(_registry_path(), control_ref)
+    if refresh_enabled and registry.external_source_error is not None:
+        raise ValueError(registry.external_source_error)
     store = ScheduleStore(
         registry,
-        os.getenv("REQUIREMENT_CONTROL_DB_CONNECTION", "requirement_control"),
+        control_ref,
         os.getenv("REQUIREMENT_SCHEDULE_DB_SCHEMA", "sra_schedule"),
         os.getenv("REQUIREMENT_DB_SCHEMA", "sra_requirement"),
     )
@@ -52,7 +56,8 @@ def build_schedule_worker_from_env() -> RequirementScheduleWorker:
 
 def build_coordinator_from_env() -> RequirementHandoffCoordinator:
     """Construct the external worker exclusively from server-owned environment."""
-    registry=SqlRegistry.load(_registry_path())
+    control_ref = os.getenv("REQUIREMENT_CONTROL_DB_CONNECTION", "requirement_control")
+    registry = SqlRegistry.load_control(_registry_path(), control_ref)
     credential_env=os.getenv("REQUIREMENT_HANDOFF_CREDENTIAL_ENV","REQUIREMENT_HANDOFF_CREDENTIAL")
     def resolve(_: str) -> str: return os.getenv(credential_env,"")
     config=RequirementHandoffConfig(
@@ -70,7 +75,7 @@ def build_coordinator_from_env() -> RequirementHandoffCoordinator:
         batch_size=int(os.getenv("REQUIREMENT_HANDOFF_BATCH_SIZE","20")),
         allow_insecure_localhost=os.getenv("REQUIREMENT_HANDOFF_ALLOW_INSECURE_LOCALHOST","false").lower() in {"1","true","yes"},
     )
-    store=ScheduleStore(registry,os.getenv("REQUIREMENT_CONTROL_DB_CONNECTION","requirement_control"),os.getenv("REQUIREMENT_SCHEDULE_DB_SCHEMA","sra_schedule"),os.getenv("REQUIREMENT_DB_SCHEMA","sra_requirement"))
+    store=ScheduleStore(registry,control_ref,os.getenv("REQUIREMENT_SCHEDULE_DB_SCHEMA","sra_schedule"),os.getenv("REQUIREMENT_DB_SCHEMA","sra_requirement"))
     gateway=LegacyReportJobGateway(config)
     service=RequirementHandoffService(store,gateway,config.output_root)
     return RequirementHandoffCoordinator(store,RequirementReconciler(store,service),service,config,owner_id=os.getenv("REQUIREMENT_HANDOFF_OWNER_ID") or f"handoff-{os.getpid()}")
@@ -85,7 +90,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _safe_schedule_error(exc: BaseException, *, startup: bool) -> str:
     category = str(exc).split(":", 1)[0]
-    if category in {"schedule_worker_config_invalid", "persistence_error", "invalid_utc_clock", "sql_refresh_deferred"}:
+    if category in {"schedule_worker_config_invalid", "persistence_error", "invalid_utc_clock", "sql_refresh_deferred",
+                    "requirement_control_registry_missing", "requirement_control_registry_invalid",
+                    "requirement_control_connection_missing", "requirement_control_connection_invalid",
+                    "requirement_control_source_conflict", "requirement_source_config_invalid",
+                    "requirement_source_config_conflict", "requirement_dispatch_unavailable"}:
         return category
     return "schedule_worker_startup_error" if startup else "schedule_worker_invariant_error"
 
@@ -107,9 +116,18 @@ def run_handoff_worker(coordinator: RequirementHandoffCoordinator) -> None:
 
 def main(argv=None, *, coordinator_factory=None, schedule_worker_factory=None) -> int:
     args=build_parser().parse_args(argv)
+    runtime = os.getenv(MANAGED_RUNTIME_ENV, "")
     if args.command == "handoff-worker":
         coordinator_factory = coordinator_factory or build_coordinator_from_env
-        run_handoff_worker(coordinator_factory())
+        try:
+            coordinator = coordinator_factory()
+            if runtime:
+                coordinator.managed_runtime = runtime
+                coordinator.service.gateway.managed_runtime = runtime
+            run_handoff_worker(coordinator)
+        except Exception as exc:
+            print(_safe_schedule_error(exc, startup=True), file=sys.stderr)
+            return 1
         return 0
     if args.command == "schedule-worker":
         schedule_worker_factory = schedule_worker_factory or build_schedule_worker_from_env
@@ -119,6 +137,8 @@ def main(argv=None, *, coordinator_factory=None, schedule_worker_factory=None) -
             print(_safe_schedule_error(exc, startup=True), file=sys.stderr)
             return 1
         try:
+            if runtime:
+                worker.managed_runtime = runtime
             if args.once:
                 worker.run_once()
             else:

@@ -28,6 +28,9 @@ API_IDENTITY_FILE="${API_IDENTITY_FILE:-$BASE_DIR/.run_sra_api_api.identity}"
 SCHEDULE_IDENTITY_FILE="${SCHEDULE_IDENTITY_FILE:-$BASE_DIR/.run_sra_api_schedule.identity}"
 HANDOFF_IDENTITY_FILE="${HANDOFF_IDENTITY_FILE:-$BASE_DIR/.run_sra_api_handoff.identity}"
 HANDOFF_STATE_FILE=""
+REQUIREMENT_RUNTIME_DIR=""
+export SRAF_MANAGED_REQUIREMENT_RUNTIME=""
+export SRAF_REQUIREMENT_LAUNCHER_PID="$$"
 API_READINESS_TIMEOUT_SECONDS="${API_READINESS_TIMEOUT_SECONDS:-90}"
 LAUNCHER_UID="$(id -u)"
 RUNTIME_HOSTNAME="$(hostname)"
@@ -159,7 +162,7 @@ pid_is_listener() {
 
 import_handoff_state() {
   local key value count=0 version=""
-  declare -A seen=()
+  declare -A seen=() values=()
   [ -f "$HANDOFF_STATE_FILE" ] && [ ! -L "$HANDOFF_STATE_FILE" ] || return 1
   [ "$(stat -c%u "$HANDOFF_STATE_FILE" 2>/dev/null || true)" = "$LAUNCHER_UID" ] || return 1
   [ "$(stat -c%a "$HANDOFF_STATE_FILE" 2>/dev/null || true)" = 600 ] || return 1
@@ -169,12 +172,16 @@ import_handoff_state() {
       SRA_BOOTSTRAP_STATE_VERSION) version="$value" ;;
       SRA_BOOTSTRAP_HANDOFF_KEY_ID) : ;;
       REQUIREMENT_HANDOFF_API_BASE_URL|REQUIREMENT_HANDOFF_ALLOW_INSECURE_LOCALHOST|REQUIREMENT_HANDOFF_LOGICAL_PRINCIPAL|REQUIREMENT_HANDOFF_OUTPUT_ROOT|REQUIREMENT_HANDOFF_CREDENTIAL_ENV|REQUIREMENT_HANDOFF_CREDENTIAL)
-        printf -v "$key" '%s' "$value"; export "$key" ;;
+        values["$key"]="$value" ;;
       *) return 1 ;;
     esac
     seen[$key]=1; count=$((count + 1))
   done < "$HANDOFF_STATE_FILE"
-  [ "$count" -eq 8 ] && [ "$version" = 1 ]
+  [ "$count" -eq 8 ] && [ "$version" = 1 ] || return 1
+  for key in "${!values[@]}"; do
+    printf -v "$key" '%s' "${values[$key]}"
+    export "$key"
+  done
 }
 
 worker_identity_file() {
@@ -198,7 +205,7 @@ reclaim_worker() {
   file="$(worker_identity_file "$role")"
   [ -e "$file" ] || return 0
   [ -f "$file" ] && [ ! -L "$file" ] && [ "$(stat -c%u "$file" 2>/dev/null || true)" = "$LAUNCHER_UID" ] || {
-    echo "[run_sra_api] Invalid $role worker identity record; refusing startup." >&2; return 1; }
+    echo "[run_sra_api] Invalid $role worker identity record; no signal sent." >&2; return 1; }
   while IFS='=' read -r key value; do
     count=$((count + 1)); case "$key" in role) record_role="$value";; pid) pid="$value";; process_start_time) start="$value";; *) return 1;; esac
   done < "$file"
@@ -207,12 +214,16 @@ reclaim_worker() {
   worker_process_matches "$role" "$pid" "$start" || {
     echo "[run_sra_api] Recorded $role worker is live but unverified; no signal sent." >&2; return 1; }
   audit "Sending SIGTERM to verified stale $role worker PID=$pid start=$start"
-  kill -TERM "$pid"
+  kill -TERM "$pid" || { ! process_is_live "$pid" || return 1; }
   deadline=$((SECONDS + SHUTDOWN_TIMEOUT_SECONDS))
   while [ "$SECONDS" -lt "$deadline" ] && process_is_live "$pid"; do sleep 0.1; done
   if process_is_live "$pid"; then
     worker_process_matches "$role" "$pid" "$start" || return 1
-    audit "Sending SIGKILL to verified stale $role worker PID=$pid start=$start"; kill -KILL "$pid"
+    audit "Sending SIGKILL to verified stale $role worker PID=$pid start=$start"
+    kill -KILL "$pid" || { ! process_is_live "$pid" || return 1; }
+    deadline=$((SECONDS + SHUTDOWN_TIMEOUT_SECONDS))
+    while [ "$SECONDS" -lt "$deadline" ] && process_is_live "$pid"; do sleep 0.1; done
+    ! process_is_live "$pid" || return 1
   fi
   rm -f "$file"
 }
@@ -220,7 +231,7 @@ reclaim_worker() {
 write_worker_identity() {
   local role="$1" pid="$2" file start tmp
   file="$(worker_identity_file "$role")"; start="$(process_start_time "$pid")"; [ -n "$start" ] || return 1
-  tmp="${file}.tmp.$$"; (umask 077; printf 'role=%s\npid=%s\nprocess_start_time=%s\n' "$role" "$pid" "$start" > "$tmp")
+  tmp="${file}.tmp.$$"; (umask 077; printf 'role=%s\npid=%s\nprocess_start_time=%s\n' "$role" "$pid" "$start" > "$tmp") || return 1
   mv -f "$tmp" "$file"
 }
 
@@ -389,51 +400,77 @@ cap_log() {
 }
 
 declare -a CHILD_PIDS=()
-declare -a CHILD_NAMES=()
 CLEANED_UP=0
-SIGNALLED=0
 
-cleanup() {
-  local pid deadline
-  [ "$CLEANED_UP" -eq 0 ] || return 0
-  CLEANED_UP=1
-  trap - INT TERM
-  for pid in "${CHILD_PIDS[@]:-}"; do
+stop_children() {
+  local pid deadline any
+  for pid in "$@"; do
     process_is_live "$pid" && kill -TERM "$pid" 2>/dev/null || true
   done
   deadline=$((SECONDS + SHUTDOWN_TIMEOUT_SECONDS))
   while [ "$SECONDS" -lt "$deadline" ]; do
-    local any=0
-    for pid in "${CHILD_PIDS[@]:-}"; do process_is_live "$pid" && any=1; done
+    any=0
+    for pid in "$@"; do process_is_live "$pid" && any=1; done
     [ "$any" -eq 1 ] || break
     sleep 0.1
   done
-  for pid in "${CHILD_PIDS[@]:-}"; do
+  for pid in "$@"; do
     process_is_live "$pid" && kill -KILL "$pid" 2>/dev/null || true
   done
-  for pid in "${CHILD_PIDS[@]:-}"; do wait "$pid" 2>/dev/null || true; done
+  for pid in "$@"; do wait "$pid" 2>/dev/null || true; done
+}
+
+withdraw_requirement_dispatch() {
+  if [ -n "$REQUIREMENT_RUNTIME_DIR" ]; then
+    rm -f -- "$REQUIREMENT_RUNTIME_DIR/dispatch" || audit "Requirement dispatch record removal failed"
+  fi
+}
+
+cleanup() {
+  [ "$CLEANED_UP" -eq 0 ] || return 0
+  CLEANED_UP=1
+  trap - INT TERM
+  withdraw_requirement_dispatch
+  stop_children "${CHILD_PIDS[@]}"
   remove_owned_api_identity "${OWNED_API_PID:-}"
-  [ -z "${OWNED_SCHEDULE_PID:-}" ] || rm -f "$SCHEDULE_IDENTITY_FILE"
-  [ -z "${OWNED_HANDOFF_PID:-}" ] || rm -f "$HANDOFF_IDENTITY_FILE"
+  [ -z "${OWNED_SCHEDULE_PID:-}" ] || rm -f "$SCHEDULE_IDENTITY_FILE" || true
+  [ -z "${OWNED_HANDOFF_PID:-}" ] || rm -f "$HANDOFF_IDENTITY_FILE" || true
+  if [ -n "$REQUIREMENT_RUNTIME_DIR" ]; then
+    rm -f -- "$REQUIREMENT_RUNTIME_DIR"/{api.ready,api.failed,schedule.ready,handoff.ready,dispatch.tmp} || true
+    rmdir -- "$REQUIREMENT_RUNTIME_DIR" || true
+  fi
   remove_owned_launcher_identity
 }
 
 handle_signal() {
-  SIGNALLED=1
   cleanup
   exit 0
 }
 trap handle_signal INT TERM
 trap cleanup EXIT
 
-bootstrap_result="$(python -m config.deployment_bootstrap bootstrap --project-root "$BASE_DIR" --port "$PORT" 9>&-)"
-case "$bootstrap_result" in
-  deployment_bootstrap_state_path=*) HANDOFF_STATE_FILE="${bootstrap_result#deployment_bootstrap_state_path=}" ;;
-  *) echo "[run_sra_api] Deployment bootstrap returned an invalid state path." >&2; exit 1 ;;
-esac
-[ -n "$HANDOFF_STATE_FILE" ] && [[ "$HANDOFF_STATE_FILE" != *$'\n'* ]] || {
-  echo "[run_sra_api] Deployment bootstrap returned an invalid state path." >&2; exit 1; }
-import_handoff_state || { echo "[run_sra_api] Generated Handoff state validation failed." >&2; exit 1; }
+requirement_unavailable() {
+  echo "[run_sra_api] Requirement scheduler unavailable ($1); core API remains independent." >&2
+  audit "Requirement scheduler unavailable reason=$1"
+}
+
+if bootstrap_result="$(python -m config.deployment_bootstrap launcher-plan --project-root "$BASE_DIR" --port "$PORT" 8>&- 9>&-)"; then
+  case "$bootstrap_result" in
+    requirement_scheduler_disabled) ;;
+    deployment_bootstrap_state_path=*)
+      HANDOFF_STATE_FILE="${bootstrap_result#deployment_bootstrap_state_path=}"
+      if [ -z "$HANDOFF_STATE_FILE" ] || [[ "$HANDOFF_STATE_FILE" == *$'\n'* ]] || ! import_handoff_state; then
+        SRAF_MANAGED_REQUIREMENT_RUNTIME=blocked
+        requirement_unavailable handoff_state_invalid
+      fi ;;
+    *)
+      SRAF_MANAGED_REQUIREMENT_RUNTIME=blocked
+      requirement_unavailable bootstrap_response_invalid ;;
+  esac
+else
+  SRAF_MANAGED_REQUIREMENT_RUNTIME=blocked
+  requirement_unavailable bootstrap_failed
+fi
 audit "STARTUP_TIMING phase=deployment_bootstrap_complete elapsed_ms=$(startup_elapsed_ms "$STARTUP_CLOCK_MS")"
 
 if flock -n 9; then
@@ -490,25 +527,35 @@ else
   echo "[run_sra_api] Starting replacement runtime..."
 fi
 
-reclaim_worker schedule
-reclaim_worker handoff
+for role in schedule handoff; do
+  if ! reclaim_worker "$role"; then
+    SRAF_MANAGED_REQUIREMENT_RUNTIME=blocked
+    requirement_unavailable "${role}_identity_unverified"
+  fi
+done
 inspect_port
 audit "STARTUP_TIMING phase=old_runtime_checked elapsed_ms=$(startup_elapsed_ms "$STARTUP_CLOCK_MS")"
 
-# Normal logs may be reset for a new launch. The permanent audit log is append-only.
-: > "$API_LOG"
-: > "$SCHEDULE_LOG"
-: > "$HANDOFF_LOG"
+# The directory belongs to this launch. Stale readiness from another launch cannot authorize dispatch.
+if [ -n "$HANDOFF_STATE_FILE" ] && [ "$SRAF_MANAGED_REQUIREMENT_RUNTIME" != blocked ]; then
+  if REQUIREMENT_RUNTIME_DIR="$(mktemp -d -- "$PWD/.run_sra_api.requirements.XXXXXXXX")"; then
+    SRAF_MANAGED_REQUIREMENT_RUNTIME="$REQUIREMENT_RUNTIME_DIR"
+  else
+    SRAF_MANAGED_REQUIREMENT_RUNTIME=blocked
+    requirement_unavailable readiness_directory_failed
+  fi
+fi
 
-echo "[run_sra_api] Starting API + Requirement Schedule Worker + Requirement Handoff Worker"
+: > "$API_LOG"
+echo "[run_sra_api] Starting core API"
 echo "[run_sra_api] Base directory: $BASE_DIR; port: $PORT; runtime log cap: 10 MB"
 
 if [ "$SRAF_HANDOFF_SUPERVISED_LAUNCH" = 1 ]; then
-  python -m api.run_api --public --http --port "$PORT" 9>&- > >(cap_log "$API_LOG" 9>&- >/dev/null 2>&1) 2>&1 &
+  python -m api.run_api --public --http --port "$PORT" 8>&- 9>&- > >(cap_log "$API_LOG" 8>&- 9>&- >/dev/null 2>&1) 2>&1 &
 else
-  uvicorn api.main:app --host 0.0.0.0 --port "$PORT" 9>&- > >(cap_log "$API_LOG" 9>&- >/dev/null 2>&1) 2>&1 &
+  uvicorn api.main:app --host 0.0.0.0 --port "$PORT" 8>&- 9>&- > >(cap_log "$API_LOG" 8>&- 9>&- >/dev/null 2>&1) 2>&1 &
 fi
-CHILD_PIDS+=("$!"); CHILD_NAMES+=("SRA API")
+CHILD_PIDS+=("$!");
 OWNED_API_PID="$!"
 write_api_identity "$OWNED_API_PID"
 audit "STARTUP_TIMING phase=api_process_spawned elapsed_ms=$(startup_elapsed_ms "$STARTUP_CLOCK_MS")"
@@ -535,28 +582,91 @@ if ! pid_is_listener "$OWNED_API_PID" ||
 fi
 audit "STARTUP_TIMING phase=api_listener_verified in_loop=$API_READINESS_MATCHED_IN_LOOP polls=$API_READINESS_POLLS wait_ms=$(startup_elapsed_ms "$API_READINESS_STARTED_MS") elapsed_ms=$(startup_elapsed_ms "$STARTUP_CLOCK_MS")"
 
-WORKER_BOOTSTRAP='from config.bootstrap import bootstrap_env; bootstrap_env(); import sys; from requirement_scheduler.cli import main; raise SystemExit(main([sys.argv[1]]))'
-python -c "$WORKER_BOOTSTRAP" schedule-worker 9>&- > >(cap_log "$SCHEDULE_LOG" 9>&- >/dev/null 2>&1) 2>&1 &
-CHILD_PIDS+=("$!"); CHILD_NAMES+=("Requirement Schedule Worker")
-OWNED_SCHEDULE_PID="$!"; write_worker_identity schedule "$OWNED_SCHEDULE_PID"
-audit "STARTUP_TIMING phase=schedule_spawned elapsed_ms=$(startup_elapsed_ms "$STARTUP_CLOCK_MS")"
-python -c "$WORKER_BOOTSTRAP" handoff-worker 9>&- > >(cap_log "$HANDOFF_LOG" 9>&- >/dev/null 2>&1) 2>&1 &
-CHILD_PIDS+=("$!"); CHILD_NAMES+=("Requirement Handoff Worker")
-OWNED_HANDOFF_PID="$!"; write_worker_identity handoff "$OWNED_HANDOFF_PID"
-audit "STARTUP_TIMING phase=handoff_spawned elapsed_ms=$(startup_elapsed_ms "$STARTUP_CLOCK_MS")"
 [ "${TAKEOVER_COORDINATION_HELD:-0}" -eq 0 ] || { flock -u 8; TAKEOVER_COORDINATION_HELD=0; }
 
-exited_pid=""
-status=0
-set +e
-wait -n -p exited_pid "${CHILD_PIDS[@]}"
-status=$?
-set -e
+start_requirement_workers() {
+  local role pid log deadline start schedule_start handoff_start
+  deadline=$((SECONDS + API_READINESS_TIMEOUT_SECONDS))
+  while [ ! -f "$REQUIREMENT_RUNTIME_DIR/api.ready" ]; do
+    if [ -f "$REQUIREMENT_RUNTIME_DIR/api.failed" ] || ! process_is_live "$OWNED_API_PID" ||
+       [ "$SECONDS" -ge "$deadline" ]; then
+      requirement_unavailable api_extension_not_ready
+      return 1
+    fi
+    sleep 0.1
+  done
 
-exited_name="unknown child"
-for i in "${!CHILD_PIDS[@]}"; do
-  [ "${CHILD_PIDS[$i]}" = "$exited_pid" ] && exited_name="${CHILD_NAMES[$i]}"
-done
-echo "[run_sra_api] $exited_name exited unexpectedly with status $status; stopping the remaining runtime." >&2
-cleanup
+  local worker_bootstrap='from config.bootstrap import bootstrap_env; bootstrap_env(); import sys; from requirement_scheduler.cli import main; raise SystemExit(main([sys.argv[1]]))'
+  for role in schedule handoff; do
+    case "$role" in schedule) log="$SCHEDULE_LOG";; handoff) log="$HANDOFF_LOG";; esac
+    if ! : > "$log"; then
+      requirement_unavailable "${role}_log_unavailable"
+      return 1
+    fi
+    python -c "$worker_bootstrap" "$role-worker" 8>&- 9>&- > >(cap_log "$log" 8>&- 9>&- >/dev/null 2>&1) 2>&1 &
+    pid="$!"
+    CHILD_PIDS+=("$pid")
+    case "$role" in schedule) OWNED_SCHEDULE_PID="$pid";; handoff) OWNED_HANDOFF_PID="$pid";; esac
+    if ! write_worker_identity "$role" "$pid"; then
+      requirement_unavailable "${role}_identity_unavailable"
+      return 1
+    fi
+    start="$(process_start_time "$pid")"
+    if [ -z "$start" ]; then
+      requirement_unavailable "${role}_worker_exited"
+      return 1
+    fi
+    case "$role" in schedule) schedule_start="$start";; handoff) handoff_start="$start";; esac
+    audit "STARTUP_TIMING phase=${role}_spawned elapsed_ms=$(startup_elapsed_ms "$STARTUP_CLOCK_MS")"
+  done
+
+  deadline=$((SECONDS + API_READINESS_TIMEOUT_SECONDS))
+  while [ ! -f "$REQUIREMENT_RUNTIME_DIR/schedule.ready" ] || [ ! -f "$REQUIREMENT_RUNTIME_DIR/handoff.ready" ]; do
+    if ! process_is_live "$OWNED_API_PID" || ! process_is_live "$OWNED_SCHEDULE_PID" ||
+       ! process_is_live "$OWNED_HANDOFF_PID" || [ "$SECONDS" -ge "$deadline" ]; then
+      requirement_unavailable worker_startup_failed
+      return 1
+    fi
+    sleep 0.1
+  done
+  # Publish all four exact process identities in one rename after both workers initialize.
+  if ! printf '%s %s\n' "$$" "$OWNED_LAUNCHER_START" "$OWNED_API_PID" "$OWNED_API_START" \
+       "$OWNED_SCHEDULE_PID" "$schedule_start" "$OWNED_HANDOFF_PID" "$handoff_start" \
+       > "$REQUIREMENT_RUNTIME_DIR/dispatch.tmp" ||
+     ! mv -f "$REQUIREMENT_RUNTIME_DIR/dispatch.tmp" "$REQUIREMENT_RUNTIME_DIR/dispatch"; then
+    requirement_unavailable dispatch_state_unavailable
+    return 1
+  fi
+}
+
+stop_requirement_workers() {
+  withdraw_requirement_dispatch
+  stop_children "${CHILD_PIDS[@]:1}"
+  [ -z "${OWNED_SCHEDULE_PID:-}" ] || rm -f "$SCHEDULE_IDENTITY_FILE" || true
+  [ -z "${OWNED_HANDOFF_PID:-}" ] || rm -f "$HANDOFF_IDENTITY_FILE" || true
+  OWNED_SCHEDULE_PID=""
+  OWNED_HANDOFF_PID=""
+  CHILD_PIDS=("$OWNED_API_PID")
+}
+
+if [ -n "$REQUIREMENT_RUNTIME_DIR" ]; then
+  if start_requirement_workers; then
+    while process_is_live "$OWNED_API_PID"; do
+      if ! process_is_live "$OWNED_SCHEDULE_PID"; then
+        requirement_unavailable schedule_worker_exited
+        break
+      fi
+      if ! process_is_live "$OWNED_HANDOFF_PID"; then
+        requirement_unavailable handoff_worker_exited
+        break
+      fi
+      sleep 0.2
+    done
+  fi
+  stop_requirement_workers
+fi
+
+status=0
+wait "$OWNED_API_PID" || status=$?
+echo "[run_sra_api] SRA API exited unexpectedly with status $status; stopping the runtime." >&2
 exit 1

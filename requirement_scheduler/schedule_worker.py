@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from typing import Callable
 
 from .models import RefreshedOccurrence
+from shared.requirement_runtime import dispatch_allowed, wait_for_dispatch
 
 
 SCHEDULE_WORKER_ACTOR = "requirement-schedule-worker"
@@ -51,8 +52,11 @@ class RequirementScheduleWorker:
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.importer = importer
         self._after = None
+        self.managed_runtime = ""
 
     def run_once(self) -> object | None:
+        if not dispatch_allowed(self.managed_runtime):
+            raise RuntimeError("requirement_dispatch_unavailable")
         now = self.clock()
         if now.tzinfo is None or now.utcoffset() != timezone.utc.utcoffset(now):
             raise RuntimeError("invalid_utc_clock")
@@ -64,6 +68,8 @@ class RequirementScheduleWorker:
             self._after = None
             return None
         for due in candidates:
+            if not dispatch_allowed(self.managed_runtime):
+                raise RuntimeError("requirement_dispatch_unavailable")
             self._after = (due.persisted_due, due.schedule_id)
             try:
                 binding = None
@@ -77,6 +83,8 @@ class RequirementScheduleWorker:
                         refreshed["profile_version_id"], refreshed["profile_sha256"],
                         refreshed["source_config_sha256"],
                     )
+                if not dispatch_allowed(self.managed_runtime):
+                    raise RuntimeError("requirement_dispatch_unavailable")
                 result = self.store.claim_due(
                     now_utc=now, actor=SCHEDULE_WORKER_ACTOR,
                     expected_due=due, expected_refresh=binding,
@@ -114,7 +122,8 @@ def run_schedule_worker(worker: RequirementScheduleWorker, stop_event=None) -> N
     previous = signal.signal(signal.SIGTERM, lambda _signum, _frame: stop.set())
     try:
         try:
-            worker.run(stop)
+            if wait_for_dispatch(getattr(worker, "managed_runtime", ""), "schedule", stop):
+                worker.run(stop)
         except KeyboardInterrupt:
             stop.set()
     finally:

@@ -4,6 +4,8 @@
 > The v1.6.1 release corrects the reviewed manifest implementation authority while retaining
 > intact Git-worktree identity as an alternative. Static review is not deployment
 > acceptance; SD-1 through SD-7 remain **PENDING**.
+>
+> This historical package targets a deployment with Requirement scheduling enabled. See [current core-only and scheduling settings](requirement-scheduling.md).
 
 ## Document control
 

@@ -8,6 +8,7 @@ from .config import RequirementHandoffConfig
 from .execution import (ExecutionFailure, ExecutionHandle, ExecutionManifest, ExecutionState,
                         ExecutionStatus, FailureCategory)
 from .models import require_runnable_config_version
+from shared.requirement_runtime import dispatch_allowed
 
 _TRANSIENT = {429, 502, 503, 504}
 
@@ -30,6 +31,7 @@ class LegacyReportJobGateway:
     def __init__(self, config: RequirementHandoffConfig, session: Any = None, sleep=time.sleep, *, clock=None):
         self.config, self.session, self.sleep = config, session or requests.Session(), sleep
         self.clock = clock or (lambda: datetime.now(timezone.utc))
+        self.managed_runtime = ""
 
     def _headers(self, *, idempotency_key: str | None = None) -> dict[str, str]:
         credential = self.config.credential_provider(self.config.logical_principal)
@@ -43,6 +45,10 @@ class LegacyReportJobGateway:
         for attempt in range(self.config.request_retries):
             if deadline is not None and self.clock() >= deadline:
                 raise ExecutionFailure(FailureCategory.DEADLINE_EXCEEDED, "deadline_exceeded")
+            if method == "POST" and not dispatch_allowed(self.managed_runtime):
+                # Preserve the frozen intent if an earlier POST reached the API.
+                # A later healthy launch can reconcile using the same idempotency key.
+                raise RuntimeError("requirement_dispatch_unavailable")
             try:
                 response = self.session.request(method, self.config.api_base_url.rstrip("/") + path,
                     timeout=(self.config.connect_timeout, self.config.read_timeout), **kwargs)

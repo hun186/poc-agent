@@ -188,3 +188,7 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 Exact pre-update active file: `.codex/archive/architecture.md-20261218-075246.md`.
 
 - #860 Schedule and History share one paged inventory. Product task reads alone omit independent SQL schedules. Use persisted version time zones and historical requirement versions. Reviewed maintenance verifies the GET after POST. Keep the LAN connection policy, refresh and deployment fences unchanged.
+
+## #864 optional Requirement runtime
+
+- Core startup uses JSON, SQLite, files and the existing ES/LLM path. Requirement control SQL and supervised scheduling are opt-in. Handoff and Schedule open dispatch after both initialize under the same launcher. External table/View reads use a dedicated SELECT-only login.
