@@ -468,6 +468,11 @@ if bootstrap_result="$(python -m config.deployment_bootstrap launcher-plan --pro
       requirement_unavailable bootstrap_response_invalid ;;
   esac
 else
+  bootstrap_status=$?
+  if [ "$bootstrap_status" -eq 2 ]; then
+    echo "[run_sra_api] Core preflight failed before runtime takeover." >&2
+    exit 1
+  fi
   SRAF_MANAGED_REQUIREMENT_RUNTIME=blocked
   requirement_unavailable bootstrap_failed
 fi

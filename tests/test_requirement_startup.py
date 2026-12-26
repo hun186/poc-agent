@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from functools import partial
 from io import BytesIO
 import json
 import os
@@ -13,8 +14,8 @@ import sys
 import time
 
 from docx import Document
-import httpx
 import pytest
+import requests
 
 from tests.test_run_sra_api_launcher import LAUNCHER, ROOT
 
@@ -112,29 +113,32 @@ if os.environ["TEST_MODE"] == "core" and Path(sys.argv[0]).name == "uvicorn":
     }
     process = subprocess.Popen(["bash", str(LAUNCHER)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
     try:
-        with httpx.Client(base_url=f"http://127.0.0.1:{port}", trust_env=False, timeout=3) as client:
+        with requests.Session() as client:
+            client.trust_env = False
+            base_url = f"http://127.0.0.1:{port}"
+            request = partial(client.request, timeout=3, allow_redirects=False)
             deadline = time.monotonic() + 25
             while time.monotonic() < deadline and process.poll() is None:
                 try:
-                    assert client.get("/healthz").json() == {"ok": True}
+                    assert request("GET", base_url + "/healthz").json() == {"ok": True}
                     break
-                except httpx.ConnectError:
+                except requests.ConnectionError:
                     time.sleep(0.1)
             else:
                 log = tmp_path / "SRA-API_output.txt"
                 pytest.fail(log.read_text() if log.exists() else "launcher never started the API")
 
-            login = client.post("/v1/auth/login", json={"username": "fixture-owner", "password": password})
+            login = request("POST", base_url + "/v1/auth/login", json={"username": "fixture-owner", "password": password})
             assert login.status_code == 200, login.text
             client.headers["Authorization"] = "Bearer " + login.json()["access_token"]
-            assert client.get("/v1/auth/me").status_code == 200
-            assert client.get("/v1/models").status_code == 200
+            assert request("GET", base_url + "/v1/auth/me").status_code == 200
+            assert request("GET", base_url + "/v1/models").status_code == 200
 
             if mode == "worker_exit":
-                schedule_url = "/v1/requirement-schedules"
+                schedule_url = base_url + "/v1/requirement-schedules"
                 deadline = time.monotonic() + 10
                 while time.monotonic() < deadline:
-                    if client.get(schedule_url).status_code == 200:
+                    if request("GET", schedule_url).status_code == 200:
                         break
                     time.sleep(0.1)
                 else:
@@ -144,19 +148,19 @@ if os.environ["TEST_MODE"] == "core" and Path(sys.argv[0]).name == "uvicorn":
                 os.kill(int(identity["pid"]), signal.SIGKILL)
                 deadline = time.monotonic() + 3
                 while time.monotonic() < deadline:
-                    if client.get(schedule_url).status_code == 503:
+                    if request("GET", schedule_url).status_code == 503:
                         break
                     time.sleep(0.05)
                 else:
                     pytest.fail("managed scheduler did not withdraw dispatch after the worker exited")
-                assert client.get("/healthz").json() == {"ok": True}
-                assert client.get("/v1/auth/me").status_code == 200
+                assert request("GET", base_url + "/healthz").json() == {"ok": True}
+                assert request("GET", base_url + "/v1/auth/me").status_code == 200
                 assert process.poll() is None
                 return
 
             status = "disabled" if mode == "core" else "unavailable"
             for path, extension in (("requirement-sources", "pipeline"), ("requirement-schedules", "scheduler")):
-                response = client.get(f"/v1/{path}")
+                response = request("GET", f"{base_url}/v1/{path}")
                 assert response.status_code == 503
                 assert response.json()["detail"]["code"] == f"requirement_{extension}_{status}"
             assert not any(
@@ -167,9 +171,9 @@ if os.environ["TEST_MODE"] == "core" and Path(sys.argv[0]).name == "uvicorn":
                 assert not (tmp_path / ".sra_runtime").exists()
                 messages = [{"role": "assistant", "content": None},
                             {"role": "user", "content": [{"type": "text", "text": "Fixture question"}]}]
-                chat = client.post("/v1/chat/completions", json={"messages": messages})
+                chat = request("POST", base_url + "/v1/chat/completions", json={"messages": messages})
                 assert chat.status_code == 200 and "Fixture report" in chat.text
-                word = client.post("/v1/report/word", json={"messages": messages})
+                word = request("POST", base_url + "/v1/report/word", json={"messages": messages})
                 assert word.status_code == 200, word.text
                 assert "Fixture report" in [p.text for p in Document(BytesIO(word.content)).paragraphs]
             elif mode == "unreachable":
@@ -177,7 +181,7 @@ if os.environ["TEST_MODE"] == "core" and Path(sys.argv[0]).name == "uvicorn":
                 while time.monotonic() < deadline and "connect" not in access_log.read_text():
                     time.sleep(0.05)
                 assert "connect" in access_log.read_text()
-                assert client.get("/healthz").json() == {"ok": True}
+                assert request("GET", base_url + "/healthz").json() == {"ok": True}
             elif access_log.exists():
                 assert "connect" not in access_log.read_text()
             assert process.poll() is None

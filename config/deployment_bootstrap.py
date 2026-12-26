@@ -403,21 +403,28 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--project-root", type=Path, default=Path.cwd())
         command.add_argument("--port", type=int, default=int(os.getenv("PORT", "9002")))
     args = parser.parse_args(argv)
+    project_root = args.project_root.resolve()
+    if args.command == "launcher-plan":
+        try:
+            with redirect_stdout(sys.stderr):
+                bootstrap_env(project_root=project_root)
+                validate_signing_config()
+        except Exception:
+            print("deployment_bootstrap_error:core_preflight_failed", file=sys.stderr)
+            return 2
+        if not requirement_enabled(os.environ, "REQUIREMENT_SCHEDULER_ENABLED"):
+            print("requirement_scheduler_disabled")
+            return 0
     try:
         # Keep stdout a single machine-readable non-secret record for Bash.
         with redirect_stdout(sys.stderr):
-            project_root = args.project_root.resolve()
-            bootstrap_env(project_root=project_root)
-            if args.command == "launcher-plan" and not requirement_enabled(os.environ, "REQUIREMENT_SCHEDULER_ENABLED"):
-                state = None
-            else:
-                state = bootstrap(project_root=project_root, port=args.port,
-                                  repair=args.command == "repair-handoff-credential")
+            state = bootstrap(project_root=project_root, port=args.port,
+                              repair=args.command == "repair-handoff-credential")
     except Exception as exc:
         reason = str(exc) if isinstance(exc, DeploymentBootstrapError) else "deployment_bootstrap_error:preflight_failed"
         print(reason, file=sys.stderr)
         return 1
-    print("requirement_scheduler_disabled" if state is None else f"deployment_bootstrap_state_path={state}")
+    print(f"deployment_bootstrap_state_path={state}")
     return 0
 
 
