@@ -60,7 +60,7 @@ def test_auth_and_control_plane_roles():
     assert operator.post("/v1/requirement-schedules/s/versions",json=body).status_code == 201
     assert operator.post("/v1/requirement-schedules/s/versions/1/approve").status_code == 403
     assert operator.patch("/v1/requirement-schedules/s",json={"enabled":True}).status_code == 403
-    assert not any("trigger" in getattr(route, "path", "") or "word" in getattr(route, "path", "") for route in app("superuser").routes)
+    assert not any("trigger" in getattr(route, "path", "")  for route in app("superuser").routes)
 
 
 def test_filters_superuser_lifecycle_and_success_denial_audits(monkeypatch):

@@ -3,6 +3,7 @@
 // Offline Chromium scenario. The browser uses repository assets and an in-memory
 // API fixture. It never reaches an external server or a configured deployment.
 const assert = require('node:assert/strict');
+const {execFileSync} = require('node:child_process');
 const {createHash} = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -12,6 +13,7 @@ const root = path.join(__dirname, '..');
 const assets = path.join(root, 'sra_api', 'static');
 const output = process.argv[2];
 const origin = 'http://sraf.fixture.test';
+const httpsOrigin = 'https://sraf.fixture.test';
 const profiles = '/v1/requirement-import-profiles';
 const sources = '/v1/requirement-sources';
 const sets = '/v1/requirement-sets';
@@ -49,11 +51,14 @@ async function main() {
   assert.ok(output, 'Pass a directory for Chromium evidence.');
   fs.mkdirSync(output,{recursive:true});
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM_BIN,headless:true});
+  const wordBytes = execFileSync(process.env.PYTHON || 'python', ['-c',
+    'import sys; from docx import Document; d = Document(); d.add_paragraph("Chromium Word fixture"); d.save(sys.stdout.buffer)']);
   try {
     const context = await browser.newContext({viewport:{width:1280,height:960}});
     const calls = [];
     let user, schedule, expired = false, failPreview = true, lostCreate = true, refreshReady = true;
     let supersedeDraft = false;
+    let trustedLan = false, scheduleMode = '', allowWord = false;
     const importedPackage = () => packages.find(row => row.source_id === 'sql');
     const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
     const configFields = body => ({
@@ -88,7 +93,7 @@ async function main() {
     await context.route('**/*', async route => {
       const request = route.request();
       const url = new URL(request.url());
-      if (url.origin !== origin) return route.abort();
+      if (![origin,httpsOrigin].includes(url.origin)) return route.abort();
       const routePath = url.pathname;
       const respond = (json,status=200) => route.fulfill({status,json});
       const reject = (code,status=409) => respond({detail:{code}},status);
@@ -96,6 +101,11 @@ async function main() {
         const entry = {'/editor':'editor.html','/report-jobs':'report_jobs.html','/requirement-product':'requirement_product_explorer.html'}[routePath];
         const filename = entry || (/^\/static\/[a-zA-Z0-9_.-]+$/.test(routePath) && path.basename(routePath));
         if (!filename || !fs.existsSync(path.join(assets,filename))) return route.fulfill({status:404,body:''});
+        if (trustedLan && filename === 'sraf_web_session.js') {
+          const body = fs.readFileSync(path.join(assets,filename),'utf8')
+            .replace('/* deployment policy */ false','/* deployment policy */ true');
+          return route.fulfill({body,contentType:mediaTypes['.js']});
+        }
         return route.fulfill({path:path.join(assets,filename),contentType:mediaTypes[path.extname(filename)]});
       }
       const method = request.method();
@@ -110,7 +120,12 @@ async function main() {
       if (!user || expired || request.headers().authorization!=='Bearer fixture-session') return respond({},401);
       if (routePath==='/v1/auth/me') return respond({user});
       if (routePath==='/v1/auth/logout' && method==='POST') {user=null;return respond({ok:true});}
-      if (routePath==='/v1/requirement-tasks' || routePath==='/v1/report/jobs') return respond({items:[]});
+      if (routePath==='/v1/report/jobs') return respond({items:[]});
+      if (scheduleMode && routePath==='/v1/requirement-tasks') return reject(
+        scheduleMode==='disabled' ? 'requirement_product_disabled' : 'requirement_dependency_unavailable',503);
+      if (scheduleMode && routePath===schedules) return reject('requirement_scheduler_'+scheduleMode,503);
+      if (scheduleMode==='disabled' && routePath===sources) return reject('requirement_pipeline_disabled',503);
+      if (routePath==='/v1/requirement-tasks') return respond({items:[]});
       if (routePath===sources && method==='GET') return respond({items:rows});
       if (routePath===sources+'/sql' && method==='GET') return respond(source);
       if (routePath===sets && method==='GET') return respond({items:packages});
@@ -153,7 +168,7 @@ async function main() {
           const search = url.searchParams.get('search');
           const offset = Number(url.searchParams.get('offset'));
           const list = schedule ? [{...schedule,source_id:'sql',package_name:'已匯入要項包',
-            source_type:'sql_query',timezone:'Asia/Taipei',latest_status:'draft',in_progress:1,
+            source_type:'sql_query',timezone:'Asia/Taipei',latest_status:'draft',in_progress:allowWord ? 0 : 1,
             recurrence:schedule.versions.at(-1)?.recurrence,last_state:'completed'}] : [];
           if (search==='同名') for (let i=0;i<21;i++)
             list.push({schedule_id:'same'+i,requirement_set_id:'set'+i,name:'同名',enabled:false});
@@ -226,15 +241,21 @@ async function main() {
         return respond({...review,enabled:true,next_run_at:schedule.next_run_at});
       }
       const batch = {schedule_id:'nightly',batch_run_id:'b',schedule_version_id:'version-3',
-        created_at:'2027-01-31T18:30:00Z',state:'completed',success_count:1,skipped_count:2,failure_count:0};
+        created_at:'2027-01-31T18:30:00Z',scheduled_for:'2027-01-31T18:30:00Z',
+        completed_at:'2027-01-31T18:41:00Z',trigger_type:'scheduled',state:'completed',
+        selected_count:allowWord?4:1,success_count:allowWord?4:1,skipped_count:2,failure_count:0};
       if (routePath===schedulePath+'/runs') return respond({items:[batch],limit:20,offset:0});
       if (routePath===schedulePath+'/runs/b/summary') return respond(batch);
       if (routePath===schedulePath+'/runs/b/items') return respond({...batch,limit:20,offset:0,
-        items:['all_active','expired_at_selection','missing_deadline'].map((reason,i)=>({
+        items:['all_active','expired_at_selection','missing_deadline',...(allowWord ? ['all_active','all_active','all_active'] : [])].map((reason,i)=>({
           run_item_id:'i'+i,requirement_id:'r'+i,requirement_version_id:'v'+i,title:'測試要項'+i,external_item_id:'FIX-'+i,
-          execution_state:i?'not_selected':'completed',selection_reason:reason,selection_status:i?'skipped':'selected',
-          artifact_evidence_recorded:!i,word_job_id:i?null:'fixture',operator_triage:i?'deadline_review':'artifact_recorded'}))});
-      if (routePath==='/v1/report/jobs/fixture/word') return reject('denied',403);
+          execution_state:reason==='all_active'?'completed':'not_selected',selection_reason:reason,
+          selection_status:reason==='all_active'?'selected':'skipped',artifact_evidence_recorded:reason==='all_active',
+          word_status:['word_available','word_not_produced','word_not_produced','word_artifact_missing','word_forbidden','word_artifact_invalid'][i],
+          operator_triage:reason==='all_active'?'artifact_recorded':'deadline_review'}))});
+      if (routePath===schedulePath+'/runs/b/items/i0/word') return allowWord && user.role==='data_reader'
+        ? route.fulfill({body:wordBytes,contentType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'})
+        : reject('word_forbidden',403);
       if (routePath===schedulePath+'/disable-reviewed' && method==='POST') {
         schedule.enabled=false; schedule.next_run_at=null; return respond(schedule);
       }
@@ -319,7 +340,9 @@ async function main() {
     await shot('04-import-complete.png');
     await element('sqlWizardOpenSchedules').click();
     await element('workspaceSchedulesPanel').waitFor();
-    await text('swPackageDetails',/已匯入要項包.*快照要項數2.*有效快照.*imported/);
+    await text('swPackageDetails',/已匯入要項包.*快照要項數2/);
+    await text('swIdentityDetails',/有效快照.*imported/);
+    assert.equal(await element('swTechnical').getAttribute('open'),null);
     assert.equal(await element('swSource').inputValue(),'sql');
     await element('swContent').locator('summary').click();
     await text('swItems',/保留的 SQL 原文/);
@@ -331,7 +354,7 @@ async function main() {
     assert.equal(await element('swCommit').isDisabled(),true);
     await element('swRead').click();
     await text('swStatus',/已核對停用排程/);
-    await text('swScheduleDetails',/每週情報排程.*停用.*尚未核准/);
+    await text('swScheduleDetails',/每週情報排程.*未啟用.*尚未核准/);
     assert.equal(await element('swSchedule').inputValue(),'nightly');
     assert.equal(writeCount(),1);
     assert.equal(await element('swModel').inputValue(),'SRA-Structured Retrieval Agent');
@@ -356,10 +379,10 @@ async function main() {
     assert.equal(schedule.versions.length,0);
     assert.equal(writeCount(),2);
     await element('swRead').click();
-    await text('swPackageDetails',/refreshed/);
+    await text('swIdentityDetails',/refreshed/);
     await commit(/保存版本草稿/);
     await text('swStatus',/已回讀含共同前置指令/);
-    await text('swVersionDetails',/schedule_common_instruction_worker_unverified/);
+    await text('swVersionIdentity',/schedule_common_instruction_worker_unverified/);
     assert.deepEqual(schedule.versions[0].recurrence,{kind:'weekly',local_time:'08:00:00',weekdays:[1,5]});
     assert.equal(schedule.versions[0].common_instruction,instruction);
     assert.equal(schedule.versions[0].run_policy,'changed_only');
@@ -464,8 +487,8 @@ async function main() {
     // Opening an already enabled schedule with a separate draft shows both versions.
     const newerDraft = addVersion({...plain,common_instruction:instruction});
     await element('swRead').click();
-    await text('swVersionDetails',new RegExp(newerDraft.schedule_version_id));
-    await text('swScheduleDetails',/已啟用.*目前使用版本.*version-3/);
+    await text('swVersionIdentity',new RegExp(newerDraft.schedule_version_id));
+    await text('swScheduleDetails',/已啟用.*目前使用版本.*第 3 版/);
     await element('swActive').locator(':scope > summary').click();
     await text('swActiveDetails',/第 3 版.*設定 schema1/);
     assert.equal(await element('swAction').isHidden(),true);
@@ -474,7 +497,7 @@ async function main() {
     await element('workspaceRuns').click();
     await element('scheduleRows').getByText('查看執行紀錄').click();
     await text('scheduleRunRows',/2027-02-01 02:30/);
-    await text('scheduleItemRows',/測試要項0.*有紀錄.*選取時已到期.*未設定期限/);
+    await text('scheduleItemRows',/測試要項0.*下載 Word.*選取時已到期.*未設定期限/);
     await element('scheduleItemRows').getByText('下載 Word').click();
     await text('scheduleMessage',/沒有下載權限/);
     await shot('09-history.png');
@@ -507,6 +530,60 @@ async function main() {
     await element('swName').waitFor();
     assert.equal(await element('swSchedule').inputValue(),'');
     assert.equal(await element('swInstruction').inputValue(),'');
+    assert.equal(writeCount(),9);
+
+    // The same editor route and cross-page token work on an explicitly selected LAN.
+    trustedLan = true;
+    await page.evaluate(() => window.localStorage.clear());
+    await page.goto(origin+'/editor#requirement-product');
+    await element('authUsername').waitFor();
+    assert.equal(await element('editorHttpWarning').isHidden(),true);
+    await shot('14-trusted-lan-login.png');
+    await element('authUsername').fill('reader');
+    await element('authPassword').fill('browser-fixture-password');
+    await element('loginBtn').click();
+    await element('editorReturnLink').click();
+    await text('reportAuthUser',/reader.*data_reader/);
+    allowWord = true;
+    await element('workspaceRuns').click();
+    await text('scheduleRows',/未啟用/);
+    await element('scheduleRows').getByText('查看執行紀錄').click();
+    await text('scheduleItemRows',/下載 Word.*未產出.*找不到 Word 檔案.*無下載權限.*Word 檔案異常/);
+    assert.equal(await element('batchTechnical').getAttribute('open'),null);
+    assert.equal(await element('maintenance').isHidden(),true);
+    await shot('15-reader-history.png');
+    const downloaded = page.waitForEvent('download');
+    await element('scheduleItemRows').getByText('下載 Word').click();
+    assert.deepEqual(fs.readFileSync(await (await downloaded).path()),wordBytes);
+    await text('scheduleMessage',/已開始下載/);
+
+    scheduleMode = 'disabled';
+    await element('workspaceSchedules').click();
+    await text('scheduleMessage',/報告排程尚未設定/);
+    assert.equal(await element('newSchedule').isHidden(),true);
+    await shot('16-core-only-schedule.png');
+    await element('workspaceSources').click();
+    await element('sourceBrowserLoad').click();
+    await text('sourceBrowserStatus',/要項 SQL 尚未設定/);
+    await shot('17-core-only-sources.png');
+    scheduleMode = 'unavailable';
+    await element('workspaceSchedules').click();
+    await text('scheduleMessage',/報告排程目前無法使用/);
+    await shot('18-worker-unavailable.png');
+    await page.goto(origin+'/report-jobs');
+    await text('reportAuthUser',/reader.*data_reader/);
+
+    // HTTPS does not require an HTTP consent even with the LAN switch off.
+    trustedLan = false;
+    await page.goto(httpsOrigin+'/editor#requirement-product');
+    await element('authUsername').waitFor();
+    assert.equal(await element('editorHttpWarning').isHidden(),true);
+    await shot('19-https-login.png');
+    await element('authUsername').fill('reader');
+    await element('authPassword').fill('browser-fixture-password');
+    await element('loginBtn').click();
+    await element('editorReturnLink').click();
+    await text('reportAuthUser',/reader.*data_reader/);
     assert.equal(writeCount(),9);
     assert.deepEqual(errors,[]);
     console.log('Chromium operator fixture: PASS (login, inventory, SQL import, schedule role handoff, drift and enablement)');

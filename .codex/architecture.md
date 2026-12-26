@@ -92,7 +92,7 @@
 
 - #688–704 verified integration: preparation, batch/reuse/recovery/capacity, strategy decisions, A4/A6, unified stage/dispatch receipts. #705 actual default B/C Worker/Word verified; candidate four-source benchmark-only stress profile, see §§7.15–7.16. No production activation. Prior full architecture archived at .codex/archive/architecture.md-20261206-ranked-receipt.md.
 
-- #730 progress, #731 ref, #732 bounded retention/download merged. Paired report manager candidate: once-per-watch explicit owner/dual download+read scope initial-report availability probe verifies archived JSON; no BLOB read on recurring status polls. Independent initial Word button even when deep queued/failed; deep button only completed. Existing one download controller, account/job fencing, no late result exposure; no new data storage or provider calls. Node browser harness + HTTP tests for availability/denial/corruption/terminal states. CI/review and real UI deployment pending; not complete ordinary-only history/retention/handoff/necessity/priority/ETA.
+- #730–733 deliver owner-bound progress and paired initial Word discovery. Initial availability verifies archived JSON without polling BLOBs; independent initial and completed deep downloads use the existing auth/account/job fences. Historical candidate details are archived.
 
 
 ## Current integrated delivery and outstanding limits
@@ -107,7 +107,7 @@
 - `.codex/archive/backlog.md-20261213-bucket-review-compaction.md` — exact pre-compaction content and blob `7d574aaceaa944d70c1ff7b0c7cac3b2357c54a7`.
 - `.codex/archive/architecture.md-20261213-bucket-review-compaction.md` — exact pre-compaction content and blob `b173070fcd9139c4bc7e88a7589a3bbcaf45659d`.
 - `.codex/archive/decisions.md-20261213-bucket-review-compaction.md` — exact pre-compaction content and blob `d124f8736bee2923d1387e80ddca98a055ef0d7b`.
-Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived files were fetched back and exact blob SHA and decoded content matched before active rewrite. Prior archive links and full historical receipts are retained in these snapshots. Read archived material only for specific historical investigation; current code and exact-head receipts supersede old candidate status.
+Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7` retains the prior exact source, constraints and receipts.
 
 - Core priority resumed; ETA/GLM interop parked. Paired-report selected-job retention detail reuses exact owner-bound read, no new queue/schema or service dependency.
 
@@ -192,3 +192,7 @@ Exact pre-update active file: `.codex/archive/architecture.md-20261218-075246.md
 ## #864 optional Requirement runtime
 
 - Core startup uses JSON, SQLite, files and the existing ES/LLM path. Requirement control SQL and supervised scheduling are opt-in. Handoff and Schedule open dispatch after both initialize under the same launcher. External table/View reads use a dedicated SELECT-only login.
+
+## #862/#863 and #860 schedule experience
+
+- The server-selected LAN script setting controls shared sign-in presentation. Schedule Word resolves the exact batch item and Handoff-owned job, then verifies local bytes against the receipt. Existing private/deep ownership and scheduling authority remain separate. Pre-edit main bytes verified in `.codex/archive/architecture.md-20261226-180347.md`.

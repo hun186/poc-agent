@@ -51,7 +51,7 @@
 - #607 changed-line Secret Scan independently enforced; explicit human security/CI change approval respected. Historical detailed merge receipts and candidate progression preserved in archive.
 
 ## Archived History
-- Full exact pre-compaction backlog: `.codex/archive/backlog.md-20261203-a9.md`, original blob `350a10dbda2eb6b4db3b8280c6c9f90afc5091fd`; verified SHA/content identical before rewriting. Earlier `.codex/archive/backlog.md-20261103-182200.md`, `.codex/archive/backlog.md-20261031-031500.md` (56d811914d7a7c48c926baaffe78fffdef6d4c6a). Historical per-PR candidate checks and full details remain retrievable; current main/PR state and actual operator evidence supersede stale status. No unresolved issue intentionally closed or rollout granted.
+- Earlier exact backlog archives remain linked from the pre-#863 snapshot, including `.codex/archive/backlog.md-20261203-a9.md`. Use current main and owner evidence for status.
 
 
 ## A9 zero-strict report-generation pair (private Python interface)
@@ -175,8 +175,12 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 
 Exact pre-update active file: `.codex/archive/backlog.md-20261218-075246.md`.
 
-- [ ] #860 owner walkthrough after approved deployment. #858/#813 single observed SQL to Word batch passed (see memory), do not repeat. Multi-report, zero-selection and recovery live evidence still open. #614 HOLD and #853/#856 isolation remain.
+- [ ] #860 owner walkthrough after approved deployment. Reuse #858/#813 single-batch Word evidence; multi-report, zero-selection and recovery live evidence remain open.
 
 ## #864 optional Requirement runtime
 
 - After the owner updates, verify core-only startup and one authorized fixture schedule with a SELECT-only source and SRAF-owned control schemas. Reuse #813/#858 historical Word and deadline evidence. Keep #614 HOLD and #853/#856 execution and deployment limits.
+
+## #862/#863 and #860 schedule experience
+
+- [ ] After an approved update, verify LAN/HTTPS login and the already-produced #858 historical Word as a reader. Retain #614 HOLD and #853/#856 execution and deployment restrictions. Pre-edit main bytes verified in `.codex/archive/backlog.md-20261226-180347.md`.

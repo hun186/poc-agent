@@ -122,18 +122,18 @@ A new private offline comparator composes the actual legacy fallback worker and 
 
 - Direct review evaluation only checks saved input/labels and aggregate screen, not actual PIT/prompt/model provenance, full-corpus recall or factuality. Failed attempts need separate all-attempt resource evaluation; no fabricated reports.
 
-- #813 SQL demo: actual three canonical rows seeded/read with explicit demo TLS trust bypass and 0 control writes/0 report executions. That is not production TLS, formal SELECT-only account, control DB transaction or multi-Worker acceptance. One upstream table/eight expected columns/simple identifiers/ITEMNO key; config load alone does not prove permissions. #823 draft-only UI static/simulated regression; real browser, approved profile/source/schedule workflow, full live report/Word and deployment remain open.
+- #813 Demo seed/readback used a test TLS exception and zero control writes or reports. Live production TLS, least-privilege SQL, control transactions and multi-Worker acceptance require independent evidence.
 
 ## Archived History (2026-12-15)
 
 
 - Reviewed first approval is not activation: strict live control DB concurrency/rollback, actual browser and authorization acceptance remain open. Existing legacy approval is not a digest-bound gate; new endpoint does not replace it.
 
-- #813 reviewed Profile enablement synthetic tests are not live SQL transaction/locking or real browser acceptance. Profile may be used by other existing sources once enabled; the operation does not itself change any source/schedule or execute imports/reports. Legacy superuser APIs remain unchanged; exact review is not enforced across all legacy routes.
+- #813 reviewed Profile enablement is distinct from source, schedule, import and report execution. Live SQL concurrency and deployment acceptance retain separate evidence.
 
-- #813 first source enable review binds persisted ref names, not contents of private registry or query SQL, external configuration changes, actual TLS/SELECT-only permissions or live availability. No existing Set permitted; existing Product fence conditional on configured schedule schema. Synthetic tests do not establish SQL lock/concurrency or real browser acceptance. Legacy APIs unchanged.
+- #813 source enable review binds persisted refs. Live external configuration, TLS, grants and availability still require site evidence. Product fences follow the configured schedule schema.
 
-- #813 schedule inventory shows API state, not runtime health, exact transactional multi-resource snapshot, timezone conversion, or actual browser/SQL acceptance. Version metadata list is existing unpaged API; schedule/run pages bounded. Draft/approval/enablement and independent live SQL/Worker/Word gates remain open.
+- #813 inventory reads are API observations across separate requests, independent of actual Worker liveness or SQL snapshot isolation. Versions retain the existing unpaged metadata contract.
 
 - #813 draft Set and source lists reuse existing unpaged authenticated APIs; source/snapshot review is not permanent snapshot pin or live readiness. Existing Product ownership check is at creation transaction; later approval/enablement requires independent review. No real SQL/browser acceptance, no automatic retry or duplicate prevention beyond explicit reread.
 
@@ -176,3 +176,7 @@ Exact pre-update active file: `.codex/archive/known_issues.md-20261218-075246.md
 ## #864 optional Requirement runtime
 
 - Native ODBC/TLS, private SQL grants, real ES/LLM and updated host acceptance remain operator checks. Local launcher evidence covers isolated HTTP and fixture SQL failures. The same-host dispatch check permits work already in flight to finish under existing fences.
+
+## #862/#863 and #860 schedule experience
+
+- #862/#863/#860 fixtures cover LAN/HTTPS, stopped schedule history and disabled/unavailable UI. Actual on-prem HTTP policy and download of the existing #858 Word by a reader await operator acceptance. Pre-edit main bytes verified in `.codex/archive/known_issues.md-20261226-180347.md`.

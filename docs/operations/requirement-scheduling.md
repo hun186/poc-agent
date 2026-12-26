@@ -31,6 +31,14 @@ existing due-claim boundary. It performs no HTTP, Report Job, Agent,
 Elasticsearch, rendering, artifact, or handoff work. `handoff-worker` remains
 the independent execution-side coordinator process supervised by the launcher.
 
+## Shared sign-in and scheduled Word
+
+For an HTTP-only deployment on a trusted LAN, the deployment owner can set `SRAF_TRUSTED_LAN_HTTP=true`. The shared sign-in and account pages then use the normal login flow without the HTTP confirmation. The default keeps confirmation on other non-loopback HTTP deployments. HTTPS and loopback behavior stay the same. HTTP carries credentials without transport encryption.
+
+Readers can open **執行紀錄**, choose a schedule and download **下載 Word** next to a completed item. Stopped schedules retain their historical results. The download uses the schedule's existing read access and checks the exact batch, item, Handoff submission, completed Report Job and saved artifact digest on each request. It applies to scheduled Word only. Private and adaptive Report Job access and schedule management roles retain their existing rules.
+
+The history lists reports with file and metadata checks. The download verifies that the bytes match the stored digest and a readable Word package. The interface distinguishes reports that were never produced, missing or invalid files and denied access. Core-only installations show that Requirement SQL or scheduling is unconfigured, and an enabled service outage shows it is unavailable.
+
 ## Schedule worker configuration and behavior
 
 `REQUIREMENT_SCHEDULE_WORKER_POLL_INTERVAL` is the schedule worker's only new

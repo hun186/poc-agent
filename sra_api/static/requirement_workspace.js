@@ -114,7 +114,10 @@
   }
   async function get(path,t) {
     const res=await (window.SrafSession?.request ?? fetch)(path,{method:'GET',headers:{Authorization:'Bearer '+t},credentials:'omit',cache:'no-store',redirect:'error'});
-    if(!res.ok){const error=Error('request_failed');error.status=res.status;throw error;}return res.json();
+    if(!res.ok){
+      if(window.SrafSession?.responseError) throw await window.SrafSession.responseError(res);
+      const error=Error('request_failed');error.status=res.status;throw error;
+    }return res.json();
   }
   const current=(g,t)=>g===generation&&t===token();
   function validList(value,key) {
@@ -135,8 +138,9 @@
       if(!current(g,t))return;
       if(setList.some(set=>!safeId(set.source_id)))throw Error('invalid_set');
       sources=sourceList;packages=setList;loadedToken=t;filter(preferred);
-    }catch(error){if(current(g,t))note(error.status===401?'登入已失效，請重新登入。':error.status===403?'目前帳號無權讀取來源或要項集合。':
-      error.status===503?'來源服務目前無法使用，請稍後重新讀取。':'無法讀取來源清單，請重新讀取。');}
+    }catch(error){if(current(g,t))note(window.SrafSession?.requirementUnavailable?.(error) ||
+      (error.status===401?'登入已失效，請重新登入。':error.status===403?'目前帳號無權讀取來源或要項集合。':
+      error.status===503?'來源服務目前無法使用，請稍後重新讀取。':'無法讀取來源清單，請重新讀取。'));}
   }
   function details(fields,id='sourceBrowserDetails') {
     const target=$(id);target.replaceChildren();

@@ -4041,27 +4041,31 @@ class ScheduleStore:
 
     def list_batch_run_items(
         self, *, schedule_id: str, batch_run_id: str,
-        limit: int = 50, offset: int = 0,
+        limit: int = 50, offset: int = 0, run_item_id: str | None = None,
     ) -> list[dict[str, Any]]:
         limit = max(1, min(int(limit), 100))
         offset = max(0, int(offset))
+        item_filter = "AND i.run_item_id=? " if run_item_id is not None else ""
+        item_params = (run_item_id,) if run_item_id is not None else ()
         return self._query(
-            f"SELECT i.run_item_id,i.requirement_id,i.requirement_version_id,"
+            f"SELECT r.schedule_id,r.batch_run_id,i.run_item_id,i.requirement_id,i.requirement_version_id,"
             f"i.requirement_version_number,i.source_order,i.selection_status,"
             f"i.selection_reason,i.execution_state,i.remote_job_id,i.remote_job_state,"
             f"i.error_code,i.expired_at_selection,i.expired_before_handoff,"
             f"i.deadline_elapsed_during_execution,i.artifact_relative_path,"
             f"i.artifact_sha256,i.handoff_started_at,i.dispatched_at,"
-            f"i.remote_completed_at,i.artifact_reconciled_at,i.completed_at,v.title,q.external_item_id "
+            f"i.remote_completed_at,i.artifact_reconciled_at,i.completed_at,v.title,q.external_item_id,"
+            f"h.submission_id,h.workflow_id,h.legacy_session_id "
             f"FROM {self.t}.[requirement_batch_run_items] i "
             f"JOIN {self.t}.[requirement_batch_runs] r ON r.batch_run_id=i.batch_run_id "
+            f"LEFT JOIN {self.t}.[requirement_handoff_submissions] h ON h.run_item_id=i.run_item_id "
             f"LEFT JOIN [{self.requirement_schema}].[requirement_versions] v "
             "ON v.requirement_version_id=i.requirement_version_id AND v.requirement_id=i.requirement_id "
             f"LEFT JOIN [{self.requirement_schema}].[requirements] q ON q.requirement_id=i.requirement_id "
-            f"WHERE r.schedule_id=? AND r.batch_run_id=? "
+            f"WHERE r.schedule_id=? AND r.batch_run_id=? {item_filter}"
             f"ORDER BY i.source_order,i.run_item_id "
             f"OFFSET ? ROWS FETCH NEXT ? ROWS ONLY",
-            schedule_id, batch_run_id, offset, limit,
+            schedule_id, batch_run_id, *item_params, offset, limit,
         )
 
     def get_operator_artifact_evidence(self, *, batch_run_id: str, run_item_id: str):

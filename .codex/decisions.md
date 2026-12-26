@@ -183,3 +183,7 @@
 ## #864 optional Requirement runtime
 
 - Separate core startup, SRAF-owned control schemas and the external SELECT-only source. Keep the existing Handoff key, leases, SQL transactions and SQLite Report Job Worker. Withdraw managed dispatch on worker exit and recover durable intents through the existing reconciliation path.
+
+## #862/#863 and #860 schedule experience
+
+- #862 uses one explicit default-off deployment flag. #863 shares the exact persisted schedule item via a dedicated read route and validates immutable Handoff metadata and artifact bytes without granting Report Job admin.

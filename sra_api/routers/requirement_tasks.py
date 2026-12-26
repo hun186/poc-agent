@@ -56,7 +56,10 @@ class PreviewTaskBody(BaseModel):
 def product_service(request: Request):
     service = getattr(request.app.state, "requirement_product_service", None)
     if service is None or not dispatch_allowed(getattr(request.app.state, "requirement_scheduler_runtime", "")):
-        raise HTTPException(status_code=503, detail={"code": "requirement_dependency_unavailable"})
+        disabled = (getattr(request.app.state, "requirement_pipeline_enabled", None) is False
+                    or getattr(request.app.state, "requirement_scheduler_enabled", None) is False)
+        code = "requirement_product_disabled" if disabled else "requirement_dependency_unavailable"
+        raise HTTPException(status_code=503, detail={"code": code})
     return service
 
 
