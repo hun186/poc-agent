@@ -138,12 +138,13 @@
       if (run !== previewGeneration || token !== session.read()) return;
       counts('evidence-output', plan.report_counts);
       $('evidence-output').hidden = false;
-      const notes = ['試算完成。'];
+      const changes = Object.entries(plan.changes);
+      const notes = [changes.length ? '試算完成。' : '預覽值與目前設定相同。'];
       if (plan.frontend_raised) notes.push('介面保留上限會提高至一般報告上限。');
       if (plan.restricted_capped) notes.push('受限分析仍套用原有上限。');
       $('evidence-feedback').textContent = notes.join(' ');
-      $('evidence-snippet').textContent = Object.entries(plan.settings).map(([name,value]) => name + '=' + value).join('\n');
-      $('evidence-deploy').hidden = false;
+      $('evidence-snippet').textContent = changes.map(([name, change]) => name + '=' + change.to).join('\n');
+      $('evidence-deploy').hidden = !changes.length;
     } catch (_) {
       if (run === previewGeneration) $('evidence-feedback').textContent = '無法預覽，請檢查輸入或重新登入。';
     } finally {

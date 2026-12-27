@@ -11,7 +11,9 @@
   function updateReportReturn() {
     if (requirementPage) return;
     const match = /^#job=([A-Za-z0-9_-]{1,128})$/.exec(window.location.hash);
-    login.href = '/editor#report-jobs' + (match ? '/job=' + match[1] : '');
+    const next = match ? '/job=' + match[1] :
+      window.location.hash === '#writing-profile' ? '/writing-profile' : '';
+    login.href = '/editor#report-jobs' + next;
   }
   updateReportReturn();
   window.addEventListener('hashchange', updateReportReturn);

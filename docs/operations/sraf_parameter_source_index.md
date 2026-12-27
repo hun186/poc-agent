@@ -2,7 +2,7 @@
 
 由 `python -m tools.sraf_parameter_inventory` 產生。維運語意、先後順序與設定指引見 [參數盤點與操作契約](sraf_parameter_inventory.md)。
 
-共 **225** 個名稱有固定鍵的讀取位置。下表保留不同模組各自的回預設值。索引也包含離線工具、相容模組與尚未接入的程式，不把找到讀取點視為已啟用。執行時的動態鍵、結構化設定和硬編碼上限另由人工清冊記錄。
+共 **226** 個名稱有固定鍵的讀取位置。下表保留不同模組各自的回預設值。索引也包含離線工具、相容模組與尚未接入的程式，不把找到讀取點視為已啟用。執行時的動態鍵、結構化設定和硬編碼上限另由人工清冊記錄。
 
 ## 證據與報告
 
@@ -81,6 +81,7 @@
 | `SRAF_DEEP_REPORT_ENABLED` | [sra_api/services/sraf_deep_startup_config.py#L91](../../sra_api/services/sraf_deep_startup_config.py#L91)（`load_deep_startup_config`，'0'） |
 | `SRAF_DEEP_REPORT_MODEL` | [sra_api/services/sraf_deep_startup_config.py#L114](../../sra_api/services/sraf_deep_startup_config.py#L114)（`load_deep_startup_config`，未提供於此處） |
 | `SRAF_DEEP_SEMANTIC_MODEL` | [sra_api/services/sraf_deep_startup_config.py#L113](../../sra_api/services/sraf_deep_startup_config.py#L113)（`load_deep_startup_config`，未提供於此處） |
+| `SRAF_DEEP_STARTUP_FAILURE_POLICY` | [sra_api/main.py#L126](../../sra_api/main.py#L126)（`lifespan`，'fail_startup'） |
 
 ## 關鍵詞、同義詞與主題
 
@@ -106,14 +107,14 @@
 | `ES_CLIENT_VERBOSE` | [agent/es/es_client.py#L70](../../agent/es/es_client.py#L70)（`_filter_existing_indexes`，'0'）<br>[agent/es/es_client.py#L149](../../agent/es/es_client.py#L149)（`get_es`，'0'）<br>[agent/es/es_client.py#L237](../../agent/es/es_client.py#L237)（`init_index_cache`，'0'） |
 | `ES_INDEX` | [agent/es/es_client.py#L202](../../agent/es/es_client.py#L202)（`init_index_cache`，由程式計算或繼承）<br>[agent/external_capabilities.py#L744](../../agent/external_capabilities.py#L744)（`resolve_environment_plan`，未提供於此處）<br>[data_ingestion/sql_to_es/ingest_sql.py#L345](../../data_ingestion/sql_to_es/ingest_sql.py#L345)（`bulk_insert_sql_from_config`，未提供於此處）<br>[data_ingestion/txt_to_es/ingest_txt.py#L239](../../data_ingestion/txt_to_es/ingest_txt.py#L239)（`main`，未提供於此處） |
 | `ES_LIVE_CHECK` | [agent/es/mapping_health.py#L118](../../agent/es/mapping_health.py#L118)（`startup_mapping_check_enabled`，未提供於此處）<br>[sra_api/core/settings.py#L65](../../sra_api/core/settings.py#L65)（`模組載入`，'0'） |
-| `ES_PASSWORD` | [agent/es/es_client.py#L111](../../agent/es/es_client.py#L111)（`_build_es`，未提供於此處）<br>[agent/es/mapping_health.py#L127](../../agent/es/mapping_health.py#L127)（`_build_probe_es`，未提供於此處） |
+| `ES_PASSWORD` | [agent/es/es_client.py#L111](../../agent/es/es_client.py#L111)（`_build_es`，未提供於此處）<br>[agent/es/mapping_health.py#L127](../../agent/es/mapping_health.py#L127)（`_build_probe_es`，未提供於此處）<br>[sra_api/services/sraf_deep_es_connection.py#L73](../../sra_api/services/sraf_deep_es_connection.py#L73)（`build_deep_es_connection`，未提供於此處） |
 | `ES_SERVICE_TOKEN` | [agent/es/mapping_health.py#L125](../../agent/es/mapping_health.py#L125)（`_build_probe_es`，未提供於此處） |
 | `ES_STARTUP_MAPPING_CHECK` | [agent/es/mapping_health.py#L113](../../agent/es/mapping_health.py#L113)（`startup_mapping_check_enabled`，未提供於此處）<br>[run_sra_api.sh#L8](../../run_sra_api.sh#L8)（`啟動腳本`，'1'） |
 | `ES_STARTUP_MAPPING_CHECK_TIMEOUT` | [agent/es/mapping_health.py#L161](../../agent/es/mapping_health.py#L161)（`run_startup_es_mapping_check`，未提供於此處） |
 | `ES_TIMEOUT` | [agent/es/es_client.py#L112](../../agent/es/es_client.py#L112)（`_build_es`，'30'）<br>[agent/es/es_client.py#L316](../../agent/es/es_client.py#L316)（`safe_search`，'30'）<br>[sra_api/routers/system_settings.py#L98](../../sra_api/routers/system_settings.py#L98)（`模組載入`，'30'） |
 | `ES_TOOLS_DEBUG` | [agent/tools_es/common.py#L107](../../agent/tools_es/common.py#L107)（`dbg`，'0'） |
 | `ES_URL` | [agent/es/es_client.py#L103](../../agent/es/es_client.py#L103)（`_build_es`，未提供於此處）<br>[agent/es/mapping_health.py#L124](../../agent/es/mapping_health.py#L124)（`_build_probe_es`，未提供於此處）<br>[agent/es/mapping_health.py#L165](../../agent/es/mapping_health.py#L165)（`run_startup_es_mapping_check`，未提供於此處） |
-| `ES_USERNAME` | [agent/es/es_client.py#L110](../../agent/es/es_client.py#L110)（`_build_es`，未提供於此處）<br>[agent/es/mapping_health.py#L126](../../agent/es/mapping_health.py#L126)（`_build_probe_es`，未提供於此處） |
+| `ES_USERNAME` | [agent/es/es_client.py#L110](../../agent/es/es_client.py#L110)（`_build_es`，未提供於此處）<br>[agent/es/mapping_health.py#L126](../../agent/es/mapping_health.py#L126)（`_build_probe_es`，未提供於此處）<br>[sra_api/services/sraf_deep_es_connection.py#L72](../../sra_api/services/sraf_deep_es_connection.py#L72)（`build_deep_es_connection`，未提供於此處） |
 | `SRA_REFERENCE_TEXT_FIELD` | [agent/es/reference_text.py#L23](../../agent/es/reference_text.py#L23)（`get_reference_text_field`，未提供於此處） |
 
 ## 任務、佇列與模型
@@ -237,7 +238,7 @@
 | `SESSION_STORE_ENABLED` | [agent/agent.py#L24](../../agent/agent.py#L24)（`模組載入`，'1'） |
 | `SHUTDOWN_TIMEOUT_SECONDS` | [run_sra_api.sh#L25](../../run_sra_api.sh#L25)（`啟動腳本`，'10'） |
 | `SRAF_HANDOFF_CONFIG_FILE` | [sra_api/security/sraf_handoff_config.py#L99](../../sra_api/security/sraf_handoff_config.py#L99)（`load_handoff_receiver_config`，未提供於此處） |
-| `SRAF_HANDOFF_ENABLED` | [sra_api/security/sraf_handoff_config.py#L93](../../sra_api/security/sraf_handoff_config.py#L93)（`load_handoff_receiver_config`，'0'）<br>[sra_api/security/sraf_handoff_lifecycle.py#L115](../../sra_api/security/sraf_handoff_lifecycle.py#L115)（`start_optional_handoff`，'0'） |
+| `SRAF_HANDOFF_ENABLED` | [sra_api/main.py#L212](../../sra_api/main.py#L212)（`lifespan`，'0'）<br>[sra_api/security/sraf_handoff_config.py#L93](../../sra_api/security/sraf_handoff_config.py#L93)（`load_handoff_receiver_config`，'0'）<br>[sra_api/security/sraf_handoff_lifecycle.py#L115](../../sra_api/security/sraf_handoff_lifecycle.py#L115)（`start_optional_handoff`，'0'） |
 | `SRAF_HANDOFF_SUPERVISED_LAUNCH` | [run_sra_api.sh#L11](../../run_sra_api.sh#L11)（`啟動腳本`，'0'） |
 | `SRAF_OPENWEBUI_HANDOFF_CONFIG_FILE` | [integrations/openwebui/sraf_backend_pipe.py#L73](../../integrations/openwebui/sraf_backend_pipe.py#L73)（`_pipe_config`，''） |
 | `SRAF_STRUCTURED_FIELD_EXPANSION` | [agent/es/query_body.py#L303](../../agent/es/query_body.py#L303)（`build_main_query_body`，'off'） |

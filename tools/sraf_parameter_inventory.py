@@ -16,7 +16,8 @@ SHELL_READ = re.compile(r"\$\{([A-Z][A-Z0-9_]+)(?::?[-+=?]([^}]*))?\}")
 EXAMPLE = re.compile(r"^\s*#?\s*([A-Z][A-Z0-9_]+)\s*=", re.M)
 FIRST_KEY = {"getenv", "_env_int", "_env_float", "_env_bool", "_env_str",
              "_positive_env_int", "_positive_env_float", "arc_shadow_enabled", "report_evidence_limit"}
-SECOND_KEY = {"_required", "_integer", "requirement_enabled"}
+SECOND_KEY = {"_required", "_integer", "_value", "requirement_enabled"}
+ENV_MAPPINGS = {"os.environ", "env", "environ", "environment", "env_snapshot"}
 SAFE_WORDS = {"", "off", "on", "true", "false", "shadow", "rules", "legacy",
               "default", "disabled", "auto", "ordinary_only", "fail_startup"}
 
@@ -94,16 +95,17 @@ class Reads(ast.NodeVisitor):
             position = 0
         elif function in SECOND_KEY:
             position = 1
-        elif target in {"os.environ.get", "env.get", "environ.get", "environment.get"}:
+        elif function == "get" and target.rsplit(".", 1)[0] in ENV_MAPPINGS:
             position = 0
         if position is not None and len(node.args) > position:
             name = key(node.args[position], self.defined)
-            default = node.args[position + 1] if len(node.args) > position + 1 and function != "_required" else None
+            follow = position + 1
+            default = node.args[follow] if len(node.args) > follow and function not in {"_required", "_value"} else None
             self.record(name, node.lineno, safe_default(default))
         self.generic_visit(node)
 
     def visit_Subscript(self, node):
-        if isinstance(node.ctx, ast.Load) and ast.unparse(node.value) in {"os.environ", "env", "environ", "environment"}:
+        if isinstance(node.ctx, ast.Load) and ast.unparse(node.value) in ENV_MAPPINGS:
             self.record(key(node.slice, self.defined), node.lineno, "無")
         self.generic_visit(node)
 

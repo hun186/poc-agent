@@ -28,7 +28,7 @@ NEXT_REPORT = "每次報告讀取程序環境。" + RESTART
 
 REPORT_LABELS = {
     "REPORT_MAX_EVIDENCE_SNIPS": ("選入報告模型的片段上限", "選取發生在去重、壓縮及欄位篩選之前。受限分析最多 120 段。"),
-    "REPORT_MAX_EVIDENCE_SNIPS_FRONTEND": ("介面保留的片段上限", "程式會提升至至少等於選取上限。此值不等於送入模型的片段或 Word 引用筆數。"),
+    "REPORT_MAX_EVIDENCE_SNIPS_FRONTEND": ("介面保留片段的設定值", "程式會提升至至少等於選取上限。此值不等於送入模型的片段或 Word 引用筆數。"),
     "REPORT_EV_NOTE_CHAR_LIMIT": ("每段內容字元上限", "0 或負值不套用此層裁切，裁切時會加省略號。"),
     "REPORT_EV_TITLE_CHAR_LIMIT": ("每段標題字元上限", "0 或負值不套用此層裁切，標題仍可能被欄位篩選略去。"),
     "REPORT_EV_NOTE_TOTAL_BUDGET": ("所有片段內容的總字元預算", "在單段裁切後套用，額度用盡以省略號替代。不是模型 Token 數。"),
@@ -194,6 +194,9 @@ def evidence_preview(plan: EvidencePlan, response: Response):
     response.headers.update(PRIVATE_HEADERS)
     values = plan.model_dump()
     counts = _report_counts(values)
-    return {"report_counts": counts, "settings": values,
+    current = {row["name"]: row["value"] for row in _report_rows()}
+    changes = {name: {"from": current[name], "to": value}
+               for name, value in values.items() if current[name] != value}
+    return {"report_counts": counts, "changes": changes,
             "frontend_raised": counts["frontend"] > plan.REPORT_MAX_EVIDENCE_SNIPS_FRONTEND,
             "restricted_capped": counts["restricted"] < counts["ordinary"]}

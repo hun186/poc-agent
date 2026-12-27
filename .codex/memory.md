@@ -169,3 +169,4 @@ The archive-first pass preserved memory, architecture, API, known issues and bac
 - Owner-authorized #868 exact HEAD `cd65c70959dadef058970d6d51b7d0f7450a3c6d` passed 15/15 jobs, Secret Scan 52057680327 and formal review 8112045041. Main `7e099cf699361b2704e840ab233179c0c2c03573` matched the approved tree; #849 receipt corrected. The 500-row fixture used the original 120 default.
 - #869 adds a read-only settings view and dry-run evidence limits; personal preferences use the existing editor. See `docs/operations/sraf_parameter_inventory.md`. #849 fixed-evidence regeneration and live comparison remain pending. #614 HOLD and #853/#856 fences remain.
 - Archive-first compaction verified exact main copies of memory and backlog in `.codex/archive/*-20261227-190358.md`.
+- Local #869 regression passed 525 tests (one root-only skip). Actual SQL-free startup, OS-env precedence and both Chromium settings flows passed.

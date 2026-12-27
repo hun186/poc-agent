@@ -67,6 +67,10 @@ async def test_catalog_is_bounded_and_role_gated(app, monkeypatch, tmp_path):
         assert preview.headers["cache-control"] == "no-store"
         assert preview.json()["report_counts"] == {"ordinary":500, "restricted":120, "frontend":500}
         assert preview.json()["frontend_raised"] and preview.json()["restricted_capped"]
+        assert preview.json()["changes"] == {
+            "REPORT_MAX_EVIDENCE_SNIPS":{"from":250, "to":500},
+            "REPORT_EV_TITLE_CHAR_LIMIT":{"from":None, "to":0},
+        }
         for invalid in (True, 0, 10001, "500", 3.5):
             assert (await client.post(preview_path, json={
                 **intended, "REPORT_MAX_EVIDENCE_SNIPS":invalid})).status_code == 422

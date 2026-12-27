@@ -15,7 +15,7 @@ const row = (category, name, label, fallback, value = fallback) => ({
 });
 const settings = [
   row('證據處理','REPORT_MAX_EVIDENCE_SNIPS','選入報告模型的片段上限',120,250),
-  row('證據處理','REPORT_MAX_EVIDENCE_SNIPS_FRONTEND','介面保留的片段上限',150),
+  row('證據處理','REPORT_MAX_EVIDENCE_SNIPS_FRONTEND','介面保留片段的設定值',150),
   row('證據處理','REPORT_EV_NOTE_CHAR_LIMIT','每段內容字元上限',0),
   row('證據處理','REPORT_EV_TITLE_CHAR_LIMIT','每段標題字元上限',0),
   row('證據處理','REPORT_EV_NOTE_TOTAL_BUDGET','所有片段內容的總字元預算',0),
@@ -51,7 +51,7 @@ async function main() {
         if (pathname === api) return route.fulfill({json:apiFixture});
         const changes = request.postDataJSON();
         assert.equal(changes.REPORT_MAX_EVIDENCE_SNIPS,500);
-        return route.fulfill({json:{settings:changes, report_counts:{ordinary:500,restricted:120,frontend:500},
+        return route.fulfill({json:{changes:{REPORT_MAX_EVIDENCE_SNIPS:{from:250,to:500}}, report_counts:{ordinary:500,restricted:120,frontend:500},
           frontend_raised:true, restricted_capped:true}});
       }
       if (pathname === '/system-settings' || pathname.startsWith('/static/')) {
@@ -79,7 +79,7 @@ async function main() {
     await page.getByRole('button',{name:'預覽變更'}).click();
     await page.locator('#evidence-output').getByText('500 段').first().waitFor();
     await page.getByText('查看部署設定寫法').click();
-    await page.locator('#evidence-snippet').getByText('REPORT_MAX_EVIDENCE_SNIPS=500',{exact:false}).waitFor();
+    await page.locator('#evidence-snippet').getByText('REPORT_MAX_EVIDENCE_SNIPS=500',{exact:true}).waitFor();
     await page.locator('.settings-evidence').screenshot({path:path.join(output,'869-evidence-preview.png')});
     await page.getByRole('button',{name:'預覽用值恢復預設'}).click();
     assert.equal(await cap.inputValue(),'120');

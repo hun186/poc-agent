@@ -93,5 +93,5 @@
 ## 查閱與預覽 API
 
 - `GET /v1/system-settings` 沿用 SRAF 帳號 `superuser`，回傳安全欄位 `settings`、`report_counts`、`source_order` 及 ARC 配置摘要。`report_counts` 只表示上限；`value: null` 代表此列無可靠數值。回應使用 `no-store`。
-- `POST /v1/system-settings/report-evidence/preview` 接受五個表列的報告 Evidence 欄位。嚴格整數，額外鍵回 422。低於普通報告上限的前端值保留原值並回傳提升後的上限。受限模式仍套用既有 120 上限。這個 POST 與 GET 都不寫入環境檔、程序環境或資料庫。
+- `POST /v1/system-settings/report-evidence/preview` 接受五個表列的報告 Evidence 欄位。嚴格整數，額外鍵回 422。低於普通報告上限的前端值保留原值並回傳提升後的上限。受限模式仍套用既有 120 上限。`changes` 只列目前配置與目標不同的欄位。這個 POST 與 GET 都不寫入環境檔、程序環境或資料庫。
 - 同名參數在不同程序的生效值需依各自啟動時的設定核對。程序快照、Field Selector 及後端 Token 不是這個上限試算的量測項目。
