@@ -8,6 +8,7 @@
   let authVersion = 0;
   let saved = null;
   let busy = false;
+  let readAttempted = false;
 
   function mount(id) {
     const panel = document.getElementById(id);
@@ -54,7 +55,7 @@
   const once = mount('writingOnce');
   function controls() {
     profile.panel.querySelectorAll('button,select,input,textarea').forEach(element => {
-      element.disabled = busy;
+      element.disabled = busy || !readAttempted;
     });
     once.panel.querySelector('.writing-preview').disabled = busy;
   }
@@ -62,6 +63,7 @@
   async function load(method) {
     const access = token.value;
     if (!access || busy) return;
+    readAttempted = true;
     const version = authVersion;
     busy = true;
     controls();
@@ -93,6 +95,7 @@
   function sessionChanged() {
     ++authVersion;
     busy = false;
+    readAttempted = false;
     saved = null;
     for (const editor of [profile, once]) {
       editor.write({});
@@ -100,7 +103,6 @@
       editor.panel.hidden = !token.value;
     }
     controls();
-    if (token.value) load('GET');
   }
 
   profile.panel.querySelector('.writing-save').addEventListener('click', () => load('PUT'));
@@ -113,6 +115,11 @@
     if (saved) once.preview(saved.effective);
     else once.status('帳號偏好目前無法讀取。');
   });
+  for (const editor of [profile, once]) {
+    editor.panel.addEventListener('toggle', () => {
+      if (editor.panel.open && !saved) load('GET');
+    });
+  }
   token.addEventListener('input', sessionChanged);
   window.SrafReportWriting = {
     override() {

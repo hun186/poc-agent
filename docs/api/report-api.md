@@ -39,7 +39,7 @@ if state["status"] == "completed":
 在「調整這一份報告」設定的值只用於此次提交。預覽只顯示會交給生成端的偏好，不呼叫模型。
 
 - `GET /v1/report/writing-profile` 讀取本帳號的 `profile`、`defaults` 和 `effective`。
-- `PUT /v1/report/writing-profile` 以送入的欄位取代帳號偏好。 `DELETE` 恢復系統預設。都回傳與 GET 相同的資料結構。沿用現有 SRAF 帳號 Bearer，服務金鑰不能讀寫帳號偏好。
+- `PUT /v1/report/writing-profile` 以送入的欄位取代帳號偏好。 `DELETE` 恢復系統預設。都回傳與 GET 相同的資料結構。沿用現有 SRAF 帳號 Bearer，服務金鑰不能讀寫帳號偏好。帳號重新建立後，舊憑證不得存取新帳號的偏好。舊版 Token 只在簽發時間可核對至目前帳號時套用 Profile。
 - `POST /v1/report/jobs`、`POST /v1/report/word`，以及普通的 `POST /v1/chat/completions` 可提供 `report_preferences`。採欄位級合併，優先順序依次為系統預設、適用的帳號設定、單次覆寫。原問句當次明示的合法寫作要求優先。核心時間、證據、引用與輸出契約始終適用。
 - `detail` 為 `concise`、`standard`（預設）、`detailed` 或 `complete`。
   `structure` 為 `automatic`（預設）、`topics` 或 `timeline`。

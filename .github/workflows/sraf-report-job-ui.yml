@@ -8,6 +8,7 @@ on:
       - 'sra_api/routers/report_writing.py'
       - 'sra_api/services/report_writing_profile.py'
       - 'sra_api/security/principal.py'
+      - 'sra_api/services/auth_tokens.py'
       - 'sra_api/core/presenters/evidence_usage.py'
       - 'agent/report_preferences.py'
       - 'agent/report_prompt.py'

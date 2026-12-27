@@ -1,4 +1,5 @@
 """Real bearer users, isolated JSON Profiles and SQLite Word Jobs."""
+from datetime import datetime, timezone
 from io import BytesIO
 
 from docx import Document
@@ -7,6 +8,7 @@ from httpx import ASGITransport, AsyncClient
 import pytest
 
 from api.routers import chat, editor_auth, export, report_jobs, report_writing
+from api.security.principal import _bound_profile_generation
 from api.services import auth_store, report_job_worker
 from api.services.report_job_store import ReportJobStore
 from api.services.report_writing_profile import WRITING_JOB_OPTION
@@ -44,7 +46,7 @@ async def runtime(tmp_path, monkeypatch):
         password = "ReportFixturePassword!2026"
         store.register(name, password)
         store.approve_user(name, "data_reader", approved_by="fixture")
-        login = (await client.post("/v1/auth/login", json={"username": name, "password": password}))
+        login = await client.post("/v1/auth/login", json={"username": name, "password": password})
         assert login.status_code == 200
         return {"Authorization": "Bearer " + login.json()["access_token"]}
 
@@ -55,11 +57,12 @@ async def runtime(tmp_path, monkeypatch):
 @pytest.mark.anyio
 async def test_account_profiles_are_isolated_and_recreated_account_starts_at_defaults(runtime, monkeypatch, tmp_path):
     client, _, auth, create_user = runtime
-    one, other = (await create_user("writer")), (await create_user("reader"))
+    one = await create_user("writer")
+    other = await create_user("reader")
     assert (await client.get(PROFILE)).status_code == 401
     service = bearer(monkeypatch, tmp_path, ["model:invoke"])
     assert (await client.get(PROFILE, headers=service)).status_code == 403
-    empty = (await client.get(PROFILE, headers=one))
+    empty = await client.get(PROFILE, headers=one)
     assert empty.headers["cache-control"] == "no-store"
     assert empty.json()["profile"] == {}
     assert empty.json()["effective"] == empty.json()["defaults"]
@@ -73,21 +76,27 @@ async def test_account_profiles_are_isolated_and_recreated_account_starts_at_def
     assert (await client.delete(PROFILE, headers=one)).json()["effective"]["detail"] == "standard"
     assert (await client.get(PROFILE, headers=one)).json()["profile"] == {}
     assert (await client.put(PROFILE, headers=one, json=value)).status_code == 200
+    stale = one
     auth.delete_user("writer")
-    one = (await create_user("writer"))
+    one = await create_user("writer")
     assert (await client.get(PROFILE, headers=one)).json()["profile"] == {}
+    assert (await client.put(PROFILE, headers=one, json={"detail": "concise"})).status_code == 200
+    assert (await client.get(PROFILE, headers=stale)).status_code in (401, 403)
+    assert (await client.put(PROFILE, headers=stale, json=value)).status_code in (401, 403)
+    assert (await client.get(PROFILE, headers=one)).json()["profile"] == {"detail": "concise"}
 
 
 @pytest.mark.anyio
 async def test_ordinary_jobs_freeze_preferences_and_replay_after_profile_update(runtime, monkeypatch):
     client, app, _, create_user = runtime
-    user, other = (await create_user("writer")), (await create_user("reader"))
+    user = await create_user("writer")
+    other = await create_user("reader")
     assert (await client.put(PROFILE, headers=user, json={
         "detail": "complete", "structure": "timeline", "instructions": "原先給主管",
     })).status_code == 200
     headers = {**user, "Idempotency-Key": "writing-job-fixture"}
     draft = {"prompt": "產生報告", "report_preferences": {"detail": "concise", "instructions": ""}}
-    first = (await client.post(JOBS, headers=headers, json=draft))
+    first = await client.post(JOBS, headers=headers, json=draft)
     assert first.status_code == 202
     job_id = first.json()["job_id"]
     assert (await client.put(PROFILE, headers=user, json={"detail": "detailed"})).status_code == 200
@@ -112,7 +121,7 @@ async def test_ordinary_jobs_freeze_preferences_and_replay_after_profile_update(
     worker.execute(store.claim_next())
     assert seen == [{"detail": "concise", "structure": "timeline",
                      "presentation": "mixed", "instructions": ""}]
-    downloaded = (await client.get(JOBS + "/" + job_id + "/word", headers=user))
+    downloaded = await client.get(JOBS + "/" + job_id + "/word", headers=user)
     assert downloaded.status_code == 200
     assert any("受控 Word 測試報告" in p.text for p in Document(BytesIO(downloaded.content)).paragraphs)
 
@@ -120,8 +129,9 @@ async def test_ordinary_jobs_freeze_preferences_and_replay_after_profile_update(
 @pytest.mark.anyio
 async def test_synchronous_word_and_ordinary_chat_preferences(runtime, monkeypatch):
     client, app, _, create_user = runtime
-    user = (await create_user("writer"))
-    (await client.put(PROFILE, headers=user, json={"detail": "detailed", "structure": "topics"}))
+    user = await create_user("writer")
+    assert (await client.put(PROFILE, headers=user, json={
+        "detail": "detailed", "structure": "topics"})).status_code == 200
     seen = []
 
     def execute(**kwargs):
@@ -134,11 +144,11 @@ async def test_synchronous_word_and_ordinary_chat_preferences(runtime, monkeypat
     monkeypatch.setattr(chat, "save_trace", lambda *_: None)
     monkeypatch.setattr(chat, "save_session_and_memory", lambda **_: None)
     monkeypatch.setattr(chat.API_STORE, "save_all_throttled", lambda **_: None)
-    word = (await client.post("/v1/report/word", headers=user, json=MESSAGES))
+    word = await client.post("/v1/report/word", headers=user, json=MESSAGES)
     assert word.status_code == 200
     assert seen[-1].detail == "detailed" and seen[-1].structure == "topics"
     url = "/v1/chat/completions"
-    ordinary = (await client.post(url, headers=user, json=MESSAGES))
+    ordinary = await client.post(url, headers=user, json=MESSAGES)
     assert ordinary.status_code == 200 and seen[-1] is None
     scoped = {**user, "x-sraf-openwebui-chat-id": "own-chat"}
     assert (await client.post(url, headers=scoped, json=MESSAGES)).status_code == 200
@@ -153,3 +163,11 @@ async def test_synchronous_word_and_ordinary_chat_preferences(runtime, monkeypat
         **MESSAGES, "report_preferences": {"detail": "concise"}
     })).status_code == 422
     assert len(seen) == previous
+
+
+def test_legacy_bearer_profile_binding_uses_unambiguous_issue_time():
+    created = datetime.fromtimestamp(1_700_000_000.1, tz=timezone.utc).isoformat()
+    user = {"created_at": created}
+    assert _bound_profile_generation({"iat": 1_700_000_001}, user) == created
+    assert _bound_profile_generation({"iat": 1_700_000_000}, user) is None
+    assert _bound_profile_generation({"iat": 1_700_000_001, "profile_generation": "old"}, user) is None
