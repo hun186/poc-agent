@@ -128,7 +128,11 @@
     if(body!==undefined){opts.headers['Content-Type']='application/json';opts.body=JSON.stringify(body);}
     const response=await (window.SrafSession?.request ?? fetch)(url,opts);
     if(!current(ctx))fail('stale');
-    if(!response.ok)fail(response.status===403?'permission':response.status===401?'login':'request');
+    if(!response.ok){
+      if(response.status===503 && window.SrafSession?.responseError)
+        throw await window.SrafSession.responseError(response);
+      fail(response.status===403?'permission':response.status===401?'login':'request');
+    }
     const data=await response.json();
     if(!current(ctx))fail('stale');
     return data;
@@ -316,7 +320,7 @@
   async function execute(action,ctx){
     busy=true;controls();
     try{await action();}
-    catch(error){if(current(ctx)){clear();text('sqlWizardResult','');text('sqlWizardStatus',(messages[error.message]||'操作未能確認完成。')+' 請重新查核設定進度；不自動重送。');}}
+    catch(error){if(current(ctx)){clear();text('sqlWizardResult','');text('sqlWizardStatus',window.SrafSession?.requirementUnavailable?.(error) || (messages[error.message]||'操作未能確認完成。')+' 請重新查核設定進度；不自動重送。');}}
     finally{busy=false;controls();}
   }
   $('sqlWizardInspect').addEventListener('click',()=>{

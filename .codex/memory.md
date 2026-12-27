@@ -114,11 +114,11 @@
 
 - #841 merged (receipt 7756450408). #813 operator #840 package/3-row SQL parity/boot config PASS; real Web revealed manual Token and missing header identity. Reuse existing report/editor session and /auth/me in Product, role/header/logout; CI pending, no activation.
 
-- Archive-first memory compaction: `.codex/archive/memory.md-20261216-pr844-pre-compaction.md` (commit b11287949ecdd932d08f0e19cc695b665ef13651, blob 1267b5f62335e980682b3b208be22be9180022dd) preserves the previous active file byte-for-byte. #841–844 merged (receipts 7756450408, 7758878892, 7761540698, 7761800105). #845 merged cd9dfee8975f45088d66a7bbe3d470a6ba019d06, exact 0e1817ff252129b7064c39dc35628fe7fd3b8fa4, 6/6 Hosted workflows, 8/8 checks, formal CLEAN 7763314753 and zero unresolved threads. Main tree matches the reviewed head. Live SQL preview is separately labeled and capped at 100 rows and 256 KiB. Operator H100, live SQL/Worker and XLSX/Word acceptance remain open.
+- #841–845 merged, with exact Hosted, formal review and prior archive receipts preserved in the pre-#863 snapshot. Live SQL preview is capped at 100 rows and 256 KiB; operator SQL/Worker/Word acceptance retains its own evidence.
 
-- #846 merged fbcd3a805951016158d7ffeb994efd0bd8ea3e75. Guided first import, snapshot filter and expandable setup passed 6/6 Hosted workflows, 8/8 checks and formal review on the exact head (issue #813 receipt 7768115086).
+- #846 merged guided first import, snapshot filter and setup disclosure. See the historical #813 receipt in the archive.
 
-- #813 source inventory now checks a fresh Set and shows one observed schedule via scoped GET, preferring enabled links. Empty and unconfirmed states are distinct. Local verification passed 808 Product/OFF-0 tests and fixture-driven Chromium. Actual SQL, H100 and Word E2E remain pending.
+- #813 source inventory distinguishes empty and unconfirmed linked-schedule reads. Prior offline results are recorded in the archive.
 
 - 2026-12-17 operator XLSX v3 functional E2E PASS: 3/3 reports, DOCX/SHA256, source VERIFIED; formal deployment not established. v2 preview had 3 source_version_anomaly diagnostics. Candidate stable pinned fixture names and sanitized failure evidence; no guard weakening or historical mutations. Hosted regression/review pending; SQL live, UI origin/archive and preview count semantics remain open.
 
@@ -126,7 +126,7 @@
 
 - Main baseline `64430eada74f43d0f980b1127128717c8de694cb`. Archive-first compaction saved the exact prior active memory in `.codex/archive/memory-20261217-100358.md`; readback matched the baseline bytes. Earlier SQL/Product receipts are summarized above.
 - /editor is the shared interactive sign-in for Report Jobs and Requirement Product. Verified identity gates their initial scoped reads; a tab must explicitly acknowledge non-loopback HTTP transport. Wizard resumes by persisted source/Profile association, renders the reviewed mapping and actual content, and exposes navigation after confirmed snapshot readback. Read-only inventory labels use deployment-owner evidence for exact source definitions and exact active snapshot identities.
-- Local Product workflow pytest selection passed 517 cases. Chromium verified HTTP consent, cross-page identity, role denial, expiration, inventory labels, failed-preview stop and one reviewed import; it produced four fixture screenshots. Exact-HEAD Hosted CI, changed-line Secret Scan, independent Codex Review and branch governance remain required before any merge. Live SQL/ES/H100, production provenance attestations, managed Worker and DOCX E2E require operator evidence. Historical archival awaits dependency and authority evidence. Keep #614 on HOLD. Track #853 shared-file integration independently.
+- #852 local Product regression passed 517 cases and the Chromium consent, session and reviewed-import fixture. Live SQL/ES/H100, provenance, managed Worker and DOCX acceptance require separate evidence. Archive and #853 remain separate. Keep #614 HOLD.
 
 ## #853 schedule common instruction
 
@@ -162,7 +162,12 @@ The archive-first pass preserved memory, architecture, API, known issues and bac
 
 ## #864 core-only startup and optional Requirement SQL
 
-- Based on main `9adcb552cdc734f2ce36405d4114b7c98fc05ef9`. The real launcher and API isolate control SQL and optional worker startup from the core. Both managed workers must initialize before scheduling accepts or dispatches work. Withdrawal preserves the existing Handoff identity, leases, durable intents and Report Job recovery.
+- #866 isolated optional SQL, workers and dispatch from core startup. Exact Hosted and formal review receipts and the owner-authorized merge are linked from #864. Existing leases, durable intents and recovery remain in force.
 - The configured external table/View uses a SELECT-only login. The SRAF-owned connection handles control schema DDL/DML and can reuse an existing SQL Server. Text ETL and local JSON/SQLite/files keep their existing paths.
 - Local coverage includes actual launcher HTTP and login, OpenWebUI payload and Word rendering at a controlled Agent boundary, unavailable control SQL, peer exit after startup, and the restricted external view with isolated control writes. Regression evidence and exact-HEAD Hosted CI, Secret Scan and formal review belong on the PR. OFF-0 schema-only passed 19 checks. Preserve #813/#858 historical receipts, #614 HOLD and #853/#856 live and deployment restrictions.
 - Local regression on the first PR head recorded 1374 passes and one skip. The single Excel import-center text assertion also failed on clean main. The hosted HTTP-client correction and retained core signing preflight passed 77 focused tests before final-head CI and review.
+
+## #862/#863 and #860 schedule experience
+
+- Main `ee5852c2197edf99380d980b7920019e74667b62` includes #861/#866. #862 trusted-LAN opt-in, #863 scoped historical Word, and #860 clearer availability/local-time views were verified with FastAPI/SQLite and Chromium fixtures. #813/#858 historical Word remains untouched; exact CI and Code Review receipts are tracked on the integrated PR. Pre-edit main bytes verified in `.codex/archive/memory.md-20261226-180347.md`.
+- Local regression passed 1,232 tests. Actual Chromium checked all login modes, reader download, file states, time zones and disabled/unavailable scheduling. OFF-0 passed 19 checks.

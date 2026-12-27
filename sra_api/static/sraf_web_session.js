@@ -3,7 +3,9 @@
   'use strict';
   const key = 'sra_editor_token';
   const consentKey = 'sraf_http_consent';
+  const trustedLanHttp = /* deployment policy */ false;
   const plaintext = window.location.protocol === 'http:' &&
+    !trustedLanHttp &&
     !['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname.toLowerCase());
   let acknowledged = false;
 
@@ -46,5 +48,23 @@
     }
     return response;
   }
-  window.SrafSession = {key, plaintext, read, save, clear, canSend, acknowledge, forgetConsent, request};
+  async function responseError(response) {
+    const error = new Error('http_' + response.status);
+    error.status = response.status;
+    try { error.code = (await response.json()).detail?.code; } catch (_) {}
+    return error;
+  }
+  function requirementUnavailable(error) {
+    if (error?.status !== 503) return '';
+    return ({
+      requirement_pipeline_disabled: '要項 SQL 尚未設定。',
+      requirement_pipeline_unavailable: '要項 SQL 目前無法使用。',
+      requirement_scheduler_disabled: '報告排程尚未設定。',
+      requirement_scheduler_unavailable: '報告排程目前無法使用，請稍後重新讀取。',
+      requirement_product_disabled: '要項任務尚未設定。',
+      requirement_dependency_unavailable: '要項任務目前無法使用。'
+    })[error.code] || '';
+  }
+  window.SrafSession = {key, plaintext, read, save, clear, canSend, acknowledge, forgetConsent, request,
+    responseError, requirementUnavailable};
 })();

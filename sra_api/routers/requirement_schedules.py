@@ -6,19 +6,23 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from api.routers.report_jobs import _authorized as report_job_authorized
+from api.routers.report_jobs import DOCX, _authorized as report_job_authorized
 from api.security.principal import optional_principal
 from api.security.scopes import REPORT_JOB_DOWNLOAD
 from api.routers.editor_dependencies import authorize_role, current_user, require_db_operator, require_superuser
 from api.services.auth_store import ROLE_DB_OPERATOR, ROLE_SUPERUSER, AuthUser
+from api.services.editor_audit import append_audit_event
 from requirement_scheduler.models import (
     COMMON_INSTRUCTION_BLOCKED, COMMON_INSTRUCTION_MAX_LENGTH, RecurrenceSpec, RunPolicy,
     ScheduleVersionCreate, TriggerIdentity,
 )
 from requirement_scheduler.schedule_worker import parse_sql_refresh_enabled
 from shared.requirement_runtime import dispatch_allowed
+from shared.http.download_filename import build_content_disposition
+from sra_api.services.requirement_report_word import ScheduleWordError, read_word, resolve_word, word_availability
 from sra_api.services.requirement_schedule_refresh_evidence import local_sql_refresh_worker_observed
 
 router = APIRouter(tags=["requirement-schedules"])
@@ -444,6 +448,11 @@ def _monitor_run(store, schedule_id, batch_run_id):
     return row
 
 
+def _may_download_schedule_word(user, principal):
+    return bool(principal and principal.kind == "user" and principal.subject == user.username
+                and not user.mock_preview and REPORT_JOB_DOWNLOAD in principal.scopes)
+
+
 @router.get("/v1/requirement-schedules/{schedule_id}/runs/{batch_run_id}/summary")
 def get_run_monitor_summary(schedule_id: str, batch_run_id: str,
                             service=Depends(schedule_service), user: AuthUser = Depends(current_user)):
@@ -478,6 +487,12 @@ def list_run_monitor_items(schedule_id: str, batch_run_id: str, request: Request
                 and len(digest) == 64 and all(ch in "0123456789abcdef" for ch in digest)
             )
             item["operator_triage"] = _operator_item_triage(item)
+            if row.get("selection_status") != "selected" or row.get("execution_state") != "completed":
+                item["word_status"] = "word_not_produced"
+            elif not _may_download_schedule_word(user, principal):
+                item["word_status"] = "word_forbidden"
+            else:
+                item["word_status"] = word_availability(request.app, row)
             if item["operator_triage"] == "artifact_recorded":
                 item["word_job_id"] = _downloadable_job(request, principal, row.get("remote_job_id"))
             items.append(item)
@@ -487,6 +502,40 @@ def list_run_monitor_items(schedule_id: str, batch_run_id: str, request: Request
         raise HTTPException(404, detail={"code": "batch_run_not_found"}) from None
     except Exception:
         raise HTTPException(500, detail={"code": "persistence_error"}) from None
+
+
+@router.get("/v1/requirement-schedules/{schedule_id}/runs/{batch_run_id}/items/{run_item_id}/word",
+            responses={200: {"content": {DOCX: {"schema": {"type": "string", "format": "binary"}}}}},
+            response_class=Response)
+def download_schedule_word(schedule_id: str, batch_run_id: str, run_item_id: str, request: Request,
+                           user: AuthUser = Depends(current_user), principal=Depends(optional_principal),
+                           service=Depends(schedule_service)):
+    headers = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff"}
+    if not _may_download_schedule_word(user, principal):
+        append_audit_event({"action": "authz.denied", "username": user.username, "reason": "schedule_word"})
+        raise HTTPException(403, detail={"code": "word_forbidden"}, headers=headers)
+    try:
+        _monitor_run(service.store, schedule_id, batch_run_id)
+        rows = service.store.list_batch_run_items(schedule_id=schedule_id, batch_run_id=batch_run_id,
+                                                  run_item_id=run_item_id, limit=1)
+    except KeyError:
+        rows = []
+    except Exception:
+        raise HTTPException(503, detail={"code": "word_unavailable"}, headers=headers) from None
+    if len(rows) != 1 or tuple(rows[0].get(key) for key in ("schedule_id", "batch_run_id", "run_item_id")) != (
+        schedule_id, batch_run_id, run_item_id,
+    ):
+        raise HTTPException(404, detail={"code": "schedule_word_not_found"}, headers=headers)
+    try:
+        path, filename, digest = resolve_word(request.app, rows[0])
+        data = read_word(path, digest)
+    except ScheduleWordError as exc:
+        code = str(exc)
+        raise HTTPException(503 if code == "word_unavailable" else 409,
+                            detail={"code": code}, headers=headers) from None
+    append_audit_event({"action": "requirement_schedule.word_download", "username": user.username,
+                        "schedule_id": schedule_id, "batch_run_id": batch_run_id, "run_item_id": run_item_id})
+    return Response(data, media_type=DOCX, headers={**headers, "Content-Disposition": build_content_disposition(filename)})
 
 
 def _downloadable_job(request, principal, job_id):

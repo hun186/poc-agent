@@ -1,10 +1,11 @@
 # api/routers/editor.py
 from __future__ import annotations
 
+import os
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 
 from agent.es import es_client
 from api.routers.editor_auth import router as auth_router
@@ -152,7 +153,7 @@ def audit_tools_script() -> FileResponse:
 
 
 @router.get("/static/{filename}", include_in_schema=False)
-def editor_static_asset(filename: str) -> FileResponse:
+def editor_static_asset(filename: str) -> Response:
     asset_filename = EDITOR_STATIC_ASSET_ALIASES.get(filename, filename)
     media_type = EDITOR_STATIC_ASSETS.get(asset_filename)
     if not media_type:
@@ -160,6 +161,13 @@ def editor_static_asset(filename: str) -> FileResponse:
     path = static_path(asset_filename)
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Static asset not found")
+    if asset_filename == "sraf_web_session.js":
+        trusted_lan = os.getenv("SRAF_TRUSTED_LAN_HTTP", "").strip().lower() == "true"
+        headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+        if trusted_lan:
+            script = path.read_bytes().replace(b"/* deployment policy */ false", b"/* deployment policy */ true", 1)
+            return Response(script, media_type=media_type, headers=headers)
+        return FileResponse(path, media_type=media_type, headers=headers)
     return FileResponse(path, media_type=media_type)
 
 

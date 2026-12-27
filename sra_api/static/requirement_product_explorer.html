@@ -304,16 +304,18 @@
         <p id="scheduleMaintainMessage" role="status" aria-live="polite">尚未讀取。</p>
         </details><h3>執行紀錄</h3>
         <button id="scheduleLoadRuns" type="button" disabled>讀取批次狀態</button>
-        <div class="scroll"><table><thead><tr><th>建立時間</th><th>狀態</th><th>觸發／排程時間</th><th>選取／略過</th><th>成功／失敗</th><th>錯誤分類</th><th>操作</th></tr></thead><tbody id="scheduleRunRows"></tbody></table></div>
+        <div class="scroll"><table><thead><tr><th>建立時間</th><th>狀態</th><th>觸發／排程時間</th><th>選取／略過</th><th>成功／失敗</th><th>操作</th></tr></thead><tbody id="scheduleRunRows"></tbody></table></div>
         <div class="pager"><button id="scheduleRunPrev" type="button" disabled>上一頁</button><span id="scheduleRunPage">第 1 頁</span><button id="scheduleRunNext" type="button" disabled>下一頁</button></div>
         <div id="scheduleBatchDetail" hidden>
           <h3>所選批次詳細狀態</h3>
-          <p id="batchResult"></p><details><summary>進階詳情</summary><pre id="scheduleBatchSummary" class="preview-diagnostics"></pre><pre id="itemTechnical"></pre></details>
-          <p id="scheduleBatchTriage" class="hint" aria-live="polite"></p>
-          <button id="scheduleItemLoad" type="button" disabled>讀取情報要項執行狀態</button>
-          <div class="scroll"><table><thead><tr><th>要項／外部編號</th><th>選取狀態</th><th>執行／遠端狀態</th><th>錯誤／期限</th><th>成果證據紀錄</th><th>處置指引（唯讀）</th></tr></thead><tbody id="scheduleItemRows"></tbody></table></div>
+          <p id="batchResult"></p><details id="batchTechnical"><summary>進階詳情</summary>
+            <p id="scheduleBatchTriage" class="hint" aria-live="polite"></p>
+            <pre id="scheduleBatchSummary" class="preview-diagnostics"></pre><pre id="itemTechnical"></pre>
+          </details>
+          <div class="scroll"><table><thead><tr><th>要項／外部編號</th><th>結果</th><th>Word 報告</th></tr></thead><tbody id="scheduleItemRows"></tbody></table></div>
           <div class="pager"><button id="scheduleItemPrev" type="button" disabled>上一頁</button><span id="scheduleItemPage">第 1 頁</span><button id="scheduleItemNext" type="button" disabled>下一頁</button></div>
-          <p class="hint">成果證據紀錄僅代表已保存路徑及有效格式雜湊，不代表檔案仍存在、已驗證或可下載。處置指引只根據已保存狀態分類，不授權任何重送、重置或取消。請先核對原工作及證據，避免重複產製。</p>
+          <button id="scheduleItemLoad" type="button" class="secondary" disabled>重新讀取結果</button>
+          <span id="scheduleWordMessage" role="status" aria-live="polite"></span>
         </div>
       </div>
       <p class="hint">每頁最多 20 筆，不推算總筆數，不自動輪詢。詳細版本與批次為分次查詢，不是原子快照。</p>
@@ -328,6 +330,7 @@
       <p id="swStatus" role="status" aria-live="polite">請先登入 SRAF。</p>
       <div id="swPackage" hidden>
         <dl id="swPackageDetails" class="detail-grid"></dl>
+        <details id="swTechnical"><summary>來源與排程識別資訊</summary><dl id="swIdentityDetails" class="detail-grid"></dl></details>
         <p id="swRefresh" class="hint"></p>
         <p id="swDeadlineCounts" class="hint" role="status"></p>
         <details id="swContent">
@@ -380,6 +383,7 @@
         <div id="swVersion" hidden>
           <h3 id="swVersionTitle">實際版本設定</h3>
           <dl id="swVersionDetails" class="detail-grid"></dl>
+          <details id="swVersionTechnical"><summary>版本識別與驗證資訊</summary><dl id="swVersionIdentity" class="detail-grid"></dl></details>
           <p id="swBlocked" class="hint" hidden></p>
         </div>
         <div id="swEnableReview" hidden>

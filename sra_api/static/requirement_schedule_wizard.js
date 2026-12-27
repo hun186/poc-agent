@@ -30,6 +30,10 @@
     timezone_invalid:'時區無效，請使用有效的 IANA 時區，例如 Asia/Taipei。',
     http_403:'此帳號沒有執行此操作的權限。',
     http_503:'排程或要項服務目前無法使用。',
+    requirement_scheduler_disabled:'報告排程尚未設定。',
+    requirement_scheduler_unavailable:'報告排程目前無法使用。',
+    requirement_pipeline_disabled:'要項 SQL 尚未設定。',
+    requirement_pipeline_unavailable:'要項 SQL 目前無法使用。',
     drift:'來源、快照、版本或回讀結果已變更，請重新核對。'
   };
   const controls = {
@@ -198,8 +202,8 @@
     $('swDeadlineCounts').textContent += ' 缺少期限的要項暫不提供例外派工。';
     if (review && !configuring) $('enableSummary').textContent =
       '預計執行 ' + local(review.selection_at) + '｜預計產出 ' + review.selection_counts.selected_count +
-      ' 份報告｜' + latest.model + '｜' + policies[latest.run_policy] + '｜' + $('swDeadlineCounts').textContent +
-      ' 執行前會重新讀取 SQL，實際結果可能變動。' + $('swRefresh').textContent;
+      ' 份報告｜符合期限 ' + eligible + '｜缺少期限 ' + missing + '｜已到期 ' + expired +
+      '｜' + latest.model + '｜' + policies[latest.run_policy] + '。執行前刷新 SQL，實際份數可能變動。';
     $('swItems').replaceChildren();
     for (const item of items.slice(offset, offset + PAGE)) {
       const row = document.createElement('tr');
@@ -219,7 +223,7 @@
   }
   function versionLabel(value) {
     const status = {draft:'草稿',approved:'已核准',retired:'已退役'}[value.status];
-    return '第 ' + value.version_number + ' 版（' + status + '）｜' + value.schedule_version_id;
+    return '第 ' + value.version_number + ' 版（' + status + '）';
   }
   function versionDetails(id, value) {
     const recurrence = value.recurrence;
@@ -231,11 +235,13 @@
       interval:() => '固定間隔：' + recurrence.every + ({minutes:' 分鐘',hours:' 小時',days:' 天'}[recurrence.unit]) +
         '，基準時間 ' + window.scheduleLocal(recurrence.anchor_at,value.timezone)
     };
-    details(id, [['版本',versionLabel(value)], ['設定 schema',value.config_schema_version],
-      ['設定 SHA-256',value.config_sha256], ['模型',value.model], ['時區',value.timezone],
+    const technical = [['版本識別碼',value.schedule_version_id], ['設定 schema',value.config_schema_version],
+      ['設定 SHA-256',value.config_sha256], ['啟用阻擋代碼',value.activation_blocked_reason ?? '無']];
+    const summary = [['版本',versionLabel(value)], ['報告服務',value.model], ['時區',value.timezone],
       ['週期',cadence[recurrence.kind]?.() ?? JSON.stringify(recurrence)], ['要項選取策略',policies[value.run_policy]],
-      ['共同前置指令原文',value.common_instruction ?? '未設定'],
-      ['啟用阻擋代碼',value.activation_blocked_reason ?? '無']]);
+      ['共同前置指令原文',value.common_instruction ?? '未設定']];
+    details(id, id === 'swActiveDetails' ? [...summary, ...technical] : summary);
+    if (id === 'swVersionDetails') details('swVersionIdentity',technical);
   }
   function render() {
     $('swPackage').hidden = !packageView;
@@ -245,16 +251,16 @@
     $('swEnableReview').hidden = !review;
     if (packageView) {
       const {source, set, items, refresh} = packageView;
-      details('swPackageDetails', [['SQL 來源',source.name], ['SQL 來源識別碼',source.source_id],
-        ['要項包',set.name], ['要項包識別碼',set.requirement_set_id], ['有效快照',set.active_snapshot_id],
-        ['快照要項數',items.length]]);
+      details('swPackageDetails', [['SQL 來源',source.name], ['要項包',set.name], ['快照要項數',items.length]]);
+      details('swIdentityDetails', [['來源識別碼',source.source_id], ['要項包識別碼',set.requirement_set_id],
+        ['有效快照',set.active_snapshot_id], ['排程識別碼',schedule?.schedule_id], ['UTC',schedule?.next_run_at]]);
       $('swRefresh').textContent = refresh.local_sql_refresh_ready
         ? 'SQL 每次執行前刷新：API 設定與本機受管理 Schedule Worker 的啟動模式已核對。'
         : 'SQL 每次執行前刷新：' + (refreshReasons[refresh.reason] || '尚無法確認。');
     }
-    if (schedule) details('swScheduleDetails', [['排程',schedule.name], ['排程識別碼',schedule.schedule_id],
-      ['狀態',schedule.enabled ? '已啟用' : '停用'], ['目前使用版本',active ? versionLabel(active) : '尚未核准'],
-      ['下次執行',window.scheduleLocal(schedule.next_run_at,active?.timezone)], ['UTC',schedule.next_run_at]]);
+    if (schedule) details('swScheduleDetails', [['排程',schedule.name],
+      ['狀態',schedule.enabled ? '已啟用' : '未啟用'], ['目前使用版本',active ? versionLabel(active) : '尚未核准'],
+      ['下次執行',window.scheduleLocal(schedule.next_run_at,active?.timezone)]]);
     if (active && active !== latest) versionDetails('swActiveDetails', active);
     if (latest) {
       $('swVersionTitle').textContent = latest.status === 'draft' ? '已保存的版本草稿' : '伺服器保存的版本';
@@ -272,6 +278,7 @@
     schedule = active = latest = review = null;
     editing = false;
     $('swConfirm').checked = false;
+    $('swTechnical').open = $('swVersionTechnical').open = false;
   }
   function clearPackage() {
     packageView = null;
@@ -281,7 +288,7 @@
     $('swItems').replaceChildren();
     $('swSchedule').replaceChildren();
     $('enableSummary').textContent = $('swDeadlineCounts').textContent = '';
-    for (const id of ['swPackageDetails','swScheduleDetails','swActiveDetails','swVersionDetails','swEnableDetails']) $(id).replaceChildren();
+    for (const id of ['swPackageDetails','swIdentityDetails','swScheduleDetails','swActiveDetails','swVersionDetails','swVersionIdentity','swEnableDetails']) $(id).replaceChildren();
     clearReview();
   }
   async function listSchedules(ctx, setId) {

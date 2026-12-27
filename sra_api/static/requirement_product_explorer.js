@@ -57,7 +57,7 @@
       method: 'GET', headers: {Authorization: 'Bearer ' + token},
       credentials: 'omit', cache: 'no-store', redirect: 'error'
     });
-    if (!response.ok) throw new Error('http_' + response.status);
+    if (!response.ok) throw (window.SrafSession?.responseError ? await window.SrafSession.responseError(response) : new Error('http_' + response.status));
     return response.json();
   }
   async function api(path) {
@@ -66,6 +66,8 @@
     return payload.items;
   }
   function showError(error) {
+    const unavailable = window.SrafSession?.requirementUnavailable?.(error);
+    if (unavailable) return note(unavailable);
     const code = error && error.message;
     if (code === 'missing_token' || code === 'http_401' || code === 'http_403') {
       note('請確認 SRAF 登入狀態及 Product API 操作權限。');

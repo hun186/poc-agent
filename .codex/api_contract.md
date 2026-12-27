@@ -194,14 +194,18 @@
 
 ## #858 SQL Demo v2 and recurring deadline safety
 
-- #858 authenticated exact-version `GET .../versions/{id}/selection-preview?source_id=...&snapshot_id=...` returns a saved snapshot observation, policy, next occurrence and deadline/selected counts. Reviewed SQL enable binds that basis under locks and returns 409 `schedule_no_selectable_occurrence` for zero selections. Batch summary adds eligible, missing-deadline exclusions and expiry counts based on persisted selection; item reasons include `missing_deadline` and completed empty occurrences report `no_selectable_items`. OFF-1V compares bounded idle/busy partial JSON offline with tools/sraf_linux_load_compare_offline.py. OFF-1W observes the current namespace with tools/sraf_ollama_proc_passive.py. Both retain partial-only status; full CLI contracts are in this file’s exact archive.
+- #858 exact-version selection preview returns the reviewed saved snapshot, next occurrence and deadline/selection counts. SQL enable binds that basis under locks and returns 409 for zero selections. Summary/item projections retain persisted counts and reasons. OFF-1V/OFF-1W remain partial and their CLI contracts are archived.
 
 Exact pre-update active file: `.codex/archive/api_contract.md-20261218-075246.md`.
 
-- #860 GET /v1/requirement-schedules?overview=true&search=… adds package/name search before pagination, source, ownership, cadence, latest batch and in-progress hints. Monitor items add title, external_item_id and optional word_job_id only on recorded completion with Report Job download scope and matching authorization. GET /v1/report/jobs/{id}/word reauthorizes. No artifact path or new download route.
+- #860 schedule overview adds bounded package/name search and execution hints. Monitor items include title, external ID and the legacy owner-authorized Word hint.
 - 2026-12-23 `ChatMessage.content` (public `POST /v1/chat/completions`, `POST /v1/report/word`): accepts `str`, `None`/omitted (`""`), or OpenAI content-part `list` (extracts `text`/`input_text`/`output_text`/bare `text` or `str` joined by `"\n"`); invalid types stay HTTP 422. Private handoff ingress strict `str` check unchanged.
 
 
 ## #864 optional Requirement runtime
 
 - Core /healthz keeps its existing response. Requirement and schedule routes return 503 with their disabled or unavailable code. Managed schedule and Product dependencies require live peer identities.
+
+## #862/#863 and #860 schedule experience
+
+- Monitor items add `word_status`. GET `/v1/requirement-schedules/{schedule_id}/runs/{batch_run_id}/items/{run_item_id}/word` requires the existing schedule reader and download scope. Unknown binding is 404, denial 403, unavailable runtime 503, and unfinished or invalid/missing Word 409. Success returns a no-store DOCX. Pre-edit main bytes verified in `.codex/archive/api_contract.md-20261226-180347.md`.

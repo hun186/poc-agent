@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const script=fs.readFileSync(path.join(__dirname,'../sra_api/static/requirement_schedule_inventory.js'),'utf8');
-function node(){return {value:'',textContent:'',disabled:false,hidden:false,children:[],handlers:{},replaceChildren(){this.children=[];},appendChild(x){this.children.push(x);},addEventListener(k,f){this.handlers[k]=f;}};}
+function node(){return {value:'',textContent:'',disabled:false,hidden:false,dataset:{},children:[],handlers:{},replaceChildren(){this.children=[];},appendChild(x){this.children.push(x);},addEventListener(k,f){this.handlers[k]=f;}};}
 const nodes={},$=id=>nodes[id]??(nodes[id]=node()),calls=[],replies=[],events={};
 vm.runInNewContext(script,{document:{getElementById:$,createElement:node},window:{addEventListener:(k,f)=>events[k]=f},encodeURIComponent,
  fetch:async(url,options)=>{calls.push({url,options});assert.equal(options.method,'GET');assert.equal(options.credentials,'omit');assert.equal(options.redirect,'error');assert.equal(options.cache,'no-store');assert.ok(replies.length);const x=await replies.shift();return {ok:x!==403,status:x===403?403:200,json:async()=>x};}});
@@ -15,13 +15,13 @@ async function load(){replies.push(page([s]));await fire('scheduleLoad');}
 async function open(){replies.push({...s,versions:[v]});await rowButton();$('scheduleVersion').value='v';fire('scheduleVersion','change');}
 (async()=>{
  await fire('scheduleLoad');assert.equal(calls.length,0);
- $('authToken').value='test-a';fire('authToken','input');
+ $('authToken').value='test-a';$('authToken').dataset.role='data_reader';fire('authToken','input');
  $('scheduleFilterEnabled').value='false';fire('scheduleFilterEnabled','change');
  $('scheduleFilterSet').value='set';fire('scheduleFilterSet','input');
  await load();assert.equal(calls.at(-1).url,'/v1/requirement-schedules?overview=true&limit=20&offset=0&enabled=false&requirement_set_id=set');
  assert.match($('scheduleRows').children[0].children[0].textContent,/<actual>/);
  assert.equal($('scheduleNext').disabled,true);
- await open();assert.equal($('scheduleDetails').hidden,false);
+ await open();assert.equal($('scheduleDetails').hidden,false);assert.equal($('maintenance').hidden,true);
  replies.push({...config,config_sha256:'b'.repeat(64)});await fire('scheduleReadVersion');
  assert.equal($('scheduleVersionDetail').textContent,'');
  replies.push(config);await fire('scheduleReadVersion');
@@ -40,12 +40,14 @@ async function open(){replies.push({...s,versions:[v]});await rowButton();$('sch
  assert.equal($('scheduleBatchDetail').hidden,false);assert.match($('scheduleBatchSummary').textContent,/snap/);
  assert.doesNotMatch($('scheduleBatchSummary').textContent,/private/);
  assert.match($('scheduleBatchTriage').textContent,/不要整批重送/);
- const item={title:'測試名稱',run_item_id:'i',requirement_id:'r',requirement_version_id:'v',execution_state:'recovery_required',artifact_evidence_recorded:true,operator_triage:'original_handoff_review'};
+ const item={title:'測試名稱',run_item_id:'i',requirement_id:'r',requirement_version_id:'v',execution_state:'recovery_required',artifact_evidence_recorded:true,word_status:'word_not_produced',operator_triage:'original_handoff_review'};
  replies.push({...page([item]),schedule_id:'s',batch_run_id:'other'});await fire('scheduleItemLoad');assert.equal($('scheduleItemRows').children.length,0);
  replies.push({...page(Array.from({length:20},(_,i)=>({...item,run_item_id:'i'+i}))),schedule_id:'s',batch_run_id:'run'});await fire('scheduleItemLoad');
  assert.equal($('scheduleItemNext').disabled,false);
- assert.match($('scheduleItemRows').children[0].children[2].textContent,/需人工確認/);
- assert.match($('scheduleItemRows').children[0].children[5].textContent,/不可假定未執行/);
+ assert.match($('scheduleItemRows').children[0].children[1].textContent,/需人工確認/);
+ assert.match($('scheduleItemRows').children[0].children[2].textContent,/未產出/);
+ assert.match($('itemTechnical').textContent,/不可假定未執行/);
+ assert.equal($('batchTechnical').open,false);
  assert.match($('scheduleItemRows').children[0].children[0].textContent,/測試名稱/);
  replies.push({...page([item],20),schedule_id:'s',batch_run_id:'run'});await fire('scheduleItemNext');
  assert.match(calls.at(-1).url,/runs\/run\/items\?limit=20&offset=20$/);
