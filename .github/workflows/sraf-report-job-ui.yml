@@ -4,6 +4,11 @@ on:
   pull_request:
     paths:
       - 'sra_api/static/report_jobs.html'
+      - 'sra_api/static/system_settings.*'
+      - 'sra_api/routers/system_settings.py'
+      - 'config/report_evidence.py'
+      - 'tests/test_sraf_system_settings.py'
+      - 'tests/sraf_system_settings_chromium.cjs'
       - 'sra_api/static/report_writing.js'
       - 'sra_api/routers/report_writing.py'
       - 'sra_api/services/report_writing_profile.py'
@@ -178,12 +183,16 @@ jobs:
       - name: Report writing API, prompt and Word fixtures
         run: python -m pytest -q tests/test_sraf_report_writing.py tests/test_sraf_report_writing_api.py tests/test_report_word_api.py tests/test_sraf_report_evidence_trace.py tests/test_ollama_client_config.py
 
-      - name: Exercise report writing settings in Chromium
+      - name: System settings API and report evidence caps
+        run: python -m pytest -q tests/test_sraf_system_settings.py
+
+      - name: Exercise report and system settings in Chromium
         if: matrix.python-version == '3.11'
         run: |
           npm install --prefix "$RUNNER_TEMP/sraf-writing-browser" --no-save playwright@1.62.1
           "$RUNNER_TEMP/sraf-writing-browser/node_modules/.bin/playwright" install --with-deps chromium
           NODE_PATH="$RUNNER_TEMP/sraf-writing-browser/node_modules" node tests/sraf_report_writing_chromium.cjs "$RUNNER_TEMP/sraf-writing-evidence"
+          NODE_PATH="$RUNNER_TEMP/sraf-writing-browser/node_modules" node tests/sraf_system_settings_chromium.cjs "$RUNNER_TEMP/sraf-settings-evidence"
 
       - name: Publish report writing screenshots
         if: matrix.python-version == '3.11'
@@ -191,6 +200,15 @@ jobs:
         with:
           name: sraf-report-writing-chromium
           path: ${{ runner.temp }}/sraf-writing-evidence/*.png
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Publish system settings screenshots
+        if: matrix.python-version == '3.11'
+        uses: actions/upload-artifact@v4
+        with:
+          name: sraf-system-settings-chromium
+          path: ${{ runner.temp }}/sraf-settings-evidence/*.png
           if-no-files-found: error
           retention-days: 7
 

@@ -103,6 +103,10 @@
       editor.panel.hidden = !token.value;
     }
     controls();
+    if (token.value && window.location.hash === '#writing-profile') {
+      profile.panel.open = true;
+      profile.panel.scrollIntoView({block:'start'});
+    }
   }
 
   profile.panel.querySelector('.writing-save').addEventListener('click', () => load('PUT'));

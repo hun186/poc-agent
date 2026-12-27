@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SRAF 系統設定</title>
+<link rel="stylesheet" href="/static/report_jobs_ui.css">
+<link rel="stylesheet" href="/static/excel_global_nav.css">
+<link rel="stylesheet" href="/static/system_settings.css">
+<script src="/static/sraf_web_session.js" defer></script>
+<script src="/static/excel_global_nav.js" defer></script>
+<script src="/static/system_settings.js" defer></script>
+</head>
+<body>
+<main class="wrap">
+  <header class="page-header">
+    <div><h1>系統設定</h1><p>查閱這個 API 程序目前採用的設定。</p></div>
+    <nav class="global-tree-nav" aria-label="全域功能導航"></nav>
+  </header>
+  <p id="settings-status" class="message" role="status">正在讀取系統設定…</p>
+  <div class="settings-links">
+    <a id="settings-login" href="/editor#system-settings">前往 SRAF 登入</a>
+    <a href="/report-jobs#writing-profile">管理我的報告撰寫偏好</a>
+  </div>
+  <div id="settings-content" hidden>
+    <section class="panel settings-evidence" aria-labelledby="evidence-title">
+      <h2 id="evidence-title">報告證據如何計數</h2>
+      <ol class="settings-flow"><li>ES 搜尋</li><li>擷取證據</li><li>按上限選取</li><li>去重、壓縮及欄位篩選</li><li>送入模型</li><li>正文與附錄</li></ol>
+      <div id="current-counts" class="status-grid"></div>
+      <p class="hint">每次實際送入模型的段數可在該報告的資料整備紀錄中查看。</p>
+      <details class="settings-details">
+        <summary>預覽證據設定變更</summary>
+        <p class="hint">預覽只試算上限與受限模式的差異。部署設定由既有啟動環境管理。</p>
+        <div id="evidence-fields" class="settings-fields"></div>
+        <div class="actions">
+          <button type="button" id="evidence-preview">預覽變更</button>
+          <button type="button" id="evidence-defaults" class="secondary">預覽用值恢復預設</button>
+        </div>
+        <div id="evidence-output" class="status-grid" hidden></div>
+        <p id="evidence-feedback" class="hint" role="status"></p>
+        <details id="evidence-deploy" class="settings-details" hidden>
+          <summary>查看部署設定寫法</summary>
+          <p class="hint">在既有環境設定更新欄位後重新啟動。若啟動程序已明確設定同名變數，該值優先。</p>
+          <pre id="evidence-snippet"></pre>
+        </details>
+      </details>
+    </section>
+    <section class="panel" aria-labelledby="catalog-title">
+      <h2 id="catalog-title">查閱參數</h2>
+      <div class="settings-filters">
+        <label>搜尋設定<input type="search" id="settings-search" maxlength="120" placeholder="例如：證據、逾時、排程"></label>
+        <label>分類<select id="settings-category"><option value="">全部分類</option></select></label>
+      </div>
+      <p id="settings-count" class="hint" role="status"></p>
+      <div id="settings-rows"></div>
+      <details class="settings-details">
+        <summary>進階設定來源</summary>
+        <p id="settings-source" class="hint"></p>
+        <p class="hint">ARC 顯示配置判定。實際使用仍受查詢、授權及 Worker 條件限制。</p>
+        <div id="settings-arc"></div>
+      </details>
+    </section>
+  </div>
+</main>
+</body>
+</html>

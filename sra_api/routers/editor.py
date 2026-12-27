@@ -72,6 +72,8 @@ EDITOR_STATIC_ASSETS: dict[str, str] = {
     "editor_bootstrap.js": "application/javascript",
     "report_jobs_ui.js": "application/javascript",
     "report_writing.js": "application/javascript",
+    "system_settings.js": "application/javascript",
+    "system_settings.css": "text/css",
     "sraf_web_session.js": "application/javascript",
     "report_jobs_auth.js": "application/javascript",
     "report_jobs_ui.css": "text/css",

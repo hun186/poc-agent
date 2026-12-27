@@ -180,3 +180,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 ## #849 Report writing preferences
 
 - #849 original short-word-report incident has no per-call trace; report cap and output-budget observability are independently reproduced offline. Actual fixed-evidence model comparison and on-prem Word reading remain pending. Managed deep reports, private handoff and existing schedules use the shared default writing prompt and do not import individual Profile choices.
+
+- #869 API cannot attest other Worker processes. Real-host readback still pending.

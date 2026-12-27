@@ -30,6 +30,7 @@ from agent.utils.markdown_tables import sanitize_markdown_tables, replace_table_
 from agent.refiners.query_refiner import refine_question_for_data_agent
 #from agent.config.query_refiner_settings import load_report_refiner_config
 
+from config.report_evidence import RESTRICTED_REPORT_EVIDENCE_LIMIT, report_evidence_limit
 from .report_config import REPORT_LLM_TIMEOUT, REPORT_MODEL_ID
 from .report_prompt import REPORT_SYSTEM_PROMPT, REPORT_WRITING_PROMPT_REVISION
 from .report_preferences import ReportWritingPreferences
@@ -232,14 +233,14 @@ def _generate_report_from_payload(
         return result
 
     # 你可以用環境變數控管給 LLM 的最大片段數
-    MAX_EV_FOR_LLM = int(os.getenv("REPORT_MAX_EVIDENCE_SNIPS", "120"))
+    MAX_EV_FOR_LLM = report_evidence_limit("REPORT_MAX_EVIDENCE_SNIPS")
     if restricted:
-        MAX_EV_FOR_LLM = min(120, MAX_EV_FOR_LLM)
+        MAX_EV_FOR_LLM = min(RESTRICTED_REPORT_EVIDENCE_LIMIT, MAX_EV_FOR_LLM)
         if MAX_EV_FOR_LLM < 1:
             raise ValueError("nround_report_evidence_limit_invalid")
 
     # 新增：前端回傳上限
-    MAX_EV_FOR_FRONTEND_CFG = int(os.getenv("REPORT_MAX_EVIDENCE_SNIPS_FRONTEND", "150"))
+    MAX_EV_FOR_FRONTEND_CFG = report_evidence_limit("REPORT_MAX_EVIDENCE_SNIPS_FRONTEND")
 
     # 保底：前端至少 >= LLM（避免使用者覺得「前端比報告引用更少」）
     MAX_EV_FOR_FRONTEND = max(MAX_EV_FOR_FRONTEND_CFG, MAX_EV_FOR_LLM)
@@ -347,8 +348,8 @@ def _generate_report_from_payload(
     payload["ev"] = ev_compact
 
     # === (止血) 單片 note 字元上限：避免 token 爆掉 ===
-    NOTE_CHAR_LIMIT = int(os.getenv("REPORT_EV_NOTE_CHAR_LIMIT", "0"))  # 0=不限制
-    TITLE_CHAR_LIMIT = int(os.getenv("REPORT_EV_TITLE_CHAR_LIMIT", "0"))  # 0=不限制（可選）
+    NOTE_CHAR_LIMIT = report_evidence_limit("REPORT_EV_NOTE_CHAR_LIMIT")  # 0=不限制
+    TITLE_CHAR_LIMIT = report_evidence_limit("REPORT_EV_TITLE_CHAR_LIMIT")  # 0=不限制（可選）
 
     truncated_notes = 0
     truncated_titles = 0
@@ -373,7 +374,7 @@ def _generate_report_from_payload(
                 truncated_titles += 1
 
     # === (可選) 整體 note 總字元預算：再加一道硬上限 ===
-    NOTE_TOTAL_BUDGET = int(os.getenv("REPORT_EV_NOTE_TOTAL_BUDGET", "0"))  # 0=不限制
+    NOTE_TOTAL_BUDGET = report_evidence_limit("REPORT_EV_NOTE_TOTAL_BUDGET")  # 0=不限制
     if NOTE_TOTAL_BUDGET > 0:
         total = 0
         for e in ev_compact:

@@ -1,0 +1,199 @@
+"""Local, operator-only observations of existing SRAF settings."""
+from dataclasses import dataclass
+import math
+import os
+from typing import Annotated, Callable
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, ConfigDict, Field
+
+from agent.arc_config_doctor import configuration_report
+from agent.es import date_refill, query_terms
+from agent.refiners.query_refiner import REFINER_REPORT_ENABLED
+from agent.report_config import REPORT_LLM_TIMEOUT
+from agent.tools_es.common import normalize_size
+from api.routers.editor_dependencies import require_superuser, static_path
+from api.routers.report_jobs import _max_active_jobs
+from api.services.sessions import SESSION_MAX_TURNS
+from config.report_evidence import (
+    REPORT_EVIDENCE_DEFAULTS, RESTRICTED_REPORT_EVIDENCE_LIMIT, report_evidence_limit,
+)
+
+router = APIRouter(tags=["system settings"])
+PRIVATE_HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+API_SETTINGS_LOAD = "程序環境 → .env.local → .env.<APP_ENV> → .env → 程式預設"
+RESTART = "變更環境設定後須重新啟動相應程序。"
+NEXT_REPORT = "每次報告讀取程序環境。" + RESTART
+
+REPORT_LABELS = {
+    "REPORT_MAX_EVIDENCE_SNIPS": ("選入報告模型的片段上限", "選取發生在去重、壓縮及欄位篩選之前。受限分析最多 120 段。"),
+    "REPORT_MAX_EVIDENCE_SNIPS_FRONTEND": ("介面保留的片段上限", "程式會提升至至少等於選取上限。此值不等於送入模型的片段或 Word 引用筆數。"),
+    "REPORT_EV_NOTE_CHAR_LIMIT": ("每段內容字元上限", "0 或負值不套用此層裁切，裁切時會加省略號。"),
+    "REPORT_EV_TITLE_CHAR_LIMIT": ("每段標題字元上限", "0 或負值不套用此層裁切，標題仍可能被欄位篩選略去。"),
+    "REPORT_EV_NOTE_TOTAL_BUDGET": ("所有片段內容的總字元預算", "在單段裁切後套用，額度用盡以省略號替代。不是模型 Token 數。"),
+}
+
+
+@dataclass(frozen=True)
+class Setting:
+    category: str
+    name: str
+    label: str
+    default: int | float | str | bool
+    reader: Callable[[Request], int | float | str | bool]
+    purpose: str
+    limits: str
+    timing: str
+    consumer: str
+
+
+def _option(request: Request, feature: str) -> str:
+    if not getattr(request.app.state, f"requirement_{feature}_enabled", False):
+        return "停用"
+    service = "requirement_import_service" if feature == "pipeline" else "requirement_schedule_service"
+    return "已初始化" if getattr(request.app.state, service, None) is not None else "目前未就緒"
+
+
+SETTINGS = (
+    Setting("系統", "SESSION_MAX_TURNS", "對話保留輪數", 20, lambda _: SESSION_MAX_TURNS,
+            "限制服務端對話記錄。", "由程序讀取整數", RESTART, "sra_api/services/sessions.py"),
+    Setting("系統", "SRAF_TRUSTED_LAN_HTTP", "可信區網 HTTP", False,
+            lambda _: os.getenv("SRAF_TRUSTED_LAN_HTTP", "").strip().lower() == "true",
+            "影響頁面的登入提示。登入與授權仍由既有機制處理。",
+            "僅 true 啟用", "每次提供登入腳本時讀取。" + RESTART, "sra_api/routers/editor.py"),
+    Setting("檢索", "ES_MAX_SIZE", "一般查詢筆數上限", 10000, lambda _: normalize_size(None),
+            "限制工具要求的筆數。精確日期分頁另有掃描上限，實際結果也受 ES 約束。",
+            "整數，工具回傳的請求值下限 1", "每次一般查詢讀取。" + RESTART, "agent/tools_es/common.py"),
+    Setting("檢索", "MAX_DATE_CANDIDATES", "日期篩選候選上限", date_refill.MAX_DATE_CANDIDATES,
+            lambda _: date_refill.MAX_DATE_CANDIDATES, "達上限時可能回報搜尋不完整。",
+            "程式固定安全上限", "程式常數", "agent/es/date_refill.py"),
+    Setting("檢索", "MAX_PAGE_SIZE", "日期分頁每頁上限", date_refill.MAX_PAGE_SIZE,
+            lambda _: date_refill.MAX_PAGE_SIZE, "每頁大小仍受此次查詢與候選掃描預算限制。",
+            "程式固定安全上限", "程式常數", "agent/es/date_refill.py"),
+    Setting("檢索", "KEYWORD_EXTRACTION_MAX_CHARS", "關鍵詞模型輸入字元上限", 6000,
+            lambda _: query_terms.KEYWORD_EXTRACTION_MAX_CHARS, "過長的關鍵詞抽取輸入會裁切。",
+            "整數，最低 512", RESTART, "agent/es/query_terms.py"),
+    Setting("檢索", "QUERY_REFINER_REPORT_ENABLED", "報告問句精煉", False,
+            lambda _: REFINER_REPORT_ENABLED, "僅改寫檢索用問句，保留使用者原問句。",
+            "僅 1 啟用", RESTART, "agent/refiners/query_refiner.py"),
+    Setting("證據處理", "SRAF_EVIDENCE_RESCUE", "低筆數證據補救", False,
+            lambda _: os.getenv("SRAF_EVIDENCE_RESCUE") == "1",
+            "符合既有低筆數與證據條件時補救。來源補取另受專用預算及開關限制。",
+            "僅 1 啟用", NEXT_REPORT, "agent/es/evidence_core/builder.py"),
+    Setting("證據處理", "SRAF_REPORT_DIVERSE_EVIDENCE", "優先涵蓋不同來源", False,
+            lambda _: os.getenv("SRAF_REPORT_DIVERSE_EVIDENCE") == "1",
+            "在證據強度優先的前提下選取多個來源。仍受模型片段與字元上限。",
+            "僅 1 啟用", NEXT_REPORT, "agent/report_agent.py"),
+    Setting("報告生成", "REPORT_MODEL_ID", "一般報告模型來源", "程式預設",
+            lambda _: "報告專用模型" if os.getenv("REPORT_MODEL_ID") else
+            "繼承主模型" if os.getenv("MODEL_ID") else "程式預設",
+            "顯示設定層，模型名稱與端點留在部署端。",
+            "專用 → MODEL_ID → 程式預設", RESTART, "agent/report_config.py"),
+    Setting("報告生成", "SRAF_DEEP_REPORT_ENABLED", "深度報告", "停用",
+            lambda request: {"CONFIGURED": "已設定", "DISABLED": "停用"}.get(
+                getattr(request.app.state, "deep_startup_status", None), "未就緒"),
+            "獨立的模型、授權與執行預算，仍需滿足深度任務的接受條件。",
+            "僅 1 啟用", RESTART, "sra_api/services/sraf_deep_startup_config.py"),
+    Setting("模型與資源", "ES_TIMEOUT", "ES 用戶端逾時（秒）", 30, lambda _: int(os.getenv("ES_TIMEOUT", "30")),
+            "由 ES 用戶端套用。不能用來推算整輪檢索總時間。",
+            "整數，ES 用戶端另有傳輸限制", "一般安全搜尋每次讀取。" + RESTART, "agent/es/es_client.py"),
+    Setting("模型與資源", "REPORT_LLM_TIMEOUT", "一般報告模型等待時間（秒）", 300,
+            lambda _: REPORT_LLM_TIMEOUT, "主要設定優先於 REPORT_TIMEOUT。輸出 Token 上限由模型服務決定。",
+            "正數。舊變數為相容回退", RESTART, "agent/report_config.py"),
+    Setting("模型與資源", "REPORT_JOBS_MAX_ACTIVE", "待執行與執行中任務上限", 0,
+            lambda _: _max_active_jobs() or 0, "0 表示不設定此項上限。已受理的相同請求可照常重試。",
+            "0–10000，整數", "每次一般任務接受時讀取。" + RESTART, "sra_api/routers/report_jobs.py"),
+    Setting("自動排程", "REQUIREMENT_SCHEDULER_ENABLED", "要項自動排程", "停用",
+            lambda request: _option(request, "scheduler"),
+            "顯示 API 啟動狀態。派工還需 Worker、資料與既有啟用程序。",
+            "1、true、yes、on 啟用", RESTART, "sra_api/main.py / run_sra_api.sh"),
+    Setting("選用 SQL 功能", "REQUIREMENT_PIPELINE_ENABLED", "外部要項來源與快照", "停用",
+            lambda request: _option(request, "pipeline"),
+            "顯示控制儲存的 API 初始化狀態。外部來源仍需獨立 SELECT 權限。",
+            "1、true、yes、on 啟用", RESTART, "sra_api/main.py / data_ingestion/requirements"),
+)
+
+
+def _row(category, name, label, default, read, purpose, limits, timing, consumer):
+    try:
+        value = read()
+        if type(value) is float and not math.isfinite(value):
+            raise ValueError("non_finite")
+        if type(value) is int and abs(value) > 2**53 - 1:
+            raise ValueError("browser_integer_range")
+    except (ValueError, RuntimeError, OverflowError):
+        state, value = "invalid", None
+    else:
+        state = "ok"
+    return {"category": category, "name": name, "label": label, "default": default, "value": value,
+            "state": state, "purpose": purpose, "limits": limits, "timing": timing, "consumer": consumer}
+
+
+def _report_rows():
+    rows = []
+    for name, (label, purpose) in REPORT_LABELS.items():
+        rows.append(_row("證據處理", name, label, REPORT_EVIDENCE_DEFAULTS[name],
+                         lambda: report_evidence_limit(name), purpose,
+                         "程序讀取整數。預覽另採保守範圍。", NEXT_REPORT, "agent/report_agent.py"))
+    return rows
+
+
+def _report_counts(values):
+    ordinary = values.get("REPORT_MAX_EVIDENCE_SNIPS")
+    frontend = values.get("REPORT_MAX_EVIDENCE_SNIPS_FRONTEND")
+    return {
+        "ordinary": ordinary if type(ordinary) is int and ordinary > 0 else None,
+        "restricted": min(RESTRICTED_REPORT_EVIDENCE_LIMIT, ordinary)
+        if type(ordinary) is int and ordinary > 0 else None,
+        "frontend": max(frontend, ordinary)
+        if type(frontend) is int and type(ordinary) is int and ordinary > 0 else None,
+    }
+
+
+@router.get("/system-settings", include_in_schema=False)
+def system_settings_page() -> FileResponse:
+    return FileResponse(static_path("system_settings.html"), media_type="text/html", headers={
+        **PRIVATE_HEADERS, "Referrer-Policy": "no-referrer",
+        "Content-Security-Policy": "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'",
+    })
+
+
+@router.get("/v1/system-settings", dependencies=[Depends(require_superuser)])
+def system_settings(request: Request, response: Response):
+    response.headers.update(PRIVATE_HEADERS)
+    rows = _report_rows()
+    counts = _report_counts({row["name"]: row["value"] for row in rows})
+    rows.extend(_row(s.category, s.name, s.label, s.default, lambda: s.reader(request),
+                     s.purpose, s.limits, s.timing, s.consumer) for s in SETTINGS)
+    arc = configuration_report()
+    rows.append(_row("進階設定", "SRAF_ARC_MODE", "ARC 模式", "legacy", lambda: arc["mode"],
+                     "觀察模式仍受各搜尋路徑的證據、預算與授權條件限制。",
+                     "off、shadow；未設定沿用各開關", "呼叫路徑判定。" + RESTART, "agent/arc_mode.py"))
+    return {"settings": rows, "report_counts": counts, "source_order": API_SETTINGS_LOAD,
+            "arc": {"status": arc["status"], "features": arc["features"],
+                    "group_frequency_budget": arc["group_frequency_budget"]}}
+
+
+RowCount = Annotated[int, Field(strict=True, ge=1, le=10000)]
+TextCap = Annotated[int, Field(strict=True, ge=0, le=1_000_000)]
+
+
+class EvidencePlan(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    REPORT_MAX_EVIDENCE_SNIPS: RowCount
+    REPORT_MAX_EVIDENCE_SNIPS_FRONTEND: RowCount
+    REPORT_EV_NOTE_CHAR_LIMIT: TextCap
+    REPORT_EV_TITLE_CHAR_LIMIT: TextCap
+    REPORT_EV_NOTE_TOTAL_BUDGET: TextCap
+
+
+@router.post("/v1/system-settings/report-evidence/preview", dependencies=[Depends(require_superuser)])
+def evidence_preview(plan: EvidencePlan, response: Response):
+    response.headers.update(PRIVATE_HEADERS)
+    values = plan.model_dump()
+    counts = _report_counts(values)
+    return {"report_counts": counts, "settings": values,
+            "frontend_raised": counts["frontend"] > plan.REPORT_MAX_EVIDENCE_SNIPS_FRONTEND,
+            "restricted_capped": counts["restricted"] < counts["ordinary"]}

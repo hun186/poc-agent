@@ -239,6 +239,7 @@ function editorReturnTarget() {
   const job = /^#report-jobs\/job=([A-Za-z0-9_-]{1,128})$/.exec(entry);
   if (job) return ['/report-jobs#job=' + job[1], '前往報告任務進度'];
   switch (entry) {
+    case '#system-settings': return ['/system-settings', '前往系統設定'];
     case '#report-jobs': return ['/report-jobs', '前往報告任務進度'];
     case '#requirement-product': return ['/requirement-product', '前往需求任務與執行紀錄'];
     default: return null;

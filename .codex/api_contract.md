@@ -196,3 +196,5 @@
 ## #849 Report writing preferences
 
 - See `docs/api/report-api.md` for account and per-request writing options, idempotency and scoped Chat.
+
+- #869 system settings API is in the parameter inventory document.
