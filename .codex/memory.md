@@ -1,7 +1,5 @@
 # Project Memory — SRAF (compacted 2026-12-17)
 
-- Owner 2026-12-15: #813 P0 automated scheduled reports go-live; Excel and upstream SQL Server share the business mapping. ARC enters maintenance/actual-model validation; retain all gates. Demo DDL/profile/registry fragment and synthetic parity regression submitted, live SQL and FULL_LIVE pending. #812 verified merged `fe5a09dd275a24911270357ed3ec958fe484d554` (9/9 workflows, 14/14 checks, clean 7719448836).
-- Exact prior active file preserved at `.codex/archive/memory.md-20261215-pr812-pre-priority.md` (`0e0239d04bf0e1d6c5db91ddb72b55ffd4f0406b`); verified blob and decoded-content equality.
 ## Current Summary
 - **Source of truth:** `hun186/poc-agent` current Hosted `main`, PR HEAD, exact-head CI and formal Codex receipt supersede dated planning notes. `AGENTS.md` governs verification, archive-first compaction and safe memory updates.
 - **Production boundary:** FastAPI + real Agent/LLM, Elasticsearch, SQL Server, immutable Requirement Set/Version/Snapshot, Schedule/Handoff lease workers, existing owner-scoped SQLite Report Job phases/DOCX/RBAC/audit. Never substitute mock successes, build a second queue or silently change Product v4 / signed owner and epoch fences.
@@ -90,13 +88,9 @@
 
 
 
-
-
 - #825 VERIFIED MERGED 957ab81fe0a8585ddf5a80e24f6b190f39ecdc41, 6/6 applicable workflows 8/8 checks, 367 Product passes, CLEAN 7732803567, issue #813 receipt 7738759343. New first SQL source review/enable candidate: superuser, existing Product ownership guard, exact persisted source/approved active enabled Profile and digest under locks, absent Set, deterministic named registry checks only, explicit Web confirmation and reread. No upstream execution, source credential exposure, import, schedule or deployment. Synthetic tests submitted; Hosted CI/review and live SQL/browser pending.
 
 - #826 VERIFIED MERGED cd855ec07244b6c5f77be21617e778d45e2db115, 6/6 applicable workflows 8/8 checks, 379 Product passes, CLEAN 7738846068, issue #813 receipt 7739985156. Next schedule inventory candidate: existing list/detail/run APIs plus authenticated exact version config read reusing canonical validator; explicit filters/paging/selection, no writes/polling. Static/DOM and schedule API regressions submitted; CI/review/live browser pending. Draft creation/approval/activation and FULL_LIVE remain open.
-
-- Owner 2026-12-15: per-turn PR cap 10; no required count or gate reduction. #827–#835 verified merged: schedule inventory, disabled draft, recurrence/approved version, reviewed SQL enable, disable/rename, bounded monitor, read-only failure triage and observed SQL batch/DOCX verifier. Exact PR receipts in #813 (7740061319, 7740634095, 7740782427, 7740888366, 7741037398, 7741277153); #835 ccbbc22a9c332229fda74012f37f0952c0fe6b17, 5/5 workflows, 6/6 checks, 449 Product PASS, CLEAN 7741047988. No actual activation, control SQL concurrency, strict TLS/SELECT-only, browser/Worker/H100, FULL_LIVE, terminal recovery or deployment acceptance. Preserve Product ownership fences, exact digest/version/snapshot, explicit confirmations, no retry, separate enable/disable, no cancellation of already materialized batches.
 
 
 
@@ -106,11 +100,9 @@
 
 - #838 VERIFIED MERGED 9bc9b8ffc256d6833a46daddfcad695fe4cd43ed, 6/6 applicable CI, 8/8 checks, 470 Product PASS, CLEAN 7741573448, receipt 7741983249. #813 disabled-unused SQL baseline GET-only candidate: repeated enable review/run inventory, exact named refs/model/all_active, committed snapshot/import and pinned three external IDs/no deadlines; records prior snapshot/version IDs. No activation or live evidence; CI/review pending.
 
-
 - #840 P1 4932971783: verifier fixture exposed created_by/run_policy absent from real batch-detail SELECT. Corrected actual scoped projection and added DB-API/store/API integration regression; retain both required checks. Fresh exact-head CI/review required.
 
 - #839–840 VERIFIED MERGED 3722088e2e783806898e93ba65e9e00bab62e25a / f4bf7e3c858a87a50222e7df41230d30dd517521; 484/496 Product PASS, 5/5 applicable CI each, CLEAN, receipts #813 7742122265/7742275041. #840 P1 fixed actual batch detail projection. #813 optional --discover-batch final verifier input candidate: saved baseline + exact operator-recorded due, stopped one completed batch, no latest fallback, existing final checks unchanged. CI/review pending, no live acceptance.
-
 
 - #841 merged (receipt 7756450408). #813 operator #840 package/3-row SQL parity/boot config PASS; real Web revealed manual Token and missing header identity. Reuse existing report/editor session and /auth/me in Product, role/header/logout; CI pending, no activation.
 
@@ -145,8 +137,6 @@
 - #858 operator observation: v1 SQL Demo preserved three true source items with blank DeadlineDT and an observed committed snapshot. Implemented guided four-step readback, explicit one-operation consent, safe expandable content and UTC+08 list, fail-closed recurring deadline selection, exact SQL refresh, v2 seed/parity and versioned baseline/DOCX tools. Review, deployment, SQL/H100 and real-host Word acceptance are separate. Keep #614 HOLD and #853/#856 rollout gates.
 - Local Requirement suite completed 1164 passes. OFF-0 schema-only validation completed 19 checks and changed Python modules compiled. Chromium fixture covers sign-in, role boundaries, confirmation consumption, failed preview readback, exact imported count, saved-list selection, deadline counts and safe full-text rendering. The v1 workbook and historical source match in every non-deadline cell and keep independent pinned digests. Formal review identified a batch readback discrepancy; counts now derive from recorded selection reasons, with regressions for deliberate manual and historical scheduled selections.
 
-Exact pre-update active file: `.codex/archive/memory.md-20261218-075246.md`.
-
 The archive-first pass preserved memory, architecture, API, known issues and backlog. Each copy matched the original bytes and `git show origin/main:<path>` before the active entry was updated.
 
 ## #860 Schedule management
@@ -159,15 +149,19 @@ The archive-first pass preserved memory, architecture, API, known issues and bac
 - `agent/es/mapping_health.py` wired into `sra_api/main.py` (`es_mapping_check` phase), default on via `sra_api/run_api.py` and `run_sra_api.sh` (`ES_STARTUP_MAPPING_CHECK`), documented in `.env.example`; non-blocking read-only nested check with sanitized warnings.
 - Tests: `py_compile`, `bash -n run_sra_api.sh` PASS; pytest 319 passed, 1 skipped (`test_chat_message_content_compat.py` 7, `test_index_loader_local.py` 8, `test_es_mapping_health.py` 16, lifespan/launcher/OFF-1B/provenance/security). Prior unrelated `test_turn_execution_service.py` `dict.getlist` failure noted.
 
-
 ## #864 core-only startup and optional Requirement SQL
 
 - #866 isolated optional SQL, workers and dispatch from core startup. Exact Hosted and formal review receipts and the owner-authorized merge are linked from #864. Existing leases, durable intents and recovery remain in force.
 - The configured external table/View uses a SELECT-only login. The SRAF-owned connection handles control schema DDL/DML and can reuse an existing SQL Server. Text ETL and local JSON/SQLite/files keep their existing paths.
 - Local coverage includes actual launcher HTTP and login, OpenWebUI payload and Word rendering at a controlled Agent boundary, unavailable control SQL, peer exit after startup, and the restricted external view with isolated control writes. Regression evidence and exact-HEAD Hosted CI, Secret Scan and formal review belong on the PR. OFF-0 schema-only passed 19 checks. Preserve #813/#858 historical receipts, #614 HOLD and #853/#856 live and deployment restrictions.
-- Local regression on the first PR head recorded 1374 passes and one skip. The single Excel import-center text assertion also failed on clean main. The hosted HTTP-client correction and retained core signing preflight passed 77 focused tests before final-head CI and review.
 
 ## #862/#863 and #860 schedule experience
 
-- Main `ee5852c2197edf99380d980b7920019e74667b62` includes #861/#866. #862 trusted-LAN opt-in, #863 scoped historical Word, and #860 clearer availability/local-time views were verified with FastAPI/SQLite and Chromium fixtures. #813/#858 historical Word remains untouched; exact CI and Code Review receipts are tracked on the integrated PR. Pre-edit main bytes verified in `.codex/archive/memory.md-20261226-180347.md`.
+- Main `ee5852c2197edf99380d980b7920019e74667b62` includes #861/#866. #862 trusted-LAN opt-in, #863 scoped historical Word, and #860 clearer availability/local-time views were verified with FastAPI/SQLite and Chromium fixtures. #813/#858 historical Word remains untouched; exact CI and Code Review receipts are tracked on the integrated PR.
 - Local regression passed 1,232 tests. Actual Chromium checked all login modes, reader download, file states, time zones and disabled/unavailable scheduling. OFF-0 passed 19 checks.
+
+## #849 Report writing preferences
+
+- Owner separately authorized #867 exact HEAD `5c7be50ad8ee815ba0de94996d4fb098745a7a5e`. All 9 Hosted jobs (Secret Scan 52021714303) passed, formal Codex receipt 8105706229 was clean and all threads resolved. Main merged at `4783107b0b6012ea3072faf7750f6e32ee87b1ae` with the approved file tree. #813/#858/#860/#862/#863/#864 actual-host handoffs remain in force.
+- #849 starts from that merge. Generation distinguishes summary/body and preserves q0, scope and citations. Offline fixtures cover 500 → 120 actual input and duplicate 500 → 1, report budget/truncation observability, Markdown/Word, Account/Job/Chat preferences and Chromium preview/save/reset. Candidate review and exact-head Hosted evidence belong on its PR. Same-evidence real-model quality and on-prem acceptance remain pending.
+- Archive-first compaction moved previously merged historical receipts out of active memory. Exact pre-edit main bytes saved as `.codex/archive/{memory,api_contract,known_issues}.md-20261226-pre849.md` and compared to the Git blobs. Keep #614 HOLD and #853/#856 deployment/execution restrictions.

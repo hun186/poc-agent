@@ -13,6 +13,7 @@ class AuthPrincipal:
     credential_id: str | None = None
     # Only a trusted internal handoff can set this generation fence.
     account_created_at: str | None = None
+    profile_generation: str | None = None
 
     @property
     def principal_id(self) -> str:

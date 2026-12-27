@@ -20,3 +20,12 @@ button{border:1px solid #1d5485;background:#1f628f;color:white;border-radius:8px
 #jobStatusFilter{font:inherit;padding:8px 10px;background:var(--surface,#fff);color:inherit;border:1px solid #889eb4;border-radius:7px;max-width:240px}#jobStatusFilter:focus-visible{outline:3px solid #6baae2;outline-offset:2px}
 
 .session-notice{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 12px;margin-bottom:8px}
+
+.writing-settings summary{color:#234d74;cursor:pointer;font-weight:700}
+#writingOnce{border:1px solid #dae4ef;border-radius:8px;padding:10px 12px;margin:12px 0}
+.writing-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:4px 12px}
+.writing-grid select{display:block;width:100%;margin-top:4px;padding:7px 8px;border:1px solid #aebed0;border-radius:7px;background:white;color:inherit;font:inherit}
+.writing-settings select:focus-visible,.writing-settings summary:focus-visible{outline:3px solid #7bb6f0;outline-offset:2px}
+.writing-settings button{margin-top:8px;padding:6px 11px}
+.writing-toggle input{width:auto}
+.writing-result{white-space:pre-wrap;overflow-wrap:anywhere;padding:9px 11px;border-radius:6px;background:#eff4fb}

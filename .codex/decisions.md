@@ -187,3 +187,7 @@
 ## #862/#863 and #860 schedule experience
 
 - #862 uses one explicit default-off deployment flag. #863 shares the exact persisted schedule item via a dedicated read route and validates immutable Handoff metadata and artifact bytes without granting Report Job admin.
+
+## #849 Report writing preferences
+
+- #849 keeps token budgets and Evidence selection, adds allowlisted provider completion metadata and prompt-revision observability, and isolates writing-only choices from grounding rules. Freeze accepted ordinary Job preferences in its existing options, and hash only the explicit request for idempotent replay.

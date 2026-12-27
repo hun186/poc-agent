@@ -124,6 +124,7 @@ class LLMClient:
         stream: bool = False,
         extra_params: Optional[Dict[str, Any]] = None,
         timeout: Optional[float] = None,   # ★ 新增
+        completion_observation: dict | None = None,
     ) -> str:
         """
         使用 /api/chat，多輪對話格式：
@@ -148,6 +149,19 @@ class LLMClient:
 
         data = observed_ollama_json("ollama_chat", url, json=payload,
                                     timeout=timeout or self.timeout)
+
+        if completion_observation is not None:
+            options = payload.get("options")
+            limit = options.get("num_predict") if isinstance(options, dict) else None
+            counts = {"requested_output_tokens": limit if type(limit) is int and limit > 0 else None}
+            provider = data if isinstance(data, dict) else {}
+            reason = provider.get("done_reason") if provider.get("done") is True else None
+            counts["status"] = {"length": "truncated", "stop": "stopped"}.get(
+                reason, "unknown") if isinstance(reason, str) else "unknown"
+            for key, field in (("prompt_eval_count", "input_tokens"), ("eval_count", "output_tokens")):
+                value = provider.get(key)
+                counts[field] = value if type(value) is int and 0 <= value <= 1_000_000_000 else None
+            completion_observation.update(counts)
 
         # Ollama /api/chat 非串流回應格式通常為：
         # {
@@ -280,6 +294,7 @@ def call_llm(
     include_current_time: bool = False,
     current_time_context_reason: Optional[str] = None,
     stage: Optional[str] = None,
+    completion_observation: dict | None = None,
 ) -> str:
     """
     最建議使用的入口：
@@ -349,6 +364,8 @@ def call_llm(
             messages,
             extra_params=params,
             timeout=timeout,
+            **({"completion_observation": completion_observation}
+               if completion_observation is not None and type(client) is LLMClient else {}),
         )
     except Exception as e:
         elapsed = max(0.0, time.perf_counter() - started)

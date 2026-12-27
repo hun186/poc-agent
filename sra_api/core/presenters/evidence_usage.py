@@ -236,6 +236,37 @@ NUMERIC = ("incoming", "strong", "weak", "picked", "compressed", "llm_input",
            "truncated_notes", "truncated_titles")
 
 
+GENERATION_STATUS = {"unknown": "未提供停止原因", "stopped": "模型回報正常停止",
+                     "truncated": "達模型輸出長度上限"}
+
+
+def safe_generation(raw: Any) -> dict:
+    if not isinstance(raw, dict):
+        return {}
+    status = raw.get("status")
+    if type(status) is not str or status not in GENERATION_STATUS:
+        return {}
+    clean = {"status": status}
+    for key in ("requested_output_tokens", "input_tokens", "output_tokens"):
+        value = raw.get(key)
+        if value is not None and (type(value) is not int or not 0 <= value <= 1_000_000_000):
+            return {}
+        clean[key] = value
+    revision = raw.get("prompt_revision")
+    if type(revision) is int and 0 < revision <= 10_000:
+        clean["prompt_revision"] = revision
+    for key, allowed in (
+        ("detail", ("concise", "standard", "detailed", "complete")),
+        ("structure", ("automatic", "topics", "timeline")),
+        ("presentation", ("mixed", "prose", "tables")),
+    ):
+        if raw.get(key) in allowed:
+            clean[key] = raw[key]
+    if type(raw.get("custom_instructions")) is bool:
+        clean["custom_instructions"] = raw["custom_instructions"]
+    return clean
+
+
 def safe_evidence_usage(raw: Any) -> dict[str, Any]:
     """Reject malformed or content-bearing values; emit known counters only."""
     if not isinstance(raw, dict) or raw.get("schema") != SCHEMA:
@@ -283,6 +314,9 @@ def safe_evidence_usage(raw: Any) -> dict[str, Any]:
     information = safe_evidence_information(raw.get("evidence_information"))
     if information:
         clean["evidence_information"] = information
+    generation = safe_generation(raw.get("generation"))
+    if generation:
+        clean["generation"] = generation
     return clean
 
 
@@ -309,6 +343,16 @@ def evidence_usage_rows(raw: Any) -> list[tuple[str, str]]:
         ("Prompt 長度", f"{u['prompt_chars']} 字元（非 Token 數）"),
         ("計數限制", "僅統計已取得、具有文件 ID 的來源；不代表議題覆蓋或檢索完整性"),
     ]
+    generation = u.get("generation")
+    if generation:
+        tokens = generation["requested_output_tokens"]
+        lines.extend([
+            ("模型生成狀態", GENERATION_STATUS[generation["status"]]),
+            ("請求輸出 Token 上限", str(tokens) if tokens is not None else "由模型服務決定"),
+            ("模型回報 Token 數", "／".join(
+                f"{label} {generation[key] if generation[key] is not None else '未提供'}"
+                for label, key in (("輸入", "input_tokens"), ("輸出", "output_tokens")))),
+        ])
     lines.extend(topic_adaptive_rows(u.get("topic_adaptive")))
     lines.extend(review_rows(u.get("review")))
     lines.extend(nround_progress_rows(u.get("nround_progress")))

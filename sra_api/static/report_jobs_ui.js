@@ -594,6 +594,7 @@
       if (!data || !safeId(data.job_id)) throw new Error('invalid_contract');
       pendingSubmission = null;
       $('prompt').value = '';
+      window.SrafReportWriting?.clearOverride(attempt.body);
       $('jobId').value = data.job_id;
       message('已取得任務 ID；開始讀取實際進度。');
       watch(data.job_id);
@@ -622,6 +623,8 @@
     }
     const payload = {prompt: prompt};
     if (filename) payload.filename = filename;
+    const writing = window.SrafReportWriting?.override();
+    if (writing) payload.report_preferences = writing;
     await sendCreate({key: 'sraf-report-' + nonce, body: JSON.stringify(payload), authVersion});
   }
   async function retrySubmit() {

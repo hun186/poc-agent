@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import Request
 
 from agent.agent import answer_with_routing
+from agent.report_preferences import ReportWritingPreferences
 from agent.es.ordinary_scope_receipt import (
     OrdinaryScopeCapture, OrdinaryScopeReceipt, OrdinarySourceObservation,
     OrdinaryEvidenceObservation, OrdinaryPromptObservation, OrdinaryContentObservation,
@@ -109,6 +110,7 @@ def execute_agent_turn(
     ordinary_handoff_key: str | None = None,
     scoped_chat_session: ScopedChatSession | None = None,
     _joint_review_pilot=None,
+    report_writing: ReportWritingPreferences | None = None,
 ) -> AgentTurnResult:
     """Execute an Agent turn and return its in-memory structured result.
 
@@ -158,6 +160,7 @@ def execute_agent_turn(
             session_id=session_id,
             request_id=request_id,
             trace=trace,
+            **({"report_writing": report_writing} if report_writing is not None else {}),
         )
     ordinary_scope = capture.seal() if capture is not None else None
     trace.setdefault("timing", {})["routing_sec"] = time.time() - started

@@ -11,6 +11,7 @@ from api.core.url_utils import abs_url
 from api.security.signed_urls import sign_resource
 from urllib.parse import urlencode
 from api.services.markdown_renderer import render_markdown
+from agent.report_preferences import ReportWritingOverrides
 from api.services.memory import get_memory, render_memory_text, update_memory
 from api.services.sessions import (
     ChatMessage,
@@ -26,6 +27,7 @@ class ChatPayload(BaseModel):
     messages: list[ChatMessage]
     stream: bool | None = None
     format: str | None = "markdown"
+    report_preferences: ReportWritingOverrides | None = None
 
 
 def detect_meta_kind(text: str) -> str | None:

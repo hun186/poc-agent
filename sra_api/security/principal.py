@@ -51,7 +51,12 @@ def optional_principal(authorization: str | None = Header(default=None)) -> Auth
         _audit_denied("security.authentication_denied", reason="stale_user_token")
         raise HTTPException(401, "Invalid credential")
     role = auth_store_module.normalize_role(stored.get("role"))
-    return AuthPrincipal("user", username, role, scopes_for_user_role(role), str(payload.get("jti") or "") or None)
+    generation = stored.get("created_at")
+    return AuthPrincipal(
+        "user", username, role, scopes_for_user_role(role),
+        str(payload.get("jti") or "") or None,
+        profile_generation=generation if type(generation) is str else None,
+    )
 
 
 def current_principal(principal: AuthPrincipal | None = Depends(optional_principal)) -> AuthPrincipal:

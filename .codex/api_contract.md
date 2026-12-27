@@ -25,14 +25,11 @@
 - `.codex/archive/api_contract.md-20261021-165000.md` — earlier complete version, including detailed Product/ES/operator response classifications.
 - 2026-10-30 compacted under AGENTS.md >20 work records, archive SHA and bytes independently re-fetched before changing active file.
 
-
 - 2026-10-30: no HTTP API changes. OFF-1U operator CLI `python tools/sraf_linux_load_topology_readonly.py --project-root "$PWD" --api-port 9002 [--samples 2..5] [--interval 0..20]` prints one fixed redacted `sraf_linux_load_topology_readonly_v1` JSON with `mode=PARTIAL_ONLY_NOT_ACCEPTANCE`, `feature_acceptance=NOT_TESTED`, per-check `OBSERVED/SKIP/NOT_TESTED` and numeric only `rss_mib`/thread samples. Exit 0 means `PARTIAL_OBSERVATION` only; 2 means `INCOMPLETE`. No network or API interaction.
 
 
 
-
 - 2026-10-30 OFF-1U diagnostic schema v1 additive change (not HTTP): when no-credential sampling has established only local launcher/PID/socket correlation, `API-LISTENER` is `OBSERVED/launcher_listener_for_local_sampling_only` with a new `SOCKET-EXCLUSIVITY=NOT_TESTED/global_fd_scan_intentionally_not_run`; this is **not** OFF-1S security attestation and must never authorize Bearer. Existing ID/port/socket drift rejects all samples. OFF-1V offline parser accepts either exact original `API-LISTENER=OBSERVED/listener_identity_observed` with original checks or new pair with the additive NOT_TESTED field; mixed claims fail closed. Normal API routes and OFF-1S authentication unchanged.
-
 
 
 - 2026-10-30: No new HTTP routes or changed response shape. Existing call_llm now emits fixed log fields stage/router|query_refiner|report|pure_llm|unspecified, outcome, classified error_category or none, elapsed_sec and requests_timeout_sec (setting, NOT hard end-to-end deadline). On error original RuntimeError(llm_runtime_failure) or authorized E2E live RuntimeError(e2e_live_llm_runtime_failure) preserved, no fallback fake success; DEBUG_CALL_LLM=1 only logs system/user char counts. No Prompt/model/endpoint/raw exception logging. DataAgent smolagents path is outside this contract; GPU/queue/client cancellation NOT TESTED.
@@ -69,7 +66,6 @@
 
 - SRAF official/common synonym coalescence in `agent/es/query_terms.py` alters only the internal keyword group to Evidence topic matcher handoff. It does not change any public route, Product/Preview contracts, Excel→SQL source-stats, Report Job auth/idempotency/list, SQLite/SQL/ES writes, date handling, or LLM call count. This candidate remains unmerged pending latest-head CI/Review and user confirmation.
 
-
 ## 2026-11-15 #397 — Report Evidence count-only Word/OpenWebUI visibility (CANDIDATE, NOT MERGED)
 - Optional top-level `evidence_usage` in structured SRA_REPORT results (and thus JSON-format chat output) is `sraf_report_evidence_usage_v1`: fixed enum selection mode (`source_diverse|strong_first`), boolean `llm_skipped_incomplete`, allowlisted nonnegative counters `incoming, strong, weak, picked, compressed, llm_input`, known document source counts at incoming/picked/LLM input, max_for_llm, prompt_chars, truncated notes/titles. No user content, document IDs, tokens or new routes; default Markdown and Word Data Agent section show identically formatted count lines. Older snapshots without field remain unchanged.
 
@@ -88,7 +84,6 @@
 ## 2026-11-15 #417 cancelled Report Job -> Requirement Handoff terminal mapping
 - Existing Requirement execution schema does not have a neutral cancelled state. Gateway translates a cancelled queued Report Job to terminal FAILED with REMOTE_EXECUTION_FAILED category and a sanitized remote_execution_cancelled reason. The reconciler closes the Requirement item, updates failure count and does not download an artifact or keep polling indefinitely. Queued-only cancellation remains owner/administrator authorized; running jobs cannot be cancelled through this route. Offline reconciliation tests, not private SQL/ES/DOCX live acceptance.
 
-
 ## 2026-11-15 #413 B3 — optional authenticated browser prefill URL (PR CANDIDATE)
 - On successful `POST /v1/report/jobs`, the existing 202 response gains additive `browser_status_url: "/report-jobs#job=<opaque_id>"` for a generated safe ID. Authorized `GET /v1/report/jobs/{job_id}` also gains this field; for a malformed legacy ID it is `null` rather than an unsafe fragment.
 - This URL is NOT an unauthenticated signed link or direct `.docx` download. The page only pre-fills an ID. Its user must supply their own `report:job:read` Bearer and explicitly track; Word still requires owner/`report:job:download` plus status=completed. No automatic deep Job dispatch or Chat API response change in this PR.
@@ -96,38 +91,29 @@
 ## 2026-11-24 #413 — owner-only N-round progress candidate
 - GET `/v1/report/jobs/{job_id}/nround-progress` uses existing REPORT_JOB_READ and exact authenticated owner kind/subject (admin does not bypass). 200 fixed count-only checkpoint projection, 404 for absent/foreign/ordinary, 503 redacted storage failure. No new write, credential, Word grant, or inference of completion. Existing status and Word routes remain authoritative; Status supplies `nround_progress_available` from the verified exact-owner checkpoint projection; false for absent, foreign or unavailable checkpoints. UI polls only on true, never exposes private fields.
 
-
 ## 2026-11-24 #413 — authenticated explicit deep admission candidate
 - POST `/v1/report/jobs/deep` accepts only prompt/filename, mandatory bounded Idempotency-Key, actual user with current required scopes and configured per-account grant. Returns 202 only after atomic Job + checkpoint persistence; no owner/index/model/options inputs, no shared service impersonation. Requires exact server-composed scope policy on the same existing Worker/store; otherwise 503. Initial explicit three-field contract only; arbitrary natural language remains unsupported. No startup activation yet.
 - Adaptive Job status/cancel/Word and list require same active account generation, no cross-owner admin bypass. Progress projection enforces same binding in its read transaction. Existing ordinary Job behavior unchanged. List filter runs in SQLite before pagination (SQLite JSON functions required); deep options/binding never returned. Completed Word requires original authenticated account and existing download scope; no new public URL capability. No actual private deployment or live provider acceptance.
 
-
 ## 2026-11-25 #413 — reserved internal chat key candidate
 - Ordinary POST /v1/report/jobs rejects the reserved sraf-auto-chat-v1: Idempotency-Key prefix with 400. Explicit deep POST retains its deep-v1 namespace, current request/response and exact composed admission gate. No public chat replay or automatic admission endpoint yet. Client adapter must provide a stable unique per-turn token (not a conversation ID); it is not an authentication credential.
-
 
 ## 2026-11-25 #413 — candidate optional Chat dual-track admission
 - SRAF_DEEP_CHAT_AUTO_ENABLED=1 with existing SRAF_DEEP_REPORT_ENABLED=1 and validated explicit PUBLIC_API_BASE enables the candidate nonstream Markdown chat branch for authenticated authorized users and exactly one stable Idempotency-Key header. Default off; ordinary/service/META/JSON response unchanged. After ordinary persistence and exact scope match, use existing SQLite admission. Successful persisted Job adds content status link and context.deep_report {job_id,status,browser_status_url}; same-key same-prompt replay returns the same Job, not a new task. Failure adds a fixed non-secret note only for an eligible attempted report, ordinary Word unaffected. Browser URL requires same SRAF login; no direct token/link bypass.
 
-
 ## 2026-11-25 #413 — scoped adapter header candidate
 - Optional X-SRAF-OpenWebUI-Chat-Id on Chat only: one bounded ID plus actual user authentication derives reserved server-side storage ID; service credentials denied. Same account generation/chat stable, other accounts distinct. Reserved IDs rejected as legacy Chat/Word or ordinary Job inputs. Scoped legacy Word signed capability unchanged; direct bearer requires matching account generation. Legacy unscoped contracts unchanged; this does not migrate old sessions or establish global tenant isolation.
-
 
 ## 2026-11-25 #413 — absolute date grammar expansion candidate
 - Deep explicit/auto natural scope accepts additional complete forms such as 請分析2023年8月聯合國的外交回應 and 聯合國於2023年8月的外交回應為何？; closed explicit same-precision year/month/day ranges. Existing structured grammar and persisted intent unchanged. Other syntax remains fail-closed.
 
-
 ## 2026-11-25 #413 — portable deep runtime / ordinary-only isolation candidate
 - Optional SRAF_DEEP_ES_URL overrides ES_URL only in deep SDK setup. Empty/invalid override rejects without fallback. SRAF_DEEP_STARTUP_FAILURE_POLICY accepts fail_startup (default) or ordinary_only. In ordinary_only on typed deep config/ES setup failure, deep POST returns 503, auto admission disabled, existing ordinary Worker still starts and queued deep jobs are held, not reinterpreted or deleted. Startup logs fixed reason, no secrets. CONFIGURED is local composition, not live readiness. Other failures unchanged.
-
 
 ## 2026-11-25 #413 — private assertion candidate (not API)
 - Internal sign/verify contract for future trusted backend adapter; HMAC-SHA256, dedicated keys, exact logical issuer/audience, short expiry, random nonce, signed chat/message and body bytes digest bound to POST /v1/chat/completions. Not a bearer credential or registered route. No automatic role/account, no nonce consumption or mapping yet; prohibit use until all gates in docs/operations/sraf_backend_identity_handoff.md are implemented/reviewed.
 
-
 - Candidate internal adaptive startup opt-in: no HTTP request schema change; explicit invalid adaptive configuration in ordinary_only returns existing deep HTTP503 and holds deep queue, status DEGRADED_ADAPTIVE_CONFIG for typed composition failure. CONFIGURED means local composition, not live readiness. File grants govern preparation/batch, not all planner/report IO.
-
 
 - Candidate GET /v1/report/jobs/{job_id}/initial-word: exact bound deep owner, REPORT_JOB_DOWNLOAD and REPORT_LEGACY_DOWNLOAD, 200 DOCX from exact bounded archived initial snapshot independently of deep status; missing/unverified/non-owner 404, insufficient scopes 403, export failure 500, no-store/no-referrer. No public archive creation, no legacy signed URL changes, no status schema change. CI/review pending.
 
@@ -196,11 +182,8 @@
 
 - #858 exact-version selection preview returns the reviewed saved snapshot, next occurrence and deadline/selection counts. SQL enable binds that basis under locks and returns 409 for zero selections. Summary/item projections retain persisted counts and reasons. OFF-1V/OFF-1W remain partial and their CLI contracts are archived.
 
-Exact pre-update active file: `.codex/archive/api_contract.md-20261218-075246.md`.
-
 - #860 schedule overview adds bounded package/name search and execution hints. Monitor items include title, external ID and the legacy owner-authorized Word hint.
 - 2026-12-23 `ChatMessage.content` (public `POST /v1/chat/completions`, `POST /v1/report/word`): accepts `str`, `None`/omitted (`""`), or OpenAI content-part `list` (extracts `text`/`input_text`/`output_text`/bare `text` or `str` joined by `"\n"`); invalid types stay HTTP 422. Private handoff ingress strict `str` check unchanged.
-
 
 ## #864 optional Requirement runtime
 
@@ -208,4 +191,8 @@ Exact pre-update active file: `.codex/archive/api_contract.md-20261218-075246.md
 
 ## #862/#863 and #860 schedule experience
 
-- Monitor items add `word_status`. GET `/v1/requirement-schedules/{schedule_id}/runs/{batch_run_id}/items/{run_item_id}/word` requires the existing schedule reader and download scope. Unknown binding is 404, denial 403, unavailable runtime 503, and unfinished or invalid/missing Word 409. Success returns a no-store DOCX. Pre-edit main bytes verified in `.codex/archive/api_contract.md-20261226-180347.md`.
+- Monitor items add `word_status`. GET `/v1/requirement-schedules/{schedule_id}/runs/{batch_run_id}/items/{run_item_id}/word` requires the existing schedule reader and download scope. Unknown binding is 404, denial 403, unavailable runtime 503, and unfinished or invalid/missing Word 409. Success returns a no-store DOCX.
+
+## #849 Report writing preferences
+
+- See `docs/api/report-api.md` for account and per-request writing options, idempotency and scoped Chat.

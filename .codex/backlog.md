@@ -184,3 +184,7 @@ Exact pre-update active file: `.codex/archive/backlog.md-20261218-075246.md`.
 ## #862/#863 and #860 schedule experience
 
 - [ ] After an approved update, verify LAN/HTTPS login and the already-produced #858 historical Word as a reader. Retain #614 HOLD and #853/#856 execution and deployment restrictions. Pre-edit main bytes verified in `.codex/archive/backlog.md-20261226-180347.md`.
+
+## #849 Report writing preferences
+
+- [ ] #849 after owner update: compare the same frozen evidence under the same real model and resource limits, check actual Word/Citations/temporal precision and one plain and one detailed request. Separate private/deep and old OpenWebUI integrations remain outside personal preference support.
