@@ -124,6 +124,13 @@ async def test_ordinary_jobs_freeze_preferences_and_replay_after_profile_update(
     downloaded = await client.get(JOBS + "/" + job_id + "/word", headers=user)
     assert downloaded.status_code == 200
     assert any("受控 Word 測試報告" in p.text for p in Document(BytesIO(downloaded.content)).paragraphs)
+    assert (await client.delete(PROFILE, headers=user)).status_code == 200
+    response = await client.post(JOBS, headers=user, json={
+        "prompt": "保留明確選擇", "report_preferences": {"detail": "standard"},
+    })
+    assert response.status_code == 202
+    job = store.get(response.json()["job_id"])
+    assert job.options[WRITING_JOB_OPTION]["detail"] == "standard"
 
 
 @pytest.mark.anyio

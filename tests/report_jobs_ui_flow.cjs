@@ -210,7 +210,7 @@ function progress(jobId, status, phase, long=false) {
   const firstAttempt = calls.at(-1);
   const firstKey = firstAttempt.opts.headers['Idempotency-Key'];
   assert.ok(firstKey.startsWith('sraf-report-'));
-  assert.match(elements.message.textContent, /相同識別碼/);
+  assert.match(elements.message.textContent, /重試送出/);
   await fire('submitBtn');
   assert.equal(calls.length, beforeUnknown + 1, 'new unkeyed POST must be blocked while unresolved');
   // Reuse the ORIGINAL body and key even if page data was programmatically modified.

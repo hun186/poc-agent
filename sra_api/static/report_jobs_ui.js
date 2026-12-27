@@ -576,7 +576,7 @@
         if (response.status === 408 || response.status === 429 || response.status >= 500) {
           pendingSubmission = attempt;
           message('伺服器回應異常（HTTP ' + response.status +
-            '），結果尚未確認。只能使用下方相同識別碼明確重試，勿重新建立相同報告。', 'warning');
+            '），結果尚未確認。請使用「重試送出」，或先確認任務清單。', 'warning');
           return;
         }
         pendingSubmission = null;
@@ -601,7 +601,7 @@
     } catch (_) {
       if (authVersion !== attempt.authVersion) return;
       pendingSubmission = attempt;
-      message('無法確認伺服器是否已接收此報告。請使用下方相同識別碼明確重試，或先從已授權管道核對；不會自動重送。', 'warning');
+      message('無法確認伺服器是否已接收此報告。請使用「重試送出」，或先確認任務清單。', 'warning');
     } finally {
       busySubmit = false;
       controls();

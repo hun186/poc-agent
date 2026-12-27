@@ -56,6 +56,8 @@ def request_report_writing(
         if strict:
             raise HTTPException(503, "Report writing profile unavailable") from exc
         profile = None
-    settings = resolve_report_writing(profile, override)
-    # Keep the default path wire-compatible with internal reports and old jobs.
-    return settings if settings != resolve_report_writing() else None
+    # Preserve deliberately selected defaults in a job snapshot, including
+    # a one-time empty instruction that clears the account setting.
+    if not any(layer is not None and layer.values() for layer in (profile, override)):
+        return None
+    return resolve_report_writing(profile, override)
