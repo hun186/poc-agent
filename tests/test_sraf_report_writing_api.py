@@ -10,8 +10,7 @@ import pytest
 from api.routers import chat, editor_auth, export, report_jobs, report_writing
 from api.security.principal import _bound_profile_generation
 from api.services import auth_store, report_job_worker
-from api.services.report_job_store import ReportJobStore
-from api.services.report_writing_profile import WRITING_JOB_OPTION
+from api.services.report_job_store import ReportJobStore, WRITING_JOB_OPTION
 from api.services.turn_execution import AgentTurnResult
 from tests.security_test_utils import bearer
 
@@ -88,7 +87,7 @@ async def test_account_profiles_are_isolated_and_recreated_account_starts_at_def
 
 @pytest.mark.anyio
 async def test_ordinary_jobs_freeze_preferences_and_replay_after_profile_update(runtime, monkeypatch):
-    client, app, _, create_user = runtime
+    client, app, auth, create_user = runtime
     user = await create_user("writer")
     other = await create_user("reader")
     assert (await client.put(PROFILE, headers=user, json={
@@ -101,6 +100,14 @@ async def test_ordinary_jobs_freeze_preferences_and_replay_after_profile_update(
     job_id = first.json()["job_id"]
     assert (await client.put(PROFILE, headers=user, json={"detail": "detailed"})).status_code == 200
     assert (await client.post(JOBS, headers=headers, json=draft)).json()["job_id"] == job_id
+    [profile] = auth.path.with_name(auth.path.name + ".report-writing").glob("*.json")
+    profile.write_text("{invalid", encoding="utf-8")
+    assert (await client.get(PROFILE, headers=user)).status_code == 503
+    replay = await client.post(JOBS, headers=headers, json=draft)
+    assert replay.status_code == 202 and replay.json()["job_id"] == job_id
+    unaccepted = await client.post(JOBS, headers={**user, "Idempotency-Key": "new-report"}, json=draft)
+    assert unaccepted.status_code == 503
+    assert len((await client.get(JOBS, headers=user)).json()["items"]) == 1
     assert (await client.post(JOBS, headers=headers, json={**draft, "report_preferences": {
         "detail": "standard"}})).status_code == 409
     assert (await client.post(JOBS, headers=user, json={

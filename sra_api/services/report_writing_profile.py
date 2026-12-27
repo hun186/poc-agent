@@ -7,11 +7,11 @@ from tempfile import NamedTemporaryFile
 
 from fastapi import HTTPException
 
-from agent.report_preferences import ReportWritingOverrides, resolve_report_writing
+from agent.report_preferences import ReportWritingOverrides, ReportWritingPreferences, resolve_report_writing
 from api.security.models import AuthPrincipal
 from api.services import auth_store
 
-WRITING_JOB_OPTION = "sraf_report_writing_v1"
+MAX_PROFILE_BYTES = 16_384
 
 
 def profile_path(principal: AuthPrincipal) -> Path | None:
@@ -25,7 +25,11 @@ def profile_path(principal: AuthPrincipal) -> Path | None:
 
 def read_profile(path: Path) -> ReportWritingOverrides:
     try:
-        return ReportWritingOverrides.model_validate_json(path.read_bytes())
+        with path.open("rb") as profile:
+            data = profile.read(MAX_PROFILE_BYTES + 1)
+        if len(data) > MAX_PROFILE_BYTES:
+            raise ValueError("report_writing_profile_too_large")
+        return ReportWritingOverrides.model_validate_json(data)
     except FileNotFoundError:
         return ReportWritingOverrides()
 
@@ -48,7 +52,7 @@ def write_profile(path: Path, profile: ReportWritingOverrides) -> None:
 def request_report_writing(
     principal: AuthPrincipal, override: ReportWritingOverrides | None, *,
     use_profile: bool = True, strict: bool = False,
-):
+) -> ReportWritingPreferences | None:
     path = profile_path(principal) if use_profile else None
     try:
         profile = read_profile(path) if path is not None else None

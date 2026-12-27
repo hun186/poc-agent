@@ -9,9 +9,12 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from agent.report_preferences import ReportWritingOverrides
-from api.services.report_writing_profile import WRITING_JOB_OPTION, request_report_writing
+from api.services.report_writing_profile import request_report_writing
 from api.services.report_job_service import DEFAULT_REPORT_MODEL, create_job, browser_status_url as _browser_status_url, observed_job_timing, uncalibrated_word_eta
-from api.services.report_job_store import ADAPTIVE_JOB_OPTION, CHAT_DEEP_KEY_PREFIX, IdempotencyConflict, ReportJobAdmissionFull
+from api.services.report_job_store import (
+    ADAPTIVE_JOB_OPTION, CHAT_DEEP_KEY_PREFIX, WRITING_JOB_OPTION,
+    IdempotencyConflict, ReportJobAdmissionFull,
+)
 from api.security.models import AuthPrincipal
 from api.security.principal import require_scopes
 from api.security.scopes import REPORT_JOB_ADMIN, REPORT_JOB_CREATE, REPORT_JOB_DOWNLOAD, REPORT_JOB_READ, REPORT_LEGACY_DOWNLOAD
@@ -99,11 +102,11 @@ def submit(payload: ReportJobCreate, request: Request, idempotency_key: str | No
         raise HTTPException(400, "Reserved Idempotency-Key namespace")
     try:
         override = payload.report_preferences
-        writing = request_report_writing(principal, override, strict=True)
         job, _ = create_job(_store(request), idempotency_key=idempotency_key,
                             owner_kind=principal.kind, owner_id=principal.subject,
                             max_active_jobs=_max_active_jobs(), writing_override=override,
-                            effective_writing=writing, **payload.model_dump(exclude={"report_preferences"}))
+                            snapshot_writing=lambda: request_report_writing(principal, override, strict=True),
+                            **payload.model_dump(exclude={"report_preferences"}))
     except IdempotencyConflict as exc:
         raise HTTPException(409, str(exc)) from exc
     except ReportJobAdmissionFull as exc:

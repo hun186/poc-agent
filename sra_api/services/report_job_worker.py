@@ -10,8 +10,7 @@ from types import SimpleNamespace
 from api.services.sessions import ChatMessage
 from api.services.export_word_service import ExportWordService
 from api.services.turn_execution import execute_agent_turn
-from .report_job_store import ADAPTIVE_JOB_OPTION, ReportJobStore
-from .report_writing_profile import WRITING_JOB_OPTION
+from .report_job_store import ADAPTIVE_JOB_OPTION, ReportJobStore, WRITING_JOB_OPTION
 from agent.report_preferences import ReportWritingPreferences
 from .sraf_worker_timing_capture import OrdinaryWorkerTimingCapture, DeepWorkerTimingCapture
 

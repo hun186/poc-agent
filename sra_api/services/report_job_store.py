@@ -10,9 +10,12 @@ import sqlite3
 import time
 import unicodedata
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, TYPE_CHECKING
 
 from .sraf_handoff_archive import HandoffArchive, validate_archive, MAX_ARCHIVE_BYTES, MAX_TOTAL_BYTES
+
+if TYPE_CHECKING:
+    from agent.report_preferences import ReportWritingPreferences
 
 
 class IdempotencyConflict(Exception):
@@ -25,6 +28,7 @@ class ReportJobAdmissionFull(Exception):
 
 REPORT_JOB_SCHEMA_VERSION = 2
 ADAPTIVE_JOB_OPTION = "sraf_adaptive_intent_v1"
+WRITING_JOB_OPTION = "sraf_report_writing_v1"
 ADAPTIVE_OWNER_BINDING = "adaptive_owner_binding"
 CHAT_DEEP_KEY_PREFIX = "sraf-auto-chat-v1:"
 
@@ -365,7 +369,9 @@ class ReportJobStore:
                max_active_jobs: int | None = None,
                register_adaptive: bool = False,
                initial_report_ref: InitialReportRef | None = None,
-               handoff_archive: HandoffArchive | None = None) -> tuple[ReportJob, bool]:
+               handoff_archive: HandoffArchive | None = None,
+               snapshot_writing: Callable[[], ReportWritingPreferences | None] | None = None,
+               ) -> tuple[ReportJob, bool]:
         if (type(register_adaptive) is not bool
                 or register_adaptive != (ADAPTIVE_JOB_OPTION in options)):
             raise ValueError("invalid_adaptive_job_registration")
@@ -373,6 +379,8 @@ class ReportJobStore:
                 and not register_adaptive):
             raise ValueError("reserved_chat_deep_idempotency_key")
         if register_adaptive:
+            if snapshot_writing is not None:
+                raise ValueError("adaptive_job_writing_preference_unsupported")
             from api.services.sraf_adaptive_job_runtime import AdaptiveJobIntent
             AdaptiveJobIntent.from_options(options, prompt)
             if (owner_kind != "user" or not owner_id or not idempotency_key):
@@ -424,6 +432,11 @@ class ReportJobStore:
                 ).fetchone()[0]
                 if active_count >= max_active_jobs:
                     raise ReportJobAdmissionFull("report_job_queue_full")
+            # Read the bounded local profile only when inserting a new job.
+            # Failed reads cannot disturb an earlier frozen idempotent replay.
+            writing = snapshot_writing() if snapshot_writing is not None else None
+            if writing is not None:
+                options = {**options, WRITING_JOB_OPTION: writing.model_dump()}
             try:
                 con.execute("INSERT INTO report_jobs (job_id,status,prompt,filename,session_id,model,options_json,metadata_json,idempotency_key,request_hash,owner_kind,owner_id,created_at,updated_at,phase,phase_updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                             (job_id,"queued",prompt,filename,session_id,model,json.dumps(options,sort_keys=True),json.dumps(metadata,sort_keys=True),idempotency_key,request_hash,owner_kind,owner_id,now,now,"queued",now))

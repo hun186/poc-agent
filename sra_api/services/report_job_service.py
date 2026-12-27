@@ -1,11 +1,10 @@
 from __future__ import annotations
 import hashlib, json, re, uuid
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 from .report_job_store import InitialReportRef, ReportJobStore
 from .sraf_handoff_archive import HandoffArchive
 from agent.report_preferences import ReportWritingOverrides, ReportWritingPreferences
-from .report_writing_profile import WRITING_JOB_OPTION
 
 DEFAULT_REPORT_MODEL = "SRA-Structured Retrieval Agent"
 
@@ -29,7 +28,7 @@ def create_job(store: ReportJobStore, *, prompt: str, filename: str | None, sess
                initial_report_ref: InitialReportRef | None = None,
                handoff_archive: HandoffArchive | None = None,
                writing_override: ReportWritingOverrides | None = None,
-               effective_writing: ReportWritingPreferences | None = None):
+               snapshot_writing: Callable[[], ReportWritingPreferences | None] | None = None):
     logical = sanitize_filename(filename)
     session = session_id.strip() if session_id and session_id.strip() else f"report-job-{uuid.uuid4().hex}"
     normalized = {"prompt": prompt if register_adaptive else prompt.strip(), "filename": logical, "session_id": session_id.strip() if session_id and session_id.strip() else None,
@@ -38,13 +37,12 @@ def create_job(store: ReportJobStore, *, prompt: str, filename: str | None, sess
     # the original Job and its already-snapshotted effective preferences.
     if writing_override is not None and writing_override.values():
         normalized["report_preferences"] = writing_override.values()
-    stored_options = (options if effective_writing is None else
-                      {**options, WRITING_JOB_OPTION: effective_writing.model_dump()})
     return store.create(job_id=f"rpt_{uuid.uuid4().hex}", request_hash=normalized_hash(normalized),
                         idempotency_key=idempotency_key.strip() if idempotency_key else None,
                         prompt=normalized["prompt"], filename=logical, session_id=session, model=model,
-                        options=stored_options, metadata=metadata, owner_kind=owner_kind, owner_id=owner_id,
+                        options=options, metadata=metadata, owner_kind=owner_kind, owner_id=owner_id,
                          max_active_jobs=max_active_jobs, register_adaptive=register_adaptive,
+                         **({"snapshot_writing": snapshot_writing} if snapshot_writing is not None else {}),
                          **({"initial_report_ref": initial_report_ref} if initial_report_ref is not None else {}),
                          **({"handoff_archive": handoff_archive} if handoff_archive is not None else {}))
 
