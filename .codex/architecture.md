@@ -196,3 +196,7 @@ Exact pre-update active file: `.codex/archive/architecture.md-20261218-075246.md
 ## #862/#863 and #860 schedule experience
 
 - The server-selected LAN script setting controls shared sign-in presentation. Schedule Word resolves the exact batch item and Handoff-owned job, then verifies local bytes against the receipt. Existing private/deep ownership and scheduling authority remain separate. Pre-edit main bytes verified in `.codex/archive/architecture.md-20261226-180347.md`.
+
+## #849 Report writing
+
+- Append writing options after Evidence selection and review. Account defaults use private JSON; ordinary queued Jobs snapshot effective options in existing SQLite. Deep and scheduled reports use the shared default prompt and retain their own execution fences.

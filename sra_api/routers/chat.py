@@ -17,6 +17,7 @@ from telemetry import log_event, new_request_id, new_trace, save_trace
 from api.services.api_state_store import API_STORE
 from api.services.sessions import get_structured_history
 from api.services.turn_execution import execute_agent_turn
+from api.services.report_writing_profile import request_report_writing
 from api.core.url_utils import abs_url
 from api.security.principal import require_scopes
 from api.security.models import AuthPrincipal
@@ -172,6 +173,12 @@ def _execute_chat(payload, request, principal, *, handoff=None):
             request.app.state, principal,
             turn_tokens=turn_tokens, fmt=fmt, scoped_session=scoped,
         )
+        override = payload.report_preferences
+        if override is not None and (handoff is not None or deep_identity is not None):
+            raise HTTPException(422, "Writing overrides are unavailable for automatic deep or private handoff Chat")
+        writing = None if handoff is not None or deep_identity is not None else request_report_writing(
+            principal, override, use_profile=scoped is not None,
+        )
         retention_context = prepare_ordinary_retention(request.app.state, principal, scoped)
         # 3) 一般任務由共用 turn execution service 執行。
         #query_for_agent = _build_query_for_agent(
@@ -186,6 +193,7 @@ def _execute_chat(payload, request, principal, *, handoff=None):
                 request=request,
                 request_id=request_id,
                 trace=trace,
+                **({"report_writing": writing} if writing is not None else {}),
                 **({"capture_ordinary_scope": True, "ordinary_handoff_key": deep_identity.key}
                    if deep_identity is not None else {}),
                 **({"scoped_chat_session": scoped} if scoped is not None else {}),

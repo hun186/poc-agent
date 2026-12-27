@@ -16,6 +16,7 @@ from agent.agent_utils import build_query_for_agent_in_agent
 from agent.es.ordinary_scope_receipt import current_ordinary_scope_capture
 from .style_agent import ask_with_style
 from .report_agent import ask_with_report
+from .report_preferences import ReportWritingPreferences
 from .doc_followup_agent import ask_with_doc_followup
 
 from .session_store import FileSessionStore
@@ -185,6 +186,7 @@ def answer_with_routing(
     refno_uuid_map: Optional[Dict[int, str]] = None,
     session_id: str | None = None,          # ★ 新增：可選，不一定會用到
     request_id: str | None = None,          # ★ 新增：可選，不一定會用到
+    report_writing: ReportWritingPreferences | None = None,
     trace: Optional[Dict[str, Any]] = None, # ★ 新增：可選，用來累積遙測資訊
 ) -> Dict[str, Any]:
     """
@@ -414,6 +416,7 @@ def answer_with_routing(
                 index_hint=index_hint,   # ★ 新增：用參數下傳
                 trace=trace,
                 _arc_user_question=user_msg,
+                **({"report_writing": report_writing} if report_writing is not None else {}),
             )
 
         # === SRA_STYLE：用既有語料模仿風格 ===

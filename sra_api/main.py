@@ -27,7 +27,7 @@ bootstrap_env()
 from fastapi import FastAPI  # , HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
-from api.routers import chat, docs, export, editor, excel_to_sql, report_jobs, service_keys
+from api.routers import chat, docs, export, editor, excel_to_sql, report_jobs, report_writing, service_keys
 from api.routers import requirements
 from sra_api.routers import operator_e2e, requirement_schedules, requirement_tasks, nround_progress, nround_admission
 from api.services.report_job_store import ReportJobStore
@@ -271,6 +271,7 @@ app.include_router(chat.router)
 app.include_router(docs.router)
 app.include_router(export.router)
 app.include_router(report_jobs.router)
+app.include_router(report_writing.router)
 app.include_router(nround_progress.router)
 app.include_router(nround_admission.router)
 app.include_router(service_keys.router)

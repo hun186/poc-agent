@@ -1,7 +1,6 @@
 # Known Issues — SRAF (compacted 2026-12-15)
 
 - #813: see latest SQL demo evidence below; formal production schema, bounded full-snapshot refresh scheduling and FULL_LIVE remain pending.
-- Exact prior active file preserved at `.codex/archive/known_issues.md-20261215-pr812-pre-priority.md` (`0e0239d04bf0e1d6c5db91ddb72b55ffd4f0406b`); verified blob and decoded-content equality.
 ## Current Summary
 - **Merged advanced launcher move #373 (2026-11-08):** a root-level one-click shortcut remains stable, but custom out-of-repository invocations of the three old advanced root script paths will break after the `scripts/diagnostics/` move. Update custom cron/shell integration to the new path before deploying the reviewed new checkout. This is not a Python/LLM/SQL runtime change; hosted synthetic CI cannot inventory private host cron jobs, package pins or operators' local scripts.
 
@@ -126,7 +125,6 @@ A new private offline comparator composes the actual legacy fallback worker and 
 
 ## Archived History (2026-12-15)
 
-
 - Reviewed first approval is not activation: strict live control DB concurrency/rollback, actual browser and authorization acceptance remain open. Existing legacy approval is not a digest-bound gate; new endpoint does not replace it.
 
 - #813 reviewed Profile enablement is distinct from source, schedule, import and report execution. Live SQL concurrency and deployment acceptance retain separate evidence.
@@ -171,12 +169,14 @@ A new private offline comparator composes the actual legacy fallback worker and 
 
 - #858 bounded NULL overrides remain unavailable until a compatible schema and end-to-end fleet/remote cutoff can be proven. Legacy binary access and already accepted Report Jobs cannot be fenced by current manifests. Homogeneous Scheduler/Handoff/API/Worker rollout, synchronized clocks, strict reader grants, approved real-host parity and DOCX evidence remain operator gates.
 
-Exact pre-update active file: `.codex/archive/known_issues.md-20261218-075246.md`.
-
 ## #864 optional Requirement runtime
 
 - Native ODBC/TLS, private SQL grants, real ES/LLM and updated host acceptance remain operator checks. Local launcher evidence covers isolated HTTP and fixture SQL failures. The same-host dispatch check permits work already in flight to finish under existing fences.
 
 ## #862/#863 and #860 schedule experience
 
-- #862/#863/#860 fixtures cover LAN/HTTPS, stopped schedule history and disabled/unavailable UI. Actual on-prem HTTP policy and download of the existing #858 Word by a reader await operator acceptance. Pre-edit main bytes verified in `.codex/archive/known_issues.md-20261226-180347.md`.
+- #862/#863/#860 fixtures cover LAN/HTTPS, stopped schedule history and disabled/unavailable UI. Actual on-prem HTTP policy and download of the existing #858 Word by a reader await operator acceptance.
+
+## #849 Report writing preferences
+
+- #849 original short-word-report incident has no per-call trace; report cap and output-budget observability are independently reproduced offline. Actual fixed-evidence model comparison and on-prem Word reading remain pending. Managed deep reports, private handoff and existing schedules use the shared default writing prompt and do not import individual Profile choices.

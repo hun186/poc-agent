@@ -9,6 +9,7 @@ from shared.http.download_filename import build_content_disposition
 from api.services.api_state_store import API_STORE
 from api.routers.chat_support import ChatPayload
 from api.services.turn_execution import execute_agent_turn
+from api.services.report_writing_profile import request_report_writing
 from api.security.models import AuthPrincipal
 from api.security.principal import optional_principal, require_principal_or_capability, require_scopes
 from api.security.scopes import REPORT_LEGACY_DOWNLOAD, REPORT_SYNC
@@ -43,14 +44,16 @@ class ReportWordPayload(ChatPayload):
             },
         }
     },
-    dependencies=[Depends(require_scopes(REPORT_SYNC))],
 )
-def create_report_word(payload: ReportWordPayload, request: Request):
+def create_report_word(payload: ReportWordPayload, request: Request,
+                       principal: AuthPrincipal = Depends(require_scopes(REPORT_SYNC))):
     if payload.stream:
         raise HTTPException(status_code=422, detail="Word report endpoint does not support streaming")
 
     try:
-        turn = execute_agent_turn(payload=payload, request=request)
+        writing = request_report_writing(principal, payload.report_preferences)
+        turn = execute_agent_turn(payload=payload, request=request,
+                                  **({"report_writing": writing} if writing is not None else {}))
     except HTTPException:
         raise
     except Exception as exc:

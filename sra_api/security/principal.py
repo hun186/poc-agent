@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import datetime
 from fastapi import Depends, Header, HTTPException, Request
 
 import api.services.auth_store as auth_store_module
@@ -19,6 +20,26 @@ def _audit_denied(action: str, *, reason: str, principal: AuthPrincipal | None =
     if required_scopes:
         event["required_scopes"] = sorted(required_scopes)
     append_audit_event(event)
+
+
+def _bound_profile_generation(payload: dict, user: dict) -> str | None:
+    generation = user.get("created_at")
+    if not isinstance(generation, str) or not generation:
+        return None
+    if "profile_generation" in payload:
+        return generation if payload["profile_generation"] == generation else None
+    # Legacy bearers have second-resolution issue times. Accept those
+    # unambiguously issued after this account generation was created.
+    issued = payload.get("iat")
+    if type(issued) is not int:
+        return None
+    try:
+        created = datetime.fromisoformat(generation)
+        if created.tzinfo is not None and issued > created.timestamp():
+            return generation
+    except (ValueError, OSError, OverflowError):
+        pass
+    return None
 
 
 def optional_principal(authorization: str | None = Header(default=None)) -> AuthPrincipal | None:
@@ -51,7 +72,11 @@ def optional_principal(authorization: str | None = Header(default=None)) -> Auth
         _audit_denied("security.authentication_denied", reason="stale_user_token")
         raise HTTPException(401, "Invalid credential")
     role = auth_store_module.normalize_role(stored.get("role"))
-    return AuthPrincipal("user", username, role, scopes_for_user_role(role), str(payload.get("jti") or "") or None)
+    return AuthPrincipal(
+        "user", username, role, scopes_for_user_role(role),
+        str(payload.get("jti") or "") or None,
+        profile_generation=_bound_profile_generation(payload, stored),
+    )
 
 
 def current_principal(principal: AuthPrincipal | None = Depends(optional_principal)) -> AuthPrincipal:

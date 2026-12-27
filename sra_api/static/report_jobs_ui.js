@@ -576,7 +576,7 @@
         if (response.status === 408 || response.status === 429 || response.status >= 500) {
           pendingSubmission = attempt;
           message('伺服器回應異常（HTTP ' + response.status +
-            '），結果尚未確認。只能使用下方相同識別碼明確重試，勿重新建立相同報告。', 'warning');
+            '），結果尚未確認。請使用「重試送出」，或先確認任務清單。', 'warning');
           return;
         }
         pendingSubmission = null;
@@ -594,13 +594,14 @@
       if (!data || !safeId(data.job_id)) throw new Error('invalid_contract');
       pendingSubmission = null;
       $('prompt').value = '';
+      window.SrafReportWriting?.clearOverride(attempt.body);
       $('jobId').value = data.job_id;
       message('已取得任務 ID；開始讀取實際進度。');
       watch(data.job_id);
     } catch (_) {
       if (authVersion !== attempt.authVersion) return;
       pendingSubmission = attempt;
-      message('無法確認伺服器是否已接收此報告。請使用下方相同識別碼明確重試，或先從已授權管道核對；不會自動重送。', 'warning');
+      message('無法確認伺服器是否已接收此報告。請使用「重試送出」，或先確認任務清單。', 'warning');
     } finally {
       busySubmit = false;
       controls();
@@ -622,6 +623,8 @@
     }
     const payload = {prompt: prompt};
     if (filename) payload.filename = filename;
+    const writing = window.SrafReportWriting?.override();
+    if (writing) payload.report_preferences = writing;
     await sendCreate({key: 'sraf-report-' + nonce, body: JSON.stringify(payload), authVersion});
   }
   async function retrySubmit() {

@@ -10,7 +10,8 @@ from types import SimpleNamespace
 from api.services.sessions import ChatMessage
 from api.services.export_word_service import ExportWordService
 from api.services.turn_execution import execute_agent_turn
-from .report_job_store import ADAPTIVE_JOB_OPTION, ReportJobStore
+from .report_job_store import ADAPTIVE_JOB_OPTION, ReportJobStore, WRITING_JOB_OPTION
+from agent.report_preferences import ReportWritingPreferences
 from .sraf_worker_timing_capture import OrdinaryWorkerTimingCapture, DeepWorkerTimingCapture
 
 def _failure_category(exc: Exception) -> str:
@@ -94,7 +95,8 @@ class ReportJobWorker:
     def execute(self, job, *, _eta_capture=None):
         # Legacy E2E/internal job-shaped callers did not expose options.
         # Durable ReportJob instances always have a decoded options dict.
-        if ADAPTIVE_JOB_OPTION in getattr(job, "options", {}):
+        options = getattr(job, "options", {})
+        if ADAPTIVE_JOB_OPTION in options:
             # Never fall through to the ordinary Agent, even on denial,
             # missing configuration or an invalid persisted intent.
             from api.services.sraf_adaptive_job_runtime import AdaptiveJobRuntime
@@ -146,7 +148,12 @@ class ReportJobWorker:
                      if is_acceptance else nullcontext())
             with scope:
                 payload = SimpleNamespace(model=effective_model, messages=[ChatMessage(role="user", content=job.prompt)], stream=False)
-                turn = execute_agent_turn(payload=payload, request=None, session_id=job.session_id)
+                writing = {}
+                if WRITING_JOB_OPTION in options:
+                    writing["report_writing"] = ReportWritingPreferences.model_validate(
+                        options[WRITING_JOB_OPTION])
+                turn = execute_agent_turn(payload=payload, request=None, session_id=job.session_id,
+                                          **writing)
             if not self.store.update_phase(job.job_id, "docx_export"):
                 raise RuntimeError("report_job_phase_unavailable")
             if capture is not None:

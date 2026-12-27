@@ -96,3 +96,23 @@ logging locations, which must be audited separately before sharing logs.
 現在 report-stage Trace 只保留固定系統 Prompt 標籤、`input_chars`、`output_chars`、執行秒數與 `model_id`。正式報告仍透過原本授權的 `result["answer"]` 回傳，Word/Markdown 內容不會因此被清空。資料整備、Session 與其他既存 Trace 欄位**不在此次隱私改善範圍**，不能宣稱整個系統所有日誌已完全不含私有資料。
 
 離線合成測試驗證 report-stage Trace 不再包含原始問句、Evidence text 或回答片段；不需要實機 ES/LLM。
+
+## #849｜報告正文與生成觀測
+
+遇到正文短而附錄很長時，先比對同一份輸出的 `incoming`、`picked`、`compressed` 和 `llm_input`。
+普通生成預設選取至多 120 段，經既有去重與欄位投影後才形成送入模型的 `ev`。
+Data Agent、已展開的來源與引用附錄各有其呈現計數，不宜代替 `llm_input`。
+固定 500 段的合成案例送入 120 段；500 個完全相同的段落在同一入口壓為 1 段。
+原有「約 500 筆附錄、四點正文」個案缺少同輪送入資料與模型停止訊號，無從判定根因。
+
+普通報告的 Ollama 請求沿用服務端預設輸出預算（沒有傳 `options.num_predict`）。
+新版 `evidence_usage.generation` 與報告階段 trace 保留其請求上限（未指定時為 `null`）、
+服務端回報的 `prompt_eval_count`／`eval_count` 和有限狀態。只有 Ollama 回報
+`done=true`、`done_reason=length` 才標示正文可能截斷；服務未附停止原因時顯示未提供。
+字元數與回報 Token 數均無法證明所有輸入都在模型上下文內，也不代表正文完整。
+深度專用本機傳輸保留 8,192 預測 Token、上下文及逾長拒絕等既有約束。
+
+觀測另保存正文 Prompt 版號及偏好類別，並記錄是否有自訂指令，不儲存指令內容。
+固定 fixture 驗證 Prompt、序列化、Markdown／DOCX 及引用映射，無法評估真實模型能否遵循。
+實機比對時，使用同一份凍結證據及原問句、同一模型和配置，保存新舊正文與停止原因。
+核對不同主題／事件是否有充分分析、引用是否支持事實、時間精度、重複及 Word 表格。

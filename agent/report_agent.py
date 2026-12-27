@@ -31,7 +31,8 @@ from agent.refiners.query_refiner import refine_question_for_data_agent
 #from agent.config.query_refiner_settings import load_report_refiner_config
 
 from .report_config import REPORT_LLM_TIMEOUT, REPORT_MODEL_ID
-from .report_prompt import REPORT_SYSTEM_PROMPT
+from .report_prompt import REPORT_SYSTEM_PROMPT, REPORT_WRITING_PROMPT_REVISION
+from .report_preferences import ReportWritingPreferences
 from .report_stats import compress_stats
 
 
@@ -98,6 +99,7 @@ def ask_with_report(
     index_hint: str | None = None,
     *,
     _arc_user_question: Optional[str] = None,
+    report_writing: ReportWritingPreferences | None = None,
     _arc_review_policy=None,
     _arc_a6_policy=None,
     _arc_review_deadline_monotonic: float | None = None,
@@ -151,7 +153,7 @@ def ask_with_report(
 
     return _generate_report_from_payload(
         payload, original_question, refined_question, trace, t_total_start,
-        _high_rejection_pilot=_high_rejection_pilot,
+        _high_rejection_pilot=_high_rejection_pilot, report_writing=report_writing,
     )
 
 
@@ -159,6 +161,7 @@ def _generate_report_from_payload(
     payload: Dict[str, Any], original_question: str, refined_question: str,
     trace: Dict[str, Any], t_total_start: float, *,
     nround_progress: Dict[str, Any] | None = None,
+    report_writing: ReportWritingPreferences | None = None,
     report_call: Callable[..., str] | None = None,
     nround_report_model_id: str | None = None,
     _a9_frozen_replay: bool = False,
@@ -606,6 +609,10 @@ def _generate_report_from_payload(
         if window_relation is not None:
             compressed_for_llm["event_window"] = window_relation
 
+    # Add preferences only after selection, review and field projection.
+    if not restricted and report_writing is not None:
+        compressed_for_llm["writing"] = report_writing.model_dump()
+
     # === 給 LLM 的 JSON ===
     user_prompt = json.dumps(
         compressed_for_llm,
@@ -665,6 +672,8 @@ def _generate_report_from_payload(
         picked_identified_sources=evidence_usage["picked_identified_sources"],
         llm_input_identified_sources=evidence_usage["llm_input_identified_sources"],
     )
+    completion = {"status": "unknown", "requested_output_tokens": None,
+                  "input_tokens": None, "output_tokens": None}
     t0 = time.perf_counter()
     with log_duration("[report] call_llm(report)",
         extra={"model_id": report_model_id, "timeout_sec": REPORT_LLM_TIMEOUT},
@@ -682,6 +691,7 @@ def _generate_report_from_payload(
             timeout=REPORT_LLM_TIMEOUT,
             model=report_model_id,
             stage="report",
+            **({"completion_observation": completion} if not restricted else {}),
         )
     t1 = time.perf_counter()
     if capture is not None:
@@ -707,7 +717,19 @@ def _generate_report_from_payload(
             ev_for_llm, compressed_for_llm.get("event_window"))
         evidence_usage["evidence_limits"] = limits
         limits_notice = evidence_limits_notice(limits)
-    notices = [notice for notice in (label_notice, info_notice, limits_notice) if notice]
+    completion_notice = None
+    if not restricted:
+        effective = report_writing or ReportWritingPreferences()
+        completion.update(
+            prompt_revision=REPORT_WRITING_PROMPT_REVISION,
+            detail=effective.detail, structure=effective.structure,
+            presentation=effective.presentation,
+            custom_instructions=bool(effective.instructions),
+        )
+        evidence_usage["generation"] = completion
+        if completion["status"] == "truncated":
+            completion_notice = "⚠️ 模型回報本次生成已達輸出長度上限，正文可能未完整。"
+    notices = [notice for notice in (completion_notice, label_notice, info_notice, limits_notice) if notice]
     if notices:
         report_text = "\n\n".join(notices + [
             report_text if isinstance(report_text, str) else str(report_text)
@@ -755,6 +777,7 @@ def _generate_report_from_payload(
         "output_chars": len(report_text) if isinstance(report_text, str) else 0,
         "elapsed_sec": round(t1 - t0, 3),
         "model_id": report_model_id,
+        **({"generation": completion} if not restricted else {}),
     })
     
     # === evidence_snippets 仍可保留給其他用途（例如前端展開全文），但不再用來建 citations ===
