@@ -332,7 +332,7 @@ class LocalDeepModels:
             raise DeepModelError("deep_model_call_failed") from None
         finally:
             if _check_report_usage:
-                _LOG.info("SRAF_DEEP_REPORT_MODEL_USAGE=%s", json.dumps({
+                _LOG.warning("SRAF_DEEP_REPORT_MODEL_USAGE=%s", json.dumps({
                     "status": status, "prompt_tokens": prompt_tokens,
                     "output_tokens": completion_tokens, "output_limit": prediction_limit,
                     "effective_context": effective_ctx,

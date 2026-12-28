@@ -872,12 +872,13 @@ def _generate_report_from_payload(
         result["result_incomplete"] = True
         result["search_status"] = search_quality
         result["query_meta"] = payload["query_meta"]
-    if capacity_omitted or count_omitted:
-        result["result_incomplete"] = True
         result["reasoning"] = (
             "日期檢索達到安全掃描上限，以下僅為部分證據分析；"
             "事件統計與缺失事件的推論均不具完整性。"
         )
+    if capacity_omitted or count_omitted:
+        result["result_incomplete"] = True
+        result["reasoning"] += " 本次因段數或輸入預算僅納入部分經核對片段。"
 
     # ★ 把資料整備代理人的 log 掛回給前端用
     data_agent = trace.get("data_agent")

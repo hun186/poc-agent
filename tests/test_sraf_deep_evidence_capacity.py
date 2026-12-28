@@ -43,7 +43,7 @@ def configured(monkeypatch):
 
 
 @pytest.mark.parametrize("limit", [120, 300, 500])
-def test_deep_and_ordinary_match_under_sufficient_synthetic_capacity(monkeypatch, configured, limit):
+def test_deep_and_ordinary_match_under_sufficient_synthetic_capacity(monkeypatch, configured, limit, caplog):
     monkeypatch.setenv("REPORT_MAX_EVIDENCE_SNIPS", str(limit))
     rows = _events()[:limit]
     pack = report_agent.pack_ev_for_llm
@@ -63,6 +63,8 @@ def test_deep_and_ordinary_match_under_sufficient_synthetic_capacity(monkeypatch
     assert set(deep["refno_uuid_map"]) == {row["ref_no"] for row in ev}
     assert len(deep["citations"]) == limit
     assert not deep.get("result_incomplete")
+    assert '"prompt_tokens": 100' in caplog.text and '"output_tokens": 25' in caplog.text
+    assert "演練" not in caplog.text and "fixture-" not in caplog.text
     if limit == 500:
         data, _ = ExportWordService().build_docx_bytes(deep)
         document = Document(BytesIO(data))
@@ -90,6 +92,7 @@ def test_resource_budget_omits_only_rows_that_cannot_fit_and_keeps_citations(mon
     assert 0 < len(sent) == len(output["citations"]) < 500
     assert usage["deep_report_capacity"] == {"count_omitted": 0, "budget_omitted": 500 - len(sent)}
     assert output["result_incomplete"] and "證據未完整納入" in output["answer"]
+    assert "輸入預算僅納入" in output["reasoning"] and "日期檢索" not in output["reasoning"]
     assert len(prompt.encode()) <= m.report_prompt_bytes(system)
     assert set(output["refno_uuid_map"]) == {row["ref_no"] for row in sent}
     assert len({citation["uuid"] for citation in output["citations"]}) == len(sent)
