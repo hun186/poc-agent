@@ -320,13 +320,12 @@ def test_sql_source_editor_page_and_navigation_are_wired():
     source_html = (STATIC_ROOT / "excel_to_sql_source_editor.html").read_text(encoding="utf-8")
     source_js = (STATIC_ROOT / "excel_to_sql_source_editor_app.js").read_text(encoding="utf-8")
 
-    assert "SQL 來源資料編輯器" in editor_html
-    assert "SQL 來源資料統計儀表板" in editor_html
-    assert "excelSourceDashboardBtn" in editor_html
-    assert "excelSourceEditorBtn" in editor_html
-    assert 'src="/static/editor_bootstrap.js?v=' in editor_html
-    assert "location.href = '/excel-to-sql-source-editor'" in bootstrap_js
-    assert "location.href = '/excel-to-sql-source-dashboard'" in bootstrap_js
+    shared = (STATIC_ROOT / "excel_global_nav.js").read_text(encoding="utf-8")
+    assert 'id="mainNav" class="global-tree-nav hidden"' in editor_html
+    assert "['SQL 來源資料編輯器', '/excel-to-sql-source-editor']" in shared
+    assert "['SQL 來源資料統計儀表板', '/excel-to-sql-source-dashboard']" in shared
+    assert "location.href = '/excel-to-sql-source-editor'" not in bootstrap_js
+    assert "location.href = '/excel-to-sql-source-dashboard'" not in bootstrap_js
     assert "rememberEditorTokenForNavigation" not in bootstrap_js
     assert "sessionStorage.setItem('sra_editor_token', token)" not in bootstrap_js
     assert "sra_token" not in bootstrap_js
@@ -391,8 +390,8 @@ def test_excel_flow_child_pages_use_global_tree_navigation():
         assert route in shared
     for page_name in page_names:
         html = (STATIC_ROOT / page_name).read_text(encoding="utf-8")
-        assert "/static/excel_global_nav.css?v=20261118-shared" in html
-        assert "/static/excel_global_nav.js?v=20261118-deep-links" in html
+        assert "/static/excel_global_nav.css?v=shared-navigation" in html
+        assert "/static/excel_global_nav.js?v=shared-navigation" in html
         header = html.split("<header", 1)[1].split("</header>", 1)[0]
         assert 'class="header-actions global-tree-nav" aria-label="全域功能導航"' in header
         assert "<summary>ES 資料庫</summary>" not in header  # single source in shared JS
@@ -407,16 +406,13 @@ def test_excel_global_navigation_opens_on_hover_and_closes_automatically():
     assert "closeMenus(menu);" in script
     assert "menu.open = true;" in script
     assert "menu.addEventListener('mouseleave'" in script
-    assert "const closeDelayMs = 600;" in script
     assert "cancelClose(menu);" in script
     assert "closeTimers.set(menu, window.setTimeout(() => {" in script
-    assert "}, closeDelayMs));" in script
     assert '.global-tree-nav .global-nav-actions::before' in styles
-    assert 'height:8px' in styles
     assert "document.addEventListener('pointerdown'" in script
     assert "if (!nav.contains(event.target)) closeMenus();" in script
     assert "if (event.key === 'Escape')" in script
-    assert "if (menu.open) closeMenus(menu);" in script
+    assert "if (menu.open) { closeMenus(menu); fitPanel(menu); }" in script
 
 
 def test_agent_data_flow_page_explains_agent_es_and_excel_sql_pipeline():
@@ -448,8 +444,8 @@ def test_agent_data_flow_page_uses_global_tree_navigation():
     html = (STATIC_ROOT / "agent_data_flow.html").read_text(encoding="utf-8")
     header = html.split("<header>", 1)[1].split("</header>", 1)[0]
     shared = (STATIC_ROOT / "excel_global_nav.js").read_text(encoding="utf-8")
-    assert "/static/excel_global_nav.css?v=20261118-shared" in html
-    assert "/static/excel_global_nav.js?v=20261118-deep-links" in html
+    assert "/static/excel_global_nav.css?v=shared-navigation" in html
+    assert "/static/excel_global_nav.js?v=shared-navigation" in html
     assert 'class="header-actions global-tree-nav" aria-label="全域功能導航"' in header
     assert "<summary>" not in header
     assert "'/agent-data-flow'" in shared
@@ -460,7 +456,7 @@ def test_editor_navigation_links_agent_data_flow_page():
     html = (STATIC_ROOT / "editor.html").read_text(encoding="utf-8")
     js = (STATIC_ROOT / "editor_bootstrap.js").read_text(encoding="utf-8")
     shared = (STATIC_ROOT / "excel_global_nav.js").read_text(encoding="utf-8")
-    assert 'id="srafEditorExternalNav"' in html
+    assert 'id="mainNav" class="global-tree-nav hidden"' in html
     assert "id: 'agentDataFlowBtn'" in shared
     assert "代理人資料流程圖" in shared
     assert "location.href = '/agent-data-flow'" not in js

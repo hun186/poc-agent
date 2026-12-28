@@ -42,6 +42,12 @@
 - #662: one request-local opportunity for reconsideration only at verified stagnation and only for eligible strategy not observed in bounded same-gap window, with existing resource checks, model stop, callback and admission revalidation.
 - #663: dynamic optional A6 candidates check mandatory entity/intended facet first, skip only after decisive False, accepted candidates and strict/legacy low-count full checks preserved. Private default-off coordinator opt-in. #664 candidate adds omitted-witness observation and conservative abstention on partial observation; latest exact-head gate required. All pilot functions remain separately opt-in; no real ES/LLM/report-quality validation or rollout. Upcoming integrated pilot/default/revocation and resource applicability validation.
 
+## #873 共用導覽
+
+- 編輯器、系統設定、資料流程、報告任務、需求任務與匯入頁共用導覽順序與元件，編輯器保留頁內動作及角色可見性。展開後只有一層動作，窄視窗面板限在視窗內。既有可信區網 HTTP 配置沿用 #862。
+- 固定 fixture 的 Chromium 1280／390 px 前後證據由 SRAF Report Job UI workflow 保存。Owner 實機補驗原回饋頁面與不同視窗寬度。
+- #871 已在 `1593bf59ecb6ba6f3f78af784ab5c525e1007a33` 合併，樹 `269bdd601f52c9c9f921f541a7d4605de26a6549`。原設定生效、報告容量及實機待驗續留。濃縮前記憶逐位元保存在 `.codex/archive/memory-20261228-873.md`，取自上述 main。
+
 ## Current integration status — 2026-12-06
 - Main verified after #685: `c827313f65e4a724c8cef91c4cb69b4d7318ff1e`. #614/#646 remain OPEN/HOLD; #647 remains separate draft proposal, not an alternative authority. Verify fresh GitHub status before any change. Do not infer independent security review or real egress authorization.
 - #664–670 merged bounded conditional semantic omission and combined synthetic loop regression, actual count-only paired evaluator/journal/import/attempt observer/batch runner. Preserve no retry/resume, missing/unknown and independent grants, strict count reconciliation. #671–672 real isolated ES fixed-query and actual multiround baseline; #673–674 integration-first architecture and static call-chain inventory; P0 runtime receipts still open. #675–677 merged original extraction/grouped synonyms explicit transport, shared pre-round budget and guarded immutable preparation proposal. No real provider or Worker adoption. No scope rewrite, fallback provider or extra grant. Preserve #675 nested response validation.
@@ -77,38 +83,7 @@
 - #819–#823 established Product ownership/admission fences, active snapshot and run projections, and draft-only Source/Profile provisioning. Later reviewed operations build on those safeguards.
 
 ## Archived History (2026-12-15)
-
-
-
-- Previous archive chain includes 9e971d52f40ce267608ac594b4e01bd527daedf4, 21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7 and #803/#808/#809 archives; exact complete paths and receipts retained in snapshots above.
-
-
-
-- #825 VERIFIED MERGED 957ab81fe0a8585ddf5a80e24f6b190f39ecdc41, 6/6 applicable workflows 8/8 checks, 367 Product passes, CLEAN 7732803567, issue #813 receipt 7738759343. New first SQL source review/enable candidate: superuser, existing Product ownership guard, exact persisted source/approved active enabled Profile and digest under locks, absent Set, deterministic named registry checks only, explicit Web confirmation and reread. No upstream execution, source credential exposure, import, schedule or deployment. Synthetic tests submitted; Hosted CI/review and live SQL/browser pending.
-
-- #826 VERIFIED MERGED cd855ec07244b6c5f77be21617e778d45e2db115, 6/6 applicable workflows 8/8 checks, 379 Product passes, CLEAN 7738846068, issue #813 receipt 7739985156. Next schedule inventory candidate: existing list/detail/run APIs plus authenticated exact version config read reusing canonical validator; explicit filters/paging/selection, no writes/polling. Static/DOM and schedule API regressions submitted; CI/review/live browser pending. Draft creation/approval/activation and FULL_LIVE remain open.
-
-
-
-- #813 strict-reader probe candidate extends existing real adapter parity CLI with opt-in strict private TLS policy and bounded read-only effective permission allowlists at server/database/schema/demo object. No DDL/DML test or live call performed here; independent DBA/Worker identity and actual TLS still required. CI/review pending.
-
-- #837 VERIFIED MERGED e6eb03fc38571ae1050a023b8f4fbab9b01b6693, 5/5 workflows, 6/6 checks, 461 Product PASS, CLEAN 7741456003, receipt 7741517026. #813 managed same-host Worker initialized-mode evidence candidate: actual importer startup marker boot/PID/start, existing identity recheck, fail closed reviewed enable GET/POST on missing/off/stale; no heartbeat/other-host or config equality claim, legacy unchanged. CI/review pending.
-
-- #838 VERIFIED MERGED 9bc9b8ffc256d6833a46daddfcad695fe4cd43ed, 6/6 applicable CI, 8/8 checks, 470 Product PASS, CLEAN 7741573448, receipt 7741983249. #813 disabled-unused SQL baseline GET-only candidate: repeated enable review/run inventory, exact named refs/model/all_active, committed snapshot/import and pinned three external IDs/no deadlines; records prior snapshot/version IDs. No activation or live evidence; CI/review pending.
-
-- #840 P1 4932971783: verifier fixture exposed created_by/run_policy absent from real batch-detail SELECT. Corrected actual scoped projection and added DB-API/store/API integration regression; retain both required checks. Fresh exact-head CI/review required.
-
-- #839–840 VERIFIED MERGED 3722088e2e783806898e93ba65e9e00bab62e25a / f4bf7e3c858a87a50222e7df41230d30dd517521; 484/496 Product PASS, 5/5 applicable CI each, CLEAN, receipts #813 7742122265/7742275041. #840 P1 fixed actual batch detail projection. #813 optional --discover-batch final verifier input candidate: saved baseline + exact operator-recorded due, stopped one completed batch, no latest fallback, existing final checks unchanged. CI/review pending, no live acceptance.
-
-- #841 merged (receipt 7756450408). #813 operator #840 package/3-row SQL parity/boot config PASS; real Web revealed manual Token and missing header identity. Reuse existing report/editor session and /auth/me in Product, role/header/logout; CI pending, no activation.
-
-- #841–845 merged, with exact Hosted, formal review and prior archive receipts preserved in the pre-#863 snapshot. Live SQL preview is capped at 100 rows and 256 KiB; operator SQL/Worker/Word acceptance retains its own evidence.
-
-- #846 merged guided first import, snapshot filter and setup disclosure. See the historical #813 receipt in the archive.
-
-- #813 source inventory distinguishes empty and unconfirmed linked-schedule reads. Prior offline results are recorded in the archive.
-
-- 2026-12-17 operator XLSX v3 functional E2E PASS: 3/3 reports, DOCX/SHA256, source VERIFIED; formal deployment not established. v2 preview had 3 source_version_anomaly diagnostics. Candidate stable pinned fixture names and sanitized failure evidence; no guard weakening or historical mutations. Hosted regression/review pending; SQL live, UI origin/archive and preview count semantics remain open.
+- Earlier archived snapshots and receipt indexes are linked in the verified pre-#873 memory archive above.
 
 ## #852 shared sign-in and Requirement inventory
 
