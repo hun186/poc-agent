@@ -23,7 +23,7 @@ def anyio_backend():
 
 @pytest.fixture
 def app(tmp_path, monkeypatch):
-    monkeypatch.setattr(bootstrap, "_REPORT_EVIDENCE_STARTUP", (
+    monkeypatch.setattr(bootstrap, "_DOTENV_STARTUP", (
         tmp_path / ".env.local", dict.fromkeys(REPORT_EVIDENCE_DEFAULTS, "default"),
     ))
     value = FastAPI()
@@ -86,10 +86,12 @@ async def test_catalog_is_bounded_and_role_gated(app, monkeypatch, tmp_path):
 @pytest.mark.parametrize("configured", [120, 250, 500])
 def test_fixed_500_reaches_ordinary_cap_and_keeps_restricted_cap(monkeypatch, configured, tmp_path):
     for key in REPORT_EVIDENCE_DEFAULTS:
-        monkeypatch.delenv(key, raising=False)
+        # bootstrap writes to os.environ directly; register undo even if absent.
+        monkeypatch.setenv(key, "")
+        monkeypatch.delenv(key)
     monkeypatch.setenv("SRAF_REPORT_EVIDENCE_REVIEW", "off")
     monkeypatch.setattr(bootstrap, "_BOOTSTRAPPED", False)
-    monkeypatch.setattr(bootstrap, "_REPORT_EVIDENCE_STARTUP", None)
+    monkeypatch.setattr(bootstrap, "_DOTENV_STARTUP", None)
     monkeypatch.setenv("APP_ENV", "fixture")
     report_evidence_file.save_evidence_file(tmp_path / ".env.local", {
         "REPORT_MAX_EVIDENCE_SNIPS": configured,
@@ -140,7 +142,7 @@ def test_existing_environment_precedence_is_unchanged(tmp_path, monkeypatch):
     monkeypatch.setenv("APP_ENV", "fixture")
     monkeypatch.setenv(name, "500")
     monkeypatch.setattr(bootstrap, "_BOOTSTRAPPED", False)
-    monkeypatch.setattr(bootstrap, "_REPORT_EVIDENCE_STARTUP", None)
+    monkeypatch.setattr(bootstrap, "_DOTENV_STARTUP", None)
     for suffix, value in (("", 120), (".fixture", 150), (".local", 250)):
         (tmp_path / (".env" + suffix)).write_text(f"{name}={value}\n")
     bootstrap.bootstrap_env(project_root=tmp_path)
@@ -167,7 +169,7 @@ async def test_save_tracks_overlay_restart_and_process_boundaries(app, monkeypat
     monkeypatch.setenv(frontend, "175")
     sources = {**dict.fromkeys(REPORT_EVIDENCE_DEFAULTS, "default"),
                ordinary: "local", frontend: "environment"}
-    monkeypatch.setattr(bootstrap, "_REPORT_EVIDENCE_STARTUP", (config, sources))
+    monkeypatch.setattr(bootstrap, "_DOTENV_STARTUP", (config, sources))
     app.dependency_overrides[current_user] = lambda: SimpleNamespace(username="admin", role="superuser",
                                                                      mock_preview=False)
     app.state.report_job_worker = SimpleNamespace(thread=SimpleNamespace(is_alive=lambda: True))

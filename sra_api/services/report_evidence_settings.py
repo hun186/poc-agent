@@ -1,13 +1,13 @@
 """Separate live report limits from the saved dotenv input and process scope."""
 from collections.abc import Mapping
 
-from config.bootstrap import report_evidence_startup
+from config.bootstrap import dotenv_startup
 from config.report_evidence_file import EvidenceFileUnavailable, evidence_file_writable, read_evidence_file
 from shared.requirement_runtime import dispatch_allowed
 
 
 def evidence_settings_state(current: Mapping[str, int | None], *, allow_edit: bool) -> dict:
-    startup = report_evidence_startup()
+    startup = dotenv_startup()
     sources = startup[1] if startup else {}
     saved = None
     writable = False
@@ -19,7 +19,7 @@ def evidence_settings_state(current: Mapping[str, int | None], *, allow_edit: bo
             pass
     fields = {}
     for name, effective in current.items():
-        source = sources.get(name, "unknown")
+        source = sources.get(name, "default") if startup else "unknown"
         has_saved = saved is not None and name in saved.saved
         value = saved.saved.get(name) if saved else None
         overridden = has_saved and source == "environment"

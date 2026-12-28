@@ -170,3 +170,4 @@ The archive-first pass preserved memory, architecture, API, known issues and bac
 - Owner-authorized #870 HEAD `4562f546656df42c6fa6d89f89c6fb65946b0e42` passed 15 Hosted jobs, Secret Scan, formal review and zero unresolved threads. Main `c68deb893fc0145cf976487d8505512f523c1819` has the approved tree.
 - #869 stage 2 stores five evidence limits in the existing dotenv layer. Startup precedence and the restricted 120 cap stay in force. Per-process view separates shared Report Worker settings from unmanaged peers. Keep on-prem acceptance, #849 regeneration, #614 HOLD and #853/#856 fences.
 - Prior active memory archived as `.codex/archive/memory.md-20261228-stage2.md`, byte-checked against main.
+- Stage 2 temporary launcher and Chromium verified 120→250→500→120 restarts, OS overrides and preserved file bytes. Hosted and review receipts are on #871.

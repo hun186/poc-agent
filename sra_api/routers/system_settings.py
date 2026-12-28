@@ -18,7 +18,7 @@ from api.routers.report_jobs import _max_active_jobs
 from api.services.sessions import SESSION_MAX_TURNS
 from api.services.auth_support import AuthUser
 from api.services.report_evidence_settings import evidence_processes, evidence_settings_state
-from config.bootstrap import report_evidence_startup
+from config.bootstrap import dotenv_startup
 from config.report_evidence_file import EvidenceFileConflict, EvidenceFileUnavailable, save_evidence_file
 from config.report_evidence import (
     REPORT_EVIDENCE_DEFAULTS, RESTRICTED_REPORT_EVIDENCE_LIMIT, report_evidence_limit,
@@ -243,7 +243,7 @@ def save_report_evidence(payload: EvidenceWrite, response: Response,
     response.headers.update(PRIVATE_HEADERS)
     if user.mock_preview:
         raise HTTPException(403, detail="settings_preview_account_read_only")
-    startup = report_evidence_startup()
+    startup = dotenv_startup()
     updates = payload.settings.model_dump(exclude_unset=True)
     if not updates:
         raise HTTPException(422, detail="report_evidence_values_required")
