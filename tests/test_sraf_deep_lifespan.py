@@ -53,8 +53,10 @@ def prepare(tmp_path, monkeypatch):
     return app, {"Authorization": "Bearer " + token, "Idempotency-Key": "synthetic"}
 
 
-def test_real_lifespan_composes_exact_policy_runtime_and_local_models(tmp_path, monkeypatch):
+@pytest.mark.parametrize("shared_evidence", ["0", "1", "true"])
+def test_real_lifespan_composes_exact_policy_runtime_and_local_models(tmp_path, monkeypatch, shared_evidence):
     app, headers = prepare(tmp_path, monkeypatch)
+    monkeypatch.setenv("SRAF_DEEP_REPORT_SHARED_EVIDENCE", shared_evidence)
     closed = []
     original_close = Elasticsearch.close
     def close(self):
@@ -76,6 +78,13 @@ def test_real_lifespan_composes_exact_policy_runtime_and_local_models(tmp_path, 
         assert runtime.report_model_id == "synthetic-report"
         assert runtime.report_call.__self__ is runtime.planner_call.__self__
         assert runtime.report_call.__self__ is runtime.semantic_assessor.__self__
+        models = runtime.report_call.__self__
+        if shared_evidence == "1":
+            assert runtime.report_call == models.report_with_capacity
+            assert runtime._report_prompt_bytes == models.report_prompt_bytes
+        else:
+            assert runtime.report_call == models.report
+            assert runtime._report_prompt_bytes is None
         # Production baseline must not inherit private benchmark activation.
         assert not any((
             runtime._cooperative_lexical_enabled,

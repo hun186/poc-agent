@@ -7,6 +7,7 @@ import logging
 from pathlib import Path
 from threading import Lock
 
+from config.report_evidence import shared_deep_report_evidence
 from api.services.sraf_deep_startup_config import DeepStartupConfig, DeepAdaptiveStartup
 
 
@@ -166,14 +167,16 @@ def compose_deep_runtime(config: DeepStartupConfig, env: Mapping[str, str],
         options = bindings.runtime_options(models, policy)
     connection = build_deep_es_connection(env, project_root=project_root)
     try:
+        shared_evidence = shared_deep_report_evidence(env)
         runtime = AdaptiveJobRuntime(
             es_client_factory=connection.get_client,
             planner_call=models.plan,
             semantic_assessor=models.assess,
             check_owner_index=policy.check_owner_index,
             check_question_branches=policy.check_question_branches,
-            report_call=models.report,
+            report_call=models.report_with_capacity if shared_evidence else models.report,
             report_model_id=models.report_model,
+            _report_prompt_bytes=models.report_prompt_bytes if shared_evidence else None,
             **options,
         )
         return DeepRuntimeComposition(policy, runtime, connection)

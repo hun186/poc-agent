@@ -931,7 +931,7 @@ class ReportJobStore:
         finally:
             con.close()
 
-    def fail_adaptive_claim(self, claimed: ReportJob) -> bool:
+    def fail_adaptive_claim(self, claimed: ReportJob, *, report_capacity: bool = False) -> bool:
         """Only fail the exact live claim, never overwrite a terminal result."""
         if type(claimed) is not ReportJob or ADAPTIVE_JOB_OPTION not in claimed.options:
             return False
@@ -944,10 +944,11 @@ class ReportJobStore:
             changed = con.execute(
                 "UPDATE report_jobs SET status='failed',phase='failed',"
                 "error_type='AdaptiveJobExecutionError',error_message='Deep report execution failed',"
-                "failure_category='execution_error',finished_at=?,phase_updated_at=?,updated_at=? "
+                "failure_category=?,finished_at=?,phase_updated_at=?,updated_at=? "
                 "WHERE job_id=? AND status='running' AND phase='agent_execution' "
                 "AND turn_id IS NULL AND docx_basename IS NULL",
-                (now, now, now, claimed.job_id),
+                ("report_capacity" if report_capacity is True else "execution_error",
+                 now, now, now, claimed.job_id),
             ).rowcount
             return changed == 1
 

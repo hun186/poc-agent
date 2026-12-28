@@ -308,6 +308,12 @@ def safe_evidence_usage(raw: Any) -> dict[str, Any]:
         execution = safe_retrieval_execution(raw.get("retrieval_execution"), nround, nums)
         if execution:
             clean["retrieval_execution"] = execution
+        capacity = raw.get("deep_report_capacity")
+        if isinstance(capacity, dict):
+            count, budget = capacity.get("count_omitted"), capacity.get("budget_omitted")
+            if (type(count) is int and 0 <= count <= nums["incoming"] - nums["picked"]
+                    and type(budget) is int and budget == nums["compressed"] - nums["llm_input"]):
+                clean["deep_report_capacity"] = {"count_omitted": count, "budget_omitted": budget}
     citation = safe_citation_label_audit(raw.get("citation_labels"))
     if citation:
         clean["citation_labels"] = citation
@@ -338,11 +344,15 @@ def evidence_usage_rows(raw: Any) -> list[tuple[str, str]]:
         ("報告 LLM 實際輸入", f"{u['llm_input']} 段／已識別來源 {kept} 篇"),
         ("已識別來源保留率", coverage),
         ("階段減少數",
-         f"選取未納入 {u['incoming']-u['picked']} 段；壓縮減少 {u['picked']-u['compressed']} 段；欄位選擇減少 {u['compressed']-u['llm_input']} 段"),
+         f"選取未納入 {u['incoming']-u['picked']} 段；壓縮減少 {u['picked']-u['compressed']} 段；送入前縮減 {u['compressed']-u['llm_input']} 段"),
         ("LLM Evidence 合計上限", f"{u['max_for_llm']} 段（非單篇上限）"),
         ("Prompt 長度", f"{u['prompt_chars']} 字元（非 Token 數）"),
         ("計數限制", "僅統計已取得、具有文件 ID 的來源；不代表議題覆蓋或檢索完整性"),
     ]
+    capacity = u.get("deep_report_capacity")
+    if capacity:
+        lines.append(("多輪深度報告未納入的證據",
+                      f"設定段數上限 {capacity['count_omitted']} 段／輸入與內容預算 {capacity['budget_omitted']} 段"))
     generation = u.get("generation")
     if generation:
         tokens = generation["requested_output_tokens"]

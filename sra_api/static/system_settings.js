@@ -4,7 +4,7 @@
   const session = window.SrafSession;
   const endpoint = '/v1/system-settings';
   const evidenceEndpoint = endpoint + '/report-evidence';
-  const labels = {ordinary:'一般報告選取', restricted:'受限分析選取', frontend:'介面保留片段'};
+  const labels = {ordinary:'一般報告上限', deep:'多輪深度報告配置目標', restricted:'A9 離線重播上限', frontend:'介面保留片段'};
   const arcStatus = {disabled:'停用', eligible_for_observation:'可進入觀察',
     configuration_blocked:'配置不符', requires_runtime_scope:'須符合執行條件'};
   let settings = [];
@@ -37,7 +37,7 @@
     $(id).replaceChildren();
     for (const [key, label] of Object.entries(labels)) {
       const item = element('div', '');
-      item.append(element('span', label), element('strong', data[key] === null ? '無法判定' : data[key] + ' 段'));
+      item.append(element('span', label), element('strong', Number.isInteger(data[key]) ? data[key] + ' 段' : '無法判定'));
       $(id).append(item);
     }
   }
@@ -199,7 +199,7 @@
       const changes = Object.entries(plan.changes);
       const notes = [changes.length ? '試算完成。' : '預覽值與目前設定相同。'];
       if (plan.frontend_raised) notes.push('介面保留上限會提高至一般報告上限。');
-      if (plan.restricted_capped) notes.push('受限分析仍套用原有上限。');
+      if (plan.restricted_capped) notes.push('A9 離線重播仍最多選取 120 段。');
       if (plan.overridden.length) notes.push('部分欄位仍由啟動環境優先決定。');
       $('evidence-feedback').textContent = notes.join(' ');
       $('evidence-snippet').textContent = changes.map(([name, change]) => name + '=' + change.to).join('\n');

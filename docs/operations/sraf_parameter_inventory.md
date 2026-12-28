@@ -51,7 +51,7 @@
 | --- | --- | --- |
 | `SRAF_EVIDENCE_SHARED_SOURCE_BUDGET`、`SRAF_EVIDENCE_VALID_FAIR_BUDGET` | 預設關閉，精確 `1` 啟用。公平候選分配依賴共享來源額度。 | `agent/es/evidence_core/builder.py` 每次擷取。唯讀指引。 |
 | `SRAF_EVIDENCE_RESCUE`、`SRAF_EVIDENCE_SOURCE_REFILL` | 預設關閉，精確 `1` 啟用。補來源需先通過低筆數補救前提。 | `builder.py`；`source_refill.py` 另有最多 3 文件、8 區塊、12 候選、內容總字元 32768 等常數，保留現有權限邊界。唯讀。 |
-| `REPORT_MAX_EVIDENCE_SNIPS` | 既有預設 120，報告層先選取再去重及壓縮，實際輸入可能更少。普通路徑未對正整數設定施加同一個 120 硬上限，受限分析取 `min(值, 120)` 且拒絕小於 1。 | `agent/report_agent.py` 每次生成讀取。操作頁允許 1–10000，部署的既有解析器與上限照舊。 |
+| `REPORT_MAX_EVIDENCE_SNIPS` | 既有預設 120。一般報告使用設定值。多輪深度報告預設與 A9 離線重播皆維持 `min(值, 120)`；多輪試行可用一般報告的設定值為目標。實際輸入可能更少。 | `agent/report_agent.py` 每次生成讀取。操作頁允許 1–10000，部署的既有解析器照舊。 |
 | `REPORT_MAX_EVIDENCE_SNIPS_FRONTEND` | 預設 150，生效值與同路徑的選取上限取較大值。調整它不會讓更多片段進入報告模型。 | 相同生成流程，影響 Evidence 回傳量。附錄使用既有引用來源及資料整備計數。可預覽與儲存。 |
 | `REPORT_EV_NOTE_CHAR_LIMIT`、`REPORT_EV_TITLE_CHAR_LIMIT`、`REPORT_EV_NOTE_TOTAL_BUDGET` | 程式預設皆 0；非正數在該層不裁切。總額度在單段裁切後計算，省略號仍可能增加字元，統計不等於 Token。 | 綜整前、本輪執行。操作頁允許 0–1000000，部署的既有解析器照舊。 |
 | `SRAF_REPORT_DIVERSE_EVIDENCE`、`REPORT_EV_FIELD_SELECTOR_MODE` | 多來源模式精確 `1`，預設保留強優先；欄位選取預設 `rules`，受限分支固定規則。 | `report_agent.py`、`evidence_pack.py`。始終依 `ref_no` 保留引用，正文合成前已完成去重和篩選。唯讀。 |
@@ -66,6 +66,7 @@
 | `REPORT_LLM_TIMEOUT`、`REPORT_TIMEOUT` | 正秒數，主要設定優先，舊名保留，兩者缺省 300 秒。 | 匯入時解析。普通報告不送 `num_predict`，由模型服務配置。超長才依已回報的停止原因提示。唯讀。 |
 | `SRAF_DEEP_REPORT_ENABLED`、`SRAF_DEEP_STARTUP_FAILURE_POLICY` | 深度路徑開關 0／1，預設 0；失敗政策 `fail_startup` 或 `ordinary_only`，預設前者。 | lifespan 選擇深度服務。啟用需 Grant、容量、ES、模型及獨立身份檢查。唯讀。 |
 | `SRAF_DEEP_NUM_CTX`、`SRAF_DEEP_{PLANNER,SEMANTIC,REPORT}_MODEL`、`SRAF_DEEP_CONTEXT_DISCOVERY` | 開啟深度時指定，本機傳輸接受 16384–262144，上下文發現另以 0／1 選用。報告的既有預測上限 8192，規劃與審核各有固定額度。 | `sraf_deep_startup_config.py`、`sraf_nround_local_models.py`；Worker 仍需有剩餘時間、上下文及有效授權。唯讀。 |
+| `SRAF_DEEP_REPORT_SHARED_EVIDENCE` | 預設關閉。精確 `1` 使已配置的本地多輪報告 Worker 以一般報告段數為目標。會先核對上下文、內容和輸出預留。 | `sraf_deep_runtime_composition.py` 啟動時讀取。GUI 唯讀，反映 API 的配置目標；實際送入量由報告紀錄提供。試行及回退見 [ARC 環境變數指南](sraf_arc_env.md#多輪報告共用證據容量試行872)。 |
 | `REPORT_JOBS_MAX_ACTIVE`、`REPORT_JOBS_SQLITE_BUSY_TIMEOUT_MS` | 一般 Job 排隊與執行中總額度 0–10000，0 表示不設定。SQLite 等鎖預設 5000 毫秒。 | 前者每次接受一般 Job 讀取；排隊回放優先。後者在 lifespan 讀取。控制硬限制與實際並行數分開。唯讀。 |
 | `REPORT_JOBS_DB_PATH`、`REPORT_JOBS_REPORTS_ROOT`、`SRAF_DEEP_MAX_ACTIVE_JOBS` | SQLite 與檔案位置、獨立深度接收額度；位置和 owner 內容不公開。 | lifespan 啟動時。同一 API 內普通 Report Worker 使用既有執行緒與 SQLite 原子領取。GUI 不遷移資料或修改佇列。 |
 | `SRA_BATCH_*` | 外部 Batch client 的輪詢、逾時、重試、輸出狀態及 service key，在 `batch_scheduler` 各自驗證。 | 與 Core 接收額度、Requirement Schedule Worker 分開。其程序環境不是此 API 實際值。唯讀指引。 |
