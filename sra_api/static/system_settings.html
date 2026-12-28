@@ -30,20 +30,28 @@
       <p class="hint">每次實際送入模型的段數可在該報告的資料整備紀錄中查看。</p>
       <details class="settings-details">
         <summary>預覽證據設定變更</summary>
-        <p class="hint">預覽只試算上限與受限模式的差異。部署設定由既有啟動環境管理。</p>
+        <p class="hint">儲存後保留現行程序的生效值，並提示哪些設定需要重新啟動。</p>
         <div id="evidence-fields" class="settings-fields"></div>
         <div class="actions">
           <button type="button" id="evidence-preview">預覽變更</button>
-          <button type="button" id="evidence-defaults" class="secondary">預覽用值恢復預設</button>
+          <button type="button" id="evidence-save">儲存設定</button>
+          <button type="button" id="evidence-defaults" class="secondary">恢復預設值</button>
+          <button type="button" id="evidence-reload" class="secondary">重新讀取</button>
         </div>
+        <p id="evidence-storage" class="hint"></p>
+        <p id="evidence-save-result" class="hint" role="status"></p>
         <div id="evidence-output" class="status-grid" hidden></div>
         <p id="evidence-feedback" class="hint" role="status"></p>
         <details id="evidence-deploy" class="settings-details" hidden>
-          <summary>查看部署設定寫法</summary>
-          <p class="hint">這裡只列出與目前設定不同的欄位。修改既有環境設定後重新啟動。若啟動程序已明確設定同名變數，該值優先。</p>
+          <summary>查看預計變更的欄位</summary>
+          <p class="hint">啟動程序若已設定同名變數，該值優先。</p>
           <pre id="evidence-snippet"></pre>
         </details>
       </details>
+    </section>
+    <section class="panel" aria-labelledby="process-title">
+      <h2 id="process-title">各程序生效值</h2>
+      <div id="evidence-processes"></div>
     </section>
     <section class="panel" aria-labelledby="catalog-title">
       <h2 id="catalog-title">查閱參數</h2>

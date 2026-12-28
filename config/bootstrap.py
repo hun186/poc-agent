@@ -6,6 +6,12 @@ from typing import List, Tuple
 from dotenv import dotenv_values
 
 _BOOTSTRAPPED = False
+_DOTENV_STARTUP = None
+
+
+def dotenv_startup() -> tuple[Path, dict[str, str]] | None:
+    """The exact local file used by this process and source labels, without values."""
+    return _DOTENV_STARTUP
 
 def _project_root_from_here() -> Path:
     # .../poc-agent/config/bootstrap.py -> 專案根目錄（poc-agent）
@@ -21,7 +27,7 @@ def bootstrap_env(
     只做一次：合併 env 檔並寫入 os.environ（不覆蓋已存在的 OS env）
     優先順序：OS env > .env.local > .env.{APP_ENV} > .env
     """
-    global _BOOTSTRAPPED
+    global _BOOTSTRAPPED, _DOTENV_STARTUP
     if _BOOTSTRAPPED and not force:
         return (os.getenv(env_key) or default_env).strip().lower(), []
 
@@ -40,10 +46,14 @@ def bootstrap_env(
     merged: dict[str, str] = {}
     loaded: List[str] = []
 
-    for f in files:
+    sources: dict[str, str] = {}
+    for f, source in zip(files, ("base", "profile", "local")):
         if f.exists():
-            merged.update({k: v for k, v in dotenv_values(f).items() if v is not None})
+            values = {k: v for k, v in dotenv_values(f).items() if v is not None}
+            merged.update(values)
+            sources.update(dict.fromkeys(values, source))
             loaded.append(str(f))
+    sources.update(dict.fromkeys(os.environ, "environment"))
 
     # 不覆蓋 OS env：正式環境用 Secret/環境變數注入優先
     for k, v in merged.items():
@@ -55,6 +65,7 @@ def bootstrap_env(
     if env_key not in os.environ and env:
         os.environ[env_key] = env
 
+    _DOTENV_STARTUP = (files[-1].absolute(), sources)
     _BOOTSTRAPPED = True
     print(f"config profile: {env} (selector only; not runtime mode)")
     print(f"config precedence: OS environment > .env.local > .env.{env} > .env")

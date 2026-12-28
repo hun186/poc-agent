@@ -183,6 +183,7 @@ cython_debug/
 /logs
 .env.dev
 .env.local
+.env.local.sraf-*
 .env.*.local
 /config/indexes.local.yaml
 /.sra_runtime/

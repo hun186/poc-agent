@@ -17,3 +17,5 @@
 .setting-row code,pre{overflow-wrap:anywhere}
 pre{white-space:pre-wrap;background:#eff4fb;padding:12px;border-radius:8px}
 #evidence-output{margin-top:12px}
+
+.settings-fields small.hint{display:block;font-weight:400;line-height:1.5}

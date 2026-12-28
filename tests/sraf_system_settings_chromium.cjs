@@ -38,6 +38,11 @@ async function main() {
     const requests = [];
     const errors = [];
     let authorized = true;
+    let rejectSave = false;
+    let revision = 'missing';
+    const stored = {};
+    const evidenceRows = settings.slice(0, 5);
+    const effective = Object.fromEntries(evidenceRows.map(row => [row.name,row.value]));
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/*', async route => {
       const request = route.request();
@@ -48,11 +53,29 @@ async function main() {
         requests.push(request.method());
         assert.equal(request.headers().authorization,'Bearer gui-fixture');
         if (!authorized) return route.fulfill({status:403,json:{}});
-        if (pathname === api) return route.fulfill({json:apiFixture});
+        if (pathname === api) {
+          const fields = Object.fromEntries(evidenceRows.map(row => [
+            row.name, {saved:stored[row.name] ?? null, saved_state:row.name in stored ? 'set' : 'unset',
+              source:'default', pending:row.name in stored && stored[row.name] !== row.value, overridden:false}
+          ]));
+          const consistency = Object.values(fields).some(value => value.pending) ? 'different' : 'matching';
+          return route.fulfill({json:{...apiFixture, report_evidence:{writable:true, revision, fields},
+            processes:[{name:'api', status:'ready', values:effective, consistency},
+              {name:'report_job', status:'ready', values:effective, consistency},
+              {name:'schedule', status:'disabled', values:null, consistency:'not_applicable'}]}});
+        }
+        if (request.method() === 'PUT') {
+          if (rejectSave) return route.fulfill({status:503,json:{}});
+          const payload = request.postDataJSON();
+          assert.equal(payload.revision,revision);
+          Object.assign(stored,payload.settings);
+          revision = 'a'.repeat(64);
+          return route.fulfill({json:{status:'saved'}});
+        }
         const changes = request.postDataJSON();
         assert.equal(changes.REPORT_MAX_EVIDENCE_SNIPS,500);
         return route.fulfill({json:{changes:{REPORT_MAX_EVIDENCE_SNIPS:{from:250,to:500}}, report_counts:{ordinary:500,restricted:120,frontend:500},
-          frontend_raised:true, restricted_capped:true}});
+          frontend_raised:true, restricted_capped:true, overridden:[]}});
       }
       if (pathname === '/system-settings' || pathname.startsWith('/static/')) {
         const name = pathname === '/system-settings' ? 'system_settings.html' : path.basename(pathname);
@@ -68,24 +91,39 @@ async function main() {
 
     await page.getByLabel('分類').selectOption('選用 SQL 功能');
     await page.getByText('外部要項來源與快照').waitFor();
-    assert.equal(await page.locator('.setting-row').count(),1);
+    assert.equal(await page.locator('#settings-rows .setting-row').count(),1);
     await page.getByLabel('分類').selectOption('');
     await page.getByLabel('搜尋設定').fill('逾時');
-    assert.equal(await page.locator('.setting-row').count(),1);
+    assert.equal(await page.locator('#settings-rows .setting-row').count(),1);
 
     await page.getByText('預覽證據設定變更').click();
     const cap = page.getByLabel('選入報告模型的片段上限', {exact:true});
     await cap.fill('500');
     await page.getByRole('button',{name:'預覽變更'}).click();
     await page.locator('#evidence-output').getByText('500 段').first().waitFor();
-    await page.getByText('查看部署設定寫法').click();
+    await page.getByText('查看預計變更的欄位').click();
     await page.locator('#evidence-snippet').getByText('REPORT_MAX_EVIDENCE_SNIPS=500',{exact:true}).waitFor();
     await page.locator('.settings-evidence').screenshot({path:path.join(output,'869-evidence-preview.png')});
-    await page.getByRole('button',{name:'預覽用值恢復預設'}).click();
+    await page.getByRole('button',{name:'儲存設定'}).click();
+    await page.getByText('已儲存。待重新啟動或受啟動環境覆蓋的欄位已標示。').waitFor();
+    assert.equal(stored.REPORT_MAX_EVIDENCE_SNIPS,500);
+    await page.locator('#evidence-fields').getByText(/生效 250 · 保存 500 · 預設 120/).waitFor();
+    await page.locator('.settings-evidence').screenshot({path:path.join(output,'869-saved-pending.png')});
+    await page.getByRole('button',{name:'重新讀取'}).click();
+    await page.locator('#evidence-fields').getByText(/生效 250 · 保存 500 · 預設 120/).waitFor();
+    await page.getByRole('button',{name:'恢復預設值'}).click();
     assert.equal(await cap.inputValue(),'120');
     assert.equal(await page.locator('#evidence-output').isHidden(),true);
     await page.locator('#current-counts').getByText('250 段').first().waitFor();
-    assert.deepEqual(requests,['GET','POST']);
+    rejectSave = true;
+    await page.getByRole('button',{name:'儲存設定'}).click();
+    await page.getByText('無法確認儲存結果。請重新讀取設定。').waitFor();
+    assert.equal(stored.REPORT_MAX_EVIDENCE_SNIPS,500);
+    rejectSave = false;
+    await page.getByRole('button',{name:'儲存設定'}).click();
+    await page.locator('#evidence-fields').getByText(/生效 250 · 保存 120 · 預設 120/).waitFor();
+    assert.equal(stored.REPORT_MAX_EVIDENCE_SNIPS,120);
+    assert.deepEqual(requests,['GET','POST','PUT','GET','GET','PUT','PUT','GET']);
     assert.equal(await page.getByRole('link',{name:'管理我的報告撰寫偏好'}).getAttribute('href'),
       '/report-jobs#writing-profile');
 
