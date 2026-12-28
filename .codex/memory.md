@@ -78,9 +78,7 @@
 
 ## Archived History (2026-12-15)
 
-- Earlier exact snapshots and gate receipts remain available through the memory archive.
 
-- Exact pre-compaction decisions: `.codex/archive/decisions.md-20261215-pr822-pre-compaction.md` at archive commit `8f9acf6d9e5063ec85665ff661130efa9b6cc296`, blob `59b5822a5d564180a63bd68052a52cb90ab97322`; decoded text and Git blob equality independently verified before rewrite. Earlier archive links and full receipts remain inside this exact archive.
 
 - Previous archive chain includes 9e971d52f40ce267608ac594b4e01bd527daedf4, 21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7 and #803/#808/#809 archives; exact complete paths and receipts retained in snapshots above.
 
@@ -128,7 +126,6 @@
 - Baseline main `13cd89bfbacf4af12926271bd90382247184ca81` includes #854 and #855. The wizard resumes the actual source, Set, snapshot and schedule, and uses separate create, save, approve and enable confirmations. It re-reads persisted configuration and shows current active and draft versions with a text-only composition preview. Source/snapshot drift, stale version and duplicate name checks fail closed.
 - The same-host SQL refresh predicate remains part of reviewed schema 1 enablement. Schema 2 remains draft-only because current managed launch records and leases cannot disqualify old or external control DB/Job access or unsafe rollback. Concrete minimum deployment/restart/rollback conditions are documented. #614 HOLD and separate SQL/ES/H100/DOCX operator acceptance still apply.
 - Reproduced the expired-only Product test failure without deselection. Its fixture profile omitted expires_at, so the submitted expiry was ignored during normalization. Mapping the optional field restores the existing expiry rejection test and meaningful original-request-time coverage. Local expanded regression passed 627 cases. The six Product CI pytest commands passed 667 cases (135 + 75 + 172 + 189 + 76 + 20). Real Chromium passed with an offline API fixture and produced nine screenshots. CI and independent review are tracked on the candidate PR's exact HEAD.
-- Archive-first #856 compaction preserved exact main bytes of active architecture, API contract, known issues and backlog in the corresponding `.codex/archive/*.md-20261218-015600.md` files before shortening duplicate or historical detail. Verified readback against main and kept the #852 and #853 records.
 
 ## #858 SQL Demo v2 and recurring deadline safety
 
@@ -170,3 +167,6 @@ The archive-first pass preserved memory, architecture, API, known issues and bac
 - #869 adds a read-only settings view and dry-run evidence limits; personal preferences use the existing editor. See `docs/operations/sraf_parameter_inventory.md`. #849 fixed-evidence regeneration and live comparison remain pending. #614 HOLD and #853/#856 fences remain.
 - Archive-first compaction verified exact main copies of memory and backlog in `.codex/archive/*-20261227-190358.md`.
 - Local #869 regression passed 525 tests (one root-only skip). Actual SQL-free startup, OS-env precedence and both Chromium settings flows passed.
+- Owner-authorized #870 HEAD `4562f546656df42c6fa6d89f89c6fb65946b0e42` passed 15 Hosted jobs, Secret Scan, formal review and zero unresolved threads. Main `c68deb893fc0145cf976487d8505512f523c1819` has the approved tree.
+- #869 stage 2 stores five evidence limits in the existing dotenv layer. Startup precedence and the restricted 120 cap stay in force. Per-process view separates shared Report Worker settings from unmanaged peers. Keep on-prem acceptance, #849 regeneration, #614 HOLD and #853/#856 fences.
+- Prior active memory archived as `.codex/archive/memory.md-20261228-stage2.md`, byte-checked against main.

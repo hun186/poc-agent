@@ -6,7 +6,7 @@ from typing import Annotated, Callable
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from agent.arc_config_doctor import configuration_report
 from agent.es import date_refill, query_terms
@@ -16,6 +16,10 @@ from agent.tools_es.common import normalize_size
 from api.routers.editor_dependencies import require_superuser, static_path
 from api.routers.report_jobs import _max_active_jobs
 from api.services.sessions import SESSION_MAX_TURNS
+from api.services.auth_support import AuthUser
+from api.services.report_evidence_settings import evidence_processes, evidence_settings_state
+from config.bootstrap import report_evidence_startup
+from config.report_evidence_file import EvidenceFileConflict, EvidenceFileUnavailable, save_evidence_file
 from config.report_evidence import (
     REPORT_EVIDENCE_DEFAULTS, RESTRICTED_REPORT_EVIDENCE_LIMIT, report_evidence_limit,
 )
@@ -159,11 +163,13 @@ def system_settings_page() -> FileResponse:
     })
 
 
-@router.get("/v1/system-settings", dependencies=[Depends(require_superuser)])
-def system_settings(request: Request, response: Response):
+@router.get("/v1/system-settings")
+def system_settings(request: Request, response: Response, user: AuthUser = Depends(require_superuser)):
     response.headers.update(PRIVATE_HEADERS)
     rows = _report_rows()
-    counts = _report_counts({row["name"]: row["value"] for row in rows})
+    current = {row["name"]: row["value"] for row in rows}
+    counts = _report_counts(current)
+    evidence = evidence_settings_state(current, allow_edit=not user.mock_preview)
     rows.extend(_row(s.category, s.name, s.label, s.default, lambda: s.reader(request),
                      s.purpose, s.limits, s.timing, s.consumer) for s in SETTINGS)
     arc = configuration_report()
@@ -171,6 +177,8 @@ def system_settings(request: Request, response: Response):
                      "觀察模式仍受各搜尋路徑的證據、預算與授權條件限制。",
                      "off、shadow；未設定沿用各開關", "呼叫路徑判定。" + RESTART, "agent/arc_mode.py"))
     return {"settings": rows, "report_counts": counts, "source_order": API_SETTINGS_LOAD,
+            "report_evidence": evidence,
+            "processes": evidence_processes(request.app.state, current, evidence["consistency"]),
             "arc": {"status": arc["status"], "features": arc["features"],
                     "group_frequency_budget": arc["group_frequency_budget"]}}
 
@@ -182,21 +190,69 @@ TextCap = Annotated[int, Field(strict=True, ge=0, le=1_000_000)]
 class EvidencePlan(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    REPORT_MAX_EVIDENCE_SNIPS: RowCount
-    REPORT_MAX_EVIDENCE_SNIPS_FRONTEND: RowCount
-    REPORT_EV_NOTE_CHAR_LIMIT: TextCap
-    REPORT_EV_TITLE_CHAR_LIMIT: TextCap
-    REPORT_EV_NOTE_TOTAL_BUDGET: TextCap
+    REPORT_MAX_EVIDENCE_SNIPS: RowCount | None = None
+    REPORT_MAX_EVIDENCE_SNIPS_FRONTEND: RowCount | None = None
+    REPORT_EV_NOTE_CHAR_LIMIT: TextCap | None = None
+    REPORT_EV_TITLE_CHAR_LIMIT: TextCap | None = None
+    REPORT_EV_NOTE_TOTAL_BUDGET: TextCap | None = None
+
+    @model_validator(mode="after")
+    def require_integer_for_each_submitted_key(self):
+        if any(getattr(self, name) is None for name in self.model_fields_set):
+            raise ValueError("report_evidence_value_required")
+        return self
+
+
+class EvidenceWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    revision: str = Field(pattern=r"^(missing|[a-f0-9]{64})$")
+    settings: EvidencePlan
 
 
 @router.post("/v1/system-settings/report-evidence/preview", dependencies=[Depends(require_superuser)])
 def evidence_preview(plan: EvidencePlan, response: Response):
     response.headers.update(PRIVATE_HEADERS)
-    values = plan.model_dump()
-    counts = _report_counts(values)
+    updates = plan.model_dump(exclude_unset=True)
     current = {row["name"]: row["value"] for row in _report_rows()}
-    changes = {name: {"from": current[name], "to": value}
-               for name, value in values.items() if current[name] != value}
-    return {"report_counts": counts, "changes": changes,
-            "frontend_raised": counts["frontend"] > plan.REPORT_MAX_EVIDENCE_SNIPS_FRONTEND,
-            "restricted_capped": counts["restricted"] < counts["ordinary"]}
+    state = evidence_settings_state(current, allow_edit=False)
+    baseline = {name: current[name] if row["saved_state"] == "unset" else row["saved"]
+                for name, row in state["fields"].items()}
+    if state["revision"] is None:
+        baseline = current
+    proposed = baseline | updates
+    effective_after_restart = {
+        name: current[name] if row["source"] == "environment" else proposed[name]
+        for name, row in state["fields"].items()
+    }
+    counts = _report_counts(effective_after_restart)
+    return {
+        "report_counts": counts,
+        "changes": {name: {"from": baseline[name], "to": value} for name, value in updates.items()
+                    if baseline[name] != value},
+        "overridden": [name for name in updates if state["fields"][name]["source"] == "environment"],
+        "frontend_raised": counts["frontend"] is not None
+        and counts["frontend"] > effective_after_restart["REPORT_MAX_EVIDENCE_SNIPS_FRONTEND"],
+        "restricted_capped": counts["restricted"] is not None and counts["restricted"] < counts["ordinary"],
+    }
+
+
+@router.put("/v1/system-settings/report-evidence")
+def save_report_evidence(payload: EvidenceWrite, response: Response,
+                         user: AuthUser = Depends(require_superuser)):
+    response.headers.update(PRIVATE_HEADERS)
+    if user.mock_preview:
+        raise HTTPException(403, detail="settings_preview_account_read_only")
+    startup = report_evidence_startup()
+    updates = payload.settings.model_dump(exclude_unset=True)
+    if not updates:
+        raise HTTPException(422, detail="report_evidence_values_required")
+    if startup is None:
+        raise HTTPException(503, detail="report_evidence_file_unavailable")
+    try:
+        save_evidence_file(startup[0], updates, payload.revision)
+    except EvidenceFileConflict as exc:
+        raise HTTPException(409, detail="report_evidence_file_changed") from exc
+    except (OSError, EvidenceFileUnavailable) as exc:
+        raise HTTPException(503, detail="report_evidence_save_unverified") from exc
+    return {"status": "saved"}

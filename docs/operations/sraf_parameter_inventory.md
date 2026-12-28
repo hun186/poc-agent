@@ -1,6 +1,6 @@
 # SRAF 參數盤點與操作契約（#869）
 
-在「系統管理 → 系統設定」查閱目前 API 程序的安全配置摘要。系統設定使用既有 `superuser` 權限。報告偏好連到現有帳號介面，可儲存、恢復預設或在建立報告時單次覆寫。部署值的預覽、恢復預覽欄位及環境設定寫法都不修改程序或檔案。
+在「系統管理 → 系統設定」查閱目前 API 程序的安全配置摘要。系統設定使用既有 `superuser` 權限。報告偏好連到現有帳號介面，可儲存、恢復預設或在建立報告時單次覆寫。第二階段開放五項報告 Evidence 設定保存到既有 `.env.local`，其餘部署值保留查閱。預覽與填入程式預設都只更動畫面，使用「儲存設定」才寫入。
 
 [參數原始碼索引](sraf_parameter_source_index.md)附每個固定鍵的實際讀取點、各讀取點的程式預設，以及範例中還沒有直接讀取證據的鍵。此頁補充重要參數的中文用途、單位、合法值及依賴，也記錄硬上限、動態鍵和非環境設定。清冊生成只讀原始碼，不讀部署環境、憑證或正式服務。
 
@@ -51,9 +51,9 @@
 | --- | --- | --- |
 | `SRAF_EVIDENCE_SHARED_SOURCE_BUDGET`、`SRAF_EVIDENCE_VALID_FAIR_BUDGET` | 預設關閉，精確 `1` 啟用。公平候選分配依賴共享來源額度。 | `agent/es/evidence_core/builder.py` 每次擷取。唯讀指引。 |
 | `SRAF_EVIDENCE_RESCUE`、`SRAF_EVIDENCE_SOURCE_REFILL` | 預設關閉，精確 `1` 啟用。補來源需先通過低筆數補救前提。 | `builder.py`；`source_refill.py` 另有最多 3 文件、8 區塊、12 候選、內容總字元 32768 等常數，保留現有權限邊界。唯讀。 |
-| `REPORT_MAX_EVIDENCE_SNIPS` | 既有預設 120，報告層先選取再去重及壓縮，實際輸入可能更少。普通路徑未對正整數設定施加同一個 120 硬上限，受限分析取 `min(值, 120)` 且拒絕小於 1。 | `agent/report_agent.py` 每次生成讀取。預覽只允許 1–10000，這是預覽輸入驗證，非生產新上限。 |
-| `REPORT_MAX_EVIDENCE_SNIPS_FRONTEND` | 預設 150，生效值與同路徑的選取上限取較大值。調整它不會讓更多片段進入報告模型。 | 相同生成流程，影響 Evidence 回傳量。附錄使用既有引用來源及資料整備計數。唯讀與預覽。 |
-| `REPORT_EV_NOTE_CHAR_LIMIT`、`REPORT_EV_TITLE_CHAR_LIMIT`、`REPORT_EV_NOTE_TOTAL_BUDGET` | 程式預設皆 0；非正數在該層不裁切。總額度在單段裁切後計算，省略號仍可能增加字元，統計不等於 Token。 | 綜整前、本輪執行。預覽只允許 0–1000000，未修改既有 parser。 |
+| `REPORT_MAX_EVIDENCE_SNIPS` | 既有預設 120，報告層先選取再去重及壓縮，實際輸入可能更少。普通路徑未對正整數設定施加同一個 120 硬上限，受限分析取 `min(值, 120)` 且拒絕小於 1。 | `agent/report_agent.py` 每次生成讀取。操作頁允許 1–10000，部署的既有解析器與上限照舊。 |
+| `REPORT_MAX_EVIDENCE_SNIPS_FRONTEND` | 預設 150，生效值與同路徑的選取上限取較大值。調整它不會讓更多片段進入報告模型。 | 相同生成流程，影響 Evidence 回傳量。附錄使用既有引用來源及資料整備計數。可預覽與儲存。 |
+| `REPORT_EV_NOTE_CHAR_LIMIT`、`REPORT_EV_TITLE_CHAR_LIMIT`、`REPORT_EV_NOTE_TOTAL_BUDGET` | 程式預設皆 0；非正數在該層不裁切。總額度在單段裁切後計算，省略號仍可能增加字元，統計不等於 Token。 | 綜整前、本輪執行。操作頁允許 0–1000000，部署的既有解析器照舊。 |
 | `SRAF_REPORT_DIVERSE_EVIDENCE`、`REPORT_EV_FIELD_SELECTOR_MODE` | 多來源模式精確 `1`，預設保留強優先；欄位選取預設 `rules`，受限分支固定規則。 | `report_agent.py`、`evidence_pack.py`。始終依 `ref_no` 保留引用，正文合成前已完成去重和篩選。唯讀。 |
 | `SRAF_REPORT_EVIDENCE_REVIEW`、`SRAF_REPORT_REVIEW_BATCH_ITEMS`、`SRAF_REPORT_REVIEW_BATCH_CHARS`、`SRAF_REPORT_REVIEW_MAX_CALLS` | 預設 `off`，獨立覆核有 `shadow/on`；每批 1–125 段、2000–24000 字元，1–4 次；預設取各自上限。 | 綜整前，覆核有額外總時間及失敗回退，受限合成關閉一般覆核。唯讀。 |
 | Evidence 流程 | ES 結果 → Evidence Builder 擷取 → 來源與時間條件 → 選取上限 → 去重/壓縮 → 字元、欄位與覆核 → LLM `ev` → 正文、引用及附錄。 | `evidence_usage.llm_input` 才是實際送入模型的筆數。#868 的固定 500 段測試清除了 `REPORT_MAX_EVIDENCE_SNIPS`，因而採用 120 的既有預設。 |
@@ -86,12 +86,22 @@
 
 ## 後續與實機驗收
 
-- 源碼索引中的動態服務設定、少用旗標、離線與相容模組，仍需逐項確認實際部署入口、服務優先序與 Worker 快取時機後，才擴充 GUI 的生效值。個人偏好以外的寫入需有現成可驗證的儲存及跨程序讀取契約。
+- 源碼索引中的動態服務設定、少用旗標、離線與相容模組，仍需逐項確認實際部署入口、服務優先序與 Worker 快取時機後，才擴充 GUI 的生效值。其餘參數的寫入需有現成可驗證的儲存及跨程序讀取契約。
 - 實機補驗只讀：在目前環境配置下比對 GUI 與程序配置，然後用一份核准的普通報告比對實際 Evidence 計數；部署變更另走既有程序。維持 SQL 功能的原驗收權限。
 - #849 固定證據重生成與同一模型的報告品質比較另案追蹤。
 
 ## 查閱與預覽 API
 
 - `GET /v1/system-settings` 沿用 SRAF 帳號 `superuser`，回傳安全欄位 `settings`、`report_counts`、`source_order` 及 ARC 配置摘要。`report_counts` 只表示上限；`value: null` 代表此列無可靠數值。回應使用 `no-store`。
-- `POST /v1/system-settings/report-evidence/preview` 接受五個表列的報告 Evidence 欄位。嚴格整數，額外鍵回 422。低於普通報告上限的前端值保留原值並回傳提升後的上限。受限模式仍套用既有 120 上限。`changes` 只列目前配置與目標不同的欄位。這個 POST 與 GET 都不寫入環境檔、程序環境或資料庫。
+- `POST /v1/system-settings/report-evidence/preview` 接受五個表列的報告 Evidence 欄位，可只提供本次變更。嚴格整數，額外鍵回 422。啟動環境會覆蓋預覽；前端設定低於普通報告上限時，回傳提高後的預計上限。受限模式仍套用既有 120 上限。`changes` 只列目前配置與目標不同的欄位。這個 POST 與 GET 都不寫入環境檔、程序環境或資料庫。
 - 同名參數在不同程序的生效值需依各自啟動時的設定核對。程序快照、Field Selector 及後端 Token 不是這個上限試算的量測項目。
+
+## #869 第二階段的保存與程序狀態
+
+- `GET /v1/system-settings` 的 `report_evidence` 提供保存能力、修訂代號和各欄位的保存值、啟動來源、覆蓋與待重啟狀態。`processes` 提供各程序的觀測狀態、可驗證的值與一致性。程式預設和目前讀取值仍在原設定目錄。
+- `PUT /v1/system-settings/report-evidence` 需要現有 `superuser` 和正確的 `revision`，`settings` 只能包含本次要寫入的五項整數設定。衝突回 409，輸入錯誤回 422，檔案不可用或無法確認寫入回 503。模擬帳號只可查閱。GUI 可重新讀取、預覽、儲存或先填入程式預設，再儲存。恢復預設會明確保存程式值，仍遵守啟動環境優先。
+- 只操作該 API 實際 bootstrap 所使用的 `.env.local`。Linux 以同目錄鎖、修訂比對、暫存檔同步、原子替換及讀回驗證保存。程式只維護檔尾的報告設定區段，會保留前方原始內容、註解、設定與權限模式。原設定若透過較早的 dotenv 欄位插值，亦保留其原本解析結果。部署腳本無須加入額外設定層。
+- 無法安全核對的檔案維持唯讀。包括符號連結、其他帳號持有或多重硬連結、格式破損的檔案，以及在管理區段之後另行附加內容的情況。不回傳原始檔案、路徑或任意設定字串。Windows 支援查閱，保存目前使用 Linux/POSIX 鎖與替換語意。外部編輯器不共用寫入鎖，保存前比對檔案版本，衝突時先重新讀取。
+- 現行環境來源由啟動當下記錄。相同程序的生效值和已保存值可判定待重啟、同值、被啟動環境覆蓋或未確認。畫面上的重啟預覽以相同的啟動環境為前提。未能判定的插值不冒充有效數字。保存只影響後續由該檔案啟動的程序。
+- API 內的 Report Job Worker 是同程序執行緒，運作中才顯示可驗證的共用輸入值。執行中的 Job 和已固定的資源限制照舊。
+- Schedule Worker 與 Handoff Worker 分別啟動，使用自己的程序環境與控制資料設定，這五項在接手報告的 API／Report Job Worker 才使用。管理頁沿用同次啟動的派工狀態檢查。獨立部署、其他 API、CLI 或 Batch 對端的有效值留待該程序確認。SQL 關閉時功能與頁面正常可用。

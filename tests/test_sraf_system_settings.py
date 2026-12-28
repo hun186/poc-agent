@@ -10,6 +10,7 @@ import pytest
 from agent import report_agent
 from api.routers import system_settings
 from api.routers.editor_dependencies import current_user
+from config import bootstrap, report_evidence_file
 from config.report_evidence import REPORT_EVIDENCE_DEFAULTS
 from tests.test_sraf_report_writing import _events
 from tests.test_sraf_report_evidence_trace import _stub_report
@@ -21,7 +22,10 @@ def anyio_backend():
 
 
 @pytest.fixture
-def app():
+def app(tmp_path, monkeypatch):
+    monkeypatch.setattr(bootstrap, "_REPORT_EVIDENCE_STARTUP", (
+        tmp_path / ".env.local", dict.fromkeys(REPORT_EVIDENCE_DEFAULTS, "default"),
+    ))
     value = FastAPI()
     value.include_router(system_settings.router)
     return value
@@ -41,11 +45,11 @@ async def test_catalog_is_bounded_and_role_gated(app, monkeypatch, tmp_path):
                                  base_url="http://fixture.test") as client:
         path = "/v1/system-settings"
         assert (await client.get(path)).status_code == 401
-        app.dependency_overrides[current_user] = lambda: SimpleNamespace(username="reader", role="data_reader")
+        app.dependency_overrides[current_user] = lambda: SimpleNamespace(username="reader", role="data_reader", mock_preview=False)
         assert (await client.get(path)).status_code == 403
         assert (await client.post(path + "/report-evidence/preview",
                                   json=REPORT_EVIDENCE_DEFAULTS)).status_code == 403
-        app.dependency_overrides[current_user] = lambda: SimpleNamespace(username="ops", role="superuser")
+        app.dependency_overrides[current_user] = lambda: SimpleNamespace(username="ops", role="superuser", mock_preview=False)
         reply = await client.get(path)
         assert reply.status_code == 200
         assert reply.headers["cache-control"] == "no-store"
@@ -80,15 +84,21 @@ async def test_catalog_is_bounded_and_role_gated(app, monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("configured", [120, 250, 500])
-def test_fixed_500_reaches_ordinary_cap_and_keeps_restricted_cap(monkeypatch, configured):
+def test_fixed_500_reaches_ordinary_cap_and_keeps_restricted_cap(monkeypatch, configured, tmp_path):
     for key in REPORT_EVIDENCE_DEFAULTS:
         monkeypatch.delenv(key, raising=False)
-    monkeypatch.setenv("REPORT_MAX_EVIDENCE_SNIPS", str(configured))
-    monkeypatch.setenv("REPORT_MAX_EVIDENCE_SNIPS_FRONTEND", "10")
     monkeypatch.setenv("SRAF_REPORT_EVIDENCE_REVIEW", "off")
-    monkeypatch.setenv("REPORT_EV_NOTE_CHAR_LIMIT", "32")
-    monkeypatch.setenv("REPORT_EV_TITLE_CHAR_LIMIT", "2")
-    monkeypatch.setenv("REPORT_EV_NOTE_TOTAL_BUDGET", "30000")
+    monkeypatch.setattr(bootstrap, "_BOOTSTRAPPED", False)
+    monkeypatch.setattr(bootstrap, "_REPORT_EVIDENCE_STARTUP", None)
+    monkeypatch.setenv("APP_ENV", "fixture")
+    report_evidence_file.save_evidence_file(tmp_path / ".env.local", {
+        "REPORT_MAX_EVIDENCE_SNIPS": configured,
+        "REPORT_MAX_EVIDENCE_SNIPS_FRONTEND": 10,
+        "REPORT_EV_NOTE_CHAR_LIMIT": 32,
+        "REPORT_EV_TITLE_CHAR_LIMIT": 2,
+        "REPORT_EV_NOTE_TOTAL_BUDGET": 30000,
+    }, "missing")
+    bootstrap.bootstrap_env(project_root=tmp_path)
     rows = _events()
     report, prompts = _stub_report(monkeypatch, rows.copy())
     output = report.ask_with_report("固定演練資料")
@@ -130,6 +140,7 @@ def test_existing_environment_precedence_is_unchanged(tmp_path, monkeypatch):
     monkeypatch.setenv("APP_ENV", "fixture")
     monkeypatch.setenv(name, "500")
     monkeypatch.setattr(bootstrap, "_BOOTSTRAPPED", False)
+    monkeypatch.setattr(bootstrap, "_REPORT_EVIDENCE_STARTUP", None)
     for suffix, value in (("", 120), (".fixture", 150), (".local", 250)):
         (tmp_path / (".env" + suffix)).write_text(f"{name}={value}\n")
     bootstrap.bootstrap_env(project_root=tmp_path)
@@ -140,3 +151,110 @@ def test_existing_environment_precedence_is_unchanged(tmp_path, monkeypatch):
     (tmp_path / ".env.local").write_text(f"{name}=999\n")
     bootstrap.bootstrap_env(project_root=tmp_path)
     assert report_evidence_limit(name) == 250
+
+
+@pytest.mark.anyio
+async def test_save_tracks_overlay_restart_and_process_boundaries(app, monkeypatch, tmp_path):
+    config = tmp_path / ".env.local"
+    original = b"# keep CRLF\r\nOTHER_SETTING='unrelated-value'\r\nREPORT_MAX_EVIDENCE_SNIPS=120\r\n"
+    config.write_bytes(original)
+    config.chmod(0o640)
+    ordinary = "REPORT_MAX_EVIDENCE_SNIPS"
+    frontend = "REPORT_MAX_EVIDENCE_SNIPS_FRONTEND"
+    for name in REPORT_EVIDENCE_DEFAULTS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv(ordinary, "250")
+    monkeypatch.setenv(frontend, "175")
+    sources = {**dict.fromkeys(REPORT_EVIDENCE_DEFAULTS, "default"),
+               ordinary: "local", frontend: "environment"}
+    monkeypatch.setattr(bootstrap, "_REPORT_EVIDENCE_STARTUP", (config, sources))
+    app.dependency_overrides[current_user] = lambda: SimpleNamespace(username="admin", role="superuser",
+                                                                     mock_preview=False)
+    app.state.report_job_worker = SimpleNamespace(thread=SimpleNamespace(is_alive=lambda: True))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://fixture.test") as client:
+        path = "/v1/system-settings"
+        saved_path = path + "/report-evidence"
+        response = await client.get(path)
+        assert "unrelated-value" not in response.text
+        initial = response.json()["report_evidence"]
+        draft = {"revision":initial["revision"], "settings":{ordinary:500, frontend:150}}
+        preview = await client.post(saved_path + "/preview", json=draft["settings"])
+        assert preview.json()["overridden"] == [frontend]
+        assert preview.json()["report_counts"] == {"ordinary":500, "restricted":120, "frontend":500}
+        assert config.read_bytes() == original
+
+        app.dependency_overrides[current_user] = lambda: SimpleNamespace(username="mock", role="superuser",
+                                                                         mock_preview=True)
+        assert (await client.put(saved_path, json=draft)).status_code == 403
+        app.dependency_overrides[current_user] = lambda: SimpleNamespace(username="admin", role="superuser",
+                                                                         mock_preview=False)
+        assert (await client.put(saved_path, json={**draft, "settings":{"MODEL_BASE_URL":"bad"}})).status_code == 422
+        assert (await client.put(saved_path, json={**draft, "settings":{ordinary:True}})).status_code == 422
+        assert (await client.put(saved_path, json=draft)).json() == {"status":"saved"}
+        assert (config.stat().st_mode & 0o777) == 0o640
+        assert config.read_bytes().startswith(original)
+        data = (await client.get(path)).json()
+        state = data["report_evidence"]
+        assert state["fields"][ordinary] == {
+            "saved":500, "saved_state":"set", "source":"local", "overridden":False, "pending":True}
+        assert state["fields"][frontend] == {
+            "saved":150, "saved_state":"set", "source":"environment", "overridden":True, "pending":False}
+        assert data["report_counts"]["ordinary"] == 250
+        processes = {row["name"]:row for row in data["processes"]}
+        assert processes["report_job"]["values"] == processes["api"]["values"]
+        assert processes["api"]["consistency"] == processes["report_job"]["consistency"] == "different"
+        assert processes["schedule"]["status"] == "disabled"
+        assert processes["handoff"]["values"] is None
+        assert processes["independent"]["status"] == "not_observed"
+        assert (await client.put(saved_path, json=draft)).status_code == 409
+
+        # Fresh process overlay matches the saved number while OS overrides persist.
+        monkeypatch.setenv(ordinary, "500")
+        matching = (await client.get(path)).json()
+        assert matching["report_evidence"]["consistency"] == "overridden"
+        monkeypatch.setenv(frontend, "150")
+        synced = (await client.get(path)).json()
+        assert synced["report_evidence"]["consistency"] == "matching"
+        app.state.requirement_scheduler_enabled = True
+        app.state.requirement_scheduler_runtime = "blocked"
+        status = (await client.get(path)).json()
+        assert status["processes"][2]["status"] == "unavailable"
+        assert status["processes"][3]["values"] is None
+
+        reset = {"revision":state["revision"], "settings":REPORT_EVIDENCE_DEFAULTS}
+        assert (await client.put(saved_path, json=reset)).status_code == 200
+        assert report_evidence_file.read_evidence_file(config).managed == REPORT_EVIDENCE_DEFAULTS
+        assert config.read_bytes().startswith(original)
+        assert config.read_bytes().count(b"# BEGIN SRAF report evidence settings") == 1
+
+        def fail(*_):
+            raise PermissionError("private storage name")
+        monkeypatch.setattr(report_evidence_file.os, "replace", fail)
+        before = config.read_bytes()
+        latest = (await client.get(path)).json()["report_evidence"]
+        unavailable = await client.put(saved_path, json={**draft, "revision":latest["revision"]})
+        assert unavailable.status_code == 503
+        assert "private storage name" not in unavailable.text
+        assert config.read_bytes() == before
+
+
+def test_settings_writer_refuses_symlinks_and_edited_footer(tmp_path):
+    target = tmp_path / "existing"
+    target.write_text("UNRELATED=keep\n")
+    alias = tmp_path / ".env.local"
+    alias.symlink_to(target)
+    name = "REPORT_MAX_EVIDENCE_SNIPS"
+    with pytest.raises(report_evidence_file.EvidenceFileUnavailable):
+        report_evidence_file.save_evidence_file(alias, {name:500}, "missing")
+    assert target.read_text() == "UNRELATED=keep\n"
+    alias.unlink()
+    alias.write_text("UNRELATED=keep\n" + name + "=250\n" + name + "\n")
+    assert name not in report_evidence_file.read_evidence_file(alias).saved
+    original = report_evidence_file.read_evidence_file(alias)
+    report_evidence_file.save_evidence_file(alias, {name:500}, original.revision)
+    with alias.open("a") as out:
+        out.write("EXTERNAL_EDIT=keep\n")
+    before = alias.read_bytes()
+    with pytest.raises(report_evidence_file.EvidenceFileUnavailable):
+        report_evidence_file.save_evidence_file(alias, {name:250}, original.revision)
+    assert alias.read_bytes() == before
