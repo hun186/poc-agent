@@ -191,3 +191,5 @@
 ## #849 Report writing preferences
 
 - #849 keeps token budgets and Evidence selection, adds allowlisted provider completion metadata and prompt-revision observability, and isolates writing-only choices from grounding rules. Freeze accepted ordinary Job preferences in its existing options, and hash only the explicit request for idempotent replay.
+
+- #869 reads current process settings through allowlisted safe projections. Preview preserves dotenv precedence and performs no writes. Profile editing stays on the existing Report Jobs page.

@@ -22,6 +22,7 @@ def test_legacy_and_report_pages_use_shared_menu_source():
         ("報告任務進度", "/report-jobs"),
         ("需求任務與執行紀錄", "/requirement-product"),
         ("代理人資料流程圖", "/agent-data-flow"),
+        ("系統設定", "/system-settings"),
     ):
         assert label in source and route in source
     for filename in SHARED_PAGES:

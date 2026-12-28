@@ -153,11 +153,7 @@ Archive commit `21d3b4734c5c2c430fa909c9f5fc6a09b285c5a7`; all four archived fil
 
 - #813 managed same-host Worker mode candidate; exact-head CI/review and actual all-worker/SQL/Word acceptance pending.
 
-- #838 verified merged (7741983249). SQL baseline capture candidate pending CI/review; actual strict reader, homogeneous rollout, browser, H100 and package gates remain open.
-
 - #813 baseline-bound final verifier candidate prepared; exact-head CI/review and actual isolated E2E still pending.
-
-- #839–840 merged; #813 simplified final verification input candidate, existing full checks remain mandatory. Isolated deployment, strict TLS/DBA/Worker, browser and actual Word acceptance still pending; do not treat further code iteration as actual E2E.
 
 - #813 actual browser screenshot confirms missing shared login on Product and report header identity. Candidate fixes shared login; real browser cross-page/role/logout verification pending. External SQL compatibility accepted for functional test, strict security optional; receipt 7757216410, 7757264234.
 
@@ -188,3 +184,5 @@ Exact pre-update active file: `.codex/archive/backlog.md-20261218-075246.md`.
 ## #849 Report writing preferences
 
 - [ ] #849 after owner update: compare the same frozen evidence under the same real model and resource limits, check actual Word/Citations/temporal precision and one plain and one detailed request. Separate private/deep and old OpenWebUI integrations remain outside personal preference support.
+
+- [ ] #869 follow-up: verify active settings on each real Worker and classify dynamic/private settings before expanding live configuration. Report regeneration remains #849 follow-up.

@@ -78,9 +78,7 @@
 
 ## Archived History (2026-12-15)
 
-- Exact pre-compaction memory: `.codex/archive/memory.md-20261215-pr823-p1-pre-compaction.md` at archive commit `8f9acf6d9e5063ec85665ff661130efa9b6cc296`, blob `75ee81b6850d231df80a000e4d82f8bd97cfd8b9`; decoded text and Git blob equality independently verified before rewrite. Earlier archive links and full receipts remain inside this exact archive.
-
-- Exact pre-compaction known_issues: `.codex/archive/known_issues.md-20261215-pr822-pre-compaction.md` at archive commit `8f9acf6d9e5063ec85665ff661130efa9b6cc296`, blob `630ecd67e67e340164a9b2423dd980e26b34e5dd`; decoded text and Git blob equality independently verified before rewrite. Earlier archive links and full receipts remain inside this exact archive.
+- Earlier exact snapshots and gate receipts remain available through the memory archive.
 
 - Exact pre-compaction decisions: `.codex/archive/decisions.md-20261215-pr822-pre-compaction.md` at archive commit `8f9acf6d9e5063ec85665ff661130efa9b6cc296`, blob `59b5822a5d564180a63bd68052a52cb90ab97322`; decoded text and Git blob equality independently verified before rewrite. Earlier archive links and full receipts remain inside this exact archive.
 
@@ -165,3 +163,10 @@ The archive-first pass preserved memory, architecture, API, known issues and bac
 - Owner separately authorized #867 exact HEAD `5c7be50ad8ee815ba0de94996d4fb098745a7a5e`. All 9 Hosted jobs (Secret Scan 52021714303) passed, formal Codex receipt 8105706229 was clean and all threads resolved. Main merged at `4783107b0b6012ea3072faf7750f6e32ee87b1ae` with the approved file tree. #813/#858/#860/#862/#863/#864 actual-host handoffs remain in force.
 - #849 starts from that merge. Generation distinguishes summary/body and preserves q0, scope and citations. Offline fixtures cover 500 → 120 actual input and duplicate 500 → 1, report budget/truncation observability, Markdown/Word, Account/Job/Chat preferences and Chromium preview/save/reset. Local broad regression passed 509 tests (cross-UID test requires root); the review-fix regression passed 266 and Chromium captured all three screenshots. Candidate review and exact-head Hosted evidence belong on #868. The actual launcher from an exported copy served health/login/models/Profile without SQL, and disabled schedule calls returned 503. Review verified a need to replay existing ordinary jobs before reading a damaged Profile. Snapshot admission now occurs after SQLite replay and capacity checks. Same-evidence real-model quality and on-prem acceptance remain pending.
 - Archive-first compaction moved previously merged historical receipts out of active memory. Exact pre-edit main bytes saved as `.codex/archive/{memory,api_contract,known_issues}.md-20261226-pre849.md` and compared to the Git blobs. Keep #614 HOLD and #853/#856 deployment/execution restrictions.
+
+## #868 merge and #869 system settings
+
+- Owner-authorized #868 exact HEAD `cd65c70959dadef058970d6d51b7d0f7450a3c6d` passed 15/15 jobs, Secret Scan 52057680327 and formal review 8112045041. Main `7e099cf699361b2704e840ab233179c0c2c03573` matched the approved tree; #849 receipt corrected. The 500-row fixture used the original 120 default.
+- #869 adds a read-only settings view and dry-run evidence limits; personal preferences use the existing editor. See `docs/operations/sraf_parameter_inventory.md`. #849 fixed-evidence regeneration and live comparison remain pending. #614 HOLD and #853/#856 fences remain.
+- Archive-first compaction verified exact main copies of memory and backlog in `.codex/archive/*-20261227-190358.md`.
+- Local #869 regression passed 525 tests (one root-only skip). Actual SQL-free startup, OS-env precedence and both Chromium settings flows passed.

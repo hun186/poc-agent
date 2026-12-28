@@ -3,6 +3,7 @@
  */
 (function () {
   'use strict';
+  const systemSettings = ['系統設定', '/system-settings'];
   const MENU = [
     {title: 'ES 資料庫', links: [
       ['搜尋與編輯文件', '/editor#search'],
@@ -16,7 +17,7 @@
       ['SQL 來源資料編輯器', '/excel-to-sql-source-editor'],
       ['SQL 來源資料統計儀表板', '/excel-to-sql-source-dashboard']
     ]},
-    {title: '系統管理', links: [['帳號審核', '/editor#review']]},
+    {title: '系統管理', links: [systemSettings, ['帳號審核', '/editor#review']]},
     {title: '帳號安全', links: [
       ['變更密碼', '/editor#account'], ['帳號操作記錄', '/editor#account-audit']
     ]}
@@ -58,6 +59,8 @@
       nav.appendChild(makeLink('SRAF 帳號／登入', '/editor', 'global-nav-direct'));
     }
   }
+  const settingsSlot = document.getElementById('srafEditorSystemSettings');
+  if (settingsSlot) settingsSlot.appendChild(makeLink(...systemSettings, 'nav-root-btn secondary'));
   const editorSlot = document.getElementById('srafEditorExternalNav');
   if (editorSlot) {
     for (const item of PAGE_LINKS) {
