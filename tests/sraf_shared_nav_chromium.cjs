@@ -40,6 +40,12 @@ async function main() {
         }
         if (endpoint === '/v1/auth/vercel-preview-login-enabled') return json({enabled:false});
         if (endpoint === '/v1/auth/me') return user ? json({user}) : json({},401);
+        if (endpoint === '/v1/auth/users') {
+          return user?.role === 'superuser' ? json({users:[{username:'reader',role:'data_reader',status:'active'}]}) : json({},403);
+        }
+        if (endpoint === '/v1/auth/users/reader/password-reset-token') {
+          return user?.role === 'superuser' ? json({reset_token:'fixture-only-reset-value'}) : json({},403);
+        }
         if (endpoint === '/v1/editor/indexes') return json({indexes:['fixture'],default_index:'fixture'});
         if (endpoint === '/v1/editor/form-config') return json({fields:[],defaults:{}});
         if (endpoint.startsWith('/v1/')) return json({items:[],rows:[],hits:[]});
@@ -105,6 +111,14 @@ async function main() {
       assert.deepEqual(await panel.locator('.global-nav-link').allTextContents(), ['系統設定','帳號審核']);
       assert.ok((await panel.boundingBox()).width < 200, 'short account actions use a compact panel');
       await page.screenshot({path:path.join(output,`after-editor-system-${width}.png`)});
+      await panel.getByRole('button',{name:'帳號審核'}).click();
+      await page.getByRole('button',{name:'產生 reset token'}).click();
+      const resetDialog = page.locator('#resetTokenModal');
+      await resetDialog.waitFor();
+      assert.equal(await resetDialog.evaluate(el => getComputedStyle(el).position), 'fixed');
+      assert.equal(await page.locator('#resetTokenModalValue').inputValue(), 'fixture-only-reset-value');
+      await page.locator('#closeResetTokenModalBtn').click();
+      await groups.nth(2).press('Enter');
       await panel.getByRole('link', {name:'系統設定'}).click();
       await page.waitForURL('**/system-settings');
       assert.deepEqual(await roots.allTextContents(), order);

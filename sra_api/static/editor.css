@@ -28,6 +28,11 @@
     button:disabled { opacity: .55; cursor: not-allowed; }
     .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
     #mainNav { flex: 1 1 auto; }
+    .copy-modal { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgba(15, 23, 42, .55); }
+    .copy-dialog { width: min(760px, 100%); background: #fff; border-radius: 16px; box-shadow: 0 24px 60px rgba(15,23,42,.28); padding: 20px; }
+    .copy-dialog h3 { margin: 0 0 8px; font-size: 18px; }
+    .copy-dialog textarea { min-height: 140px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; word-break: break-all; }
+    .copy-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 12px; flex-wrap: wrap; }
     .row > * { flex: 1; }
     .status { border-radius: 10px; padding: 10px 12px; background: #eef2ff; color: #3730a3; margin: 10px 0; white-space: pre-wrap; }
     .status.error { background: #fee2e2; color: #991b1b; }
