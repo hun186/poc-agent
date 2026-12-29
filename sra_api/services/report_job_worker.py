@@ -12,7 +12,9 @@ from api.services.export_word_service import ExportWordService
 from api.services.turn_execution import execute_agent_turn
 from api.services.report_replay import CAPTURE_OPTION, REPLAY_OPTION, owned_snapshot
 from api.services.sraf_deep_scope_policy import active_account_binding
-from agent.report_agent import replay_ordinary_report
+from agent.report_agent import replay_candidate_report, replay_ordinary_report
+from agent.report_candidate_replay import CANDIDATE_MODE, CandidateModelCapacityError
+from api.services.sraf_nround_local_models import discover_candidate_model_budget
 from agent.report_replay import capture_report_input
 from .report_job_store import ADAPTIVE_JOB_OPTION, ReportJobStore, WRITING_JOB_OPTION
 from agent.report_preferences import ReportWritingPreferences
@@ -31,6 +33,9 @@ def _failure_category(exc: Exception) -> str:
         if id(item) in seen:
             continue
         seen.add(id(item))
+        if isinstance(item, CandidateModelCapacityError):
+            return ("report_capacity" if item.args == ("candidate_model_capacity_insufficient",)
+                    else "report_capacity_unverified")
         if isinstance(item, (TimeoutError, requests.exceptions.Timeout, Urllib3ReadTimeoutError)):
             return "timeout"
         if isinstance(item, requests.exceptions.HTTPError):
@@ -155,7 +160,8 @@ class ReportJobWorker:
             binding = replay["owner_binding"] if replay is not None else options.get(CAPTURE_OPTION)
             owned = (not is_acceptance and getattr(job, "owner_kind", None) == "user" and binding is not None
                      and active_account_binding(job.owner_id) == binding)
-            with scope, (capture_report_input() if owned else nullcontext()) as report_input:
+            observation = capture_report_input(collect_candidates=replay is None) if owned else nullcontext()
+            with scope, observation as report_input:
                 if replay is not None:
                     if not owned or is_acceptance:
                         raise ValueError("report_replay_owner_unavailable")
@@ -165,7 +171,14 @@ class ReportJobWorker:
                     if active_account_binding(job.owner_id) != binding:
                         raise ValueError("report_replay_owner_unavailable")
                     preferences = ReportWritingPreferences.model_validate(options[WRITING_JOB_OPTION])
-                    output = replay_ordinary_report(original, preferences)
+                    if replay.get("mode") == CANDIDATE_MODE:
+                        output = replay_candidate_report(
+                            original, preferences, replay["evidence_limit"],
+                            discover_budget=discover_candidate_model_budget,
+                            revalidate_owner=lambda: active_account_binding(job.owner_id) == binding,
+                        )
+                    else:
+                        output = replay_ordinary_report(original, preferences)
                     turn = SimpleNamespace(output=output, turn_id=job.job_id)
                     if report_input is None or report_input.snapshot is None:
                         raise ValueError("report_replay_observation_unavailable")

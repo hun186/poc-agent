@@ -87,15 +87,24 @@ def observed_attempt(kind, method, /, *args, **kwargs):
     return method(*args, **kwargs)
 
 
-def observed_ollama_json(kind, url, **kwargs):
+def observed_ollama_json(kind, url, *, direct=False, **kwargs):
     # Keep the established transport and error behavior. Associate usage
     # with this exact attempted POST, only after a successful JSON decode.
     import requests
     measurement = current_measurement()
     counted = measurement is not None and measurement.attempt(kind)
-    response = requests.post(url, **kwargs)
-    response.raise_for_status()
-    data = response.json()
+    if direct:
+        with requests.Session() as session:
+            session.trust_env = False
+            with session.post(url, allow_redirects=False, **kwargs) as response:
+                response.raise_for_status()
+                if response.status_code != 200:
+                    raise ValueError("ollama_unexpected_status")
+                data = response.json()
+    else:
+        response = requests.post(url, **kwargs)
+        response.raise_for_status()
+        data = response.json()
     if counted:
         measurement.usage(data)
     return data

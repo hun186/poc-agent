@@ -141,6 +141,8 @@ The archive-first pass preserved memory, architecture, API, known issues and bac
 - API 契約和 backlog 濃縮前原檔已逐位元與 main 比對，存於 `.codex/archive/{api_contract,backlog}-20261229-849-replay.md`。
 - #876 同步 #875，讓容量預算與共用生成使用同一份實際 system prompt。既有 SQLite Report Job、歷史 Word 和新固定證據版本並存。整合離線 272 項通過，另有一項 SQLite v2 重新開啟測試通過，驗證舊 Word 與資料列不變及新快照留存。Chromium 的重生成、系統設定和共用導覽皆通過。實機待辦與歷史回執使用單一清單 `docs/operations/sraf_live_acceptance_checklist.md`。
 
+- Owner 核准 #876 HEAD `0e76eef19bba8e9def195d26b93241ec9ec76dff`。main `15d9f7c711919197d464e99c1de5ce9e858554c0` 的檔案樹與核准 HEAD 一致，Hosted CI 14/14、Secret Scan 52467416382、正式審查 8177240207 通過，未解決討論 0。實機只依循現有驗收清單。
+
 ## #868 merge and #869 system settings
 
 - Owner-authorized #868 exact HEAD `cd65c70959dadef058970d6d51b7d0f7450a3c6d` passed 15/15 jobs, Secret Scan 52057680327 and formal review 8112045041. Main `7e099cf699361b2704e840ab233179c0c2c03573` matched the approved tree; #849 receipt corrected. The 500-row fixture used the original 120 default.
@@ -162,3 +164,10 @@ The archive-first pass preserved memory, architecture, API, known issues and bac
 
 - 登錄 `docs/SRAF/SRAF_四模型資訊萃取效能與內容品質階段性比較_20261229.docx` 及同名 Markdown、三組圖表 PNG。圖表增訂版供模型選用參考，不是同篇受控 Benchmark、正式驗收或生產模型更換決策。
 - 匯出文件檢查：DOCX 11 頁、6 個嵌入資料的原生圖表、11 個原始表；Markdown 全部原始資料列與 DOCX 表格一致，圖檔取自同一 Word 渲染。資料未另行重跑，GLM 速度/ETA 問題保留 `hun186/GenerativeLanguageModel#573`。未修改程式、設定、部署或進行 live 驗證。
+
+
+## #849 同一候選證據的段數比較
+
+- 既有 SQLite Report Job 快照保存單一可核對搜尋交付的有界候選投影。重生成以單次 1–500 段沿用原本選取與生成路徑。模型容量不足停止，各版本的 Word、引用與生成回執獨立保存。無 SQL、ES 重找或 Data Agent 重跑。
+- 沿用 #876 GUI、授權及歷史固定輸入。選取策略比較、實機容量與品質仍待驗。見 `docs/operations/sraf_fixed_report_replay.md` 與單一實機清單第 5 項。維持 #614 HOLD、#853／#856 限制及 #872 試行預設關閉。
+- 本機 214 項 fixture 回歸通過，含實際搜尋工具的日期邊界、無 SQL launcher、舊 SQLite Job、120／300／500 實際模型替身輸入、引用／Word 及原版保留。Chromium 驗證候選限制、缺快照、差額顯示、收合的進階資訊與下載。模型替身不構成實機品質驗收。

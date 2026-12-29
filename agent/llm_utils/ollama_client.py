@@ -125,6 +125,7 @@ class LLMClient:
         extra_params: Optional[Dict[str, Any]] = None,
         timeout: Optional[float] = None,   # ★ 新增
         completion_observation: dict | None = None,
+        direct: bool = False,
     ) -> str:
         """
         使用 /api/chat，多輪對話格式：
@@ -148,7 +149,8 @@ class LLMClient:
             payload.update(extra_params)
 
         data = observed_ollama_json("ollama_chat", url, json=payload,
-                                    timeout=timeout or self.timeout)
+                                    timeout=timeout or self.timeout,
+                                    **({"direct": True} if direct else {}))
 
         if completion_observation is not None:
             options = payload.get("options")
@@ -295,6 +297,7 @@ def call_llm(
     current_time_context_reason: Optional[str] = None,
     stage: Optional[str] = None,
     completion_observation: dict | None = None,
+    direct: bool = False,
 ) -> str:
     """
     最建議使用的入口：
@@ -364,6 +367,7 @@ def call_llm(
             messages,
             extra_params=params,
             timeout=timeout,
+            **({"direct": True} if direct else {}),
             **({"completion_observation": completion_observation}
                if completion_observation is not None and type(client) is LLMClient else {}),
         )

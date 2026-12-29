@@ -19,7 +19,7 @@ from agent.utils.evidence_pack import filter_ev_fields
 from agent.utils.evidence_pack import guess_report_need_fields
 from agent.utils.report_evidence_trace import emit_report_evidence_trace, count_identified_sources
 from agent.utils.report_evidence_selection import (
-    fit_deep_report_rows, select_source_diverse_evidence, select_strong_first_evidence,
+    DeepReportCapacityError, fit_deep_report_rows, select_source_diverse_evidence, select_strong_first_evidence,
 )
 from agent.utils.report_evidence_review import HighRejectionPilot, review_report_evidence
 from agent.external_capabilities import requirement_acceptance_active
@@ -40,7 +40,12 @@ from .report_config import REPORT_LLM_TIMEOUT, REPORT_MODEL_ID
 from .report_prompt import REPORT_SYSTEM_PROMPT, REPORT_WRITING_PROMPT_REVISION
 from .report_preferences import ReportWritingPreferences
 from .report_stats import compress_stats
-from .report_replay import observe_report_result, provider_binding
+from .report_replay import (
+    candidate_tool_capture, observe_candidate_selection, observe_report_result, provider_binding,
+)
+from .report_candidate_replay import (
+    MAX_COMPARISON_EVIDENCE, CandidateModelCapacityError, candidate_snapshot_status,
+)
 
 
 def _incomplete_date_search(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -165,7 +170,7 @@ def ask_with_report(
 
 
 def _write_report(payload, user_prompt, *, system_prompt, model, timeout, report_call,
-                  preferences, restricted, evidence_usage):
+                  preferences, restricted, evidence_usage, model_options=None):
     """One model synthesis and post-processing path for ordinary and fixed input."""
     ev_for_llm = payload["ev"]
     completion = {"status": "unknown", "requested_output_tokens": None,
@@ -177,12 +182,13 @@ def _write_report(payload, user_prompt, *, system_prompt, model, timeout, report
         report_text = report_call(
             user_prompt,
             system_prompt=system_prompt,
-            extra_params={"options": {}},
+            extra_params={"options": model_options or {}},
             # 可用 REPORT_LLM_TIMEOUT（或舊名 REPORT_TIMEOUT）延長大型報告生成等待秒數
             timeout=timeout,
             model=model,
             stage="report",
             **({"completion_observation": completion} if not restricted else {}),
+            **({"direct": True} if model_options is not None else {}),
         )
     elapsed = time.perf_counter() - started
     wrote_report = isinstance(report_text, str) and bool(report_text.strip())
@@ -273,6 +279,55 @@ def replay_ordinary_report(snapshot, preferences: ReportWritingPreferences):
     return result
 
 
+_CANDIDATE_TEXT_LIMITS = (
+    "REPORT_EV_NOTE_CHAR_LIMIT", "REPORT_EV_TITLE_CHAR_LIMIT", "REPORT_EV_NOTE_TOTAL_BUDGET",
+)
+
+
+def _candidate_selection_settings():
+    if (os.getenv("REPORT_EV_FIELD_SELECTOR_MODE", "rules") != "rules"
+            or os.getenv("SRAF_REPORT_EVIDENCE_REVIEW", "off") != "off"):
+        return None
+    try:
+        limits = [report_evidence_limit(name) for name in _CANDIDATE_TEXT_LIMITS]
+    except ValueError:
+        return None
+    return {"source_diverse": os.getenv("SRAF_REPORT_DIVERSE_EVIDENCE") == "1", "text_limits": limits}
+
+
+def candidate_replay_settings_match(snapshot):
+    return (candidate_snapshot_status(snapshot) == "available"
+            and snapshot["candidate"].get("settings") == _candidate_selection_settings())
+
+
+def replay_candidate_report(snapshot, preferences, limit, *, discover_budget, revalidate_owner):
+    """Re-select from a trusted frozen set and use the shared report synthesizer."""
+    if type(limit) is not int or not 1 <= limit <= MAX_COMPARISON_EVIDENCE:
+        raise ValueError("candidate_replay_limit_invalid")
+    if not replay_generation_matches(snapshot) or not candidate_replay_settings_match(snapshot):
+        raise ValueError("report_replay_generation_settings_changed")
+    from .llm_utils.ollama_client import get_default_client
+
+    wire = snapshot["wire"]
+    budget = discover_budget(get_default_client()._get_chat_url(), wire["model"])
+    def validate_submission():
+        if not revalidate_owner():
+            raise ValueError("report_replay_owner_unavailable")
+        if not replay_generation_matches(snapshot) or not candidate_replay_settings_match(snapshot):
+            raise ValueError("report_replay_generation_settings_changed")
+
+    validate_submission()
+    original = snapshot["payload"]
+    dates = original["t"]
+    payload = {"question": original["q0"],
+               "time_range": {"date_from": dates[0], "date_to": dates[1]},
+               "evidence_snippets": [dict(row) for row in snapshot["candidate"]["rows"]]}
+    return _generate_report_from_payload(
+        payload, original["q0"], original["q"], {}, time.perf_counter(),
+        report_writing=preferences, _candidate_replay=(limit, budget, original["agg"], validate_submission),
+    )
+
+
 def _generate_report_from_payload(
     payload: Dict[str, Any], original_question: str, refined_question: str,
     trace: Dict[str, Any], t_total_start: float, *,
@@ -283,12 +338,18 @@ def _generate_report_from_payload(
     _nround_prompt_bytes: Callable[[str], int] | None = None,
     _a9_frozen_replay: bool = False,
     _high_rejection_pilot: HighRejectionPilot | None = None,
+    _candidate_replay=None,
 ) -> Dict[str, Any]:
     """Shared synthesis only; caller owns retrieval and its authorization."""
     nround = nround_progress is not None
     if type(_a9_frozen_replay) is not bool or (nround and _a9_frozen_replay):
         raise ValueError("frozen_replay_scope_invalid")
     restricted = nround or _a9_frozen_replay
+    candidate_replay = _candidate_replay is not None
+    if candidate_replay and restricted:
+        raise ValueError("candidate_replay_scope_invalid")
+    if candidate_replay:
+        candidate_limit, candidate_budget, candidate_agg, validate_candidate_submission = _candidate_replay
     if _a9_frozen_replay and not callable(report_call):
         raise ValueError("frozen_replay_report_call_required")
     if nround and not callable(report_call):
@@ -316,6 +377,10 @@ def _generate_report_from_payload(
     # A bounded date scan with no verified Evidence is not a "no news"
     # verdict. Do not ask the LLM to write an apparently complete report.
     search_quality = _incomplete_date_search(payload)
+    if not restricted and not candidate_replay and candidate_tool_capture() is not None:
+        settings = None if (_high_rejection_pilot is not None or current_ordinary_scope_capture() is not None
+                            or requirement_acceptance_active()) else _candidate_selection_settings()
+        observe_candidate_selection(payload, incomplete=bool(search_quality), settings=settings)
     if search_quality and not (payload.get("evidence_snippets") or []):
         # Emit a count-only stop event; this path must never call report LLM.
         emit_report_evidence_trace(
@@ -363,6 +428,8 @@ def _generate_report_from_payload(
 
     # 你可以用環境變數控管給 LLM 的最大片段數
     MAX_EV_FOR_LLM = report_evidence_limit("REPORT_MAX_EVIDENCE_SNIPS")
+    if candidate_replay:
+        MAX_EV_FOR_LLM = candidate_limit
     if _a9_frozen_replay:
         MAX_EV_FOR_LLM = min(A9_REPLAY_EVIDENCE_LIMIT, MAX_EV_FOR_LLM)
     elif nround and _nround_prompt_bytes is None:
@@ -467,7 +534,9 @@ def _generate_report_from_payload(
             payload.get("time_range", {}).get("date_from"),
             payload.get("time_range", {}).get("date_to"),
         ],
-        **({} if restricted else {"agg": compress_stats(payload.get("stats") or {})}),
+        **({} if restricted else {"agg": (
+            candidate_agg if candidate_replay else compress_stats(payload.get("stats") or {})
+        )}),
         **({"search_status": search_quality} if search_quality else {}),
         #"ev": compress_evidence(payload.get("evidence_snippets") or []),
         "ev": compress_evidence(picked_for_llm, max_samples=MAX_EV_FOR_LLM,
@@ -507,6 +576,7 @@ def _generate_report_from_payload(
 
     # === (可選) 整體 note 總字元預算：再加一道硬上限 ===
     NOTE_TOTAL_BUDGET = report_evidence_limit("REPORT_EV_NOTE_TOTAL_BUDGET")  # 0=不限制
+    note_budget_omitted = budget_clipped_notes = 0
     if NOTE_TOTAL_BUDGET > 0 and _nround_prompt_bytes is None:
         total = 0
         for e in ev_compact:
@@ -516,11 +586,13 @@ def _generate_report_from_payload(
             if total >= NOTE_TOTAL_BUDGET:
                 # 超過預算後，直接把後面的 note 清空或改成極短提示（更省）
                 e["note"] = "…"
+                note_budget_omitted += 1
                 continue
 
             remain = NOTE_TOTAL_BUDGET - total
             if len(note) > remain:
                 e["note"] = note[:remain] + "…"
+                budget_clipped_notes += 1
                 total = NOTE_TOTAL_BUDGET
             else:
                 total += len(note)
@@ -539,7 +611,7 @@ def _generate_report_from_payload(
         packed = pack_ev_for_llm(
             ev_compact,
             refined_question or payload.get("question") or "",
-            mode="rules" if restricted else os.getenv("REPORT_EV_FIELD_SELECTOR_MODE", "rules"),
+            mode="rules" if restricted or candidate_replay else os.getenv("REPORT_EV_FIELD_SELECTOR_MODE", "rules"),
             call_llm_fn=call_llm,
             llm_model=os.getenv("REPORT_FIELD_SELECTOR_MODEL_ID") or REPORT_MODEL_ID,
             llm_timeout=float(os.getenv("REPORT_FIELD_SELECTOR_TIMEOUT", "60")),
@@ -634,7 +706,7 @@ def _generate_report_from_payload(
         original_question, compressed_for_llm["ev"],
         call_llm_fn=call_llm,
         model=review_model,
-        **({"mode": "off"} if restricted else {}),
+        **({"mode": "off"} if restricted or candidate_replay else {}),
         **({"_joint_pilot": joint_pilot, "_joint_observations": joint_observations}
            if joint_pilot is not None else {}),
         **({"_high_rejection_pilot": confirmation_pilot,
@@ -760,6 +832,31 @@ def _generate_report_from_payload(
     if not restricted and report_writing is not None:
         compressed_for_llm["writing"] = report_writing.model_dump()
 
+    context_omitted = 0
+    if candidate_replay:
+        # Account for the final writing instructions and date advisory in the
+        # actual envelope. Keep the same date classifications for fitting rows.
+        prior_rows = compressed_for_llm["ev"]
+        usable = sum(isinstance(row.get("note"), str) and bool(row["note"].strip(" …\t\r\n"))
+                     for row in prior_rows)
+        content_omitted = len(prior_rows) - usable - note_budget_omitted
+        try:
+            fitting = fit_deep_report_rows(
+                compressed_for_llm, candidate_budget.prompt_bytes(system_prompt), note_budget=0)
+        except DeepReportCapacityError:
+            raise CandidateModelCapacityError("candidate_model_capacity_insufficient") from None
+        context_omitted = usable - len(fitting)
+        refs = {row["ref_no"]: index for index, row in enumerate(fitting, 1)}
+        compressed_for_llm["ev"] = [{**row, "ref_no": refs[row["ref_no"]]} for row in fitting]
+        ev_compact = [{**row, "ref_no": refs[row["ref_no"]]}
+                      for row in ev_compact if row["ref_no"] in refs]
+        payload["ev"] = ev_compact
+        if "event_window" in compressed_for_llm:
+            compressed_for_llm["event_window"] = {
+                group: [refs[ref] for ref in members if ref in refs]
+                for group, members in compressed_for_llm["event_window"].items()
+            }
+
     # === 給 LLM 的 JSON ===
     user_prompt = json.dumps(
         compressed_for_llm,
@@ -819,13 +916,36 @@ def _generate_report_from_payload(
         picked_identified_sources=evidence_usage["picked_identified_sources"],
         llm_input_identified_sources=evidence_usage["llm_input_identified_sources"],
     )
+    if candidate_replay:
+        validate_candidate_submission()
     report_text, completion, generation_elapsed, wrote_report = _write_report(
         compressed_for_llm, user_prompt,
         system_prompt=system_prompt,
         model=report_model_id, timeout=REPORT_LLM_TIMEOUT,
         report_call=report_call if restricted else call_llm, preferences=report_writing,
         restricted=restricted, evidence_usage=evidence_usage,
+        model_options=candidate_budget.options() if candidate_replay else None,
     )
+    if candidate_replay:
+        if not wrote_report:
+            raise ValueError("report_replay_empty_output")
+        input_tokens, output_tokens = completion["input_tokens"], completion["output_tokens"]
+        if (input_tokens is None or output_tokens is None or input_tokens <= 0
+                or input_tokens > candidate_budget.context - candidate_budget.output
+                or output_tokens > candidate_budget.output):
+            raise CandidateModelCapacityError("candidate_model_usage_unverified")
+        report_text = (
+            "本報告使用原報告保存的候選證據重新選取，沿用原檢索條件。"
+            f"候選 {len(ev_all)} 段，選取 {len(picked_for_llm)} 段，送入模型 {len(ev_for_llm)} 段。"
+            "\n\n" + report_text
+        )
+        evidence_usage["candidate_comparison"] = {
+            "limit": candidate_limit, "count_omitted": len(ev_all) - len(picked_for_llm),
+            "duplicate_omitted": len(picked_for_llm) - compressed_before_review,
+            "note_budget_omitted": note_budget_omitted, "content_omitted": content_omitted,
+            "context_omitted": context_omitted,
+            "budget_clipped_notes": budget_clipped_notes,
+        }
     if capture is not None:
         capture.observe_final_prompt(user_prompt, review_applied=evidence_review["status"] == "applied")
     if nround:
@@ -928,6 +1048,9 @@ def _generate_report_from_payload(
             "日期檢索達到安全掃描上限，以下僅為部分證據分析；"
             "事件統計與缺失事件的推論均不具完整性。"
         )
+    if candidate_replay and len(ev_for_llm) < len(ev_all):
+        result["result_incomplete"] = True
+        result["reasoning"] += " 比較版本的正文及引用僅涵蓋實際送入的片段。"
     if capacity_omitted or count_omitted:
         result["result_incomplete"] = True
         result["reasoning"] += " 本次因段數或輸入預算僅納入部分經核對片段。"

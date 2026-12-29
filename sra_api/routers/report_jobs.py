@@ -7,9 +7,12 @@ from datetime import datetime, timezone
 import zipfile
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response, JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from agent.report_preferences import ReportWritingOverrides, ReportWritingPreferences
 from api.services.report_writing_profile import request_report_writing
+from agent.report_candidate_replay import (
+    CANDIDATE_MODE, FIXED_MODE, MAX_COMPARISON_EVIDENCE, candidate_snapshot_status,
+)
 from api.services.report_replay import (
     CAPTURE_OPTION, REPLAY_OPTION, SCOPES as REPLAY_SCOPES,
     owned_snapshot, recent_versions, summary as replay_summary,
@@ -65,7 +68,8 @@ def _view(job):
     result["options"].pop(WRITING_JOB_OPTION, None)
     result["options"].pop(CAPTURE_OPTION, None)
     if result["options"].pop(REPLAY_OPTION, None) is not None:
-        result["execution_mode"] = "fixed_evidence"
+        result["execution_mode"] = ("same_candidates" if job.options[REPLAY_OPTION].get("mode") == CANDIDATE_MODE
+                                    else "fixed_evidence")
     if ADAPTIVE_JOB_OPTION in job.options:
         # Do not return internal retrieval scope, index names or facets.
         result["options"] = {}
@@ -313,6 +317,15 @@ def download_ordinary_initial_report(
 
 class ReportRegeneration(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    mode: Literal["fixed_input", "same_candidates"] = FIXED_MODE
+    evidence_limit: int | None = Field(default=None, strict=True, ge=1, le=MAX_COMPARISON_EVIDENCE)
+
+    @model_validator(mode="after")
+    def check_evidence_limit(self):
+        if (self.mode == CANDIDATE_MODE) != (self.evidence_limit is not None):
+            raise ValueError("evidence_limit is required only for same_candidates")
+        return self
+
     report_preferences: ReportWritingOverrides = Field(default_factory=ReportWritingOverrides)
 
 
@@ -347,8 +360,12 @@ def regeneration_details(
     versions = recent_versions(store, root_id, job.owner_id, binding) if original else []
     if _replay_binding(principal) != binding:
         raise HTTPException(404, "Report job not found", headers=_INITIAL_HISTORY_HEADERS)
-    from agent.report_agent import replay_generation_matches
+    from agent.report_agent import candidate_replay_settings_match, replay_generation_matches
+    candidate_status = candidate_snapshot_status(original)
+    if candidate_status == "available" and not candidate_replay_settings_match(original):
+        candidate_status = "selection_settings_changed"
     return JSONResponse({
+        "candidate_comparison": {"status": candidate_status, "max_evidence_limit": MAX_COMPARISON_EVIDENCE},
         "status": ("available" if original and replay_generation_matches(original)
                    else "generation_settings_changed" if original else "snapshot_unavailable"),
         "root_job_id": root_id, "selected_job_id": job_id, "selected_status": job.status,
@@ -374,13 +391,18 @@ def regenerate(
     selected = owned_snapshot(store, job_id, job.owner_id, binding) if parent else original
     if selected is None:
         raise HTTPException(409, "report_input_snapshot_unavailable", headers=_INITIAL_HISTORY_HEADERS)
-    from agent.report_agent import replay_generation_matches
+    from agent.report_agent import candidate_replay_settings_match, replay_generation_matches
 
     def freeze_preferences():
         # The store returns an already admitted idempotent Job before invoking
         # this callback. Deployment changes only affect new admission.
         if not replay_generation_matches(original):
             raise HTTPException(409, "report_generation_settings_changed", headers=_INITIAL_HISTORY_HEADERS)
+        if payload.mode == CANDIDATE_MODE:
+            if candidate_snapshot_status(original) != "available":
+                raise HTTPException(409, "report_candidate_snapshot_unavailable", headers=_INITIAL_HISTORY_HEADERS)
+            if not candidate_replay_settings_match(original):
+                raise HTTPException(409, "report_candidate_settings_changed", headers=_INITIAL_HISTORY_HEADERS)
         return ReportWritingPreferences.model_validate({
             **selected["writing"], **payload.report_preferences.values(),
         })
@@ -390,11 +412,14 @@ def regenerate(
     if _replay_binding(principal) != binding:
         raise HTTPException(404, "Report job not found", headers=_INITIAL_HISTORY_HEADERS)
     key = "report-replay-v1:" + normalized_hash({"key": idempotency_key.strip(), "owner": binding})
+    options = {"root_job_id": root_id, "source_job_id": job_id, "owner_binding": binding}
+    if payload.mode == CANDIDATE_MODE:
+        options.update(mode=CANDIDATE_MODE, evidence_limit=payload.evidence_limit)
     try:
         created, _ = create_job(
             store, prompt=original["result"]["q0"], filename=None, session_id=None,
             model=DEFAULT_REPORT_MODEL, idempotency_key=key, metadata={},
-            options={REPLAY_OPTION: {"root_job_id": root_id, "source_job_id":job_id, "owner_binding": binding}},
+            options={REPLAY_OPTION: options},
             owner_kind="user", owner_id=job.owner_id,
             max_active_jobs=_max_active_jobs(), writing_override=payload.report_preferences,
             snapshot_writing=freeze_preferences,

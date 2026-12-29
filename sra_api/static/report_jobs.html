@@ -123,10 +123,22 @@
         </div>
         <details id="writingRegeneration" class="writing-settings" hidden>
           <summary>重新生成報告與版本比較</summary>
-          <p class="hint">沿用原報告實際送入模型的證據。新 Word 會保存為獨立版本。</p>
+          <p class="hint">選擇沿用原報告的模型輸入，或使用原報告保存的候選片段調整段數。每次會保存獨立的 Word。</p>
           <div class="scroll" id="regenerationComparison"></div>
           <div class="actions" id="regenerationVersions"></div>
           <div id="regenerationForm" hidden>
+            <div class="writing-grid">
+              <label>證據用法
+                <select id="regenerationMode" aria-describedby="candidateReplayHelp">
+                  <option value="fixed_input">固定模型輸入，重新撰寫</option>
+                  <option value="same_candidates">使用相同候選證據，調整證據數量</option>
+                </select>
+              </label>
+              <label id="candidateLimitLabel" hidden>這次最多選取幾段
+                <input id="candidateEvidenceLimit" type="number" min="1" step="1" value="120">
+              </label>
+            </div>
+            <p id="candidateReplayHelp" class="hint"></p>
             <div class="writing-fields"></div>
             <button id="regenerateReportBtn" type="button">重新生成報告</button>
           </div>

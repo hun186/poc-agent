@@ -62,10 +62,28 @@ def summary(snapshot):
         return None
     usage = snapshot["result"]["evidence_usage"]
     generation = usage.get("generation", {})
+    omissions = usage.get("candidate_comparison")
+    if omissions is None and all(type(usage.get(key)) is int for key in ("incoming", "picked", "compressed")):
+        omissions = {
+            "count_omitted": max(0, usage["incoming"] - usage["picked"]),
+            "duplicate_omitted": max(0, usage["picked"] - usage["compressed"]),
+            "review_omitted": max(0, usage["compressed"] - usage["llm_input"]),
+        }
     return {
         "writing": snapshot["writing"],
         "model": snapshot["wire"]["model"], "timeout_seconds": snapshot["wire"]["timeout"],
+        "candidate_evidence": usage.get("incoming"),
+        "selected_evidence": usage.get("picked"),
         "input_evidence": usage["llm_input"], "elapsed_seconds": snapshot["elapsed"],
+        "appendix_evidence": len(snapshot["result"]["citations"]),
+        "candidate_sources": usage.get("incoming_identified_sources"),
+        "selected_sources": usage.get("picked_identified_sources"),
+        "input_sources": usage.get("llm_input_identified_sources"),
+        "evidence_limit": usage.get("max_for_llm"),
+        "selection_omissions": omissions,
+        "truncated_notes": usage.get("truncated_notes"),
+        "truncated_titles": usage.get("truncated_titles"),
+        "context_tokens": snapshot["wire"]["options"].get("num_ctx"),
         "input_tokens": generation.get("input_tokens"), "output_tokens": generation.get("output_tokens"),
         "requested_output_tokens": generation.get("requested_output_tokens"),
         "stop_reason": {"truncated": "length", "stopped": "stop"}.get(generation.get("status")),

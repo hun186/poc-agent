@@ -173,6 +173,43 @@ def _loaded_context(obj, model):
     return min(values) if values else None
 
 
+def discover_candidate_model_budget(endpoint, model):
+    """Observe the ordinary Job's own private Ollama, independent of deep config."""
+    from agent.report_candidate_replay import CandidateModelBudget, CandidateModelCapacityError
+
+    try:
+        endpoint = _endpoint(endpoint)
+    except DeepModelError:
+        raise CandidateModelCapacityError("candidate_model_capacity_unknown") from None
+    if not _model_name(model):
+        raise CandidateModelCapacityError("candidate_model_capacity_unknown")
+    deadline = monotonic() + 10.0
+    metadata = _metadata_request(endpoint, "/api/show", model=model, deadline=deadline)
+    native, default = _show_context(metadata)
+    if native is None:
+        raise CandidateModelCapacityError("candidate_model_capacity_unknown")
+    loaded = _loaded_context(_metadata_request(endpoint, "/api/ps", deadline=deadline), model)
+    if default is None and loaded is None:
+        raise CandidateModelCapacityError("candidate_model_capacity_unknown")
+    context = min(value for value in (native, default, loaded, 262144) if value is not None)
+    params = metadata.get("parameters")
+    limits = [_REPORT_PREDICTION_LIMIT]
+    if isinstance(params, str) and len(params) <= 65536:
+        for line in params.splitlines():
+            match = re.fullmatch(r"\s*num_predict\s+([0-9]{1,10})\s*", line)
+            if match and int(match.group(1)) > 0:
+                limits.append(int(match.group(1)))
+    output = min(limits)
+    template = metadata.get("template")
+    model_system = metadata.get("system", "")
+    if not isinstance(template, str) or not template or not isinstance(model_system, str):
+        raise CandidateModelCapacityError("candidate_model_capacity_unknown")
+    overhead = len(template.encode()) + len(model_system.encode()) + 1024
+    if context <= output + overhead:
+        raise CandidateModelCapacityError("candidate_model_capacity_insufficient")
+    return CandidateModelBudget(context=context, output=output, overhead=overhead)
+
+
 @dataclass(frozen=True, repr=False)
 class LocalDeepModels:
     endpoint: str

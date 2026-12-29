@@ -13,6 +13,7 @@ from agent.es.arc_ordinary_review_execution import current_review_execution, bin
 from agent.arc_ordinary_resource_metrics import current_measurement, bind_measurement
 from agent.es.evidence_core.topic_audit import current_sink, bind_sink
 from agent.es.ordinary_scope_receipt import current_ordinary_scope_capture, bind_ordinary_scope_capture
+from agent.report_replay import candidate_tool_capture, observe_candidate_search
 from .question_scope import (
     bind_original_report_question, get_original_report_question,
     bind_arc_user_question, get_arc_user_question,
@@ -30,6 +31,7 @@ _REPORT_AUDIT_TOOL_ATTR = "_sraf_topic_audit_sink_for_tool"
 _ARC_BUDGET_TOOL_ATTR = "_sraf_arc_budget_for_tool"
 _ARC_REVIEW_TOOL_ATTR = "_sraf_arc_review_execution_for_tool"
 _RESOURCE_TOOL_ATTR = "_sraf_ordinary_resource_for_tool"
+_CANDIDATE_TOOL_ATTR = "_sraf_report_candidate_capture_for_tool"
 _ORDINARY_SCOPE_TOOL_ATTR = "_sraf_ordinary_scope_capture_for_tool"
 
 
@@ -52,6 +54,7 @@ def bind_requirement_acceptance(tool: Any) -> Any:
     setattr(tool, _ARC_BUDGET_TOOL_ATTR, current_arc_budget())
     setattr(tool, _ARC_REVIEW_TOOL_ATTR, current_review_execution())
     setattr(tool, _RESOURCE_TOOL_ATTR, current_measurement())
+    setattr(tool, _CANDIDATE_TOOL_ATTR, candidate_tool_capture())
     setattr(tool, _ORDINARY_SCOPE_TOOL_ATTR, current_ordinary_scope_capture())
     setattr(tool, _REQUIREMENT_E2E_TOOL_SCOPE_ATTR, active)
     # smolagents worker threads do not automatically inherit ContextVars.
@@ -86,19 +89,23 @@ def propagate_requirement_acceptance(func):
                     with bind_ordinary_scope_capture(capture), bind_review_execution(
                         getattr(self, _ARC_REVIEW_TOOL_ATTR, None)
                     ):
-                        if capture is None:
-                            return func(self, *args, **kwargs)
-                        capture.begin_tool(func.__qualname__, acceptance=bool(
-                            getattr(self, _REQUIREMENT_E2E_TOOL_SCOPE_ATTR, False)))
+                        candidate = getattr(self, _CANDIDATE_TOOL_ATTR, None)
+                        if capture is not None:
+                            capture.begin_tool(func.__qualname__, acceptance=bool(
+                                getattr(self, _REQUIREMENT_E2E_TOOL_SCOPE_ATTR, False)))
                         success = False
                         try:
                             result = func(self, *args, **kwargs)
-                            success = isinstance(result, dict) and not result.get("error")
-                            if success and func.__qualname__ == "ESSearchNews.forward":
-                                capture.observe_tool_evidence(result.get("evidence_snippets"))
+                            if candidate is not None and func.__qualname__ == "ESSearchNews.forward":
+                                observe_candidate_search(candidate, result)
+                            if capture is not None:
+                                success = isinstance(result, dict) and not result.get("error")
+                                if success and func.__qualname__ == "ESSearchNews.forward":
+                                    capture.observe_tool_evidence(result.get("evidence_snippets"))
                             return result
                         finally:
-                            capture.end_tool(success=success)
+                            if capture is not None:
+                                capture.end_tool(success=success)
     return wrapped
 
 
