@@ -30,6 +30,7 @@ on:
       - 'sra_api/static/editor_auth_nav.js'
       - 'sra_api/static/excel_global_nav.js'
       - 'sra_api/static/excel_global_nav.css'
+      - 'tests/sraf_shared_nav_chromium.cjs'
       - 'sra_api/static/agent_data_flow.html'
       - 'sra_api/static/requirement_product_explorer.html'
       - 'sra_api/static/excel_to_sql_dashboard.html'
@@ -197,6 +198,31 @@ jobs:
           "$RUNNER_TEMP/sraf-writing-browser/node_modules/.bin/playwright" install --with-deps chromium
           NODE_PATH="$RUNNER_TEMP/sraf-writing-browser/node_modules" node tests/sraf_report_writing_chromium.cjs "$RUNNER_TEMP/sraf-writing-evidence"
           NODE_PATH="$RUNNER_TEMP/sraf-writing-browser/node_modules" node tests/sraf_system_settings_chromium.cjs "$RUNNER_TEMP/sraf-settings-evidence"
+
+      - name: Compare shared navigation in Chromium
+        if: matrix.python-version == '3.11'
+        env:
+          NAV_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/sraf-nav-base"
+          git fetch --no-tags origin "$NAV_BASE"
+          git archive "$NAV_BASE" sra_api/static | tar -x -C "$RUNNER_TEMP/sraf-nav-base"
+          export NODE_PATH="$RUNNER_TEMP/sraf-writing-browser/node_modules"
+          if ! grep -q 'data-nav-root="content"' "$RUNNER_TEMP/sraf-nav-base/sra_api/static/editor.html"; then
+            echo 'Baseline already uses shared navigation.'
+          else
+            node tests/sraf_shared_nav_chromium.cjs "$RUNNER_TEMP/sraf-nav-evidence" "$RUNNER_TEMP/sraf-nav-base/sra_api/static"
+          fi
+          node tests/sraf_shared_nav_chromium.cjs "$RUNNER_TEMP/sraf-nav-evidence"
+
+      - name: Publish shared navigation screenshots
+        if: matrix.python-version == '3.11'
+        uses: actions/upload-artifact@v4
+        with:
+          name: sraf-shared-navigation-chromium
+          path: ${{ runner.temp }}/sraf-nav-evidence/*.png
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Publish report writing screenshots
         if: matrix.python-version == '3.11'
