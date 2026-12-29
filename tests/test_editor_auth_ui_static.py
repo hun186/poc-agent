@@ -49,14 +49,14 @@ def _portable_auth_pack_html() -> str:
 def test_editor_static_shell_loads_split_assets() -> None:
     html = Path("sra_api/static/editor.html").read_text(encoding="utf-8")
 
-    assert '<link rel="stylesheet" href="/static/editor.css?v=20261217-session" />' in html
+    assert '<link rel="stylesheet" href="/static/editor.css?v=shared-navigation" />' in html
     expected_versions = {
         "editor_form.js": "20260625-array-preserve-single",
-        "editor_core.js": "20261217-session",
-        "editor_auth_nav.js": "20261217-login-entry",
+        "editor_core.js": "shared-navigation",
+        "editor_auth_nav.js": "shared-navigation",
         "editor_documents.js": "20261217-session",
         "editor_audit.js": "20260703-account-audit-50000",
-        "editor_bootstrap.js": "20261217-session",
+        "editor_bootstrap.js": "shared-navigation",
     }
     for path in EDITOR_SCRIPT_FILES:
         asset_name = Path(path).name
@@ -171,40 +171,17 @@ def test_editor_auth_ui_reset_token_dialog_is_copyable() -> None:
     assert 'alert(`請用安全管道交付給 ${username}' not in html
 
 
-def test_editor_navigation_is_header_multilevel_and_collapsible() -> None:
+def test_editor_navigation_uses_shared_accessible_header() -> None:
     html = _editor_html()
     shared = Path("sra_api/static/excel_global_nav.js").read_text(encoding="utf-8")
-    css = Path("sra_api/static/editor.css").read_text(encoding="utf-8")
-    assert 'id="mainNav" class="header-nav hidden"' in html
-    assert 'class="nav-root-btn" type="button" data-nav-root="content"' in html
-    assert 'id="adminNavGroup" data-nav-root="system"' in html
-    assert 'data-nav-root="pipeline" aria-expanded="false">匯入管理</button>' in html
-    assert 'id="srafEditorExternalNav"' in html
-    assert "id: 'agentDataFlowBtn'" in shared
-    assert "path: '/agent-data-flow'" in shared
-    assert "path: '/report-jobs'" in shared
-    assert "path: '/requirement-product'" in shared
-    assert '<summary>Excel 匯入流程管理</summary>' in html
-    assert 'id="excelDashboardBtn">Excel→SQL 匯入查詢儀表板</button>' in html
-    assert 'id="excelImportCenterBtn">Excel 匯入作業中心</button>' in html
-    assert 'id="navSubPanel" class="nav-subpanel hidden" aria-label="第二層功能選單"' in html
-    assert 'class="nav-menu" data-nav-menu="content"' in html
-    assert 'class="nav-level" open' not in html
-    assert 'grid-template-columns: 240px' in css
-    assert '.nav-subpanel:has(.nav-menu.active .nav-level[open])' in css
-    assert '.nav-actions { position: absolute; top: 0; left: calc(100% + 12px)' in css
-    assert '.nav-level:not([open]) .nav-actions { display: none; }' in css
-    assert '右側' not in css
-    assert '@media (max-width: 720px)' in css
-    assert 'function setActiveNavRoot(root)' in html
+    css = Path("sra_api/static/excel_global_nav.css").read_text(encoding="utf-8")
+    assert 'id="mainNav" class="global-tree-nav hidden"' in html
+    assert "editorId: 'adminNavGroup'" in shared
+    assert "linkId: 'excelTaskConfigBtn'" in shared
+    assert 'id="navSubPanel"' not in html
     assert 'function collapseMainNav()' in html
-    assert "setAttribute('aria-expanded', active ? 'true' : 'false')" in html
-    assert "panel.style.setProperty('--nav-panel-left'" in html
-    assert "panel.style.setProperty('--nav-panel-arrow-left'" in html
-    assert 'SraAuditTools.bindProgressiveNav' in html
-    assert 'getActiveRoot: () => state.activeNavRoot' in html
-    assert 'setActiveRoot: setActiveNavRoot' in html
-    assert 'id="mainNavDetails"' not in html
+    assert 'sraf:close-navigation' in html and 'sraf:close-navigation' in shared
+    assert 'summary::after' in css and 'text-align:start' in css
 
 
 def test_agent_data_flow_page_and_svg_are_served_by_editor_router() -> None:
@@ -249,9 +226,10 @@ def test_editor_workspace_separates_document_and_account_work_areas() -> None:
     assert '文件異動紀錄查詢' in html
     assert '帳號操作紀錄查詢' in html
     assert '<summary>紀錄查詢</summary>' not in html
-    assert '<summary>文件異動紀錄</summary>' in html
-    assert 'data-stats-category="document"' in html
-    assert 'data-main-tab="account-audit">帳號操作記錄' in html
+    assert '<summary>文件異動紀錄</summary>' not in html
+    shared = Path("sra_api/static/excel_global_nav.js").read_text(encoding="utf-8")
+    assert "statsCategory: 'document'" in shared
+    assert "mainTab: 'account-audit'" in shared
     assert 'data-stats-category="account" data-stats-view="all"' not in html
     assert 'id="accountAuditStartTs" type="datetime-local"' in html
     assert 'id="accountAuditEndTs" type="datetime-local"' in html
@@ -424,11 +402,11 @@ def test_portable_auth_pack_navigation_is_header_multilevel_and_collapsible() ->
 
 
 def test_navigation_hover_has_bridge_and_delayed_level_close() -> None:
-    editor_html = _editor_html()
+    shared_css = Path("sra_api/static/excel_global_nav.css").read_text(encoding="utf-8")
     portable_html = _portable_auth_pack_html()
     tools = Path("sra_api/static/audit_tools.js").read_text(encoding="utf-8")
 
-    assert '.nav-level[open]::after { content: ""; position: absolute; top: 0; left: 100%; width: 10px; height: 100%; }' in editor_html
+    assert '.global-nav-actions::before' in shared_css
     assert '.nav-level[open]::after { content: ""; position: absolute; top: 0; left: 100%; width: .6rem; height: 100%; }' in portable_html
     assert 'const levelCloseDelayMs = Number(options.levelCloseDelayMs || 360);' in tools
     assert 'levelCloseTimers.set(details, window.setTimeout(() => { details.open = false; }, levelCloseDelayMs));' in tools

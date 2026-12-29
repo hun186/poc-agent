@@ -53,7 +53,7 @@ def test_report_job_ui_real_status_contract_and_no_token_persistence():
     assert "innerHTML" not in shared_auth
     assert 'src="/static/report_jobs_ui.js"' in html
     assert 'href="/static/report_jobs_ui.css"' in html
-    assert 'id="srafEditorExternalNav"' in editor
+    assert 'id="mainNav" class="global-tree-nav hidden"' in editor
     assert "id: 'reportJobsBtn'" in (STATIC / "excel_global_nav.js").read_text(encoding="utf-8")
     assert "location.href = '/report-jobs'" not in bootstrap
     assert "path: '/report-jobs'" in (STATIC / "excel_global_nav.js").read_text(encoding="utf-8")
@@ -80,7 +80,7 @@ def test_report_job_ui_real_status_contract_and_no_token_persistence():
     assert "taipeiCreatedTime(item.created_at)" in js
     assert "timeZone: 'Asia/Taipei'" in js
     assert 'class="global-tree-nav"' in html
-    assert '/static/excel_global_nav.js?v=20261118-deep-links' in html
+    assert '/static/excel_global_nav.js?v=shared-navigation' in html
     assert 'id="retrySubmitBtn"' in html
     assert 'id="discardSubmitBtn"' in html
     assert "'Idempotency-Key': attempt.key" in js
