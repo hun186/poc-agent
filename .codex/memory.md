@@ -157,3 +157,8 @@ The archive-first pass preserved memory, architecture, API, known issues and bac
 - #489 為多輪合成保留 120 段護欄，#618 讓 A9 固定證據重播沿用。#872 保留兩條路徑現有預設，並提供預設關閉的本地 Worker 試行。共用一般報告的段數目標，依實際模型上下文、輸出預留與現有 deadline 打包。
 - 受控 fixture 涵蓋 120／300／500、跨輪去重與新證據、日期與語意排除、部分輸入、全額不足停止及 Word。模型實機容量、正式環境與 #849 固定證據品質比較續留待辦。見 `docs/operations/sraf_arc_env.md`。
 - 既有 #871 驗收、#614 HOLD 及 #853／#856 限制保留。記憶與 API 契約的濃縮前版本已逐位元與 main 比對，存於 `.codex/archive/{memory,api_contract}-20261228-872.md`。
+
+## 2026-12-30 資訊萃取四模型評估文件
+
+- 登錄 `docs/SRAF/SRAF_四模型資訊萃取效能與內容品質階段性比較_20261229.docx` 及同名 Markdown、三組圖表 PNG。圖表增訂版供模型選用參考，不是同篇受控 Benchmark、正式驗收或生產模型更換決策。
+- 匯出文件檢查：DOCX 11 頁、6 個嵌入資料的原生圖表、11 個原始表；Markdown 全部原始資料列與 DOCX 表格一致，圖檔取自同一 Word 渲染。資料未另行重跑，GLM 速度/ETA 問題保留 `hun186/GenerativeLanguageModel#573`。未修改程式、設定、部署或進行 live 驗證。
