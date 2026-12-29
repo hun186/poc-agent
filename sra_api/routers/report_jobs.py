@@ -375,11 +375,16 @@ def regenerate(
     if selected is None:
         raise HTTPException(409, "report_input_snapshot_unavailable", headers=_INITIAL_HISTORY_HEADERS)
     from agent.report_agent import replay_generation_matches
-    if not replay_generation_matches(original):
-        raise HTTPException(409, "report_generation_settings_changed", headers=_INITIAL_HISTORY_HEADERS)
-    effective = ReportWritingPreferences.model_validate({
-        **selected["writing"], **payload.report_preferences.values(),
-    })
+
+    def freeze_preferences():
+        # The store returns an already admitted idempotent Job before invoking
+        # this callback. Deployment changes only affect new admission.
+        if not replay_generation_matches(original):
+            raise HTTPException(409, "report_generation_settings_changed", headers=_INITIAL_HISTORY_HEADERS)
+        return ReportWritingPreferences.model_validate({
+            **selected["writing"], **payload.report_preferences.values(),
+        })
+
     if not idempotency_key.strip():
         raise HTTPException(422, "Invalid Idempotency-Key", headers=_INITIAL_HISTORY_HEADERS)
     if _replay_binding(principal) != binding:
@@ -392,7 +397,7 @@ def regenerate(
             options={REPLAY_OPTION: {"root_job_id": root_id, "source_job_id":job_id, "owner_binding": binding}},
             owner_kind="user", owner_id=job.owner_id,
             max_active_jobs=_max_active_jobs(), writing_override=payload.report_preferences,
-            snapshot_writing=lambda: effective,
+            snapshot_writing=freeze_preferences,
         )
     except IdempotencyConflict as exc:
         raise HTTPException(409, str(exc), headers=_INITIAL_HISTORY_HEADERS) from exc

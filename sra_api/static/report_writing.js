@@ -201,8 +201,12 @@
       });
       if (revision !== replayRevision) return;
       if (response.status === 409) {
+        const error = await response.json().catch(() => ({}));
+        if (revision !== replayRevision) return;
         replayAttempt = null;
-        regen.status('此版本的固定證據快照無法確認。請重新讀取原報告。');
+        regen.status(error.detail === 'report_generation_settings_changed'
+          ? '模型或生成設定已變更，請重新讀取原報告。'
+          : '無法確認這次重新生成，請重新讀取原報告。');
         return;
       }
       if (!response.ok) throw new Error('report_replay_unavailable');
