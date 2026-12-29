@@ -34,7 +34,8 @@ def _failure_category(exc: Exception) -> str:
             continue
         seen.add(id(item))
         if isinstance(item, CandidateModelCapacityError):
-            return "report_capacity"
+            return ("report_capacity" if item.args == ("candidate_model_capacity_insufficient",)
+                    else "report_capacity_unverified")
         if isinstance(item, (TimeoutError, requests.exceptions.Timeout, Urllib3ReadTimeoutError)):
             return "timeout"
         if isinstance(item, requests.exceptions.HTTPError):

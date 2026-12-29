@@ -1177,8 +1177,8 @@ def test_arc_report_supplies_shared_model_deadline_without_a8_policy(monkeypatch
             return {}
     monkeypatch.setattr(runtime, "build_agent", lambda **kw: Agent())
     monkeypatch.setattr(report_agent, "run_data_agent", runtime.run_data_agent)
-    def generate_report(*args, _high_rejection_pilot):
-        assert _high_rejection_pilot is None
+    def generate_report(*args, _high_rejection_pilot, report_writing):
+        assert _high_rejection_pilot is None and report_writing is None
         return {"answer": "unchanged"}
     monkeypatch.setattr(report_agent, "_generate_report_from_payload", generate_report)
     assert report_agent.ask_with_report("PRIVATE_QUESTION", _arc_review_deadline_monotonic=deadline) == {"answer": "unchanged"}

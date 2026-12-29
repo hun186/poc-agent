@@ -18,7 +18,6 @@ from urllib.parse import urlsplit
 import requests
 
 from typing import TYPE_CHECKING, Callable
-from agent.report_candidate_replay import CandidateModelBudget, CandidateModelCapacityError
 from config.report_evidence import DEEP_REPORT_PROMPT_CHARS
 
 if TYPE_CHECKING:
@@ -176,6 +175,8 @@ def _loaded_context(obj, model):
 
 def discover_candidate_model_budget(endpoint, model):
     """Observe the ordinary Job's own private Ollama, independent of deep config."""
+    from agent.report_candidate_replay import CandidateModelBudget, CandidateModelCapacityError
+
     try:
         endpoint = _endpoint(endpoint)
     except DeepModelError:

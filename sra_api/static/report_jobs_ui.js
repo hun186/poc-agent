@@ -27,6 +27,7 @@
     rate_limited: '服務請求受到流量限制',
     provider_unavailable: '模型／服務暫時不可用',
     report_capacity: '模型輸入或內容預算容不下有效證據，已停止生成',
+    report_capacity_unverified: '無法確認模型容量或實際用量，未發布比較版本',
     execution_error: '報告執行發生錯誤'
   };
   let generation = 0;

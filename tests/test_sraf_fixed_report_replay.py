@@ -17,7 +17,7 @@ from agent.report_replay import (
 )
 from agent.tools_es import search_news
 from agent.tools_es.common import bind_requirement_acceptance
-from agent.report_candidate_replay import CandidateModelBudget
+from agent.report_candidate_replay import CandidateModelBudget, CandidateModelCapacityError
 from agent.llm_utils import ollama_client
 from api.services import report_job_worker
 from api.services.report_job_service import DEFAULT_REPORT_MODEL, create_job
@@ -70,6 +70,8 @@ def reports(monkeypatch, runtime):
 
     def budget(endpoint, model):
         mock.metadata_calls.append((endpoint, model))
+        if mock.budget is None:
+            raise CandidateModelCapacityError("candidate_model_capacity_unknown")
         return mock.budget
 
     monkeypatch.setattr(report_job_worker, "discover_candidate_model_budget", budget)
@@ -362,6 +364,11 @@ async def test_candidate_omissions_and_unknown_capacity(runtime, reports, monkey
     failed = await run("no-room")
     status = (await client.get(failed, headers=owner)).json()
     assert status["status"] == "failed" and status["failure_category"] == "report_capacity"
+    assert len(mock.calls) == 2 and mock.retrievals == 1
+    mock.budget = None
+    unknown = await run("unknown")
+    status = (await client.get(unknown, headers=owner)).json()
+    assert status["status"] == "failed" and status["failure_category"] == "report_capacity_unverified"
     assert len(mock.calls) == 2 and mock.retrievals == 1
 
 

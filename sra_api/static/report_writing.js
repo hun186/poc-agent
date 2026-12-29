@@ -197,8 +197,8 @@
       ['等待上限（秒）', 'timeout_seconds'],
       ['輸出 Token 設定', value => value.requested_output_tokens ?? '模型服務預設'],
       ['縮短的標題段數', 'truncated_titles'],
-      ['縮短的內容段數', value => value.truncated_notes == null ? null :
-        value.truncated_notes + (value.selection_omissions?.budget_clipped_notes || 0)],
+      ['依單段上限縮短的內容段數', 'truncated_notes'],
+      ['依總量預算縮短的內容段數', value => value.selection_omissions?.budget_clipped_notes],
       ['選取的來源文件數', 'selected_sources'],
     ]));
     comparison.replaceChildren(comparisonTable(rows), advanced);

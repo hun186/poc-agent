@@ -6,6 +6,7 @@ import pytest
 from agent.adaptive_retrieval.coverage_evaluator import CoverageTarget
 from agent.adaptive_retrieval.evidence_ledger import PrivateCanonicalEvidence
 from api.services import sraf_nround_local_models as mod
+from agent.report_candidate_replay import CandidateModelCapacityError
 
 
 def models(endpoint="http://127.0.0.1:11434"):
@@ -393,9 +394,9 @@ def test_candidate_model_budget_uses_same_origin_and_smallest_reported_capacity(
     assert budget.options() == {"num_ctx": 32768, "num_predict": 2048}
     assert budget.prompt_bytes("系統") == 32768 - 2048 - 1024 - 16 - 14 - 6
     assert calls == [(endpoint, "/api/show", "report"), (endpoint, "/api/ps", None)]
-    with pytest.raises(mod.CandidateModelCapacityError, match="capacity_unknown"):
+    with pytest.raises(CandidateModelCapacityError, match="capacity_unknown"):
         mod.discover_candidate_model_budget("https://example.org:443/api/chat", "report")
     assert len(calls) == 2
     monkeypatch.setattr(mod, "_metadata_request", lambda *_a, **_kw: show_context(131072))
-    with pytest.raises(mod.CandidateModelCapacityError, match="capacity_unknown"):
+    with pytest.raises(CandidateModelCapacityError, match="capacity_unknown"):
         mod.discover_candidate_model_budget(endpoint, "report")
