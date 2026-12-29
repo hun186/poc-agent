@@ -149,3 +149,22 @@ async def test_no_evidence_legacy_and_account_recreation_fail_closed(runtime, re
     assert (await client.get(f"{JOBS}/{child}", headers=owner)).status_code == 404
     worker.execute(store.claim_next())
     assert store.get(child).status == "failed" and len(mock.calls) == 1
+
+
+@pytest.mark.anyio
+async def test_changed_generation_settings_keep_original_available(runtime, reports, monkeypatch):
+    client, _app, _auth, create_user = runtime
+    owner = await create_user("writer")
+    mock, store, worker = reports
+    mock.rows = _events()[:2]
+    reply = await client.post(JOBS, headers=owner, json={"prompt":"資料摘要"})
+    worker.execute(store.claim_next())
+    root = f"{JOBS}/{reply.json()['job_id']}"
+    monkeypatch.setattr(report_agent, "REPORT_LLM_TIMEOUT", 20)
+    comparison = await client.get(root + "/regeneration", headers=owner)
+    assert comparison.json()["status"] == "generation_settings_changed"
+    assert comparison.json()["original"]["timeout_seconds"] == 10
+    refused = await client.post(root + "/regeneration", headers={**owner,"Idempotency-Key":"changed"}, json={})
+    assert refused.status_code == 409 and refused.json()["detail"] == "report_generation_settings_changed"
+    assert (await client.get(root + "/word", headers=owner)).status_code == 200
+    assert len(mock.calls) == 1 and store.claim_next() is None

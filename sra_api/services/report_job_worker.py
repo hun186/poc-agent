@@ -12,6 +12,7 @@ from api.services.export_word_service import ExportWordService
 from api.services.turn_execution import execute_agent_turn
 from api.services.report_replay import CAPTURE_OPTION, REPLAY_OPTION, owned_snapshot
 from api.services.sraf_deep_scope_policy import active_account_binding
+from agent.report_agent import replay_ordinary_report
 from agent.report_replay import capture_report_input
 from .report_job_store import ADAPTIVE_JOB_OPTION, ReportJobStore, WRITING_JOB_OPTION
 from agent.report_preferences import ReportWritingPreferences
@@ -155,12 +156,13 @@ class ReportJobWorker:
                      and active_account_binding(job.owner_id) == binding)
             with scope, (capture_report_input() if owned else nullcontext()) as report_input:
                 if replay is not None:
-                    from agent.report_agent import replay_ordinary_report
                     if not owned or is_acceptance:
                         raise ValueError("report_replay_owner_unavailable")
                     original = owned_snapshot(self.store, replay["root_job_id"], job.owner_id, binding)
                     if original is None:
                         raise ValueError("report_replay_input_unavailable")
+                    if active_account_binding(job.owner_id) != binding:
+                        raise ValueError("report_replay_owner_unavailable")
                     preferences = ReportWritingPreferences.model_validate(options[WRITING_JOB_OPTION])
                     output = replay_ordinary_report(original, preferences)
                     turn = SimpleNamespace(output=output, turn_id=job.job_id)
