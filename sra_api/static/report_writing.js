@@ -186,7 +186,8 @@
         regen.status('此瀏覽器無法安全建立重新生成請求。');
         return;
       }
-      replayAttempt = {key:nonce, body:JSON.stringify({report_preferences:regen.read()})};
+      const preferences = {instructions:'', ...regen.read()};
+      replayAttempt = {key:nonce, body:JSON.stringify({report_preferences:preferences})};
     }
     const revision = replayRevision;
     const {job, actions} = selected;

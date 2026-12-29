@@ -21,7 +21,7 @@ async function main() {
     const submissions = [];
     const replayRequests = [];
     let replaySubmitted = false;
-    const sourceSummary = {writing:defaults, model:'fixture-model', timeout_seconds:30,
+    const sourceSummary = {writing:{...defaults, instructions:'原版指令'}, model:'fixture-model', timeout_seconds:30,
       input_evidence:300, elapsed_seconds:4.5, input_tokens:800, output_tokens:100,
       requested_output_tokens:null, stop_reason:'stop', truncated:false};
     const revisedSummary = {...sourceSummary, writing:{...defaults, detail:'complete'},
@@ -143,6 +143,7 @@ async function main() {
     await regeneration.locator('summary').click();
     await regeneration.locator('#regenerateReportBtn').waitFor();
     await regeneration.getByLabel('詳細程度').selectOption('complete');
+    await regeneration.getByLabel('自訂撰寫指令').uncheck();
     await regeneration.screenshot({path:path.join(output,'849-replay-form.png')});
     await regeneration.getByRole('button',{name:'重新生成報告',exact:true}).click();
     await expectText(regeneration, '重試會沿用同一份請求');
@@ -152,6 +153,7 @@ async function main() {
     await expectText(regeneration, '達到長度上限');
     assert.deepEqual(replayRequests[0], replayRequests[1]);
     assert.equal(replayRequests[1].body.report_preferences.detail,'complete');
+    assert.equal(replayRequests[1].body.report_preferences.instructions,'');
     await regeneration.screenshot({path:path.join(output,'849-replay-comparison.png')});
     for (const label of ['下載原始 Word','下載所選版本的 Word']) {
       const downloaded = page.waitForEvent('download');

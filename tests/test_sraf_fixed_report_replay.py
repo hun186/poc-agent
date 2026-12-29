@@ -198,11 +198,14 @@ async def test_reopen_existing_v2_database_with_legacy_word_and_fixed_replay(run
         legacy_row = con.execute("SELECT * FROM report_jobs WHERE job_id=?", (legacy.job_id,)).fetchone()
         assert con.execute("SELECT 1 FROM sqlite_master WHERE name='sraf_report_job_inputs'").fetchone() is None
 
-    root = (await client.post(JOBS, headers=owner, json={"prompt":"新報告"})).json()["job_id"]
+    root = (await client.post(JOBS, headers=owner, json={
+        "prompt": "新報告", "report_preferences": {"instructions": "原版指令"},
+    })).json()["job_id"]
     worker.execute(store.claim_next())
     selection = f"{JOBS}/{root}/regeneration"
     key = {**owner, "Idempotency-Key": "regenerate-after-reopen"}
-    queued = await client.post(selection, headers=key, json={})
+    preferences = {"report_preferences": {"instructions": ""}}
+    queued = await client.post(selection, headers=key, json=preferences)
     assert queued.status_code == 202
 
     reopened = ReportJobStore(store.db_path)
@@ -210,10 +213,13 @@ async def test_reopen_existing_v2_database_with_legacy_word_and_fixed_replay(run
     app.state.report_job_store = reopened
     assert (await client.get(history + "/regeneration", headers=owner)).json()["status"] == "snapshot_unavailable"
     assert (await client.get(history + "/word", headers=owner)).content == original_word.content
-    assert (await client.post(selection, headers=key, json={})).json()["job_id"] == queued.json()["job_id"]
+    assert (await client.post(selection, headers=key, json=preferences)).json()["job_id"] == queued.json()["job_id"]
     report_job_worker.ReportJobWorker(reopened, app.state.report_jobs_reports_root).execute(reopened.claim_next())
     child = queued.json()["job_id"]
-    assert (await client.get(f"{JOBS}/{child}/regeneration", headers=owner)).json()["selected"]["input_evidence"] == 2
+    compared = (await client.get(f"{JOBS}/{child}/regeneration", headers=owner)).json()
+    assert compared["selected"]["input_evidence"] == 2
+    assert compared["original"]["writing"]["instructions"] == "原版指令"
+    assert compared["selected"]["writing"]["instructions"] == ""
     assert (await client.get(f"{JOBS}/{child}/word", headers=owner)).status_code == 200
     with sqlite3.connect(store.db_path) as con:
         assert con.execute("PRAGMA user_version").fetchone() == (2,)
