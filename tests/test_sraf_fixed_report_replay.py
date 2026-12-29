@@ -12,6 +12,8 @@ import pytest
 from agent import report_agent
 from agent.llm_utils import ollama_client
 from api.services import report_job_worker
+from api.services.report_job_service import DEFAULT_REPORT_MODEL, create_job
+from api.services.report_job_store import ReportJobStore
 from tests.test_sraf_report_writing import _events
 from tests.test_sraf_report_writing_api import anyio_backend, runtime
 
@@ -174,3 +176,46 @@ async def test_changed_generation_settings_keep_original_available(runtime, repo
     assert (await client.get(root + "/word", headers=owner)).status_code == 200
     assert len(mock.calls) == 1 and store.claim_next().job_id == queued.json()["job_id"]
     assert store.claim_next() is None
+
+
+@pytest.mark.anyio
+async def test_reopen_existing_v2_database_with_legacy_word_and_fixed_replay(runtime, reports):
+    client, app, _auth, create_user = runtime
+    owner = await create_user("writer")
+    mock, store, worker = reports
+    mock.rows = _events()[:2]
+    legacy, _ = create_job(
+        store, prompt="原有報告", filename="history.docx", session_id=None,
+        model=DEFAULT_REPORT_MODEL, options={}, metadata={}, idempotency_key="legacy",
+        owner_kind="user", owner_id="writer",
+    )
+    worker.execute(store.claim_next())
+    history = f"{JOBS}/{legacy.job_id}"
+    original_word = await client.get(history + "/word", headers=owner)
+    assert original_word.status_code == 200
+    with sqlite3.connect(store.db_path) as con:
+        assert con.execute("PRAGMA user_version").fetchone() == (2,)
+        legacy_row = con.execute("SELECT * FROM report_jobs WHERE job_id=?", (legacy.job_id,)).fetchone()
+        assert con.execute("SELECT 1 FROM sqlite_master WHERE name='sraf_report_job_inputs'").fetchone() is None
+
+    root = (await client.post(JOBS, headers=owner, json={"prompt":"新報告"})).json()["job_id"]
+    worker.execute(store.claim_next())
+    selection = f"{JOBS}/{root}/regeneration"
+    key = {**owner, "Idempotency-Key": "regenerate-after-reopen"}
+    queued = await client.post(selection, headers=key, json={})
+    assert queued.status_code == 202
+
+    reopened = ReportJobStore(store.db_path)
+    reopened.initialize()
+    app.state.report_job_store = reopened
+    assert (await client.get(history + "/regeneration", headers=owner)).json()["status"] == "snapshot_unavailable"
+    assert (await client.get(history + "/word", headers=owner)).content == original_word.content
+    assert (await client.post(selection, headers=key, json={})).json()["job_id"] == queued.json()["job_id"]
+    report_job_worker.ReportJobWorker(reopened, app.state.report_jobs_reports_root).execute(reopened.claim_next())
+    child = queued.json()["job_id"]
+    assert (await client.get(f"{JOBS}/{child}/regeneration", headers=owner)).json()["selected"]["input_evidence"] == 2
+    assert (await client.get(f"{JOBS}/{child}/word", headers=owner)).status_code == 200
+    with sqlite3.connect(store.db_path) as con:
+        assert con.execute("PRAGMA user_version").fetchone() == (2,)
+        assert con.execute("SELECT * FROM report_jobs WHERE job_id=?", (legacy.job_id,)).fetchone() == legacy_row
+        assert {row[0] for row in con.execute("SELECT job_id FROM sraf_report_job_inputs")} == {root, child}

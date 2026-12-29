@@ -16,6 +16,7 @@ from agent.report_agent import replay_ordinary_report
 from agent.report_replay import capture_report_input
 from .report_job_store import ADAPTIVE_JOB_OPTION, ReportJobStore, WRITING_JOB_OPTION
 from agent.report_preferences import ReportWritingPreferences
+from agent.utils.report_evidence_selection import DeepReportCapacityError
 from .sraf_worker_timing_capture import OrdinaryWorkerTimingCapture, DeepWorkerTimingCapture
 
 def _failure_category(exc: Exception) -> str:
@@ -119,8 +120,8 @@ class ReportJobWorker:
                 else:
                     self.adaptive_runtime.execute(self.store, job, self.root,
                                                   _eta_capture=capture)
-            except Exception:
-                self.store.fail_adaptive_claim(job)
+            except Exception as error:
+                self.store.fail_adaptive_claim(job, report_capacity=type(error) is DeepReportCapacityError)
                 if capture is not None:
                     self._finish_timing_capture(capture, job, "failed")
             else:

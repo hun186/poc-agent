@@ -99,36 +99,15 @@ def _compact_time_identity(row: Dict[str, Any]) -> tuple:
     return (str(row.get("tp") or ""), str(row.get("d") or ""), tuple(sorted(set(canonical))))
 
 
-def compress_evidence(snippets: list[dict], max_samples: int = 300, *, _observe_row=None) -> list[dict]:
-    if not snippets:
-        return []
-
-    # 先依日期排序（確保時間上有鋪陳）
-    snippets_sorted = sorted(
-        snippets,
-        key=lambda s: (s.get("date_iso") or "", s.get("uuid") or "")
-    )
-    '''
-    # 1) 簡單去重：相同 text 只留一個
-    seen_text = set()
-    deduped = []
-    for s in snippets_sorted:
-        txt = (s.get("text") or "").strip()
-        if not txt:
-            continue
-        if txt in seen_text:
-            continue
-        seen_text.add(txt)
-        deduped.append(s)
-    '''
+def deduplicate_evidence(snippets: list[dict]) -> list[dict]:
+    """Keep the first identical source, text and event-time provenance."""
     seen = set()
     deduped = []
-    for s in snippets_sorted:
+    for s in snippets:
         raw_txt = (s.get("text") or "").strip()
         if not raw_txt:
             continue
 
-        #uuid = str(s.get("uuid") or s.get("source_id") or "")
         uuid = str(pick_doc_id(s) or "")
         txt_norm = _normalize_snip_text(raw_txt)
         if not uuid or not txt_norm:
@@ -143,6 +122,17 @@ def compress_evidence(snippets: list[dict], max_samples: int = 300, *, _observe_
         seen.add(key)
 
         deduped.append(s)
+    return deduped
+
+
+def compress_evidence(snippets: list[dict], max_samples: int = 300, *, _observe_row=None) -> list[dict]:
+    if not snippets:
+        return []
+
+    # 先依日期排序（確保時間上有鋪陳）
+    deduped = deduplicate_evidence(sorted(
+        snippets, key=lambda s: (s.get("date_iso") or "", s.get("uuid") or "")
+    ))
     # 2) 若仍然太多，就等距取樣確保時間涵蓋
     if len(deduped) > max_samples:
         step = len(deduped) / max_samples

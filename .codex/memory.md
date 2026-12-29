@@ -49,7 +49,7 @@
 - #871 已在 `1593bf59ecb6ba6f3f78af784ab5c525e1007a33` 合併，樹 `269bdd601f52c9c9f921f541a7d4605de26a6549`。原設定生效、報告容量及實機待驗續留。濃縮前記憶逐位元保存在 `.codex/archive/memory-20261228-873.md`，取自上述 main。
 
 - #874 已依核准 HEAD `59364192e18c4f0a65093302ed2003aeea906205` 合併。驗證 `main` commit `53a2deaee26658148d58a8b4cd2bbad08269d3c7` 的檔案樹為 `55309c37f559831019305f0d2f9913a15bc94ebc`。#873 的實機導覽驗收續留。
-- #875 已同步上述 main，精確 HEAD `dd27420a6be7ca99a1f4e00e3f7413973eaa6d88` 與整合樹 `7a6153e2e13f0caaa8d2ee35365cf8b44e0491c8` 保留兩項成果。此同步 HEAD 的 CI、Secret Scan 和正式審查已通過。實機多輪容量待驗。
+- #875 已依 Owner 核准的精確 HEAD `dd27420a6be7ca99a1f4e00e3f7413973eaa6d88` 合併。main commit `7af10b78319d117f88a5526ae779e3d27c46ad8a` 的檔案樹 `7a6153e2e13f0caaa8d2ee35365cf8b44e0491c8` 與核准 HEAD 一致。Hosted CI、Secret Scan 52430297380、正式審查 8171282640 均通過，未解決討論 0。試行預設關閉，#872 關閉後仍保留實機待驗。
 
 ## Current integration status — 2026-12-06
 - Main verified after #685: `c827313f65e4a724c8cef91c4cb69b4d7318ff1e`. #614/#646 remain OPEN/HOLD; #647 remains separate draft proposal, not an alternative authority. Verify fresh GitHub status before any change. Do not infer independent security review or real egress authorization.
@@ -72,13 +72,8 @@
 - #768–773 merged controlled ETA capture/classifier/ledger/recovery foundations; no startup wiring, actual hardware/GLM/clock attestation, automatic recovery or runtime numerical ETA. Keep exact phase-entry UTC and monotonic consistency, explicit attempt/run provenance, independent owner-controlled SQLite custody, terminal/checkpoint fencing, bounded join, missing vs censored distinction and actual workload/holdout calibration. Historical exact receipts and detailed implementation constraints preserved below in the full archive; see backlog and architecture.
 - #774–779 delivered owner-scoped paired retention visibility, default-off standalone initial archive, history and exact Word read/download, selected-job UI, digest-bound titles and literal metadata search (#779 merged `33fbfea312ccc168ed320b7975b2139184847d29`). No automatic archive enablement, eviction, migration, cross-mode dedup/order, content search, or private browser/E2E acceptance; metadata is not content verification. Preserve exact owner/generation/auth rechecks, no public raw snapshot, bounded page and logical caps, no model/ES call or request-log suppression claim. Existing SQLite transaction cannot atomically bind external auth. Detailed receipts archived.
 
-## #781 historical receipts (archive)
-- #782–790 merged after targeted fixes and exact-head gates. Full receipts and constraints preserved in the verified pre-priority archive; active limitations retained in Current Summary and backlog.
-
-## Recent verified ARC results (historical receipts in archive)
-- #791–802 merged: exact-bound facet assessment and one-call label/joint review, count-only marginal gain, parent-round binding, bounded PIT replay and private coordinator. Unknown/denied/incomplete never grants admission; no public/default activation, new quota, canonical promotion or stop override. Actual provider grants, transport and independent quality remain open; original hard scope, one model slot and two-row candidate limit remain.
-- #803 real disposable ES 8.17.3: five comparable pairs, 19-document fixture, 5/5 first-round parity, three changed replans but zero final target-support gains; each arm 13 rounds/39 SDK attempts/8 planner/132 canonical callbacks; joint arm +9 callbacks, same 1/5 sufficient and 4/5 diminishing returns. Controlled elapsed 257.743 vs 413.375 ms, not provider latency/cost/quality. #804 skips optional review only for complete current-round canonical evidence/source minima, with owner/raw receipt/time rechecks. No cumulative sufficiency inference.
-- #805–808 fixed lexical corpus: 2/2 positive texts retrieved/parsed but zero semantic inputs; facet replay +4 candidates each, +4/+1 true supports, 0/+3 rejects. Controlled grant preserved baseline. #809 exact local verdict reuse 20→14 (30%) with full canonical/witness parity, not live model equivalence. #810 minimum-prefix positive 4/8 checks with two forgone positives; negative 8/8 insufficient; one-pair cap missed attainable minimum. #811 policy totals 40/28/24/16 checks, 5/5/3/1 supports. Bound offline human-review evaluation only; no production cache/stop, actual model/quality/cost/egress or rollout. See #781, backlog and known issues.
+## Recent verified ARC results
+- #791–812 durable ARC semantics, offline isolated ES and lexical replay receipts are summarized in the verified pre-#872 archive below. Preserve exact-bound private attestation and keep unknown, denied and incomplete coverage separate.
 
 ## Current P0 SQL/Product delivery and recent receipts
 
@@ -144,6 +139,7 @@ The archive-first pass preserved memory, architecture, API, known issues and bac
 - 一般 Web Report Job 在模型生成邊界保存實際輸入。原輸入和新 Word 都有本人及帳號世代綁定。獨立版本重用同一 SQLite 佇列、撰寫偏好、生成函式、引用和 Word 發布。
 - 同一模型輸入比不同撰寫偏好已具離線驗證。真實模型品質與容量、同一原始候選下的不同選取策略仍待後續。操作與 API 見 `docs/operations/sraf_fixed_report_replay.md`。維持 #614 HOLD、#853/#856 和 #871 既有實機事項。
 - API 契約和 backlog 濃縮前原檔已逐位元與 main 比對，存於 `.codex/archive/{api_contract,backlog}-20261229-849-replay.md`。
+- #876 同步 #875，讓容量預算與共用生成使用同一份實際 system prompt。既有 SQLite Report Job、歷史 Word 和新固定證據版本並存。整合離線 272 項通過，另有一項 SQLite v2 重新開啟測試通過，驗證舊 Word 與資料列不變及新快照留存。Chromium 的重生成、系統設定和共用導覽皆通過。實機待辦與歷史回執使用單一清單 `docs/operations/sraf_live_acceptance_checklist.md`。
 
 ## #868 merge and #869 system settings
 
@@ -155,3 +151,9 @@ The archive-first pass preserved memory, architecture, API, known issues and bac
 - #869 stage 2 stores five evidence limits in the existing dotenv layer. Startup precedence and the restricted 120 cap stay in force. Per-process view separates shared Report Worker settings from unmanaged peers. Keep on-prem acceptance, #849 regeneration, #614 HOLD and #853/#856 fences.
 - Prior active memory archived as `.codex/archive/memory.md-20261228-stage2.md`, byte-checked against main.
 - Stage 2 temporary launcher and Chromium verified 120→250→500→120 restarts, OS overrides and preserved file bytes. Hosted and review receipts are on #871.
+
+## #872 多輪報告證據容量
+
+- #489 為多輪合成保留 120 段護欄，#618 讓 A9 固定證據重播沿用。#872 保留兩條路徑現有預設，並提供預設關閉的本地 Worker 試行。共用一般報告的段數目標，依實際模型上下文、輸出預留與現有 deadline 打包。
+- 受控 fixture 涵蓋 120／300／500、跨輪去重與新證據、日期與語意排除、部分輸入、全額不足停止及 Word。模型實機容量、正式環境與 #849 固定證據品質比較續留待辦。見 `docs/operations/sraf_arc_env.md`。
+- 既有 #871 驗收、#614 HOLD 及 #853／#856 限制保留。記憶與 API 契約的濃縮前版本已逐位元與 main 比對，存於 `.codex/archive/{memory,api_contract}-20261228-872.md`。

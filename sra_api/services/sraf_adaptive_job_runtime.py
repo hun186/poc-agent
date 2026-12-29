@@ -127,6 +127,7 @@ class AdaptiveJobRuntime:
     # Explicit server-selected model for the production composition. None is
     # retained only for existing internal callers using the shared model ID.
     report_model_id: str | None = None
+    _report_prompt_bytes: Callable[[str], int] | None = None
     # Private operator/test composition only. No Job option or env grants this.
     _arc_deep_hint_enabled: bool = False
     _arc_deep_candidate_expansion_enabled: bool = False
@@ -199,6 +200,14 @@ class AdaptiveJobRuntime:
             from api.services.sraf_nround_local_models import _model_name
             if not _model_name(self.report_model_id):
                 raise ValueError("adaptive_runtime_model_invalid")
+        if self._report_prompt_bytes is not None:
+            from api.services.sraf_nround_local_models import LocalDeepModels
+            transport = getattr(self.report_call, "__self__", None)
+            if (type(transport) is not LocalDeepModels
+                    or self.report_call != transport.report_with_capacity
+                    or self._report_prompt_bytes != transport.report_prompt_bytes
+                    or self.report_model_id != transport.report_model):
+                raise ValueError("adaptive_runtime_report_capacity_mismatch")
 
     def execute(self, store: ReportJobStore, job: ReportJob, reports_root: Path, *, _eta_capture=None) -> None:
         intent = AdaptiveJobIntent.from_options(job.options, job.prompt)
@@ -334,6 +343,7 @@ class AdaptiveJobRuntime:
             max_semantic_checks_per_round=4096 if self._semantic_batch_limits is not None else 512,
             check_owner_index=self.check_owner_index,
             report_call=self.report_call, report_model_id=self.report_model_id,
+            _report_prompt_bytes=self._report_prompt_bytes,
             check_question_branches=self.check_question_branches,
             query_for_snippet=c.question[:2048],
             **({"_eta_capture": _eta_capture} if _eta_capture is not None else {}),
