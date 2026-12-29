@@ -23,7 +23,7 @@ const settings = [
   row('模型與資源','ES_TIMEOUT','ES 用戶端逾時（秒）',30),
 ];
 const apiFixture = {
-  settings, report_counts:{ordinary:250, restricted:120, frontend:250},
+  settings, report_counts:{ordinary:250, deep:250, restricted:120, frontend:250},
   source_order:'程序環境 → .env.local → 程式預設',
   arc:{features:{SRAF_ARC_RANK:{status:'disabled'}}}
 };
@@ -74,7 +74,7 @@ async function main() {
         }
         const changes = request.postDataJSON();
         assert.equal(changes.REPORT_MAX_EVIDENCE_SNIPS,500);
-        return route.fulfill({json:{changes:{REPORT_MAX_EVIDENCE_SNIPS:{from:250,to:500}}, report_counts:{ordinary:500,restricted:120,frontend:500},
+        return route.fulfill({json:{changes:{REPORT_MAX_EVIDENCE_SNIPS:{from:250,to:500}}, report_counts:{ordinary:500,deep:500,restricted:120,frontend:500},
           frontend_raised:true, restricted_capped:true, overridden:[]}});
       }
       if (pathname === '/system-settings' || pathname.startsWith('/static/')) {
@@ -87,6 +87,10 @@ async function main() {
     await page.addInitScript(() => localStorage.setItem('sra_editor_token','gui-fixture'));
     await page.goto(origin + '/system-settings');
     await page.locator('#current-counts').getByText('250 段').first().waitFor();
+    const deepCount = page.locator('#current-counts > div').filter({hasText:'多輪深度報告配置目標'});
+    assert.equal(await deepCount.locator('strong').textContent(),'250 段');
+    assert.equal(await page.locator('#current-counts > div').filter({hasText:'A9 離線重播上限'})
+      .locator('strong').textContent(),'120 段');
     await page.screenshot({path:path.join(output,'869-settings.png')});
 
     await page.getByLabel('分類').selectOption('選用 SQL 功能');
@@ -101,6 +105,8 @@ async function main() {
     await cap.fill('500');
     await page.getByRole('button',{name:'預覽變更'}).click();
     await page.locator('#evidence-output').getByText('500 段').first().waitFor();
+    assert.equal(await page.locator('#evidence-output > div').filter({hasText:'多輪深度報告配置目標'})
+      .locator('strong').textContent(),'500 段');
     await page.getByText('查看預計變更的欄位').click();
     await page.locator('#evidence-snippet').getByText('REPORT_MAX_EVIDENCE_SNIPS=500',{exact:true}).waitFor();
     await page.locator('.settings-evidence').screenshot({path:path.join(output,'869-evidence-preview.png')});

@@ -72,10 +72,6 @@
 ## 2026-11-15 #413 internal ES page admission candidate (NOT MERGED)
 - Internal-only refill_date_filtered_evidence gains optional callable admit_next_page, default None. With None, output and query_meta remain unchanged. If a future trusted caller injects a policy and rejects additional pages, the returned date_candidate_refill metadata contains incomplete_due_to_page_admission=true and note=additional_page_admission_denied; search_news preserves result_incomplete=true on this signal. No public HTTP route, request-schema, auth, report result, or source/LLM semantics are intentionally changed by this candidate. Such injection is NOT enabled in current production tool routing.
 
-## 2026-11-15 #413 B0 — internal planner types only (NOT MERGED)
-- No public HTTP API or existing request/response change. Internal `QueryConstraints` carries server-owned frozen user question, separate event/analysis DateWindow, indexes, field filters, entities, core terms and user-locked keyword policy.
-- `RoundEvidenceSummary` is strictly request-wide, not #414 slice health. `AdaptiveRetrievalPlanner.propose_next(constraints, history, budget)` accepts an externally injected callable and returns a bounded internal `PlannerDecision`: stop / date_recheck / search with only candidate optional terms and target aspects. No direct ES call, LLM runtime wiring or automatic Chat/Job dispatch.
-
 ## 2026-11-15 #413 Report Job queue-control candidate (NOT MERGED)
 - POST /v1/report/jobs: unchanged request and 202 response. Optional internal REPORT_JOBS_MAX_ACTIVE=N (1..10000, default 0/unlimited); if N active queued+running jobs already exist, return 429 with Retry-After: 30. Exact owner/idempotency-key replay of an existing job still returns 202; hash mismatch remains 409.
 - POST /v1/report/jobs/{job_id}/cancel: requires REPORT_JOB_CREATE plus same owner (or REPORT_JOB_ADMIN); only queued jobs CAS to cancelled and return {job_id,status:"cancelled"}. Missing/cross-owner returns 404; running/completed/other terminal returns 409. NOT a running-job abort endpoint.
@@ -103,9 +99,6 @@
 
 ## 2026-11-25 #413 — scoped adapter header candidate
 - Optional X-SRAF-OpenWebUI-Chat-Id on Chat only: one bounded ID plus actual user authentication derives reserved server-side storage ID; service credentials denied. Same account generation/chat stable, other accounts distinct. Reserved IDs rejected as legacy Chat/Word or ordinary Job inputs. Scoped legacy Word signed capability unchanged; direct bearer requires matching account generation. Legacy unscoped contracts unchanged; this does not migrate old sessions or establish global tenant isolation.
-
-## 2026-11-25 #413 — absolute date grammar expansion candidate
-- Deep explicit/auto natural scope accepts additional complete forms such as 請分析2023年8月聯合國的外交回應 and 聯合國於2023年8月的外交回應為何？; closed explicit same-precision year/month/day ranges. Existing structured grammar and persisted intent unchanged. Other syntax remains fail-closed.
 
 ## 2026-11-25 #413 — portable deep runtime / ordinary-only isolation candidate
 - Optional SRAF_DEEP_ES_URL overrides ES_URL only in deep SDK setup. Empty/invalid override rejects without fallback. SRAF_DEEP_STARTUP_FAILURE_POLICY accepts fail_startup (default) or ordinary_only. In ordinary_only on typed deep config/ES setup failure, deep POST returns 503, auto admission disabled, existing ordinary Worker still starts and queued deep jobs are held, not reinterpreted or deleted. Startup logs fixed reason, no secrets. CONFIGURED is local composition, not live readiness. Other failures unchanged.
@@ -198,3 +191,9 @@
 - See `docs/api/report-api.md` for account and per-request writing options, idempotency and scoped Chat.
 
 - #869 system settings API is in the parameter inventory document.
+
+## #872 多輪報告容量
+
+- 管理員系統設定與既有預覽回傳 `report_counts.deep`（本 API 程序的配置目標），`report_counts.restricted` 保留 A9 重播上限。試行設定唯讀，原五項寫入白名單與配置優先序照舊。
+- 既有 owner-scoped Report Job 可回傳失敗分類 `report_capacity`，限可信多輪 Worker 在全部核准片段皆無法送入時使用。原權限、Job 狀態與 Word 下載條件照舊。部分納入時使用既有 evidence usage 附上安全計數 `deep_report_capacity.{count_omitted,budget_omitted}`。
+- 完整歷史契約逐位元保存在 `.codex/archive/api_contract-20261228-872.md`。歷史私有 planner、日期語法與權限邊界仍適用。

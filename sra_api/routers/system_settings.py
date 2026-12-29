@@ -21,7 +21,8 @@ from api.services.report_evidence_settings import evidence_processes, evidence_s
 from config.bootstrap import dotenv_startup
 from config.report_evidence_file import EvidenceFileConflict, EvidenceFileUnavailable, save_evidence_file
 from config.report_evidence import (
-    REPORT_EVIDENCE_DEFAULTS, RESTRICTED_REPORT_EVIDENCE_LIMIT, report_evidence_limit,
+    A9_REPLAY_EVIDENCE_LIMIT, DEEP_REPORT_SHARED_EVIDENCE, REPORT_EVIDENCE_DEFAULTS,
+    legacy_deep_report_evidence_limit, report_evidence_limit, shared_deep_report_evidence,
 )
 
 router = APIRouter(tags=["system settings"])
@@ -31,7 +32,7 @@ RESTART = "變更環境設定後須重新啟動相應程序。"
 NEXT_REPORT = "每次報告讀取程序環境。" + RESTART
 
 REPORT_LABELS = {
-    "REPORT_MAX_EVIDENCE_SNIPS": ("選入報告模型的片段上限", "選取發生在去重、壓縮及欄位篩選之前。受限分析最多 120 段。"),
+    "REPORT_MAX_EVIDENCE_SNIPS": ("選入報告模型的片段上限", "適用於一般報告。多輪深度報告試行共用此目標時，實際段數仍受模型與內容預算限制。"),
     "REPORT_MAX_EVIDENCE_SNIPS_FRONTEND": ("介面保留片段的設定值", "程式會提升至至少等於選取上限。此值不等於送入模型的片段或 Word 引用筆數。"),
     "REPORT_EV_NOTE_CHAR_LIMIT": ("每段內容字元上限", "0 或負值不套用此層裁切，裁切時會加省略號。"),
     "REPORT_EV_TITLE_CHAR_LIMIT": ("每段標題字元上限", "0 或負值不套用此層裁切，標題仍可能被欄位篩選略去。"),
@@ -99,6 +100,11 @@ SETTINGS = (
                 getattr(request.app.state, "deep_startup_status", None), "未就緒"),
             "獨立的模型、授權與執行預算，仍需滿足深度任務的接受條件。",
             "僅 1 啟用", RESTART, "sra_api/services/sraf_deep_startup_config.py"),
+    Setting("進階設定", DEEP_REPORT_SHARED_EVIDENCE, "多輪深度報告共用證據上限（試行）", False,
+            lambda _: shared_deep_report_evidence(os.environ),
+            "多輪深度報告以一般報告的段數為目標，並核對本地模型輸入預算。此項為 API 程序設定。",
+            "僅 1 啟用。A9 離線重播與實際模型段數各自計算。", RESTART,
+            "sra_api/services/sraf_deep_runtime_composition.py"),
     Setting("模型與資源", "ES_TIMEOUT", "ES 用戶端逾時（秒）", 30, lambda _: int(os.getenv("ES_TIMEOUT", "30")),
             "由 ES 用戶端套用。不能用來推算整輪檢索總時間。",
             "整數，ES 用戶端另有傳輸限制", "一般安全搜尋每次讀取。" + RESTART, "agent/es/es_client.py"),
@@ -146,12 +152,14 @@ def _report_rows():
 def _report_counts(values):
     ordinary = values.get("REPORT_MAX_EVIDENCE_SNIPS")
     frontend = values.get("REPORT_MAX_EVIDENCE_SNIPS_FRONTEND")
+    valid = type(ordinary) is int and ordinary > 0
+    shared = shared_deep_report_evidence(os.environ)
     return {
-        "ordinary": ordinary if type(ordinary) is int and ordinary > 0 else None,
-        "restricted": min(RESTRICTED_REPORT_EVIDENCE_LIMIT, ordinary)
-        if type(ordinary) is int and ordinary > 0 else None,
+        "ordinary": ordinary if valid else None,
+        "deep": (ordinary if shared else legacy_deep_report_evidence_limit(ordinary)) if valid else None,
+        "restricted": min(A9_REPLAY_EVIDENCE_LIMIT, ordinary) if valid else None,
         "frontend": max(frontend, ordinary)
-        if type(frontend) is int and type(ordinary) is int and ordinary > 0 else None,
+        if type(frontend) is int and valid else None,
     }
 
 

@@ -26,6 +26,7 @@
     timeout: '實際呼叫逾時',
     rate_limited: '服務請求受到流量限制',
     provider_unavailable: '模型／服務暫時不可用',
+    report_capacity: '模型輸入或內容預算容不下有效證據，已停止生成',
     execution_error: '報告執行發生錯誤'
   };
   let generation = 0;

@@ -69,13 +69,8 @@
 - #768–773 merged controlled ETA capture/classifier/ledger/recovery foundations; no startup wiring, actual hardware/GLM/clock attestation, automatic recovery or runtime numerical ETA. Keep exact phase-entry UTC and monotonic consistency, explicit attempt/run provenance, independent owner-controlled SQLite custody, terminal/checkpoint fencing, bounded join, missing vs censored distinction and actual workload/holdout calibration. Historical exact receipts and detailed implementation constraints preserved below in the full archive; see backlog and architecture.
 - #774–779 delivered owner-scoped paired retention visibility, default-off standalone initial archive, history and exact Word read/download, selected-job UI, digest-bound titles and literal metadata search (#779 merged `33fbfea312ccc168ed320b7975b2139184847d29`). No automatic archive enablement, eviction, migration, cross-mode dedup/order, content search, or private browser/E2E acceptance; metadata is not content verification. Preserve exact owner/generation/auth rechecks, no public raw snapshot, bounded page and logical caps, no model/ES call or request-log suppression claim. Existing SQLite transaction cannot atomically bind external auth. Detailed receipts archived.
 
-## #781 historical receipts (archive)
-- #782–790 merged after targeted fixes and exact-head gates. Full receipts and constraints preserved in the verified pre-priority archive; active limitations retained in Current Summary and backlog.
-
-## Recent verified ARC results (historical receipts in archive)
-- #791–802 merged: exact-bound facet assessment and one-call label/joint review, count-only marginal gain, parent-round binding, bounded PIT replay and private coordinator. Unknown/denied/incomplete never grants admission; no public/default activation, new quota, canonical promotion or stop override. Actual provider grants, transport and independent quality remain open; original hard scope, one model slot and two-row candidate limit remain.
-- #803 real disposable ES 8.17.3: five comparable pairs, 19-document fixture, 5/5 first-round parity, three changed replans but zero final target-support gains; each arm 13 rounds/39 SDK attempts/8 planner/132 canonical callbacks; joint arm +9 callbacks, same 1/5 sufficient and 4/5 diminishing returns. Controlled elapsed 257.743 vs 413.375 ms, not provider latency/cost/quality. #804 skips optional review only for complete current-round canonical evidence/source minima, with owner/raw receipt/time rechecks. No cumulative sufficiency inference.
-- #805–808 fixed lexical corpus: 2/2 positive texts retrieved/parsed but zero semantic inputs; facet replay +4 candidates each, +4/+1 true supports, 0/+3 rejects. Controlled grant preserved baseline. #809 exact local verdict reuse 20→14 (30%) with full canonical/witness parity, not live model equivalence. #810 minimum-prefix positive 4/8 checks with two forgone positives; negative 8/8 insufficient; one-pair cap missed attainable minimum. #811 policy totals 40/28/24/16 checks, 5/5/3/1 supports. Bound offline human-review evaluation only; no production cache/stop, actual model/quality/cost/egress or rollout. See #781, backlog and known issues.
+## Recent verified ARC results
+- #791–812 durable ARC semantics, offline isolated ES and lexical replay receipts are summarized in the verified pre-#872 archive below. Preserve exact-bound private attestation and keep unknown, denied and incomplete coverage separate.
 
 ## Current P0 SQL/Product delivery and recent receipts
 
@@ -146,3 +141,9 @@ The archive-first pass preserved memory, architecture, API, known issues and bac
 - #869 stage 2 stores five evidence limits in the existing dotenv layer. Startup precedence and the restricted 120 cap stay in force. Per-process view separates shared Report Worker settings from unmanaged peers. Keep on-prem acceptance, #849 regeneration, #614 HOLD and #853/#856 fences.
 - Prior active memory archived as `.codex/archive/memory.md-20261228-stage2.md`, byte-checked against main.
 - Stage 2 temporary launcher and Chromium verified 120→250→500→120 restarts, OS overrides and preserved file bytes. Hosted and review receipts are on #871.
+
+## #872 多輪報告證據容量
+
+- #489 為多輪合成保留 120 段護欄，#618 讓 A9 固定證據重播沿用。#872 保留兩條路徑現有預設，並提供預設關閉的本地 Worker 試行。共用一般報告的段數目標，依實際模型上下文、輸出預留與現有 deadline 打包。
+- 受控 fixture 涵蓋 120／300／500、跨輪去重與新證據、日期與語意排除、部分輸入、全額不足停止及 Word。模型實機容量、正式環境與 #849 固定證據品質比較續留待辦。見 `docs/operations/sraf_arc_env.md`。
+- 既有 #871 驗收、#614 HOLD 及 #853／#856 限制保留。記憶與 API 契約的濃縮前版本已逐位元與 main 比對，存於 `.codex/archive/{memory,api_contract}-20261228-872.md`。

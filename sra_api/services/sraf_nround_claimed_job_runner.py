@@ -1,9 +1,8 @@
-"""Single explicit non-production entrypoint joining N-round Job safety gates.
+"""Trusted entrypoint joining the safety gates of a claimed N-round Job.
 
-This is NOT installed into the production ReportJobWorker, API, Scheduler,
-OpenWebUI or Word/export routing. The future trusted Worker MUST call
-ReportJobStore.claim_next() itself and explicitly register the corresponding
-NroundCheckpointStore sidecar row before invoking this entrypoint.
+The trusted ReportJobWorker claims through ReportJobStore. Admission registers
+the corresponding NroundCheckpointStore sidecar before the worker invokes this
+entrypoint. Direct API, Scheduler and OpenWebUI callers have no claim authority.
 
 This helper binds:
   - same-file real SQLite ReportJob and N-round checkpoint;
@@ -13,25 +12,27 @@ This helper binds:
   - bounded ES PIT -> canonical Evidence -> semantic witness -> N-round Planner;
   - lease-scoped failure cleanup, never global interrupt.
 
-The optional internal publication path produces a real owner-bound Job DOCX;
-it is not wired to production dispatch and cannot infer actual policy authority
-from caller-provided callbacks.
+The internal publication path produces an owner-bound Job DOCX and revalidates
+the persisted claim before exporting.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 import json
 import logging
-import os
 from time import perf_counter, perf_counter_ns
 from pathlib import Path
 from typing import Any, Callable
 
+from config.report_evidence import (
+    DEEP_REPORT_PROMPT_CHARS, legacy_deep_report_evidence_limit, report_evidence_limit,
+)
 from api.services.report_job_store import ADAPTIVE_OWNER_BINDING, ReportJob, ReportJobStore
 from api.services.sraf_nround_claimed_job_scope import (
     PersistedClaimedNroundJobScope,
 )
 from agent.arc_mode import arc_shadow_enabled
+from agent.utils.report_evidence_selection import DeepReportCapacityError
 from agent.adaptive_retrieval.arc_deep_planner_hint import hint_scope_enabled
 from agent.adaptive_retrieval.contracts import QueryConstraints
 from agent.adaptive_retrieval.coordinator import AdaptiveRequestCoordinator
@@ -118,6 +119,7 @@ def execute_claimed_nround_job(
     max_semantic_checks_per_round: int = 512,
     report_call: Callable[..., str] | None = None,
     report_model_id: str | None = None,
+    _report_prompt_bytes: Callable[[str], int] | None = None,
     check_frequency_scope: Callable[[ReportJob, QueryConstraints], bool] | None = None,
     check_review_egress: Callable[[ReportJob, QueryConstraints, str, tuple[str, ...], str, str, bool | str], bool] | None = None,
     _prepare_initial: Callable[[Callable[[], bool]], tuple[AdaptiveRequestCoordinator, Any]] | None = None,
@@ -158,6 +160,8 @@ def execute_claimed_nround_job(
                     or semantic_assessor is not None or not callable(_batch_authorize)
                     or not callable(_batch_call)))
                 or (report_call is not None and not callable(report_call))
+                or (_report_prompt_bytes is not None and (not callable(_report_prompt_bytes)
+                    or not report_model_id or not callable(report_call)))
                 or (report_model_id is not None and (not callable(report_call)
                     or type(report_model_id) is not str or not 1 <= len(report_model_id) <= 128
                     or report_model_id != report_model_id.strip()))
@@ -415,7 +419,8 @@ def execute_claimed_nround_job(
                     sources[row.doc_id] = row.pair[1]
 
                 def tighten_enabled():
-                    return (coordinator._arc_deep_report_tighten_enabled is True
+                    return (_report_prompt_bytes is None
+                            and coordinator._arc_deep_report_tighten_enabled is True
                             and constraints.keyword_policy == "flexible"
                             and hint_scope_enabled()
                             and arc_shadow_enabled("SRAF_ARC_TIGHTEN"))
@@ -429,7 +434,7 @@ def execute_claimed_nround_job(
                         # Do not claim coverage preservation across the
                         # downstream existing hard row cap. If it cannot
                         # accommodate the full original set, keep baseline.
-                        cap = min(120, int(os.getenv("REPORT_MAX_EVIDENCE_SNIPS", "120")))
+                        cap = legacy_deep_report_evidence_limit(report_evidence_limit("REPORT_MAX_EVIDENCE_SNIPS"))
                         if len(rows) <= cap:
                             selected = evaluator._select_report_rows(
                                 rows, completed_rounds=completed_rounds)
@@ -450,7 +455,7 @@ def execute_claimed_nround_job(
 
                 def guarded_report_call(prompt: str, **kwargs) -> str:
                     nonlocal report_callbacks, report_callback_ms
-                    if (type(prompt) is not str or len(prompt) > 200_000
+                    if (type(prompt) is not str or len(prompt) > DEEP_REPORT_PROMPT_CHARS
                             or kwargs.get("stage") != "report"):
                         raise ClaimedNroundJobExecutionError("nround_report_input_limit")
                     verify_generation()
@@ -480,6 +485,7 @@ def execute_claimed_nround_job(
                     constraints.question, constraints.question, {}, perf_counter(),
                     nround_progress=result.progress, report_call=guarded_report_call,
                     nround_report_model_id=report_model_id,
+                    **({"_nround_prompt_bytes": _report_prompt_bytes} if _report_prompt_bytes is not None else {}),
                 )
                 verify_generation()
                 if (not output.get("citations")
@@ -529,6 +535,8 @@ def execute_claimed_nround_job(
                     except Exception:
                         pass
                 return output
+            except DeepReportCapacityError:
+                raise
             except Exception:
                 raise ClaimedNroundJobExecutionError("nround_report_generation_failed") from None
 
@@ -591,6 +599,9 @@ def execute_claimed_nround_job(
                             }, sort_keys=True, separators=(",", ":")))
                 except Exception:
                     pass
+            except DeepReportCapacityError:
+                # Raised during synthesis, before begin_docx_export.
+                raise
             except Exception:
                 if admitted:
                     try:

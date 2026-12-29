@@ -33,6 +33,7 @@ def app(tmp_path, monkeypatch):
 
 @pytest.mark.anyio
 async def test_catalog_is_bounded_and_role_gated(app, monkeypatch, tmp_path):
+    monkeypatch.delenv("SRAF_DEEP_REPORT_SHARED_EVIDENCE", raising=False)
     monkeypatch.setenv("SRA_EDITOR_AUDIT_LOG", str(tmp_path / "audit.jsonl"))
     for name in REPORT_EVIDENCE_DEFAULTS:
         monkeypatch.delenv(name, raising=False)
@@ -59,7 +60,7 @@ async def test_catalog_is_bounded_and_role_gated(app, monkeypatch, tmp_path):
         assert rows["REPORT_EV_TITLE_CHAR_LIMIT"]["value"] is None
         assert rows["REPORT_EV_TITLE_CHAR_LIMIT"]["state"] == "invalid"
         assert rows["REPORT_MAX_EVIDENCE_SNIPS"]["default"] == 120
-        assert data["report_counts"] == {"ordinary":250, "restricted":120, "frontend":250}
+        assert data["report_counts"] == {"ordinary":250, "deep":120, "restricted":120, "frontend":250}
         assert rows["REQUIREMENT_SCHEDULER_ENABLED"]["value"] == "停用"
         assert rows["REQUIREMENT_PIPELINE_ENABLED"]["value"] == "停用"
         assert "前往 SRAF 登入" in (await client.get("/system-settings")).text
@@ -69,7 +70,7 @@ async def test_catalog_is_bounded_and_role_gated(app, monkeypatch, tmp_path):
         preview = await client.post(preview_path, json=intended)
         assert preview.status_code == 200
         assert preview.headers["cache-control"] == "no-store"
-        assert preview.json()["report_counts"] == {"ordinary":500, "restricted":120, "frontend":500}
+        assert preview.json()["report_counts"] == {"ordinary":500, "deep":120, "restricted":120, "frontend":500}
         assert preview.json()["frontend_raised"] and preview.json()["restricted_capped"]
         assert preview.json()["changes"] == {
             "REPORT_MAX_EVIDENCE_SNIPS":{"from":250, "to":500},
@@ -81,6 +82,11 @@ async def test_catalog_is_bounded_and_role_gated(app, monkeypatch, tmp_path):
         assert (await client.post(preview_path, json={**intended, "MODEL_BASE_URL":"denied"})).status_code == 422
         assert (await client.put(path, json=intended)).status_code == 405
         assert (await client.get(path)).json()["report_counts"] == data["report_counts"]
+        monkeypatch.setenv("SRAF_DEEP_REPORT_SHARED_EVIDENCE", "1")
+        candidate = (await client.get(path)).json()
+        assert candidate["report_counts"] == {**data["report_counts"], "deep":250}
+        assert "SRAF_DEEP_REPORT_SHARED_EVIDENCE" not in REPORT_EVIDENCE_DEFAULTS
+        assert (await client.post(preview_path, json=intended)).json()["report_counts"]["deep"] == 500
 
 
 @pytest.mark.parametrize("configured", [120, 250, 500])
@@ -182,7 +188,7 @@ async def test_save_tracks_overlay_restart_and_process_boundaries(app, monkeypat
         draft = {"revision":initial["revision"], "settings":{ordinary:500, frontend:150}}
         preview = await client.post(saved_path + "/preview", json=draft["settings"])
         assert preview.json()["overridden"] == [frontend]
-        assert preview.json()["report_counts"] == {"ordinary":500, "restricted":120, "frontend":500}
+        assert preview.json()["report_counts"] == {"ordinary":500, "deep":120, "restricted":120, "frontend":500}
         assert config.read_bytes() == original
 
         app.dependency_overrides[current_user] = lambda: SimpleNamespace(username="mock", role="superuser",

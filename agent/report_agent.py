@@ -13,11 +13,14 @@ from agent.llm_utils.ollama_client import call_llm  # 你既有的封裝
 from agent.utils.citations import build_citations_from_ev
 from agent.utils.citations import compress_evidence
 from agent.utils.citations import build_refno_uuid_map
+from agent.utils.citations import deduplicate_evidence
 from agent.utils.evidence_pack import pack_ev_for_llm
 from agent.utils.evidence_pack import filter_ev_fields
 from agent.utils.evidence_pack import guess_report_need_fields
 from agent.utils.report_evidence_trace import emit_report_evidence_trace, count_identified_sources
-from agent.utils.report_evidence_selection import select_source_diverse_evidence, select_strong_first_evidence
+from agent.utils.report_evidence_selection import (
+    fit_deep_report_rows, select_source_diverse_evidence, select_strong_first_evidence,
+)
 from agent.utils.report_evidence_review import HighRejectionPilot, review_report_evidence
 from agent.external_capabilities import requirement_acceptance_active
 from agent.utils.report_citation_audit import audit_report_citation_labels, citation_integrity_notice
@@ -30,7 +33,9 @@ from agent.utils.markdown_tables import sanitize_markdown_tables, replace_table_
 from agent.refiners.query_refiner import refine_question_for_data_agent
 #from agent.config.query_refiner_settings import load_report_refiner_config
 
-from config.report_evidence import RESTRICTED_REPORT_EVIDENCE_LIMIT, report_evidence_limit
+from config.report_evidence import (
+    A9_REPLAY_EVIDENCE_LIMIT, legacy_deep_report_evidence_limit, report_evidence_limit,
+)
 from .report_config import REPORT_LLM_TIMEOUT, REPORT_MODEL_ID
 from .report_prompt import REPORT_SYSTEM_PROMPT, REPORT_WRITING_PROMPT_REVISION
 from .report_preferences import ReportWritingPreferences
@@ -165,6 +170,7 @@ def _generate_report_from_payload(
     report_writing: ReportWritingPreferences | None = None,
     report_call: Callable[..., str] | None = None,
     nround_report_model_id: str | None = None,
+    _nround_prompt_bytes: Callable[[str], int] | None = None,
     _a9_frozen_replay: bool = False,
     _high_rejection_pilot: HighRejectionPilot | None = None,
 ) -> Dict[str, Any]:
@@ -177,12 +183,25 @@ def _generate_report_from_payload(
         raise ValueError("frozen_replay_report_call_required")
     if nround and not callable(report_call):
         raise ValueError("nround_report_call_required")
+    if _nround_prompt_bytes is not None and (not nround or not callable(_nround_prompt_bytes)):
+        raise ValueError("nround_report_capacity_invalid")
     if nround_report_model_id is not None and (
             not nround or type(nround_report_model_id) is not str
             or not 1 <= len(nround_report_model_id) <= 128
             or nround_report_model_id != nround_report_model_id.strip()):
         raise ValueError("nround_report_model_invalid")
     report_model_id = nround_report_model_id if nround_report_model_id is not None else REPORT_MODEL_ID
+    system_prompt = REPORT_SYSTEM_PROMPT
+    if nround:
+        system_prompt += (
+            "\n本次是多輪檢索的已驗證片段分析，未提供整體 agg 統計；不得推論全資料庫事件總量、"
+            "月季分布或未檢出事件不存在。"
+        )
+    elif _a9_frozen_replay:
+        system_prompt += (
+            "\n本次僅為固定證據離線策略比較，未提供全資料庫統計；"
+            "不得推論事件總量、月季分布或未檢出事件不存在。"
+        )
 
     # A bounded date scan with no verified Evidence is not a "no news"
     # verdict. Do not ask the LLM to write an apparently complete report.
@@ -234,10 +253,12 @@ def _generate_report_from_payload(
 
     # 你可以用環境變數控管給 LLM 的最大片段數
     MAX_EV_FOR_LLM = report_evidence_limit("REPORT_MAX_EVIDENCE_SNIPS")
-    if restricted:
-        MAX_EV_FOR_LLM = min(RESTRICTED_REPORT_EVIDENCE_LIMIT, MAX_EV_FOR_LLM)
-        if MAX_EV_FOR_LLM < 1:
-            raise ValueError("nround_report_evidence_limit_invalid")
+    if _a9_frozen_replay:
+        MAX_EV_FOR_LLM = min(A9_REPLAY_EVIDENCE_LIMIT, MAX_EV_FOR_LLM)
+    elif nround and _nround_prompt_bytes is None:
+        MAX_EV_FOR_LLM = legacy_deep_report_evidence_limit(MAX_EV_FOR_LLM)
+    if restricted and MAX_EV_FOR_LLM < 1:
+        raise ValueError("nround_report_evidence_limit_invalid")
 
     # 新增：前端回傳上限
     MAX_EV_FOR_FRONTEND_CFG = report_evidence_limit("REPORT_MAX_EVIDENCE_SNIPS_FRONTEND")
@@ -298,10 +319,11 @@ def _generate_report_from_payload(
     # Keep existing behavior by default. Optional P1-d selection avoids one
     # source exhausting a large Evidence pool; only already-verified snippets
     # reach this stage, and no report token-budget guarantee is implied.
+    candidates = deduplicate_evidence(ev_all) if _nround_prompt_bytes is not None else ev_all
     if os.getenv("SRAF_REPORT_DIVERSE_EVIDENCE") == "1":
-        picked_for_llm = select_source_diverse_evidence(ev_all, MAX_EV_FOR_LLM)
+        picked_for_llm = select_source_diverse_evidence(candidates, MAX_EV_FOR_LLM)
     else:
-        picked_for_llm = select_strong_first_evidence(ev_all, MAX_EV_FOR_LLM)
+        picked_for_llm = select_strong_first_evidence(candidates, MAX_EV_FOR_LLM)
     
     # （可選）讓 payload 留個統計，方便 debug / 前端顯示
     payload["evidence_meta"] = {
@@ -375,7 +397,7 @@ def _generate_report_from_payload(
 
     # === (可選) 整體 note 總字元預算：再加一道硬上限 ===
     NOTE_TOTAL_BUDGET = report_evidence_limit("REPORT_EV_NOTE_TOTAL_BUDGET")  # 0=不限制
-    if NOTE_TOTAL_BUDGET > 0:
+    if NOTE_TOTAL_BUDGET > 0 and _nround_prompt_bytes is None:
         total = 0
         for e in ev_compact:
             note = e.get("note")
@@ -573,6 +595,20 @@ def _generate_report_from_payload(
                   extra={"confirmed_no_support": True, "report_llm_skipped": True})
         return result
 
+    capacity_omitted = count_omitted = 0
+    if _nround_prompt_bytes is not None:
+        count_omitted = len(candidates) - len(picked_for_llm)
+        prior_rows = compressed_for_llm["ev"]
+        fitting = fit_deep_report_rows(compressed_for_llm, _nround_prompt_bytes(system_prompt),
+                                       note_budget=NOTE_TOTAL_BUDGET)
+        capacity_omitted = len(prior_rows) - len(fitting)
+        compressed_for_llm["ev"] = fitting
+        notes_by_ref = {row["ref_no"]: row["note"] for row in fitting}
+        ev_compact = [{**row, "note": notes_by_ref[row["ref_no"]]}
+                      for row in ev_compact if row["ref_no"] in notes_by_ref]
+        payload["ev"] = ev_compact
+        payload["evidence_meta"]["llm_ev_returned"] = len(fitting)
+
     # === related_articles：建議只列出 LLM 有用到的這些 doc ===
     ev_full = payload.get("evidence_snippets") or []
     
@@ -681,12 +717,7 @@ def _generate_report_from_payload(
     ):
         report_text = (report_call if restricted else call_llm)(
             user_prompt,
-            system_prompt=(REPORT_SYSTEM_PROMPT + "\n本次是多輪檢索的已驗證片段分析，"
-                           "未提供整體 agg 統計；不得推論全資料庫事件總量、"
-                           "月季分布或未檢出事件不存在。"
-                           if nround else REPORT_SYSTEM_PROMPT + "\n本次僅為固定證據離線策略比較，未提供全資料庫統計；"
-                           "不得推論事件總量、月季分布或未檢出事件不存在。"
-                           if _a9_frozen_replay else REPORT_SYSTEM_PROMPT),
+            system_prompt=system_prompt,
             extra_params={"options": {}},
             # 可用 REPORT_LLM_TIMEOUT（或舊名 REPORT_TIMEOUT）延長大型報告生成等待秒數
             timeout=REPORT_LLM_TIMEOUT,
@@ -743,6 +774,16 @@ def _generate_report_from_payload(
             "⚠️ 多輪分析範圍：以下僅依本次實際送入模型的核對片段撰寫；"
             "未取得全資料庫完整統計，語意覆核及來源編號檢查不等於事實核實。"
             "\n\n" + report_text
+        )
+    if _nround_prompt_bytes is not None:
+        evidence_usage["deep_report_capacity"] = {
+            "count_omitted": count_omitted, "budget_omitted": capacity_omitted,
+        }
+    if capacity_omitted or count_omitted:
+        report_text = (
+            f"⚠️ 多輪報告證據未完整納入：{count_omitted} 段超出設定的片段上限，"
+            f"另有 {capacity_omitted} 段因內容或模型輸入預算未送入。"
+            "以下分析僅涵蓋實際送入的片段。\n\n" + report_text
         )
     if _a9_frozen_replay:
         report_text = "⚠️ 固定證據離線策略比較；未執行即時檢索，不代表完整事件統計。\n\n" + report_text
@@ -835,6 +876,9 @@ def _generate_report_from_payload(
             "日期檢索達到安全掃描上限，以下僅為部分證據分析；"
             "事件統計與缺失事件的推論均不具完整性。"
         )
+    if capacity_omitted or count_omitted:
+        result["result_incomplete"] = True
+        result["reasoning"] += " 本次因段數或輸入預算僅納入部分經核對片段。"
 
     # ★ 把資料整備代理人的 log 掛回給前端用
     data_agent = trace.get("data_agent")
