@@ -1175,7 +1175,7 @@ class ReportJobStore:
         self._finish(job_id, "completed", turn_id=turn_id, basename=basename, report_input=report_input)
 
     def fail(self, job_id: str, error_type: str, message: str, *, failure_category: str = "execution_error") -> None:
-        if failure_category not in ("timeout", "rate_limited", "provider_unavailable", "execution_error"):
+        if failure_category not in ("timeout", "rate_limited", "provider_unavailable", "execution_error", "report_capacity"):
             raise ValueError("unsupported_report_failure_category")
         self._finish(job_id, "failed", error_type=error_type, message=message,
                      failure_category=failure_category)

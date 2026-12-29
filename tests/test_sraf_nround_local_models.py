@@ -375,3 +375,27 @@ def test_preparation_unknown_template_and_over_budget_never_transmit(monkeypatch
     with pytest.raises(mod.DeepModelError):
         m.prepare("中" * 15000, system_prompt=KEYWORD_EXTRACTION_SYSTEM_PROMPT, timeout=2)
     assert not calls
+
+
+def test_candidate_model_budget_uses_same_origin_and_smallest_reported_capacity(monkeypatch):
+    calls = []
+    def metadata(endpoint, path, *, model=None, deadline):
+        calls.append((endpoint, path, model))
+        if path == "/api/show":
+            return {**show_context(131072, 65536), "parameters": "num_ctx 65536\nnum_predict 2048",
+                    "template": "fixture template", "system": "fixture system"}
+        return {"models": [{"name": "report:latest", "context_length": 32768},
+                           {"name": "another:latest", "context_length": 2048}]}
+
+    monkeypatch.setattr(mod, "_metadata_request", metadata)
+    endpoint = "http://127.0.0.1:11434/api/chat"
+    budget = mod.discover_candidate_model_budget(endpoint, "report")
+    assert budget.options() == {"num_ctx": 32768, "num_predict": 2048}
+    assert budget.prompt_bytes("系統") == 32768 - 2048 - 1024 - 16 - 14 - 6
+    assert calls == [(endpoint, "/api/show", "report"), (endpoint, "/api/ps", None)]
+    with pytest.raises(mod.CandidateModelCapacityError, match="capacity_unknown"):
+        mod.discover_candidate_model_budget("https://example.org:443/api/chat", "report")
+    assert len(calls) == 2
+    monkeypatch.setattr(mod, "_metadata_request", lambda *_a, **_kw: show_context(131072))
+    with pytest.raises(mod.CandidateModelCapacityError, match="capacity_unknown"):
+        mod.discover_candidate_model_budget(endpoint, "report")

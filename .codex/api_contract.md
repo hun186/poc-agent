@@ -46,7 +46,7 @@
 - The verified historical Web/API candidate contracts are archived in `.codex/archive/api_contract-20261229-849-replay.md`. Source, Profile, owner and Report Job isolation still apply.
 
 ## Ordinary Report Job fixed evidence
-- See `docs/operations/sraf_fixed_report_replay.md` for the authorized GET/POST regeneration contract, immutable wire snapshot, comparison and Word versions. Queue admission/idempotency and current owner scope are reused.
+- See `docs/operations/sraf_fixed_report_replay.md` for the authorized GET/POST regeneration contract, immutable wire snapshot, bounded same-candidate count comparisons and Word versions. Queue admission/idempotency and current owner scope are reused.
 
 ## Keyword equivalence (internal, no API surface changed)
 
