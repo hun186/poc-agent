@@ -141,6 +141,9 @@ The archive-first pass preserved memory, architecture, API, known issues and bac
 - API 契約和 backlog 濃縮前原檔已逐位元與 main 比對，存於 `.codex/archive/{api_contract,backlog}-20261229-849-replay.md`。
 - #876 同步 #875，讓容量預算與共用生成使用同一份實際 system prompt。既有 SQLite Report Job、歷史 Word 和新固定證據版本並存。整合離線 272 項通過，另有一項 SQLite v2 重新開啟測試通過，驗證舊 Word 與資料列不變及新快照留存。Chromium 的重生成、系統設定和共用導覽皆通過。實機待辦與歷史回執使用單一清單 `docs/operations/sraf_live_acceptance_checklist.md`。
 
+- #876 已依 Owner 核准的精確 HEAD `0e76eef19bba8e9def195d26b93241ec9ec76dff` 合併。main commit `15d9f7c711919197d464e99c1de5ce9e858554c0` 的檔案樹 `71dc559649086b2879a7e76f5b9a1369ebeb2f83` 與核准 HEAD 完全一致。Hosted CI 14/14、Secret Scan 52467416382 及正式 Codex 審查 8177240207 均通過，未解決討論 0。
+- Owner 已告一段落本階段新增功能開發，等待實機驗收。#849 保留開啟，待辦沿用 `docs/operations/sraf_live_acceptance_checklist.md`，重用 #813／#858／#860 歷史證據。維持 #614 HOLD、#853／#856 既有限制及多輪證據容量試行預設關閉。正式部署維持原狀。
+
 ## #868 merge and #869 system settings
 
 - Owner-authorized #868 exact HEAD `cd65c70959dadef058970d6d51b7d0f7450a3c6d` passed 15/15 jobs, Secret Scan 52057680327 and formal review 8112045041. Main `7e099cf699361b2704e840ab233179c0c2c03573` matched the approved tree; #849 receipt corrected. The 500-row fixture used the original 120 default.
