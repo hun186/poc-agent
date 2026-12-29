@@ -121,6 +121,17 @@
           <button type="button" id="initialDownloadBtn" class="secondary" hidden>下載單輪初報 Word</button>
           <button type="button" id="downloadBtn" hidden>下載已完成的 Word</button>
         </div>
+        <details id="writingRegeneration" class="writing-settings" hidden>
+          <summary>重新生成報告與版本比較</summary>
+          <p class="hint">沿用原報告實際送入模型的證據。新 Word 會保存為獨立版本。</p>
+          <div class="scroll" id="regenerationComparison"></div>
+          <div class="actions" id="regenerationVersions"></div>
+          <div id="regenerationForm" hidden>
+            <div class="writing-fields"></div>
+            <button id="regenerateReportBtn" type="button">重新生成報告</button>
+          </div>
+          <p class="writing-result hint" role="status" hidden></p>
+        </details>
       </div>
     </section>
   </main>

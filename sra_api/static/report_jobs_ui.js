@@ -372,6 +372,7 @@
     $('downloadBtn').textContent = job.execution_mode === 'adaptive_multiround'
       ? '下載智慧深度報告 Word' : '下載已完成的 Word';
     if (job.execution_mode !== 'adaptive_multiround') clearInitial();
+    window.SrafReportWriting?.selectJob?.(job, {watch, download: id => download(false, null, null, id)});
   }
   function clearNround() {
     const node = $('nroundProgress');
@@ -492,6 +493,7 @@
         clearInitial();
         if ([401, 403, 404].includes(response.status)) {
           abortDownload();
+          window.SrafReportWriting?.selectJob?.(null);
           stop();
           completedId = '';
           $('downloadBtn').hidden = true;
@@ -540,6 +542,7 @@
     if (!token()) { message('請先使用 SRAF 帳號登入後追蹤。', 'error'); return; }
     stop();
     abortDownload();
+    window.SrafReportWriting?.selectJob?.(null);
     currentId = parsed;
     completedId = '';
     $('jobId').value = parsed;
@@ -663,9 +666,10 @@
     }
     return filename;
   }
-  async function download(initial = false, standaloneId = null, historyRun = null) {
+  async function download(initial = false, standaloneId = null, historyRun = null, comparisonId = null) {
     const archive = standaloneId !== null;
-    const id = archive ? standaloneId : initial ? initialId : completedId;
+    const selection = currentId;
+    const id = archive ? standaloneId : comparisonId ?? (initial ? initialId : completedId);
     if (archive && (typeof id !== 'string' || !archiveId.test(id) ||
         historyRun !== historyGeneration || !initialHistory())) return;
     if (!id || !safeId(id) || !token()) {
@@ -684,7 +688,7 @@
       !ctrl.signal.aborted && downloadController === ctrl &&
       access === token() && authVersion === version &&
       (archive ? historyRun === historyGeneration && initialHistory() :
-        currentId === id &&
+        comparisonId !== null ? currentId === selection : currentId === id &&
         (initial ? authVersion === version && initialId === id : authVersion === version && completedId === id));
     const reportMessage = (value, tone) => archive
       ? $('jobListMessage').textContent = value : message(value, tone);

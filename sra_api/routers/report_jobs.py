@@ -8,9 +8,13 @@ import zipfile
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
-from agent.report_preferences import ReportWritingOverrides
+from agent.report_preferences import ReportWritingOverrides, ReportWritingPreferences
 from api.services.report_writing_profile import request_report_writing
-from api.services.report_job_service import DEFAULT_REPORT_MODEL, create_job, browser_status_url as _browser_status_url, observed_job_timing, uncalibrated_word_eta
+from api.services.report_replay import (
+    CAPTURE_OPTION, REPLAY_OPTION, SCOPES as REPLAY_SCOPES,
+    owned_snapshot, recent_versions, summary as replay_summary,
+)
+from api.services.report_job_service import DEFAULT_REPORT_MODEL, create_job, normalized_hash, browser_status_url as _browser_status_url, observed_job_timing, uncalibrated_word_eta
 from api.services.report_job_store import (
     ADAPTIVE_JOB_OPTION, CHAT_DEEP_KEY_PREFIX, WRITING_JOB_OPTION,
     IdempotencyConflict, ReportJobAdmissionFull,
@@ -59,6 +63,9 @@ def _view(job):
     result = job.to_dict()
     result.pop("prompt", None); result.pop("request_hash", None); result.pop("idempotency_key", None); result.pop("docx_basename", None)
     result["options"].pop(WRITING_JOB_OPTION, None)
+    result["options"].pop(CAPTURE_OPTION, None)
+    if result["options"].pop(REPLAY_OPTION, None) is not None:
+        result["execution_mode"] = "fixed_evidence"
     if ADAPTIVE_JOB_OPTION in job.options:
         # Do not return internal retrieval scope, index names or facets.
         result["options"] = {}
@@ -98,13 +105,14 @@ def _view(job):
 def submit(payload: ReportJobCreate, request: Request, idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"), principal: AuthPrincipal = Depends(require_scopes(REPORT_JOB_CREATE))):
     if is_reserved_session(payload.session_id):
         raise HTTPException(400, "Reserved chat session namespace")
-    if idempotency_key and idempotency_key.strip().startswith(CHAT_DEEP_KEY_PREFIX):
+    if idempotency_key and idempotency_key.strip().startswith((CHAT_DEEP_KEY_PREFIX, "report-replay-v1:")):
         raise HTTPException(400, "Reserved Idempotency-Key namespace")
     try:
         override = payload.report_preferences
         job, _ = create_job(_store(request), idempotency_key=idempotency_key,
                             owner_kind=principal.kind, owner_id=principal.subject,
                             max_active_jobs=_max_active_jobs(), writing_override=override,
+                            capture_binding=_replay_binding(principal),
                             snapshot_writing=lambda: request_report_writing(principal, override, strict=True),
                             **payload.model_dump(exclude={"report_preferences"}))
     except IdempotencyConflict as exc:
@@ -114,6 +122,10 @@ def submit(payload: ReportJobCreate, request: Request, idempotency_key: str | No
     return {"job_id": job.job_id, "status": job.status, "status_url": f"/v1/report/jobs/{job.job_id}", "download_url": f"/v1/report/jobs/{job.job_id}/word", "browser_status_url": _browser_status_url(job.job_id)}
 
 def _authorized(job, principal):
+    if REPLAY_OPTION in job.options:
+        binding = _replay_binding(principal)
+        return (binding is not None and job.owner_kind == "user" and job.owner_id == principal.subject
+                and job.options[REPLAY_OPTION].get("owner_binding") == binding)
     if ADAPTIVE_JOB_OPTION in job.options:
         return bound_deep_owner_matches(job, principal)
     return REPORT_JOB_ADMIN in principal.scopes or (job.owner_kind == principal.kind and job.owner_id == principal.subject)
@@ -299,6 +311,99 @@ def download_ordinary_initial_report(
     })
 
 
+class ReportRegeneration(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    report_preferences: ReportWritingOverrides = Field(default_factory=ReportWritingOverrides)
+
+
+def _replay_binding(principal):
+    try:
+        return _current_binding(principal, required=frozenset(REPLAY_SCOPES))
+    except Exception:
+        return None
+
+
+def _owned_replay_job(store, job_id, principal, binding):
+    job = store.get(job_id)
+    if (binding is None or job is None or job.owner_kind != "user"
+            or job.owner_id != principal.subject
+            or (REPLAY_OPTION in job.options and not _authorized(job, principal))):
+        raise HTTPException(404, "Report job not found", headers=_INITIAL_HISTORY_HEADERS)
+    return job
+
+
+@router.get("/{job_id}/regeneration")
+def regeneration_details(
+    job_id: str, request: Request,
+    principal: AuthPrincipal = Depends(require_scopes(*REPLAY_SCOPES)),
+):
+    store = _store(request)
+    binding = _replay_binding(principal)
+    job = _owned_replay_job(store, job_id, principal, binding)
+    replay = job.options.get(REPLAY_OPTION)
+    root_id = replay["root_job_id"] if replay else job_id
+    original = owned_snapshot(store, root_id, job.owner_id, binding)
+    selected = owned_snapshot(store, job_id, job.owner_id, binding) if replay else original
+    versions = recent_versions(store, root_id, job.owner_id, binding) if original else []
+    if _replay_binding(principal) != binding:
+        raise HTTPException(404, "Report job not found", headers=_INITIAL_HISTORY_HEADERS)
+    from agent.report_agent import replay_generation_matches
+    return JSONResponse({
+        "status": ("available" if original and replay_generation_matches(original)
+                   else "generation_settings_changed" if original else "snapshot_unavailable"),
+        "root_job_id": root_id, "selected_job_id": job_id, "selected_status": job.status,
+        "original": replay_summary(original), "selected": replay_summary(selected),
+        "versions": versions,
+    }, headers=_INITIAL_HISTORY_HEADERS)
+
+
+@router.post("/{job_id}/regeneration", status_code=202)
+def regenerate(
+    job_id: str, request: Request, payload: ReportRegeneration,
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=1, max_length=128),
+    principal: AuthPrincipal = Depends(require_scopes(*REPLAY_SCOPES)),
+):
+    store = _store(request)
+    binding = _replay_binding(principal)
+    job = _owned_replay_job(store, job_id, principal, binding)
+    parent = job.options.get(REPLAY_OPTION)
+    root_id = parent["root_job_id"] if parent else job_id
+    original = owned_snapshot(store, root_id, job.owner_id, binding)
+    if original is None:
+        raise HTTPException(409, "report_input_snapshot_unavailable", headers=_INITIAL_HISTORY_HEADERS)
+    selected = owned_snapshot(store, job_id, job.owner_id, binding) if parent else original
+    if selected is None:
+        raise HTTPException(409, "report_input_snapshot_unavailable", headers=_INITIAL_HISTORY_HEADERS)
+    from agent.report_agent import replay_generation_matches
+    if not replay_generation_matches(original):
+        raise HTTPException(409, "report_generation_settings_changed", headers=_INITIAL_HISTORY_HEADERS)
+    effective = ReportWritingPreferences.model_validate({
+        **selected["writing"], **payload.report_preferences.values(),
+    })
+    if not idempotency_key.strip():
+        raise HTTPException(422, "Invalid Idempotency-Key", headers=_INITIAL_HISTORY_HEADERS)
+    if _replay_binding(principal) != binding:
+        raise HTTPException(404, "Report job not found", headers=_INITIAL_HISTORY_HEADERS)
+    key = "report-replay-v1:" + normalized_hash({"key": idempotency_key.strip(), "owner": binding})
+    try:
+        created, _ = create_job(
+            store, prompt=original["result"]["q0"], filename=None, session_id=None,
+            model=DEFAULT_REPORT_MODEL, idempotency_key=key, metadata={},
+            options={REPLAY_OPTION: {"root_job_id": root_id, "source_job_id":job_id, "owner_binding": binding}},
+            owner_kind="user", owner_id=job.owner_id,
+            max_active_jobs=_max_active_jobs(), writing_override=payload.report_preferences,
+            snapshot_writing=lambda: effective,
+        )
+    except IdempotencyConflict as exc:
+        raise HTTPException(409, str(exc), headers=_INITIAL_HISTORY_HEADERS) from exc
+    except ReportJobAdmissionFull as exc:
+        raise HTTPException(429, "Report job queue is full",
+                            headers={**_INITIAL_HISTORY_HEADERS, "Retry-After": "30"}) from exc
+    return JSONResponse({"job_id": created.job_id, "status": created.status,
+                         "browser_status_url": _browser_status_url(created.job_id)},
+                        status_code=202, headers=_INITIAL_HISTORY_HEADERS)
+
+
 @router.get("/{job_id}", responses={404: {"description": "Not found"}})
 def status(job_id: str, request: Request, principal: AuthPrincipal = Depends(require_scopes(REPORT_JOB_READ))):
     job = _store(request).get(job_id)
@@ -361,7 +466,7 @@ def download(job_id: str, request: Request, principal: AuthPrincipal = Depends(r
     except (ValueError, OSError): valid = False
     if not valid: raise HTTPException(500, "Completed report artifact is unavailable")
     headers = ({"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
-               if ADAPTIVE_JOB_OPTION in job.options else None)
+               if ADAPTIVE_JOB_OPTION in job.options or REPLAY_OPTION in job.options else None)
     return FileResponse(path, media_type=DOCX, filename=job.filename or "report.docx", headers=headers)
 
 

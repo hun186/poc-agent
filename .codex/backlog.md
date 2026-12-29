@@ -183,7 +183,7 @@ Exact pre-update active file: `.codex/archive/backlog.md-20261218-075246.md`.
 
 ## #849 Report writing preferences
 
-- [ ] #849 after owner update: compare the same frozen evidence under the same real model and resource limits, check actual Word/Citations/temporal precision and one plain and one detailed request. Separate private/deep and old OpenWebUI integrations remain outside personal preference support.
+- [ ] #849 實機比較同一固定證據下的撰寫 Prompt、模型資源、正文、引用精度與 Word。原始候選下的不同選取策略比較待候選保存契約。離線重生成見 `docs/operations/sraf_fixed_report_replay.md`。
 
 - [ ] #869 follow-up: verify active settings on each real Worker and classify dynamic/private settings before expanding live configuration. Report regeneration remains #849 follow-up.
 - [ ] #869 stage 2 live: verify restart/readback on the actual host and identify separately managed report processes. #849 fixed evidence A/B remains separate.
