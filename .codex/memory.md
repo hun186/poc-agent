@@ -48,6 +48,9 @@
 - 固定 fixture 的 Chromium 1280／390 px 前後證據由 SRAF Report Job UI workflow 保存。Owner 實機補驗原回饋頁面與不同視窗寬度。
 - #871 已在 `1593bf59ecb6ba6f3f78af784ab5c525e1007a33` 合併，樹 `269bdd601f52c9c9f921f541a7d4605de26a6549`。原設定生效、報告容量及實機待驗續留。濃縮前記憶逐位元保存在 `.codex/archive/memory-20261228-873.md`，取自上述 main。
 
+- #874 已依核准 HEAD `59364192e18c4f0a65093302ed2003aeea906205` 合併。驗證 `main` commit `53a2deaee26658148d58a8b4cd2bbad08269d3c7` 的檔案樹為 `55309c37f559831019305f0d2f9913a15bc94ebc`。#873 的實機導覽驗收續留。
+- #875 已依 Owner 核准的精確 HEAD `dd27420a6be7ca99a1f4e00e3f7413973eaa6d88` 合併。main commit `7af10b78319d117f88a5526ae779e3d27c46ad8a` 的檔案樹 `7a6153e2e13f0caaa8d2ee35365cf8b44e0491c8` 與核准 HEAD 一致。Hosted CI、Secret Scan 52430297380、正式審查 8171282640 均通過，未解決討論 0。試行預設關閉，#872 關閉後仍保留實機待驗。
+
 ## Current integration status — 2026-12-06
 - Main verified after #685: `c827313f65e4a724c8cef91c4cb69b4d7318ff1e`. #614/#646 remain OPEN/HOLD; #647 remains separate draft proposal, not an alternative authority. Verify fresh GitHub status before any change. Do not infer independent security review or real egress authorization.
 - #664–670 merged bounded conditional semantic omission and combined synthetic loop regression, actual count-only paired evaluator/journal/import/attempt observer/batch runner. Preserve no retry/resume, missing/unknown and independent grants, strict count reconciliation. #671–672 real isolated ES fixed-query and actual multiround baseline; #673–674 integration-first architecture and static call-chain inventory; P0 runtime receipts still open. #675–677 merged original extraction/grouped synonyms explicit transport, shared pre-round budget and guarded immutable preparation proposal. No real provider or Worker adoption. No scope rewrite, fallback provider or extra grant. Preserve #675 nested response validation.
@@ -130,6 +133,13 @@ The archive-first pass preserved memory, architecture, API, known issues and bac
 - Owner separately authorized #867 exact HEAD `5c7be50ad8ee815ba0de94996d4fb098745a7a5e`. All 9 Hosted jobs (Secret Scan 52021714303) passed, formal Codex receipt 8105706229 was clean and all threads resolved. Main merged at `4783107b0b6012ea3072faf7750f6e32ee87b1ae` with the approved file tree. #813/#858/#860/#862/#863/#864 actual-host handoffs remain in force.
 - #849 starts from that merge. Generation distinguishes summary/body and preserves q0, scope and citations. Offline fixtures cover 500 → 120 actual input and duplicate 500 → 1, report budget/truncation observability, Markdown/Word, Account/Job/Chat preferences and Chromium preview/save/reset. Local broad regression passed 509 tests (cross-UID test requires root); the review-fix regression passed 266 and Chromium captured all three screenshots. Candidate review and exact-head Hosted evidence belong on #868. The actual launcher from an exported copy served health/login/models/Profile without SQL, and disabled schedule calls returned 503. Review verified a need to replay existing ordinary jobs before reading a damaged Profile. Snapshot admission now occurs after SQLite replay and capacity checks. Same-evidence real-model quality and on-prem acceptance remain pending.
 - Archive-first compaction moved previously merged historical receipts out of active memory. Exact pre-edit main bytes saved as `.codex/archive/{memory,api_contract,known_issues}.md-20261226-pre849.md` and compared to the Git blobs. Keep #614 HOLD and #853/#856 deployment/execution restrictions.
+
+## #849 固定證據重生成
+
+- 一般 Web Report Job 在模型生成邊界保存實際輸入。原輸入和新 Word 都有本人及帳號世代綁定。獨立版本重用同一 SQLite 佇列、撰寫偏好、生成函式、引用和 Word 發布。
+- 同一模型輸入比不同撰寫偏好已具離線驗證。真實模型品質與容量、同一原始候選下的不同選取策略仍待後續。操作與 API 見 `docs/operations/sraf_fixed_report_replay.md`。維持 #614 HOLD、#853/#856 和 #871 既有實機事項。
+- API 契約和 backlog 濃縮前原檔已逐位元與 main 比對，存於 `.codex/archive/{api_contract,backlog}-20261229-849-replay.md`。
+- #876 同步 #875，讓容量預算與共用生成使用同一份實際 system prompt。既有 SQLite Report Job、歷史 Word 和新固定證據版本並存。整合離線 272 項通過，另有一項 SQLite v2 重新開啟測試通過，驗證舊 Word 與資料列不變及新快照留存。Chromium 的重生成、系統設定和共用導覽皆通過。實機待辦與歷史回執使用單一清單 `docs/operations/sraf_live_acceptance_checklist.md`。
 
 ## #868 merge and #869 system settings
 

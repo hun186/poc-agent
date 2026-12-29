@@ -383,6 +383,11 @@ def call_llm(
         # convert a real LLM transport failure into an apparently successful
         # empty response.
         raise RuntimeError("llm_runtime_failure") from e
+    if stage == "report" and type(client) is LLMClient and client.base_url:
+        from agent.report_replay import observe_report_wire
+        observe_report_wire(url=client._get_chat_url(), messages=messages,
+                            model=params.get("model", client.model), options=params.get("options"),
+                            timeout=timeout or client.timeout)
     elapsed = max(0.0, time.perf_counter() - started)
     (logger.warning if elapsed >= 30.0 else logger.info)(
         "[llm_call] stage=%s outcome=success category=none elapsed_sec=%.3f "

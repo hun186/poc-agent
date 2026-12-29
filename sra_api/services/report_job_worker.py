@@ -1,5 +1,5 @@
 from __future__ import annotations
-import os, threading, time, zipfile
+import os, sqlite3, threading, time, zipfile
 import logging
 from contextlib import nullcontext
 
@@ -10,6 +10,10 @@ from types import SimpleNamespace
 from api.services.sessions import ChatMessage
 from api.services.export_word_service import ExportWordService
 from api.services.turn_execution import execute_agent_turn
+from api.services.report_replay import CAPTURE_OPTION, REPLAY_OPTION, owned_snapshot
+from api.services.sraf_deep_scope_policy import active_account_binding
+from agent.report_agent import replay_ordinary_report
+from agent.report_replay import capture_report_input
 from .report_job_store import ADAPTIVE_JOB_OPTION, ReportJobStore, WRITING_JOB_OPTION
 from agent.report_preferences import ReportWritingPreferences
 from agent.utils.report_evidence_selection import DeepReportCapacityError
@@ -147,14 +151,32 @@ class ReportJobWorker:
             # revalidation into this job's whole Agent/ES/Word execution.
             scope = (requirement_acceptance_scope(admitted_plan)
                      if is_acceptance else nullcontext())
-            with scope:
-                payload = SimpleNamespace(model=effective_model, messages=[ChatMessage(role="user", content=job.prompt)], stream=False)
-                writing = {}
-                if WRITING_JOB_OPTION in options:
-                    writing["report_writing"] = ReportWritingPreferences.model_validate(
-                        options[WRITING_JOB_OPTION])
-                turn = execute_agent_turn(payload=payload, request=None, session_id=job.session_id,
-                                          **writing)
+            replay = options.get(REPLAY_OPTION)
+            binding = replay["owner_binding"] if replay is not None else options.get(CAPTURE_OPTION)
+            owned = (not is_acceptance and getattr(job, "owner_kind", None) == "user" and binding is not None
+                     and active_account_binding(job.owner_id) == binding)
+            with scope, (capture_report_input() if owned else nullcontext()) as report_input:
+                if replay is not None:
+                    if not owned or is_acceptance:
+                        raise ValueError("report_replay_owner_unavailable")
+                    original = owned_snapshot(self.store, replay["root_job_id"], job.owner_id, binding)
+                    if original is None:
+                        raise ValueError("report_replay_input_unavailable")
+                    if active_account_binding(job.owner_id) != binding:
+                        raise ValueError("report_replay_owner_unavailable")
+                    preferences = ReportWritingPreferences.model_validate(options[WRITING_JOB_OPTION])
+                    output = replay_ordinary_report(original, preferences)
+                    turn = SimpleNamespace(output=output, turn_id=job.job_id)
+                    if report_input is None or report_input.snapshot is None:
+                        raise ValueError("report_replay_observation_unavailable")
+                else:
+                    payload = SimpleNamespace(model=effective_model, messages=[ChatMessage(role="user", content=job.prompt)], stream=False)
+                    writing = {}
+                    if WRITING_JOB_OPTION in options:
+                        writing["report_writing"] = ReportWritingPreferences.model_validate(
+                            options[WRITING_JOB_OPTION])
+                    turn = execute_agent_turn(payload=payload, request=None, session_id=job.session_id,
+                                              **writing)
             if not self.store.update_phase(job.job_id, "docx_export"):
                 raise RuntimeError("report_job_phase_unavailable")
             if capture is not None:
@@ -167,8 +189,22 @@ class ReportJobWorker:
             with open(temp, "wb") as handle:
                 handle.write(content); handle.flush(); os.fsync(handle.fileno())
             if not zipfile.is_zipfile(temp): raise ValueError("Generated report is not a valid DOCX")
+            current_binding = active_account_binding(job.owner_id) if owned else None
+            if replay is not None and current_binding != binding:
+                raise ValueError("report_replay_owner_unavailable")
             os.replace(temp, final)
-            self.store.complete(job.job_id, turn.turn_id, final.name)
+            snapshot = report_input.snapshot if report_input is not None and binding == current_binding else None
+            if snapshot is not None:
+                try:
+                    self.store.complete(job.job_id, turn.turn_id, final.name,
+                                        report_input=(binding, snapshot))
+                except sqlite3.Error:
+                    if replay is not None:
+                        raise
+                    # A snapshot failure must not discard an otherwise valid ordinary Word.
+                    self.store.complete(job.job_id, turn.turn_id, final.name)
+            else:
+                self.store.complete(job.job_id, turn.turn_id, final.name)
         except Exception as exc:
             temp.unlink(missing_ok=True); final.unlink(missing_ok=True)
             self.store.fail(

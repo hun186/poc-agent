@@ -40,6 +40,7 @@ from .report_config import REPORT_LLM_TIMEOUT, REPORT_MODEL_ID
 from .report_prompt import REPORT_SYSTEM_PROMPT, REPORT_WRITING_PROMPT_REVISION
 from .report_preferences import ReportWritingPreferences
 from .report_stats import compress_stats
+from .report_replay import observe_report_result, provider_binding
 
 
 def _incomplete_date_search(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -161,6 +162,115 @@ def ask_with_report(
         payload, original_question, refined_question, trace, t_total_start,
         _high_rejection_pilot=_high_rejection_pilot, report_writing=report_writing,
     )
+
+
+def _write_report(payload, user_prompt, *, system_prompt, model, timeout, report_call,
+                  preferences, restricted, evidence_usage):
+    """One model synthesis and post-processing path for ordinary and fixed input."""
+    ev_for_llm = payload["ev"]
+    completion = {"status": "unknown", "requested_output_tokens": None,
+                  "input_tokens": None, "output_tokens": None}
+    started = time.perf_counter()
+    with log_duration("[report] call_llm(report)",
+        extra={"model_id": model, "timeout_sec": timeout},
+    ):
+        report_text = report_call(
+            user_prompt,
+            system_prompt=system_prompt,
+            extra_params={"options": {}},
+            # 可用 REPORT_LLM_TIMEOUT（或舊名 REPORT_TIMEOUT）延長大型報告生成等待秒數
+            timeout=timeout,
+            model=model,
+            stage="report",
+            **({"completion_observation": completion} if not restricted else {}),
+        )
+    elapsed = time.perf_counter() - started
+    wrote_report = isinstance(report_text, str) and bool(report_text.strip())
+    # Post-generation checks use exactly the ref_no/note projection actually
+    # sent to this report LLM. They do not alter retrieval or add model calls.
+    # Source-number matching is only syntactic, NOT factual verification.
+    citation_labels = audit_report_citation_labels(
+        report_text,
+        [row["ref_no"] for row in ev_for_llm
+         if isinstance(row, dict) and type(row.get("ref_no")) is int],
+    )
+    evidence_information = assess_report_evidence_information(ev_for_llm)
+    label_notice = citation_integrity_notice(citation_labels)
+    info_notice = evidence_information_notice(evidence_information)
+    # 'no_labels' is still visible in count-only Word/Markdown metadata;
+    # absence of explicit labels does not prove the LLM fabricated facts.
+    if citation_labels["status"] == "no_labels":
+        label_notice = None
+    limits_notice = None
+    if not restricted:
+        limits = assess_report_evidence_limits(
+            ev_for_llm, payload.get("event_window"))
+        evidence_usage["evidence_limits"] = limits
+        limits_notice = evidence_limits_notice(limits)
+    completion_notice = None
+    if not restricted:
+        effective = preferences or ReportWritingPreferences()
+        completion.update(
+            prompt_revision=REPORT_WRITING_PROMPT_REVISION,
+            detail=effective.detail, structure=effective.structure,
+            presentation=effective.presentation,
+            custom_instructions=bool(effective.instructions),
+        )
+        evidence_usage["generation"] = completion
+        if completion["status"] == "truncated":
+            completion_notice = "⚠️ 模型回報本次生成已達輸出長度上限，正文可能未完整。"
+    notices = [notice for notice in (completion_notice, label_notice, info_notice, limits_notice) if notice]
+    if notices:
+        report_text = "\n\n".join(notices + [
+            report_text if isinstance(report_text, str) else str(report_text)
+        ])
+    evidence_usage["citation_labels"] = citation_labels
+    evidence_usage["evidence_information"] = evidence_information
+    return report_text, completion, elapsed, wrote_report
+
+
+def _normalize_report_markdown(text):
+    if isinstance(text, str) and text.strip():
+        return replace_table_cell_br(sanitize_markdown_tables(text), sep="；")
+    return text
+
+
+def replay_generation_matches(snapshot) -> bool:
+    from .llm_utils.ollama_client import LLMClient, get_default_client
+
+    wire = snapshot["wire"]
+    client = get_default_client()
+    return (
+        type(client) is LLMClient and bool(client.base_url)
+        and provider_binding(client._get_chat_url()) == wire["provider"]
+        and wire["model"] == REPORT_MODEL_ID and wire["timeout"] == REPORT_LLM_TIMEOUT
+        and wire["system"] == REPORT_SYSTEM_PROMPT and wire["options"] == {}
+    )
+
+
+def replay_ordinary_report(snapshot, preferences: ReportWritingPreferences):
+    """Replay only the writing stage with the exact recorded evidence projection."""
+    if not replay_generation_matches(snapshot):
+        raise ValueError("report_replay_generation_settings_changed")
+    wire = snapshot["wire"]
+    payload = {**snapshot["payload"], "writing": preferences.model_dump()}
+    user_prompt = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    result = dict(snapshot["result"])
+    usage = dict(result["evidence_usage"], prompt_chars=len(user_prompt))
+    report_text, _, elapsed, wrote_report = _write_report(
+        payload, user_prompt, system_prompt=wire["system"], model=wire["model"],
+        timeout=wire["timeout"], report_call=call_llm, preferences=preferences,
+        restricted=False, evidence_usage=usage,
+    )
+    if not wrote_report:
+        raise ValueError("report_replay_empty_output")
+    notice = "本報告沿用原報告實際送入模型的證據與引用編號。"
+    if result.get("search_status", {}).get("incomplete"):
+        notice += "原報告的日期檢索不完整，以下只涵蓋已取得的部分證據。"
+    result.update(answer=_normalize_report_markdown(notice + "\n\n" + report_text),
+                  evidence_usage=usage)
+    observe_report_result(user_prompt, preferences, result, elapsed)
+    return result
 
 
 def _generate_report_from_payload(
@@ -709,65 +819,15 @@ def _generate_report_from_payload(
         picked_identified_sources=evidence_usage["picked_identified_sources"],
         llm_input_identified_sources=evidence_usage["llm_input_identified_sources"],
     )
-    completion = {"status": "unknown", "requested_output_tokens": None,
-                  "input_tokens": None, "output_tokens": None}
-    t0 = time.perf_counter()
-    with log_duration("[report] call_llm(report)",
-        extra={"model_id": report_model_id, "timeout_sec": REPORT_LLM_TIMEOUT},
-    ):
-        report_text = (report_call if restricted else call_llm)(
-            user_prompt,
-            system_prompt=system_prompt,
-            extra_params={"options": {}},
-            # 可用 REPORT_LLM_TIMEOUT（或舊名 REPORT_TIMEOUT）延長大型報告生成等待秒數
-            timeout=REPORT_LLM_TIMEOUT,
-            model=report_model_id,
-            stage="report",
-            **({"completion_observation": completion} if not restricted else {}),
-        )
-    t1 = time.perf_counter()
+    report_text, completion, generation_elapsed, wrote_report = _write_report(
+        compressed_for_llm, user_prompt,
+        system_prompt=system_prompt,
+        model=report_model_id, timeout=REPORT_LLM_TIMEOUT,
+        report_call=report_call if restricted else call_llm, preferences=report_writing,
+        restricted=restricted, evidence_usage=evidence_usage,
+    )
     if capture is not None:
         capture.observe_final_prompt(user_prompt, review_applied=evidence_review["status"] == "applied")
-    # Post-generation checks use exactly the ref_no/note projection actually
-    # sent to this report LLM. They do not alter retrieval or add model calls.
-    # Source-number matching is only syntactic, NOT factual verification.
-    citation_labels = audit_report_citation_labels(
-        report_text,
-        [row["ref_no"] for row in ev_for_llm
-         if isinstance(row, dict) and type(row.get("ref_no")) is int],
-    )
-    evidence_information = assess_report_evidence_information(ev_for_llm)
-    label_notice = citation_integrity_notice(citation_labels)
-    info_notice = evidence_information_notice(evidence_information)
-    # 'no_labels' is still visible in count-only Word/Markdown metadata;
-    # absence of explicit labels does not prove the LLM fabricated facts.
-    if citation_labels["status"] == "no_labels":
-        label_notice = None
-    limits_notice = None
-    if not restricted:
-        limits = assess_report_evidence_limits(
-            ev_for_llm, compressed_for_llm.get("event_window"))
-        evidence_usage["evidence_limits"] = limits
-        limits_notice = evidence_limits_notice(limits)
-    completion_notice = None
-    if not restricted:
-        effective = report_writing or ReportWritingPreferences()
-        completion.update(
-            prompt_revision=REPORT_WRITING_PROMPT_REVISION,
-            detail=effective.detail, structure=effective.structure,
-            presentation=effective.presentation,
-            custom_instructions=bool(effective.instructions),
-        )
-        evidence_usage["generation"] = completion
-        if completion["status"] == "truncated":
-            completion_notice = "⚠️ 模型回報本次生成已達輸出長度上限，正文可能未完整。"
-    notices = [notice for notice in (completion_notice, label_notice, info_notice, limits_notice) if notice]
-    if notices:
-        report_text = "\n\n".join(notices + [
-            report_text if isinstance(report_text, str) else str(report_text)
-        ])
-    evidence_usage["citation_labels"] = citation_labels
-    evidence_usage["evidence_information"] = evidence_information
     if nround:
         evidence_usage["nround_progress"] = nround_progress
         report_text = (
@@ -800,15 +860,7 @@ def _generate_report_from_payload(
         )
 
     
-    # ★ 修復 LLM 產出的所有 Markdown 表格（不限欄數）
-    #print(f"DEBUG: report_text before Sanitized Markdown Row: {report_text}")
-    if "<br>\n" in report_text or "<br />\n" in report_text or "<br/>\n" in report_text:
-        print("FOUND br+newline inside output table!")
-    if isinstance(report_text, str) and report_text.strip():
-        report_text = sanitize_markdown_tables(report_text)
-        # ★ OpenWebUI 容易對 <br> 的表格渲染出問題：把表格 cell 內的 <br> 改成分隔符
-        report_text = replace_table_cell_br(report_text, sep="；")  # 你也可改成 " / "
-    #print(f"DEBUG: report_text after Sanitized Markdown Row: {report_text}")
+    report_text = _normalize_report_markdown(report_text)
     # ★ 把這次報告 LLM 寫到 trace["llm"]["report"]
     llm_root = trace.setdefault("llm", {})
     report_logs: list[Dict[str, Any]] = llm_root.setdefault("report", [])
@@ -817,7 +869,7 @@ def _generate_report_from_payload(
         "system": "REPORT_SYSTEM_PROMPT",
         "input_chars": len(user_prompt),
         "output_chars": len(report_text) if isinstance(report_text, str) else 0,
-        "elapsed_sec": round(t1 - t0, 3),
+        "elapsed_sec": round(generation_elapsed, 3),
         "model_id": report_model_id,
         **({"generation": completion} if not restricted else {}),
     })
@@ -895,4 +947,6 @@ def _generate_report_from_payload(
         },
     )
     
+    if not restricted and wrote_report:
+        observe_report_result(user_prompt, report_writing, result, generation_elapsed)
     return result

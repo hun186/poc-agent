@@ -1008,6 +1008,8 @@ class ReportJobStore:
         sql += (
             " AND CASE WHEN NOT json_valid(options_json) THEN 0 "
             "WHEN json_type(options_json) <> 'object' THEN 0 "
+            "WHEN json_type(options_json, '$.sraf_report_replay_v1') IS NOT NULL THEN "
+            "owner_kind = 'user' AND json_extract(options_json, '$.sraf_report_replay_v1.owner_binding') = ? "
             "WHEN json_type(options_json, '$.sraf_adaptive_intent_v1') IS NULL THEN 1 "
             "WHEN owner_kind <> 'user' OR ? IS NULL THEN 0 "
             "WHEN NOT json_valid(metadata_json) THEN 0 "
@@ -1015,7 +1017,7 @@ class ReportJobStore:
             "AND json_extract(metadata_json, '$.adaptive_owner_binding') = ? "
             "AND (SELECT COUNT(*) FROM json_each(metadata_json)) = 1 END"
         )
-        arguments: list[Any] = [owner_kind, owner_id, deep_owner_binding, deep_owner_binding]
+        arguments: list[Any] = [owner_kind, owner_id, deep_owner_binding, deep_owner_binding, deep_owner_binding]
         if status is not None:
             sql += " AND status=?"
             arguments.append(status)
@@ -1169,8 +1171,8 @@ class ReportJobStore:
             con.execute("BEGIN IMMEDIATE")
             return con.execute("UPDATE report_jobs SET status='interrupted',phase='interrupted',phase_updated_at=?,error_type='service_restart',error_message='Execution interrupted by service restart',finished_at=?,updated_at=? WHERE status='running'", (now,now,now)).rowcount
 
-    def complete(self, job_id: str, turn_id: str, basename: str) -> None:
-        self._finish(job_id, "completed", turn_id=turn_id, basename=basename)
+    def complete(self, job_id: str, turn_id: str, basename: str, *, report_input=None) -> None:
+        self._finish(job_id, "completed", turn_id=turn_id, basename=basename, report_input=report_input)
 
     def fail(self, job_id: str, error_type: str, message: str, *, failure_category: str = "execution_error") -> None:
         if failure_category not in ("timeout", "rate_limited", "provider_unavailable", "execution_error"):
@@ -1179,8 +1181,14 @@ class ReportJobStore:
                      failure_category=failure_category)
 
     def _finish(self, job_id: str, status: str, *, turn_id=None, basename=None,
-                error_type=None, message=None, failure_category=None) -> None:
+                error_type=None, message=None, failure_category=None, report_input=None) -> None:
         now = datetime.now(timezone.utc).isoformat()
         with self._connect() as con:
-            con.execute("UPDATE report_jobs SET status=?,phase=?,phase_updated_at=?,turn_id=?,docx_basename=?,error_type=?,error_message=?,failure_category=?,finished_at=?,updated_at=? WHERE job_id=? AND status='running'",
-                        (status,status,now,turn_id,basename,error_type,message,failure_category,now,now,job_id))
+            changed = con.execute("UPDATE report_jobs SET status=?,phase=?,phase_updated_at=?,turn_id=?,docx_basename=?,error_type=?,error_message=?,failure_category=?,finished_at=?,updated_at=? WHERE job_id=? AND status='running'",
+                        (status,status,now,turn_id,basename,error_type,message,failure_category,now,now,job_id)).rowcount
+            if report_input is not None:
+                if changed != 1:
+                    raise ValueError("report_input_completion_claim_lost")
+                from .report_replay import store_snapshot
+                binding, raw = report_input
+                store_snapshot(con, job_id, binding, raw)
