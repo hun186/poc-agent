@@ -58,3 +58,6 @@ bash scripts/diagnostics/run_sraf_airgap_offline.sh runtime-launchers
 `runtime-launchers` 只代表執行當下 shell PATH 與可驗證 `uvicorn` 腳本的靜態比對；即使 PASS_PARTIAL 也 **完全不代表** 執行中的 API／Schedule/Handoff/Report Job 程序使用相同 Python、UID 或 user-site，也沒有驗證套件匯入與原生 pyodbc。詳見 [OFF-2 runtime launcher 靜態比對](sraf_airgap_off2_runtime_launchers.md)。
 
 **一般日常部署快檢測請優先用 `deploy-check`**，不是先跑多項手動 Python heredoc。當專案位於共享掛載、既有 `quick`/`no-network` 報告路徑因安全上層目錄而回 `output_dir_unverified` 時，`deploy-check` 仍能直接用終端機完成唯讀診斷，且不會更改既有 report 的 nofollow／0700 保護。它保留原 `quick`／`diagnose` 模式相容性；使用方式及輸出範圍見 [一鍵落地快檢測](sraf_local_deploy_quickcheck.md)。
+
+
+#290 的程式更新預檢有獨立參數（可信摘要、原部署與新副本路徑），沿用既有 Git 發行清冊。操作見 [內網程式更新與回退](sraf_offline_code_update.md)。本唯讀派送腳本原有模式維持照常。

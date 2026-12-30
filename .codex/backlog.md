@@ -185,5 +185,5 @@ Exact pre-update active file: `.codex/archive/backlog.md-20261218-075246.md`.
 
 - [ ] #849 實機比較固定模型輸入與相同候選的段數、Token、耗時、正文、引用與 Word。策略比較續列待辦。見 `docs/operations/sraf_fixed_report_replay.md`。
 
-- [ ] #869 實機按單一清單核對各程序生效與重啟；索引未確認的參數待查。後續再做離線打包、保留設定的更新與回退。
+- [ ] #869 實機按單一清單核對各程序生效與重啟；索引未確認的參數待查。離線程式更新的隔離副本見 #290，正式安裝與回退續列 OFF-2–5。
 - 通用競技場、Benchmark 打包與跨模型評分移由 GLM；SRAF 維護既有 #849 版本。

@@ -219,7 +219,7 @@ def _allowed_extra(path: str, policy: dict[str, object]) -> bool:
 
 
 def read_regular_beneath_root(
-    root: Path, relative_path: str, *, reason: str
+    root: Path, relative_path: str, *, reason: str, max_bytes: int | None = None
 ) -> tuple[bytes, os.stat_result]:
     """Read a regular file through a descriptor-anchored, no-follow path walk."""
     path = normalize_manifest_path(relative_path)
@@ -237,13 +237,18 @@ def read_regular_beneath_root(
                 component, os.O_RDONLY | directory | nofollow, dir_fd=current
             )
             descriptors.append(current)
-        file_fd = os.open(parts[-1], os.O_RDONLY | nofollow, dir_fd=current)
+        flags = os.O_RDONLY | nofollow | getattr(os, "O_NONBLOCK", 0)
+        file_fd = os.open(parts[-1], flags, dir_fd=current)
         descriptors.append(file_fd)
         info = os.fstat(file_fd)
-        if not stat.S_ISREG(info.st_mode):
+        if not stat.S_ISREG(info.st_mode) or (max_bytes is not None and info.st_size > max_bytes):
             raise ManifestError(reason)
         chunks: list[bytes] = []
+        size = 0
         while chunk := os.read(file_fd, 1024 * 1024):
+            size += len(chunk)
+            if max_bytes is not None and size > max_bytes:
+                raise ManifestError(reason)
             chunks.append(chunk)
         return b"".join(chunks), info
     except ManifestError:
