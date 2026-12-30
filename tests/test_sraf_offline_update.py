@@ -5,6 +5,7 @@ import json
 import os
 import secrets
 import shutil
+import site
 import socket
 from pathlib import Path
 import sqlite3
@@ -322,11 +323,23 @@ pyodbc.connect = deny_sql
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
+    # Keep launcher PATH aligned to the interpreter running the fixture.
+    # Ubuntu 22.04 installs with /usr/bin/python3.10, while its unqualified
+    # python/uvicorn may point at a different interpreter or user site.
+    launcher_bin = tmp_path / "launcher-bin"
+    launcher_bin.mkdir()
+    (launcher_bin / "python").symlink_to(sys.executable)
+    uvicorn = launcher_bin / "uvicorn"
+    uvicorn.write_text(f"#!{sys.executable}\nfrom uvicorn.main import main\nraise SystemExit(main())\n")
+    uvicorn.chmod(0o700)
     password = secrets.token_urlsafe(24)
+    import_paths = [str(shim), str(stage)]
+    if site.ENABLE_USER_SITE:
+        import_paths.append(site.getusersitepackages())
     env = {
-        "PATH": os.pathsep.join((str(Path(sys.executable).parent), os.environ["PATH"])),
+        "PATH": os.pathsep.join((str(launcher_bin), os.environ["PATH"])),
         "HOME": str(tmp_path),
-        "PYTHONPATH": os.pathsep.join((str(shim), str(stage))),
+        "PYTHONPATH": os.pathsep.join(import_paths),
         "BASE_DIR": str(stage), "PORT": str(port), "APP_ENV": "test",
         "ES_STARTUP_MAPPING_CHECK": "0",
         "SRA_BOOTSTRAP_SUPERUSER_USERNAME": "fixture-owner",
