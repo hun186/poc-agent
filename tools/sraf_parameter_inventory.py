@@ -21,21 +21,69 @@ ENV_MAPPINGS = {"os.environ", "env", "environ", "environment", "env_snapshot"}
 SAFE_WORDS = {"", "off", "on", "true", "false", "shadow", "rules", "legacy",
               "default", "disabled", "auto", "ordinary_only", "fail_startup"}
 
-GROUPS = (
-    ("證據與報告", ("REPORT_", "DOCX_", "SRAF_EVIDENCE_", "SRAF_REPORT_")),
-    ("ARC 與深度分析", ("SRAF_ARC_", "SRAF_DEEP_", "SRAF_NROUND_", "ARC_")),
-    ("關鍵詞、同義詞與主題", ("QUERY_REFINER_", "TOPIC_", "KEYWORD_", "MANUAL_SYNONYMS_", "SRAF_TOPIC_")),
-    ("檢索", ("ES_", "SRAF_INDEX_", "SRA_REFERENCE_TEXT_FIELD")),
-    ("任務、佇列與模型", ("REPORT_JOBS_", "MODEL_", "SRA_BATCH_", "ROUTER_", "DATA_AGENT_",
-                           "STYLE_", "PURE_LLM_", "LLM_", "SRAF_ETA_", "OPENAI_")),
-    ("SQL 與排程", ("SQL_", "REQUIREMENT_", "SRAF_REQUIREMENT_", "EXCEL_", "ODBC")),
-)
+# Navigation categories are independent of the evidence for each setting's status.
+BASIC = "基本設定"
+ADVANCED = "檢索與報告進階設定"
+DEPLOYMENT = "部署與服務連線"
+DIAGNOSTICS = "開發及診斷設定"
+COMPATIBILITY = "舊版相容設定"
+GROUPS = (BASIC, ADVANCED, DEPLOYMENT, DIAGNOSTICS, COMPATIBILITY)
+
+BASIC_KEYS = {
+    "SESSION_MAX_TURNS", "REPORT_JOBS_MAX_ACTIVE", "REPORT_MAX_EVIDENCE_SNIPS",
+    "REPORT_MAX_EVIDENCE_SNIPS_FRONTEND", "REPORT_EV_NOTE_CHAR_LIMIT",
+    "REPORT_EV_TITLE_CHAR_LIMIT", "REPORT_EV_NOTE_TOTAL_BUDGET",
+}
+ALIASES = {"REPORT_TIMEOUT", "QUERY_REFINER_TIMEOUT"}
+DIAGNOSTIC_KEYS = {
+    "ES_CLIENT_VERBOSE", "ES_TOOLS_DEBUG", "DEBUG_CALL_LLM", "SRAF_ARC_ORDINARY_RESOURCE_METRICS",
+    "SRAF_EVIDENCE_TRACE", "SRAF_DEEP_CONTEXT_DISCOVERY", "SRAF_DEEP_REPORT_SHARED_EVIDENCE",
+    "SRAF_ARC_MODE",
+}
+REVIEWED = {
+    "使用中": BASIC_KEYS | {
+        "ES_MAX_SIZE", "ES_TIMEOUT", "REPORT_LLM_TIMEOUT", "REPORT_MODEL_ID", "MODEL_ID",
+        "MODEL_BASE_URL", "APP_ENV", "PORT", "SRAF_TRUSTED_LAN_HTTP",
+    },
+    "依模式啟用": {
+        "REQUIREMENT_PIPELINE_ENABLED", "REQUIREMENT_SCHEDULER_ENABLED",
+        "REQUIREMENT_SCHEDULE_WORKER_POLL_INTERVAL", "REQUIREMENT_SCHEDULE_SQL_REFRESH_ENABLED",
+        "REQUIREMENT_HANDOFF_POLL_INTERVAL", "REQUIREMENT_HANDOFF_CONNECT_TIMEOUT",
+        "REQUIREMENT_HANDOFF_READ_TIMEOUT", "REQUIREMENT_HANDOFF_CREDENTIAL_ENV",
+        "REQUIREMENT_SQL_REGISTRY_FILE", "REQUIREMENT_CONTROL_DB_CONNECTION",
+        "SRAF_DEEP_REPORT_ENABLED", "SRAF_DEEP_NUM_CTX", "SRAF_DEEP_REPORT_SHARED_EVIDENCE",
+        "SRAF_REPORT_EVIDENCE_REVIEW", "REPORT_EV_FIELD_SELECTOR_MODE",
+        "QUERY_REFINER_REPORT_ENABLED", "QUERY_REFINER_REPORT_TIMEOUT",
+        "SRAF_REPORT_DIVERSE_EVIDENCE", "TOPIC_LLM_URL", "SRAF_ARC_LLM_PRIORITY",
+    },
+    "觀察與診斷": {"ES_TOOLS_DEBUG", "SRAF_ARC_ORDINARY_RESOURCE_METRICS", "SRAF_EVIDENCE_TRACE"},
+    "相容回退": ALIASES,
+}
 
 
 def section(name):
-    if name.startswith("REPORT_JOBS_"):
-        return "任務、佇列與模型"
-    return next((label for label, prefixes in GROUPS if name.startswith(prefixes)), "API、Web 與部署")
+    if name in BASIC_KEYS:
+        return BASIC
+    if name in ALIASES:
+        return COMPATIBILITY
+    if name in DIAGNOSTIC_KEYS or name.startswith(("SRAF_ARC_", "DEBUG_", "SRAF_ETA_", "SRA_SMOKE_")):
+        return DIAGNOSTICS
+    if name in {"ES_TIMEOUT", "REPORT_MODEL_ID"} or name.startswith((
+        "ES_URL", "ES_USERNAME", "ES_PASSWORD", "MODEL_", "SQL_", "REQUIREMENT_",
+        "ODBC", "SRA_AUTH_", "SRA_SERVICE_", "SRAF_HANDOFF_", "SRAF_TRUSTED_",
+    )):
+        return DEPLOYMENT
+    if name.startswith((
+        "ES_", "REPORT_", "DOCX_", "SRAF_EVIDENCE_", "SRAF_REPORT_", "SRAF_DEEP_",
+        "SRAF_NROUND_", "QUERY_REFINER_", "TOPIC_", "KEYWORD_", "MANUAL_SYNONYMS_",
+        "SRAF_TOPIC_", "ROUTER_", "DATA_AGENT_", "STYLE_", "PURE_LLM_", "LLM_",
+    )):
+        return ADVANCED
+    return DEPLOYMENT
+
+
+def disposition(name):
+    return next((label for label, names in REVIEWED.items() if name in names), "路徑待確認")
 
 
 def safe_default(node):
@@ -134,13 +182,15 @@ def render(rows):
         "由 `python -m tools.sraf_parameter_inventory` 產生。維運語意、先後順序與設定指引見 [參數盤點與操作契約](sraf_parameter_inventory.md)。",
         "",
         f"共 **{len(rows)}** 個名稱有固定鍵的讀取位置。下表保留不同模組各自的回預設值。"
-        "索引也包含離線工具、相容模組與尚未接入的程式，不把找到讀取點視為已啟用。"
+        "分類供查閱；路徑確認涵蓋已核對的入口。索引中的其餘讀取點維持待確認。"
         "執行時的動態鍵、結構化設定和硬編碼上限另由人工清冊記錄。",
         "",
     ]
-    for label in [name for name, _ in GROUPS] + ["API、Web 與部署"]:
-        lines += [f"## {label}", "", "| 參數 | 讀取位置／該處預設 |", "| --- | --- |"]
-        for name in sorted(k for k in rows if section(k) == label):
+    for label in GROUPS:
+        group = sorted(name for name in rows if section(name) == label)
+        lines += [f"## {label}（{len(group)}）", "", "| 參數 | 路徑狀態 | 讀取位置／該處預設 |",
+                  "| --- | --- | --- |"]
+        for name in group:
             sites = []
             grouped = defaultdict(list)
             for path, number, scope, default in sorted(rows[name]):
@@ -148,11 +198,25 @@ def render(rows):
             for (path, scope, default), numbers in grouped.items():
                 sites.append(f"[{path}#L{numbers[0]}](../../{path}#L{numbers[0]})"
                              f"（`{scope}`，{default}）")
-            lines.append(f"| `{name}` | {'<br>'.join(sites)} |")
+            lines.append(f"| `{name}` | {disposition(name)} | {'<br>'.join(sites)} |")
         lines.append("")
-    unknown = sorted(set(EXAMPLE.findall((ROOT / ".env.example").read_text())) - rows.keys())
-    lines += ["## 範例中未找到固定鍵的項目", "",
-              "以下名稱在掃描範圍內沒有直接匹配。可能由動態鍵、外部工具、既有部署機制或樣板使用，狀態需個別核對。", "",
+    unmatched = set(EXAMPLE.findall((ROOT / ".env.example").read_text())) - rows.keys()
+    # Resolve the documented dynamic family from the budget's actual fields.
+    budget_path = "agent/es/evidence_core/group_frequency.py"
+    tree = ast.parse((ROOT / budget_path).read_text(encoding="utf-8"))
+    budget = next(node for node in tree.body if isinstance(node, ast.ClassDef)
+                  and node.name == "GroupFrequencyBudget")
+    dynamic = {"SRAF_ARC_GROUP_FREQUENCY_MAX_" + node.target.id.upper()
+               for node in budget.body if isinstance(node, ast.AnnAssign)}
+    reader = next(node for node in budget.body if isinstance(node, ast.FunctionDef)
+                  and node.name == "from_env")
+    lines += [f"## 已核對的動態鍵（{len(dynamic)}）", "",
+              f"[{budget_path}#L{reader.lineno}](../../{budget_path}#L{reader.lineno}) 按欄位名稱讀取，"
+              "僅適用啟用的 ARC 本機觀察；配置值受各欄位的程式上限約束。", "",
+              "、".join(f"`{name}`" for name in sorted(dynamic)), ""]
+    unknown = sorted(unmatched - dynamic)
+    lines += [f"## 範例中未確認讀取路徑（{len(unknown)}）", "",
+              "以下名稱仍須核對外部工具、啟動流程或動態鍵。", "",
               "、".join(f"`{name}`" for name in unknown), ""]
     return "\n".join(lines)
 

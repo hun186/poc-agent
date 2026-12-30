@@ -160,14 +160,20 @@ The archive-first pass preserved memory, architecture, API, known issues and bac
 - 受控 fixture 涵蓋 120／300／500、跨輪去重與新證據、日期與語意排除、部分輸入、全額不足停止及 Word。模型實機容量、正式環境與 #849 固定證據品質比較續留待辦。見 `docs/operations/sraf_arc_env.md`。
 - 既有 #871 驗收、#614 HOLD 及 #853／#856 限制保留。記憶與 API 契約的濃縮前版本已逐位元與 main 比對，存於 `.codex/archive/{memory,api_contract}-20261228-872.md`。
 
-## 2026-12-30 資訊萃取四模型評估文件
+## GLM 資訊萃取比較交接
 
-- 登錄 `docs/SRAF/SRAF_四模型資訊萃取效能與內容品質階段性比較_20261229.docx` 及同名 Markdown、三組圖表 PNG。圖表增訂版供模型選用參考，不是同篇受控 Benchmark、正式驗收或生產模型更換決策。
-- 匯出文件檢查：DOCX 11 頁、6 個嵌入資料的原生圖表、11 個原始表；Markdown 全部原始資料列與 DOCX 表格一致，圖檔取自同一 Word 渲染。資料未另行重跑，GLM 速度/ETA 問題保留 `hun186/GenerativeLanguageModel#573`。未修改程式、設定、部署或進行 live 驗證。
-
+- 四模型資訊萃取效能與品質評估以 `docs/SRAF/` 原始 DOCX、同名 Markdown 和圖表為歷史證據。圖表修訂的輸出驗證詳見本次記憶歸檔；GLM 速度／ETA 追蹤 `hun186/GenerativeLanguageModel#573`。通用 LLM 競技場、Benchmark 打包及跨模型評分由 GLM 專案統籌。
 
 ## #849 同一候選證據的段數比較
 
 - 既有 SQLite Report Job 快照保存單一可核對搜尋交付的有界候選投影。重生成以單次 1–500 段沿用原本選取與生成路徑。模型容量不足停止，各版本的 Word、引用與生成回執獨立保存。無 SQL、ES 重找或 Data Agent 重跑。
 - 沿用 #876 GUI、授權及歷史固定輸入。選取策略比較、實機容量與品質仍待驗。見 `docs/operations/sraf_fixed_report_replay.md` 與單一實機清單第 5 項。維持 #614 HOLD、#853／#856 限制及 #872 試行預設關閉。
 - 本機 214 項 fixture 回歸通過，含實際搜尋工具的日期邊界、無 SQL launcher、舊 SQLite Job、120／300／500 實際模型替身輸入、引用／Word 及原版保留。Chromium 驗證候選限制、缺快照、差額顯示、收合的進階資訊與下載。模型替身不構成實機品質驗收。
+
+
+## #877 合併與 #869 第三階段
+
+- Owner 核准 `113983392d72b3a62cb18f96b7f1c85bc0340568` 合併為 main `cd148ea95ab01e6f79c90993c669da084af42423`，核准與合併樹一致 `f63d33a36b4fff0230d5860ab085cee7b4f11f74`。16/16 Hosted、Secret Scan、正式審查、零未解決討論及合併後 37 項離線回歸；#849 回執 8203293526。原版、重生成和候選版本照常維護。
+- #869 第三階段保留 227 個固定鍵，按五類查閱，標明已核對入口及待查鍵。ES 逾時與搜尋診斷共用讀取，報告模型／逾時顯示匯入時來源。五項寫入契約與既有重啟順序照舊。獨立 Worker 狀態和有效值分開，驗收仍依單一實機清單。
+- 變更前記憶已按原始位元比對並歸檔 `.codex/archive/memory.md-20261229-233500.md`。維持 #614 HOLD、#853／#856 限制及 #872 試行預設關閉。後續的離線打包、更新、保留設定及回退另案。
+- 本機設定 API 16 項通過。同一 fixture 的 Chromium 前後畫面驗證分類、搜尋、程序讀回、預覽、保存、重讀及恢復預設。

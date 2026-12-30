@@ -10,9 +10,12 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from agent.arc_config_doctor import configuration_report
 from agent.es import date_refill, query_terms
+from agent.es.es_client import DEFAULT_ES_TIMEOUT, es_request_timeout
 from agent.refiners.query_refiner import REFINER_REPORT_ENABLED
-from agent.report_config import REPORT_LLM_TIMEOUT
-from agent.tools_es.common import normalize_size
+from agent.report_config import (
+    DEFAULT_REPORT_TIMEOUT, REPORT_LLM_TIMEOUT, REPORT_MODEL_SOURCE_KEY, REPORT_TIMEOUT_SOURCE_KEY,
+)
+from agent.tools_es.common import es_tools_debug_enabled, normalize_size
 from api.routers.editor_dependencies import require_superuser, static_path
 from api.routers.report_jobs import _max_active_jobs
 from api.services.sessions import SESSION_MAX_TURNS
@@ -31,6 +34,13 @@ API_SETTINGS_LOAD = "程序環境 → .env.local → .env.<APP_ENV> → .env →
 RESTART = "變更環境設定後須重新啟動相應程序。"
 NEXT_REPORT = "每次報告讀取程序環境。" + RESTART
 
+BASIC = "基本設定"
+ADVANCED = "檢索與報告進階設定"
+DEPLOYMENT = "部署與服務連線"
+DIAGNOSTICS = "開發及診斷設定"
+COMPATIBILITY = "舊版相容設定"
+SETTINGS_GROUPS = (BASIC, ADVANCED, DEPLOYMENT, DIAGNOSTICS, COMPATIBILITY)
+
 REPORT_LABELS = {
     "REPORT_MAX_EVIDENCE_SNIPS": ("選入報告模型的片段上限", "適用於一般報告。多輪深度報告試行共用此目標時，實際段數仍受模型與內容預算限制。"),
     "REPORT_MAX_EVIDENCE_SNIPS_FRONTEND": ("介面保留片段的設定值", "程式會提升至至少等於選取上限。此值不等於送入模型的片段或 Word 引用筆數。"),
@@ -46,11 +56,13 @@ class Setting:
     name: str
     label: str
     default: int | float | str | bool
-    reader: Callable[[Request], int | float | str | bool]
+    reader: Callable[[Request], int | float | str | bool | None]
     purpose: str
     limits: str
     timing: str
     consumer: str
+    group: str = ADVANCED
+    kind: str = "runtime"
 
 
 def _option(request: Request, feature: str) -> str:
@@ -61,21 +73,22 @@ def _option(request: Request, feature: str) -> str:
 
 
 SETTINGS = (
-    Setting("系統", "SESSION_MAX_TURNS", "對話保留輪數", 20, lambda _: SESSION_MAX_TURNS,
-            "限制服務端對話記錄。", "由程序讀取整數", RESTART, "sra_api/services/sessions.py"),
+    Setting("系統", "SESSION_MAX_TURNS", "伺服器保留的對話訊息數", 20, lambda _: SESSION_MAX_TURNS,
+            "限制 API 每段對話保留的訊息筆數。代理人的檔案式對話記錄另有預設。",
+            "整數（筆）", RESTART, "sra_api/services/sessions.py", BASIC),
     Setting("系統", "SRAF_TRUSTED_LAN_HTTP", "可信區網 HTTP", False,
             lambda _: os.getenv("SRAF_TRUSTED_LAN_HTTP", "").strip().lower() == "true",
             "影響頁面的登入提示。登入與授權仍由既有機制處理。",
-            "僅 true 啟用", "每次提供登入腳本時讀取。" + RESTART, "sra_api/routers/editor.py"),
+            "僅 true 啟用", "每次提供登入腳本時讀取。" + RESTART, "sra_api/routers/editor.py", DEPLOYMENT),
     Setting("檢索", "ES_MAX_SIZE", "一般查詢筆數上限", 10000, lambda _: normalize_size(None),
             "限制工具要求的筆數。精確日期分頁另有掃描上限，實際結果也受 ES 約束。",
             "整數，工具回傳的請求值下限 1", "每次一般查詢讀取。" + RESTART, "agent/tools_es/common.py"),
     Setting("檢索", "MAX_DATE_CANDIDATES", "日期篩選候選上限", date_refill.MAX_DATE_CANDIDATES,
             lambda _: date_refill.MAX_DATE_CANDIDATES, "達上限時可能回報搜尋不完整。",
-            "程式固定安全上限", "程式常數", "agent/es/date_refill.py"),
+            "程式固定安全上限", "程式常數", "agent/es/date_refill.py", kind="constant"),
     Setting("檢索", "MAX_PAGE_SIZE", "日期分頁每頁上限", date_refill.MAX_PAGE_SIZE,
             lambda _: date_refill.MAX_PAGE_SIZE, "每頁大小仍受此次查詢與候選掃描預算限制。",
-            "程式固定安全上限", "程式常數", "agent/es/date_refill.py"),
+            "程式固定安全上限", "程式常數", "agent/es/date_refill.py", kind="constant"),
     Setting("檢索", "KEYWORD_EXTRACTION_MAX_CHARS", "關鍵詞模型輸入字元上限", 6000,
             lambda _: query_terms.KEYWORD_EXTRACTION_MAX_CHARS, "過長的關鍵詞抽取輸入會裁切。",
             "整數，最低 512", RESTART, "agent/es/query_terms.py"),
@@ -91,41 +104,56 @@ SETTINGS = (
             "在證據強度優先的前提下選取多個來源。仍受模型片段與字元上限。",
             "僅 1 啟用", NEXT_REPORT, "agent/report_agent.py"),
     Setting("報告生成", "REPORT_MODEL_ID", "一般報告模型來源", "程式預設",
-            lambda _: "報告專用模型" if os.getenv("REPORT_MODEL_ID") else
-            "繼承主模型" if os.getenv("MODEL_ID") else "程式預設",
+            lambda _: {"REPORT_MODEL_ID": "報告專用模型", "MODEL_ID": "繼承主模型"}.get(
+                REPORT_MODEL_SOURCE_KEY, "程式預設"),
             "顯示設定層，模型名稱與端點留在部署端。",
-            "專用 → MODEL_ID → 程式預設", RESTART, "agent/report_config.py"),
+            "專用 → 主模型 → 程式預設", RESTART, "agent/report_config.py", DEPLOYMENT),
     Setting("報告生成", "SRAF_DEEP_REPORT_ENABLED", "深度報告", "停用",
             lambda request: {"CONFIGURED": "已設定", "DISABLED": "停用"}.get(
                 getattr(request.app.state, "deep_startup_status", None), "未就緒"),
             "獨立的模型、授權與執行預算，仍需滿足深度任務的接受條件。",
-            "僅 1 啟用", RESTART, "sra_api/services/sraf_deep_startup_config.py"),
+            "僅 1 啟用", RESTART, "sra_api/services/sraf_deep_startup_config.py", kind="mode"),
     Setting("進階設定", DEEP_REPORT_SHARED_EVIDENCE, "多輪深度報告共用證據上限（試行）", False,
             lambda _: shared_deep_report_evidence(os.environ),
             "多輪深度報告以一般報告的段數為目標，並核對本地模型輸入預算。此項為 API 程序設定。",
             "僅 1 啟用。A9 離線重播與實際模型段數各自計算。", RESTART,
-            "sra_api/services/sraf_deep_runtime_composition.py"),
-    Setting("模型與資源", "ES_TIMEOUT", "ES 用戶端逾時（秒）", 30, lambda _: int(os.getenv("ES_TIMEOUT", "30")),
+            "sra_api/services/sraf_deep_runtime_composition.py", DIAGNOSTICS, "mode"),
+    Setting("模型與資源", "ES_TIMEOUT", "ES 搜尋請求等待時間（秒）", DEFAULT_ES_TIMEOUT, lambda _: es_request_timeout(),
             "由 ES 用戶端套用。不能用來推算整輪檢索總時間。",
-            "整數，ES 用戶端另有傳輸限制", "一般安全搜尋每次讀取。" + RESTART, "agent/es/es_client.py"),
-    Setting("模型與資源", "REPORT_LLM_TIMEOUT", "一般報告模型等待時間（秒）", 300,
-            lambda _: REPORT_LLM_TIMEOUT, "主要設定優先於 REPORT_TIMEOUT。輸出 Token 上限由模型服務決定。",
+            "整數，ES 用戶端另有傳輸限制", "一般安全搜尋逐次讀取，ES 用戶端初始化也會讀取。" + RESTART, "agent/es/es_client.py", DEPLOYMENT),
+    Setting("模型與資源", "REPORT_LLM_TIMEOUT", "一般報告模型等待時間（秒）", DEFAULT_REPORT_TIMEOUT,
+            lambda _: REPORT_LLM_TIMEOUT, "用於一般報告的模型請求。既有部署可沿用舊設定名稱。",
             "正數。舊變數為相容回退", RESTART, "agent/report_config.py"),
     Setting("模型與資源", "REPORT_JOBS_MAX_ACTIVE", "待執行與執行中任務上限", 0,
             lambda _: _max_active_jobs() or 0, "0 表示不設定此項上限。已受理的相同請求可照常重試。",
-            "0–10000，整數", "每次一般任務接受時讀取。" + RESTART, "sra_api/routers/report_jobs.py"),
+            "0–10000，整數", "每次一般任務接受時讀取。" + RESTART, "sra_api/routers/report_jobs.py", BASIC),
     Setting("自動排程", "REQUIREMENT_SCHEDULER_ENABLED", "要項自動排程", "停用",
             lambda request: _option(request, "scheduler"),
             "顯示 API 啟動狀態。派工還需 Worker、資料與既有啟用程序。",
-            "1、true、yes、on 啟用", RESTART, "sra_api/main.py / run_sra_api.sh"),
+            "1、true、yes、on 啟用", RESTART, "sra_api/main.py / run_sra_api.sh", DEPLOYMENT, "mode"),
     Setting("選用 SQL 功能", "REQUIREMENT_PIPELINE_ENABLED", "外部要項來源與快照", "停用",
             lambda request: _option(request, "pipeline"),
             "顯示控制儲存的 API 初始化狀態。外部來源仍需獨立 SELECT 權限。",
-            "1、true、yes、on 啟用", RESTART, "sra_api/main.py / data_ingestion/requirements"),
+            "1、true、yes、on 啟用", RESTART, "sra_api/main.py / data_ingestion/requirements", DEPLOYMENT, "mode"),
+    Setting("自動排程", "REQUIREMENT_SCHEDULE_WORKER_POLL_INTERVAL", "排程工作輪詢間隔（秒）", 2,
+            lambda _: None, "排程程序啟動時讀取，生效值須從該程序確認。",
+            "0.1–300 秒", RESTART, "requirement_scheduler/schedule_worker.py", DEPLOYMENT, "separate_process"),
+    Setting("自動排程", "REQUIREMENT_HANDOFF_POLL_INTERVAL", "報告派工輪詢間隔（秒）", 2,
+            lambda _: None, "派工程序啟動時讀取，生效值須從該程序確認。",
+            "正數（秒），受派工設定檢查", RESTART, "requirement_scheduler/cli.py", DEPLOYMENT, "separate_process"),
+    Setting("進階設定", "ES_TOOLS_DEBUG", "搜尋工具診斷記錄", False,
+            lambda _: es_tools_debug_enabled(),
+            "記錄查詢流程的診斷資訊。適合排查搜尋問題，平時維持關閉。",
+            "僅 1 啟用", "搜尋工具逐次讀取。" + RESTART, "agent/tools_es/common.py", DIAGNOSTICS),
+    Setting("舊版相容設定", "REPORT_TIMEOUT", "舊版報告模型等待時間", "使用現行預設",
+            lambda _: "目前採用舊名稱" if REPORT_TIMEOUT_SOURCE_KEY == "REPORT_TIMEOUT" else "目前未採用",
+            "有效的現行設定優先；現行值缺少、空白或無法解析時沿用原有回退規則。",
+            "秒。原有解析規則保持相容", RESTART, "agent/report_config.py", COMPATIBILITY, "alias"),
 )
 
 
-def _row(category, name, label, default, read, purpose, limits, timing, consumer):
+def _row(category, name, label, default, read, purpose, limits, timing, consumer,
+         *, group=ADVANCED, kind="runtime"):
     try:
         value = read()
         if type(value) is float and not math.isfinite(value):
@@ -135,8 +163,8 @@ def _row(category, name, label, default, read, purpose, limits, timing, consumer
     except (ValueError, RuntimeError, OverflowError):
         state, value = "invalid", None
     else:
-        state = "ok"
-    return {"category": category, "name": name, "label": label, "default": default, "value": value,
+        state = "unknown" if value is None else "ok"
+    return {"category": category, "group": group, "kind": kind, "name": name, "label": label, "default": default, "value": value,
             "state": state, "purpose": purpose, "limits": limits, "timing": timing, "consumer": consumer}
 
 
@@ -145,7 +173,8 @@ def _report_rows():
     for name, (label, purpose) in REPORT_LABELS.items():
         rows.append(_row("證據處理", name, label, REPORT_EVIDENCE_DEFAULTS[name],
                          lambda: report_evidence_limit(name), purpose,
-                         "程序讀取整數。預覽另採保守範圍。", NEXT_REPORT, "agent/report_agent.py"))
+                         "程序讀取整數。預覽另採保守範圍。", NEXT_REPORT, "agent/report_agent.py",
+                         group=BASIC, kind="editable"))
     return rows
 
 
@@ -179,12 +208,24 @@ def system_settings(request: Request, response: Response, user: AuthUser = Depen
     counts = _report_counts(current)
     evidence = evidence_settings_state(current, allow_edit=not user.mock_preview)
     rows.extend(_row(s.category, s.name, s.label, s.default, lambda: s.reader(request),
-                     s.purpose, s.limits, s.timing, s.consumer) for s in SETTINGS)
+                     s.purpose, s.limits, s.timing, s.consumer, group=s.group, kind=s.kind) for s in SETTINGS)
     arc = configuration_report()
     rows.append(_row("進階設定", "SRAF_ARC_MODE", "ARC 模式", "legacy", lambda: arc["mode"],
                      "觀察模式仍受各搜尋路徑的證據、預算與授權條件限制。",
-                     "off、shadow；未設定沿用各開關", "呼叫路徑判定。" + RESTART, "agent/arc_mode.py"))
-    return {"settings": rows, "report_counts": counts, "source_order": API_SETTINGS_LOAD,
+                     "off、shadow；未設定沿用各開關", "呼叫路徑判定。" + RESTART, "agent/arc_mode.py",
+                     group=DIAGNOSTICS, kind="mode"))
+    startup = dotenv_startup()
+    sources = startup[1] if startup else {}
+    for row in rows:
+        if row["name"] == "REPORT_LLM_TIMEOUT":
+            row["active_key"] = REPORT_TIMEOUT_SOURCE_KEY
+            row["source"] = (sources.get(REPORT_TIMEOUT_SOURCE_KEY, "unknown")
+                             if REPORT_TIMEOUT_SOURCE_KEY else "default")
+        elif row["name"] == "REPORT_MODEL_ID":
+            row["active_key"] = REPORT_MODEL_SOURCE_KEY
+            row["source"] = (sources.get(REPORT_MODEL_SOURCE_KEY, "unknown")
+                             if REPORT_MODEL_SOURCE_KEY else "default")
+    return {"settings": rows, "groups": SETTINGS_GROUPS, "report_counts": counts, "source_order": API_SETTINGS_LOAD,
             "report_evidence": evidence,
             "processes": evidence_processes(request.app.state, current, evidence["consistency"]),
             "arc": {"status": arc["status"], "features": arc["features"],
