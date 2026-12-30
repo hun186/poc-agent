@@ -203,34 +203,38 @@ jobs:
           python -m tools.sraf_parameter_inventory --check
           python -m pytest -q tests/test_sraf_system_settings.py tests/test_sraf_deep_evidence_capacity.py
 
+      - name: Extract the Chromium comparison baseline
+        if: matrix.python-version == '3.11' && github.event_name == 'pull_request'
+        env:
+          UI_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/sraf-ui-base"
+          git fetch --no-tags origin "$UI_BASE"
+          git archive "$UI_BASE" sra_api/static | tar -x -C "$RUNNER_TEMP/sraf-ui-base"
+
       - name: Exercise report and system settings in Chromium
         if: matrix.python-version == '3.11'
-        env:
-          SETTINGS_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           npm install --prefix "$RUNNER_TEMP/sraf-writing-browser" --no-save playwright@1.62.1
           "$RUNNER_TEMP/sraf-writing-browser/node_modules/.bin/playwright" install --with-deps chromium
-          NODE_PATH="$RUNNER_TEMP/sraf-writing-browser/node_modules" node tests/sraf_report_writing_chromium.cjs "$RUNNER_TEMP/sraf-writing-evidence"
           export NODE_PATH="$RUNNER_TEMP/sraf-writing-browser/node_modules"
-          mkdir -p "$RUNNER_TEMP/sraf-settings-base"
-          git fetch --no-tags origin "$SETTINGS_BASE"
-          git archive "$SETTINGS_BASE" sra_api/static | tar -x -C "$RUNNER_TEMP/sraf-settings-base"
-          node tests/sraf_system_settings_chromium.cjs "$RUNNER_TEMP/sraf-settings-evidence" "$RUNNER_TEMP/sraf-settings-base/sra_api/static"
+          node tests/sraf_report_writing_chromium.cjs "$RUNNER_TEMP/sraf-writing-evidence"
+          if [ -d "$RUNNER_TEMP/sraf-ui-base/sra_api/static" ]; then
+            node tests/sraf_system_settings_chromium.cjs "$RUNNER_TEMP/sraf-settings-evidence" "$RUNNER_TEMP/sraf-ui-base/sra_api/static"
+          fi
           node tests/sraf_system_settings_chromium.cjs "$RUNNER_TEMP/sraf-settings-evidence"
 
       - name: Compare shared navigation in Chromium
         if: matrix.python-version == '3.11'
-        env:
-          NAV_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          mkdir -p "$RUNNER_TEMP/sraf-nav-base"
-          git fetch --no-tags origin "$NAV_BASE"
-          git archive "$NAV_BASE" sra_api/static | tar -x -C "$RUNNER_TEMP/sraf-nav-base"
           export NODE_PATH="$RUNNER_TEMP/sraf-writing-browser/node_modules"
-          if ! grep -q 'data-nav-root="content"' "$RUNNER_TEMP/sraf-nav-base/sra_api/static/editor.html"; then
-            echo 'Baseline already uses shared navigation.'
-          else
-            node tests/sraf_shared_nav_chromium.cjs "$RUNNER_TEMP/sraf-nav-evidence" "$RUNNER_TEMP/sraf-nav-base/sra_api/static"
+          baseline="$RUNNER_TEMP/sraf-ui-base/sra_api/static"
+          if [ -f "$baseline/editor.html" ]; then
+            if grep -q 'data-nav-root="content"' "$baseline/editor.html"; then
+              node tests/sraf_shared_nav_chromium.cjs "$RUNNER_TEMP/sraf-nav-evidence" "$baseline"
+            else
+              echo 'Baseline already uses shared navigation.'
+            fi
           fi
           node tests/sraf_shared_nav_chromium.cjs "$RUNNER_TEMP/sraf-nav-evidence"
 
