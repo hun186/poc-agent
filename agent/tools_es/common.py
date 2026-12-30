@@ -109,9 +109,13 @@ def propagate_requirement_acceptance(func):
     return wrapped
 
 
+def es_tools_debug_enabled() -> bool:
+    return os.getenv("ES_TOOLS_DEBUG", "0") == "1"
+
+
 def dbg(*args: Any) -> None:
     """用環境變數控制 debug：ES_TOOLS_DEBUG=1 才會印。"""
-    if os.getenv("ES_TOOLS_DEBUG", "0") == "1":
+    if es_tools_debug_enabled():
         print(*args)
 
 

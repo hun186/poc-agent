@@ -43,6 +43,8 @@ def evidence_settings_state(current: Mapping[str, int | None], *, allow_edit: bo
     consistency = ("different" if True in comparisons else "overridden" if overridden else
                    "unknown" if None in comparisons else "matching")
     return {"writable": writable, "revision": saved.revision if saved else None, "fields": fields,
+            "environment_values": {name: current[name] for name, field in fields.items()
+                                   if field["source"] == "environment"},
             "consistency": consistency}
 
 
@@ -58,11 +60,18 @@ def evidence_processes(state, current: dict, consistency: str) -> list[dict]:
         optional = "not_observed"
     else:
         optional = "ready" if dispatch_allowed(runtime) else "unavailable"
+    worker_observation = ("disabled" if not enabled else
+                          "dispatch_readiness" if runtime else "unconfirmed")
     return [
-        {"name": "api", "status": "ready", "values": current, "consistency": consistency},
+        {"name": "api", "status": "ready", "values": current, "consistency": consistency,
+         "observation": "current_api"},
         {"name": "report_job", "status": "ready" if active else "not_running",
-         "values": current if active else None, "consistency": consistency if active else "unknown"},
-        {"name": "schedule", "status": optional, "values": None, "consistency": "not_applicable"},
-        {"name": "handoff", "status": optional, "values": None, "consistency": "not_applicable"},
-        {"name": "independent", "status": "not_observed", "values": None, "consistency": "unknown"},
+         "values": current if active else None, "consistency": consistency if active else "unknown",
+         "observation": "shared_environment" if active else "unconfirmed"},
+        {"name": "schedule", "status": optional, "values": None, "consistency": "not_applicable",
+         "observation": worker_observation},
+        {"name": "handoff", "status": optional, "values": None, "consistency": "not_applicable",
+         "observation": worker_observation},
+        {"name": "independent", "status": "not_observed", "values": None, "consistency": "unknown",
+         "observation": "unconfirmed"},
     ]

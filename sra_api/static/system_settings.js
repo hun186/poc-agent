@@ -4,10 +4,11 @@
   const session = window.SrafSession;
   const endpoint = '/v1/system-settings';
   const evidenceEndpoint = endpoint + '/report-evidence';
-  const labels = {ordinary:'一般報告上限', deep:'多輪深度報告配置目標', restricted:'A9 離線重播上限', frontend:'介面保留片段'};
+  const labels = {ordinary:'一般報告上限', deep:'多輪深度報告配置目標', restricted:'離線重播上限', frontend:'介面保留片段'};
   const arcStatus = {disabled:'停用', eligible_for_observation:'可進入觀察',
     configuration_blocked:'配置不符', requires_runtime_scope:'須符合執行條件'};
   let settings = [];
+  let groups = [];
   let generation = 0;
   let previewGeneration = 0;
   const inputs = new Map();
@@ -19,6 +20,13 @@
     handoff:'Handoff Worker', independent:'獨立程序'};
   const processStatus = {ready:'運作中', disabled:'停用', not_running:'未啟動',
     unavailable:'未就緒', not_observed:'狀態未確認'};
+  const observations = {
+    current_api:'本 API 實際讀取的報告上限。',
+    shared_environment:'與本 API 共用程序環境。個別任務仍有各自的輸入限制。',
+    dispatch_readiness:'依同次啟動的派工狀態判斷；獨立程序的設定值未確認。',
+    disabled:'本次 API 啟動停用了排程。獨立程序的設定值未確認。',
+    unconfirmed:'缺少該程序的設定值讀回。',
+  };
   const comparison = {different:'已保存值待重新啟動', matching:'目前數值一致',
     overridden:'部分已保存值由啟動環境覆蓋', unknown:'一致性未確認', not_applicable:'此程序不使用報告證據上限'};
 
@@ -44,18 +52,34 @@
   function renderList() {
     const query = $('settings-search').value.trim().toLowerCase();
     const category = $('settings-category').value;
-    const rows = settings.filter(row => (!category || row.category === category) &&
-      [row.name,row.label,row.category,row.purpose].join(' ').toLowerCase().includes(query));
-    $('settings-rows').replaceChildren();
+    const rows = settings.filter(row => (!category || row.group === category) &&
+      (query || row.kind !== 'editable') &&
+      [row.name,row.label,row.group,row.purpose].join(' ').toLowerCase().includes(query));
+    const list = $('settings-rows');
+    list.replaceChildren();
     $('settings-count').textContent = rows.length ? '顯示 ' + rows.length + ' 項設定' : '沒有符合的設定。';
-    for (const row of rows) {
-      const details = element('details', '', 'setting-row');
-      const summary = element('summary', row.label);
-      summary.append(element('span', display(row.value), 'setting-value'));
-      details.append(summary, element('p', row.purpose),
-        element('p', '預設 ' + display(row.default) + '。' + row.limits, 'hint'),
-        element('p', row.timing, 'hint'), element('code', row.name + ' · ' + row.consumer, 'hint'));
-      $('settings-rows').append(details);
+    for (const [index, name] of groups.entries()) {
+      if (category && category !== name) continue;
+      const matching = rows.filter(row => row.group === name);
+      if (!matching.length) continue;
+      const group = element('details', '', 'setting-group');
+      group.open = Boolean(index === 0 || query || category);
+      group.append(element('summary', name + '（' + matching.length + '）'));
+      for (const row of matching) {
+        const details = element('details', '', 'setting-row');
+        const summary = element('summary', row.label);
+        const value = row.state === 'invalid' ? '值無法使用' :
+          row.state === 'unknown' ? '未確認' : display(row.value);
+        summary.append(element('span', value, 'setting-value'));
+        details.append(summary, element('p', row.purpose),
+          element('p', '預設 ' + display(row.default) + '。' + row.limits, 'hint'),
+          element('p', row.timing, 'hint'));
+        if (row.source) details.append(element('p', '生效來源：' + sourceLabels[row.source], 'hint'));
+        const keys = row.active_key && row.active_key !== row.name ? row.name + ' ← ' + row.active_key : row.name;
+        details.append(element('code', keys + ' · ' + row.consumer, 'hint'));
+        group.append(details);
+      }
+      list.append(group);
     }
   }
   function clearPreview() {
@@ -72,11 +96,14 @@
     for (const row of processes) {
       const details = element('details', '', 'setting-row');
       const summary = element('summary', processLabels[row.name]);
-      summary.append(element('span', processStatus[row.status], 'setting-value'));
+      const status = row.observation === 'dispatch_readiness' && row.status === 'ready'
+        ? '同次啟動可派工' : processStatus[row.status];
+      summary.append(element('span', status, 'setting-value'));
       details.append(summary, element('p', comparison[row.consistency], 'hint'));
+      if (row.observation) details.append(element('p', observations[row.observation], 'hint'));
       if (row.values) {
         for (const [name, value] of Object.entries(row.values)) {
-          details.append(element('p', inputs.get(name).label + '：' + display(value), 'hint'));
+          if (inputs.has(name)) details.append(element('p', inputs.get(name).label + '：' + display(value), 'hint'));
         }
       }
       box.append(details);
@@ -84,14 +111,15 @@
   }
   function mount(data) {
     settings = data.settings;
+    groups = data.groups;
     storage = data.report_evidence;
     const all = element('option', '全部分類');
     all.value = '';
     $('settings-category').replaceChildren(all);
-    for (const category of new Set(settings.map(row => row.category))) {
+    for (const category of groups) {
       $('settings-category').append(element('option', category));
     }
-    for (const row of settings.filter(item => /^REPORT_(MAX_EVIDENCE|EV_)/.test(item.name))) {
+    for (const row of settings.filter(item => Object.hasOwn(storage.fields, item.name))) {
       const group = element('div', '');
       const label = element('label', row.label);
       const input = document.createElement('input');
@@ -105,15 +133,21 @@
       const saved = {unset:'未設定', unresolved:'值無法判定', unavailable:'無法讀取'}[field.saved_state]
         || display(field.saved);
       let state = sourceLabels[field.source];
-      if (field.overridden) state += '優先，已保存值被覆蓋';
+      if (Object.hasOwn(storage.environment_values, row.name)) {
+        state += ' ' + display(storage.environment_values[row.name]);
+      }
+      if (field.overridden) state += ' 優先，已保存值被覆蓋';
       else if (field.pending) state += ' · 待重新啟動';
+      else if (field.pending === null) state += ' · 生效差異未確認';
       input.id = 'setting-' + row.name;
       label.htmlFor = input.id;
       const note = element('small',
         '生效 ' + display(row.value) + ' · 保存 ' + saved + ' · 預設 ' + row.default, 'hint');
       note.id = input.id + '-state';
       input.setAttribute('aria-describedby', note.id);
-      group.append(label, input, note, element('small', state, 'hint'));
+      const more = element('details', '', 'setting-field-details');
+      more.append(element('summary', '用途與設定名稱'), element('p', row.purpose), element('code', row.name));
+      group.append(label, input, note, element('small', state, 'hint'), more);
       inputs.set(row.name, entry);
       $('evidence-fields').append(group);
     }

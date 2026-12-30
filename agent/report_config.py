@@ -1,30 +1,40 @@
-# agent/report_config.py
+"""Resolve the ordinary report's model and timeout at import time."""
 import os
 
-REPORT_MODEL_ID = (
-    os.getenv("REPORT_MODEL_ID")   # 有指定就用這個
-    or os.getenv("MODEL_ID")       # 沒有就沿用主 MODEL_ID
-    or "gpt-oss:120b-32k"          # 再不然給一個預設
-)
+DEFAULT_REPORT_TIMEOUT = 300.0
 
 
-def _env_float(name: str, default: float) -> float:
+def _report_model():
+    if value := os.getenv("REPORT_MODEL_ID"):
+        return value, "REPORT_MODEL_ID"
+    if value := os.getenv("MODEL_ID"):
+        return value, "MODEL_ID"
+    return "gpt-oss:120b-32k", None
+
+
+def _env_float(name: str) -> float | None:
     raw = os.getenv(name)
     if raw is None or raw.strip() == "":
-        return default
+        return None
     try:
         value = float(raw)
     except ValueError:
-        print(f"[report] invalid {name}={raw!r}; fallback to {default}")
-        return default
+        value = 0.0
     if value <= 0:
-        print(f"[report] invalid {name}={raw!r}; fallback to {default}")
-        return default
+        print(f"[report] invalid {name}; using the fallback")
+        return None
     return value
 
 
-REPORT_LLM_TIMEOUT = _env_float(
-    "REPORT_LLM_TIMEOUT",
-    _env_float("REPORT_TIMEOUT", 300.0),
-)
+def _report_timeout() -> tuple[float, str | None]:
+    legacy = _env_float("REPORT_TIMEOUT")
+    current = _env_float("REPORT_LLM_TIMEOUT")
+    if current is not None:
+        return current, "REPORT_LLM_TIMEOUT"
+    if legacy is not None:
+        return legacy, "REPORT_TIMEOUT"
+    return DEFAULT_REPORT_TIMEOUT, None
 
+
+REPORT_MODEL_ID, REPORT_MODEL_SOURCE_KEY = _report_model()
+REPORT_LLM_TIMEOUT, REPORT_TIMEOUT_SOURCE_KEY = _report_timeout()

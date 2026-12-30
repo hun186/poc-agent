@@ -1,6 +1,6 @@
 # SRAF 參數盤點與操作契約（#869）
 
-在「系統管理 → 系統設定」查閱目前 API 程序的安全配置摘要。系統設定使用既有 `superuser` 權限。報告偏好連到現有帳號介面，可儲存、恢復預設或在建立報告時單次覆寫。第二階段開放五項報告 Evidence 設定保存到既有 `.env.local`，其餘部署值保留查閱。預覽與填入程式預設都只更動畫面，使用「儲存設定」才寫入。
+在「系統管理 → 系統設定」查閱目前 API 程序的安全配置摘要。系統設定使用既有 `superuser` 權限。報告偏好連到現有帳號介面，可儲存、恢復預設或在建立報告時單次覆寫。五項報告證據設定直接列在基本設定並保存到既有 `.env.local`，其餘部署值可在下方查閱。預覽與填入程式預設都只更動畫面，使用「儲存設定」才寫入。
 
 [參數原始碼索引](sraf_parameter_source_index.md)附每個固定鍵的實際讀取點、各讀取點的程式預設，以及範例中還沒有直接讀取證據的鍵。此頁補充重要參數的中文用途、單位、合法值及依賴，也記錄硬上限、動態鍵和非環境設定。清冊生成只讀原始碼，不讀部署環境、憑證或正式服務。
 
@@ -30,7 +30,7 @@
 | 參數／來源 | 用途與合法值 | 生效、相依性與 GUI |
 | --- | --- | --- |
 | `KEYWORD_EXTRACTION_MAX_CHARS` | 關鍵詞模型字元上限，預設 6000，實際下限 512；要求整數。 | `agent/es/query_terms.py` 模組載入快取。查閱有效值，唯讀。 |
-| `TOPIC_LLM_URL`、`TOPIC_LLM_MODEL` | 主題／同義詞模型端點與識別。沒有可用的模型入口時相關可選模型擴充會跳過。 | `agent/es/query_terms.py` 與 topic 模組。依既有端點、許可與共享模型預算；端點及識別碼隱藏。 |
+| `TOPIC_LLM_URL` | 一般主題／同義詞模型抽取的非空字串門檻。預設共用客戶端以 `MODEL_BASE_URL`、`MODEL_ID` 連線。 | `extract_topic_terms_llm` 與 `expand_synonyms_grouped_llm` 在缺少私有傳輸時呼叫共用客戶端。端點及識別碼隱藏。 |
 | `MANUAL_SYNONYMS_DIR` | 預設 `config/synonyms`。人工 JSON 詞表與程式條目合併。 | 檔案查閱與合併依載入器生命週期。測試或離線工具也沿用此來源。唯讀指引。 |
 | `QUERY_REFINER_REPORT_ENABLED`、`QUERY_REFINER_MODEL_ID`、`QUERY_REFINER_TIMEOUT` | 正式報告精煉路徑預設關閉，只有 `1` 啟用。模型專用值→`MODEL_ID`→程式預設，逾時預設 60 秒。 | `agent/refiners/query_refiner.py` 匯入時讀取。現行普通報告使用這條路徑，保留 q0；`QUERY_REFINER_REPORT_MODEL_ID`、`QUERY_REFINER_REPORT_TIMEOUT`、`QUERY_REFINER_REPORT_USE_CONTEXT`、`QUERY_REFINER_REPORT_MAX_CONTEXT_CHARS` 另見未接入本路徑的 `agent/config/query_refiner_settings.py`，不能用來修改現行呼叫。 |
 | `SRAF_TOPIC_MATCH_ADAPTIVE` | 預設 `off`，另有 `shadow` 觀察及既有 `on` 選取分支。 | Evidence Builder 每次讀取，這個舊入口和 ARC 主開關分開。維持原審閱限制，唯讀。 |
@@ -89,7 +89,7 @@
 
 - 源碼索引中的動態服務設定、少用旗標、離線與相容模組，仍需逐項確認實際部署入口、服務優先序與 Worker 快取時機後，才擴充 GUI 的生效值。其餘參數的寫入需有現成可驗證的儲存及跨程序讀取契約。
 - 實機補驗只讀：在目前環境配置下比對 GUI 與程序配置，然後用一份核准的普通報告比對實際 Evidence 計數；部署變更另走既有程序。維持 SQL 功能的原驗收權限。
-- #849 固定證據重生成與同一模型的報告品質比較另案追蹤。
+- #876、#877 的固定證據、候選數量比較與版本功能維護在 #849。通用 LLM 競技場、Benchmark 打包與跨模型評分由 GenerativeLanguageModel（GLM）統籌。下一階段的內網離線打包、更新、設定保留及回退沿用既有發行流程另規劃。
 
 ## 查閱與預覽 API
 
@@ -106,3 +106,33 @@
 - 現行環境來源由啟動當下記錄。相同程序的生效值和已保存值可判定待重啟、同值、被啟動環境覆蓋或未確認。畫面上的重啟預覽以相同的啟動環境為前提。未能判定的插值不冒充有效數字。保存只影響後續由該檔案啟動的程序。
 - API 內的 Report Job Worker 是同程序執行緒，運作中才顯示可驗證的共用輸入值。執行中的 Job 和已固定的資源限制照舊。
 - Schedule Worker 與 Handoff Worker 分別啟動，使用自己的程序環境與控制資料設定，這五項在接手報告的 API／Report Job Worker 才使用。管理頁沿用同次啟動的派工狀態檢查。獨立部署、其他 API、CLI 或 Batch 對端的有效值留待該程序確認。SQL 關閉時功能與頁面正常可用。
+
+
+## #869 第三階段的分類與執行路徑核對
+
+第三階段沿用第二階段的寫入與啟動優先序，將系統設定頁改為五個查閱分類。日常欄位直接可用，其他分類及環境變數名稱在查閱區按需展開。搜尋接受中文、用途或原始名稱。只把具有現成保存契約的五項報告上限設為可編輯。
+
+| 盤點範圍 | 改善前 | 改善後 |
+| --- | --- | --- |
+| 固定鍵原始碼索引 | 7 分類、227 個。證據與報告 25、ARC 與深度分析 45、關鍵詞等 12、檢索 12、任務與模型 26、SQL 與排程 28、API 與部署 79。 | 5 分類、227 個。基本 7、檢索與報告進階 61、部署與服務 121、開發與診斷 36、舊版相容 2。 |
+| GUI 安全目錄 | 8 分類、23 項，五項可寫。 | 5 分類、27 項，五項可寫。新增兩個外部 Worker 的輪詢欄位、搜尋診斷旗標及普通報告逾時舊名。 |
+| 範例有名稱且未找到固定讀取點 | 20 項。 | 8 個動態鍵有獨立來源，9 個仍待確認，3 個過時範例名稱或註記已清理。 |
+
+索引的路徑標記來自已核對的執行入口。227 個固定鍵中，使用中 15、依模式啟用 20、觀察與診斷 3、相容回退 2。其餘 187 個已有讀取點但仍需逐項核對呼叫入口與部署用途。這些名稱維持相容。另有 8 個有明確動態讀取契約的 ARC 預算鍵。
+
+| 判定 | 參數與執行路徑 |
+| --- | --- |
+| 已合併共用讀取 | `ES_TIMEOUT` 由建構用戶端與 `safe_search` 共用 `es_request_timeout`，預設 30 秒並保留整數解析和非法值行為。GUI 顯示安全搜尋所採用的請求值。搜尋工具的 `ES_TOOLS_DEBUG` 由實際輸出函式和頁面共用同一判定。[ES 用戶端](../../agent/es/es_client.py) · [搜尋工具](../../agent/tools_es/common.py) |
+| 相同用途、保留先後順序 | 普通報告匯入時先用可解析為正值的 `REPORT_LLM_TIMEOUT`，原有空白或錯誤回退使用 `REPORT_TIMEOUT`；均未採用時為 300 秒。報告的模型設定先讀 `REPORT_MODEL_ID`，再讀 `MODEL_ID`。GUI 使用已解析的來源，不重新猜測匯入時的選擇。報告問句精煉用 `QUERY_REFINER_REPORT_TIMEOUT` 覆蓋共用 `QUERY_REFINER_TIMEOUT`，僅啟用精煉時呼叫。[報告設定](../../agent/report_config.py) · [共用合成](../../agent/report_agent.py) · [問句精煉設定](../../agent/config/query_refiner_settings.py) |
+| 同名稱或近似用途，各有範圍 | `SESSION_MAX_TURNS` 同時供 API 記憶體訊息緩衝和代理人檔案式對話記錄使用，缺省值分別為 20、60。Schedule 和 Handoff 的輪詢都預設 2 秒，但分別控制找出到期排程及交接任務。各自程序啟動讀取，不宜合成單一部署值。[API Session](../../sra_api/services/sessions.py) · [代理人 Session](../../agent/agent.py) · [Worker 命令](../../requirement_scheduler/cli.py) |
+| 選用模式及固定護欄 | 要項控制與排程的旗標由 launcher 及 API lifespan 讀取，Schedule 另行初始化 SQL refresh，Handoff 使用自己的閘道設定。日期查詢固定掃描／每頁上限在 refill；多輪證據試行仍開關預設關閉，A9 繼續使用固定 120 上限。[啟動腳本](../../run_sra_api.sh) · [API lifespan](../../sra_api/main.py) · [日期分頁](../../agent/es/date_refill.py) · [報告證據上限](../../config/report_evidence.py) |
+| 診斷、實驗及動態鍵 | `ES_TOOLS_DEBUG` 走查詢工具的診斷記錄，`SRAF_ARC_ORDINARY_RESOURCE_METRICS` 只在觀察模式包覆普通報告，`SRAF_EVIDENCE_TRACE` 只記錄有界計數。8 個 `SRAF_ARC_GROUP_FREQUENCY_MAX_*` 從 `GroupFrequencyBudget.from_env` 按欄位動態讀取，由 Evidence Builder 的觀察分支使用，受程式常數限制。[用量觀察](../../agent/arc_ordinary_resource_metrics.py) · [計數記錄](../../agent/utils/report_evidence_trace.py) · [Evidence Builder](../../agent/es/evidence_core/builder.py) · [動態額度](../../agent/es/evidence_core/group_frequency.py) |
+| 目前正式路徑未接入 | `TOPIC_LLM_MODEL` 未進入已追蹤的主題與同義詞共用傳輸；`SERVICE_PORT` 未進入主 launcher 的綁定，launcher 讀 `PORT`。ARC 預算分配讀完整名稱 `SRAF_ARC_LLM_PRIORITY`，原註記的 `LLM_PRIORITY` 只是簡寫。清理這三個範例名稱和註記，既有部署檔照常載入。[詞彙抽取](../../agent/es/query_terms.py) · [共用模型客戶端](../../agent/llm_utils/ollama_client.py) · [啟動腳本](../../run_sra_api.sh) · [ARC 模式](../../agent/arc_mode.py) |
+| 仍待個別查證 | 範例中的六個 `REQUIREMENT_CONTROL_DB_*` 單欄位未接入目前 Registry 控制連線入口，三個 `SRA_SMOKE_*_KEY` 需由部署方核對外部 smoke 腳本。保留既有樣板和部署值。缺少呼叫證據的其他固定鍵續列待確認。[控制連線讀取](../../data_ingestion/requirements/connections.py) · [待確認清單](sraf_parameter_source_index.md) |
+
+### 設定值與程序讀回
+
+- 基本欄位分列程式預設、設定檔保存值、啟動環境採用值及本程序生效值。資料來源或有效數字不確定時會標記未確認。修改保存值仍需依既有流程重啟。每個欄位的技術名稱可在用途說明展開。
+- API 與執行中的 Report Job Worker 共用一個程序的環境。頁面列的是共享的五項一般報告輸入，個別任務仍受報告版本、模式及各自護欄限制。
+- Schedule 與 Handoff 仍使用原有同次啟動的派工觀測。可派工僅表示已有派工狀態證據。兩支 Worker 的獨立輪詢值、其他程序及未觀測啟動模式都顯示未確認。五項一般報告輸入對這兩支 Worker 不適用。
+- `GET /v1/system-settings` 保留原有欄位，新增排序後的 `groups`、列的 `group`／`kind`、可確認的模型／逾時來源、`report_evidence.environment_values` 及各程序的 `observation`。預覽、儲存、恢復預設、權限與生效順序沿用既有契約。

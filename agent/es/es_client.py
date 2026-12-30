@@ -79,24 +79,14 @@ def _filter_existing_indexes(es: Elasticsearch, indexes: List[str]) -> List[str]
 # -----------------------------
 # 2) Elasticsearch connection
 # -----------------------------
-'''
-ES_URL = os.getenv("ES_URL")
-ES_USERNAME = os.getenv("ES_USERNAME")
-ES_PASSWORD = os.getenv("ES_PASSWORD")
-ES_TIMEOUT = int(os.getenv("ES_TIMEOUT", "30"))
+DEFAULT_ES_TIMEOUT = 30
 
-_HERE = os.path.dirname(os.path.abspath(__file__))               # .../agent/es
-_PROJECT_ROOT = os.path.abspath(os.path.join(_HERE, "..", "..")) # .../poc-agent
-CA_CERT = os.path.join(_PROJECT_ROOT, "agent", "certs", "http_ca.crt")
 
-ES = Elasticsearch(
-    ES_URL,
-    ca_certs=CA_CERT if os.path.exists(CA_CERT) else None,
-    basic_auth=(ES_USERNAME, ES_PASSWORD),
-    ssl_assert_hostname=False,
-    request_timeout=ES_TIMEOUT,
-)
-'''
+def es_request_timeout() -> int:
+    """Timeout in seconds for the configured ES client and per-search requests."""
+    return int(os.getenv("ES_TIMEOUT", str(DEFAULT_ES_TIMEOUT)))
+
+
 def _build_es() -> Elasticsearch:
     bootstrap_env()
 
@@ -109,7 +99,7 @@ def _build_es() -> Elasticsearch:
 
     ES_USERNAME = os.getenv("ES_USERNAME")
     ES_PASSWORD = os.getenv("ES_PASSWORD")
-    ES_TIMEOUT = int(os.getenv("ES_TIMEOUT", "30"))
+    timeout = es_request_timeout()
 
     project_root = _project_root()
     ca_cert = os.path.join(project_root, "agent", "certs", "http_ca.crt")
@@ -119,7 +109,7 @@ def _build_es() -> Elasticsearch:
         ca_certs=ca_cert if os.path.exists(ca_cert) else None,
         basic_auth=(ES_USERNAME, ES_PASSWORD),
         ssl_assert_hostname=False,
-        request_timeout=ES_TIMEOUT,
+        request_timeout=timeout,
     )
 
 def get_es() -> Elasticsearch | MockElasticsearch:
@@ -313,7 +303,7 @@ def safe_search(
     from agent.arc_ordinary_resource_metrics import observed_attempt
 
     es = get_es()
-    ES_TIMEOUT = int(os.getenv("ES_TIMEOUT", "30"))
+    timeout = es_request_timeout()
 
     # Requirement E2E owns one dedicated index after the process-level plan is
     # frozen.  This final boundary prevents an explicit topic hint from routing
@@ -344,14 +334,14 @@ def safe_search(
         return es.search(
             index=es_index,
             body=body,
-            request_timeout=ES_TIMEOUT,
+            request_timeout=timeout,
             params=params,
         )
         '''
         res = observed_attempt("es_search", es.search,
             index=es_index,
             body=body,
-            request_timeout=ES_TIMEOUT,
+            request_timeout=timeout,
             params=params,
         )
         #print("[safe_search] res type:", type(res))
@@ -384,14 +374,14 @@ def safe_search(
             return es.search(
                 index=es_index,
                 body=body2,
-                request_timeout=ES_TIMEOUT,
+                request_timeout=timeout,
                 params=params,
             )
             '''
             res = observed_attempt("es_highlight_retry", es.search,
                 index=es_index,
                 body=body2,
-                request_timeout=ES_TIMEOUT,
+                request_timeout=timeout,
                 params=params,
             )
             response = _unwrap_es(res)

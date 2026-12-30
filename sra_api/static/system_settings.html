@@ -14,7 +14,7 @@
 <body>
 <main class="wrap">
   <header class="page-header">
-    <div><h1>系統設定</h1><p>查閱這個 API 程序目前採用的設定。</p></div>
+    <div><h1>系統設定</h1><p>調整常用報告設定，查閱服務與各程序的設定狀態。</p></div>
     <nav class="global-tree-nav" aria-label="全域功能導航"></nav>
   </header>
   <p id="settings-status" class="message" role="status">正在讀取系統設定…</p>
@@ -24,13 +24,11 @@
   </div>
   <div id="settings-content" hidden>
     <section class="panel settings-evidence" aria-labelledby="evidence-title">
-      <h2 id="evidence-title">報告證據如何計數</h2>
-      <ol class="settings-flow"><li>ES 搜尋</li><li>擷取證據</li><li>按上限選取</li><li>去重、壓縮及欄位篩選</li><li>送入模型</li><li>正文與附錄</li></ol>
+      <h2 id="evidence-title">基本設定</h2>
+      <h3>報告證據</h3>
       <div id="current-counts" class="status-grid"></div>
-      <p class="hint">多輪深度報告的配置目標依本 API 環境顯示。實際執行由報告 Worker 的設定和模型資源決定，送入段數可在報告的資料整備紀錄中查看。</p>
-      <details class="settings-details">
-        <summary>預覽證據設定變更</summary>
-        <p class="hint">儲存後保留現行程序的生效值，並提示哪些設定需要重新啟動。</p>
+      <div class="settings-change">
+        <p class="hint">只有這五項可以儲存。啟動環境的值優先；設定檔變更在相應程序重新啟動後生效。</p>
         <div id="evidence-fields" class="settings-fields"></div>
         <div class="actions">
           <button type="button" id="evidence-preview">預覽變更</button>
@@ -47,14 +45,15 @@
           <p class="hint">啟動程序若已設定同名變數，該值優先。</p>
           <pre id="evidence-snippet"></pre>
         </details>
+      </div>
+      <details class="settings-details">
+        <summary>片段如何計數</summary>
+        <ol class="settings-flow"><li>搜尋</li><li>擷取證據</li><li>按上限選取</li><li>去重、壓縮及欄位篩選</li><li>送入模型</li><li>正文與附錄</li></ol>
+        <p class="hint">各數字為上限或配置目標。實際送入模型的段數可在報告紀錄查閱。</p>
       </details>
     </section>
-    <section class="panel" aria-labelledby="process-title">
-      <h2 id="process-title">各程序生效值</h2>
-      <div id="evidence-processes"></div>
-    </section>
     <section class="panel" aria-labelledby="catalog-title">
-      <h2 id="catalog-title">查閱參數</h2>
+      <h2 id="catalog-title">查閱其他設定</h2>
       <div class="settings-filters">
         <label>搜尋設定<input type="search" id="settings-search" maxlength="120" placeholder="例如：證據、逾時、排程"></label>
         <label>分類<select id="settings-category"><option value="">全部分類</option></select></label>
@@ -62,10 +61,14 @@
       <p id="settings-count" class="hint" role="status"></p>
       <div id="settings-rows"></div>
       <details class="settings-details">
-        <summary>進階設定來源</summary>
+        <summary>設定來源與診斷明細</summary>
         <p id="settings-source" class="hint"></p>
         <p class="hint">ARC 顯示配置判定。實際使用仍受查詢、授權及 Worker 條件限制。</p>
         <div id="settings-arc"></div>
+      </details>
+      <details class="settings-details" id="settings-process-panel">
+        <summary>各程序生效值</summary>
+        <div id="evidence-processes"></div>
       </details>
     </section>
   </div>

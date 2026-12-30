@@ -7,7 +7,8 @@ from fastapi import FastAPI
 import httpx
 import pytest
 
-from agent import report_agent
+from agent import report_agent, report_config
+from agent.es.es_client import es_request_timeout
 from api.routers import system_settings
 from api.routers.editor_dependencies import current_user
 from config import bootstrap, report_evidence_file
@@ -63,6 +64,12 @@ async def test_catalog_is_bounded_and_role_gated(app, monkeypatch, tmp_path):
         assert data["report_counts"] == {"ordinary":250, "deep":120, "restricted":120, "frontend":250}
         assert rows["REQUIREMENT_SCHEDULER_ENABLED"]["value"] == "停用"
         assert rows["REQUIREMENT_PIPELINE_ENABLED"]["value"] == "停用"
+        assert data["groups"] == list(system_settings.SETTINGS_GROUPS)
+        assert {row["name"] for row in rows.values() if row["kind"] == "editable"} == set(REPORT_EVIDENCE_DEFAULTS)
+        assert rows["REPORT_TIMEOUT"]["group"] == system_settings.COMPATIBILITY
+        assert rows["MAX_PAGE_SIZE"]["kind"] == "constant"
+        for name in ("REQUIREMENT_SCHEDULE_WORKER_POLL_INTERVAL", "REQUIREMENT_HANDOFF_POLL_INTERVAL"):
+            assert rows[name]["state"] == "unknown" and rows[name]["value"] is None
         assert "前往 SRAF 登入" in (await client.get("/system-settings")).text
 
         preview_path = path + "/report-evidence/preview"
@@ -207,9 +214,11 @@ async def test_save_tracks_overlay_restart_and_process_boundaries(app, monkeypat
             "saved":500, "saved_state":"set", "source":"local", "overridden":False, "pending":True}
         assert state["fields"][frontend] == {
             "saved":150, "saved_state":"set", "source":"environment", "overridden":True, "pending":False}
+        assert state["environment_values"] == {frontend:175}
         assert data["report_counts"]["ordinary"] == 250
         processes = {row["name"]:row for row in data["processes"]}
         assert processes["report_job"]["values"] == processes["api"]["values"]
+        assert processes["report_job"]["observation"] == "shared_environment"
         assert processes["api"]["consistency"] == processes["report_job"]["consistency"] == "different"
         assert processes["schedule"]["status"] == "disabled"
         assert processes["handoff"]["values"] is None
@@ -228,6 +237,7 @@ async def test_save_tracks_overlay_restart_and_process_boundaries(app, monkeypat
         status = (await client.get(path)).json()
         assert status["processes"][2]["status"] == "unavailable"
         assert status["processes"][3]["values"] is None
+        assert status["processes"][2]["observation"] == status["processes"][3]["observation"] == "dispatch_readiness"
 
         reset = {"revision":state["revision"], "settings":REPORT_EVIDENCE_DEFAULTS}
         assert (await client.put(saved_path, json=reset)).status_code == 200
@@ -266,3 +276,57 @@ def test_settings_writer_refuses_symlinks_and_edited_footer(tmp_path):
     with pytest.raises(report_evidence_file.EvidenceFileUnavailable):
         report_evidence_file.save_evidence_file(alias, {name:250}, original.revision)
     assert alias.read_bytes() == before
+
+
+@pytest.mark.parametrize("new,old,expected", [
+    (None, None, (300.0, None)), (None, "44.5", (44.5, "REPORT_TIMEOUT")),
+    ("", "44.5", (44.5, "REPORT_TIMEOUT")), ("wrong", "44.5", (44.5, "REPORT_TIMEOUT")),
+    ("0", "-3", (300.0, None)), ("9", "44.5", (9.0, "REPORT_LLM_TIMEOUT")),
+])
+def test_report_timeout_alias_preserves_prior_precedence(monkeypatch, capsys, new, old, expected):
+    for name, value in (("REPORT_LLM_TIMEOUT", new), ("REPORT_TIMEOUT", old)):
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+    assert report_config._report_timeout() == expected
+    assert "wrong" not in capsys.readouterr().out
+
+
+def test_common_es_timeout_keeps_default_integer_and_invalid_behavior(monkeypatch):
+    monkeypatch.delenv("ES_TIMEOUT", raising=False)
+    assert es_request_timeout() == 30
+    monkeypatch.setenv("ES_TIMEOUT", "45")
+    assert es_request_timeout() == 45
+    monkeypatch.setenv("ES_TIMEOUT", "invalid")
+    with pytest.raises(ValueError):
+        es_request_timeout()
+
+
+@pytest.mark.anyio
+async def test_catalog_shows_resolved_alias_and_leaves_other_worker_values_unknown(app, monkeypatch):
+    app.dependency_overrides[current_user] = lambda: SimpleNamespace(username="admin", role="superuser",
+                                                                     mock_preview=False)
+    monkeypatch.setattr(system_settings, "REPORT_TIMEOUT_SOURCE_KEY", "REPORT_TIMEOUT")
+    monkeypatch.setattr(system_settings, "REPORT_LLM_TIMEOUT", 45)
+    bootstrap.dotenv_startup()[1]["REPORT_TIMEOUT"] = "environment"
+    monkeypatch.setenv("REQUIREMENT_SCHEDULE_WORKER_POLL_INTERVAL", "9")
+    monkeypatch.setenv("REQUIREMENT_HANDOFF_POLL_INTERVAL", "15")
+    app.state.requirement_scheduler_enabled = True
+    app.state.requirement_scheduler_runtime = "fixture-dispatch"
+    monkeypatch.setattr("api.services.report_evidence_settings.dispatch_allowed", lambda _: True)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                 base_url="http://fixture.test") as client:
+        result = (await client.get("/v1/system-settings")).json()
+    rows = {row["name"]: row for row in result["settings"]}
+    resolved = rows["REPORT_LLM_TIMEOUT"]
+    assert (resolved["active_key"], resolved["source"], resolved["value"]) == ("REPORT_TIMEOUT", "environment", 45)
+    assert rows["REPORT_TIMEOUT"]["value"] == "目前採用舊名稱"
+    assert rows["REQUIREMENT_SCHEDULE_WORKER_POLL_INTERVAL"]["value"] is None
+    assert rows["REQUIREMENT_HANDOFF_POLL_INTERVAL"]["value"] is None
+    processes = {p["name"]: p for p in result["processes"]}
+    for name in ("schedule", "handoff"):
+        assert processes[name]["status"] == "ready"
+        assert processes[name]["observation"] == "dispatch_readiness"
+        assert processes[name]["values"] is None
+    assert processes["report_job"]["observation"] == "unconfirmed"
