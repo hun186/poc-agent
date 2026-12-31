@@ -95,7 +95,7 @@ class LLMClient:
         self,
         base_url: Optional[str] = None,
         model: Optional[str] = None,
-        timeout: int = 60,
+        timeout: int = 180,
     ) -> None:
         self.base_url = (base_url or os.getenv("MODEL_BASE_URL") or "").rstrip("/")
         self.model = model or os.getenv("MODEL_ID", "gpt-oss:latest-32k")
