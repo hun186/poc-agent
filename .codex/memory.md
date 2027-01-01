@@ -154,9 +154,7 @@ The archive-first pass preserved memory, architecture, API, known issues and bac
 - 受控 fixture 涵蓋 120／300／500、跨輪去重與新證據、日期與語意排除、部分輸入、全額不足停止及 Word。模型實機容量、正式環境與 #849 固定證據品質比較續留待辦。見 `docs/operations/sraf_arc_env.md`。
 - 既有 #871 驗收、#614 HOLD 及 #853／#856 限制保留。記憶與 API 契約的濃縮前版本已逐位元與 main 比對，存於 `.codex/archive/{memory,api_contract}-20261228-872.md`。
 
-## GLM 資訊萃取比較交接
-
-- 四模型資訊萃取效能與品質評估以 `docs/SRAF/` 原始 DOCX、同名 Markdown 和圖表為歷史證據。圖表修訂的輸出驗證詳見本次記憶歸檔；GLM 速度／ETA 追蹤 `hun186/GenerativeLanguageModel#573`。通用 LLM 競技場、Benchmark 打包及跨模型評分由 GLM 專案統籌。
+- GLM 統籌通用模型比較與跨模型評分；SRAF 歷史 DOCX 與圖表交接見本次記憶歸檔。
 
 ## #849 同一候選證據的段數比較
 
@@ -165,22 +163,29 @@ The archive-first pass preserved memory, architecture, API, known issues and bac
 - #877 的候選比較、引用、Word、無 SQL 和 Chromium 離線回歸見其 PR 與 #849 回執。真實模型品質與容量留待實機。
 
 
-## #877 與 #878 合併交接
+## #877、#878 與 #290 交接
 
-- #877 合併為 `cd148ea95ab01e6f79c90993c669da084af42423`，精確核准及等值樹、Hosted 與 37 項合併後驗證見 #849 回執 8203293526。
-- Owner 核准 #878 `c8e99c1fbae52310a576533680746801280ef705`。main `7235107878bcf7139b6d6535843fdecb22c0c3a6` 的檔案樹 `47e4d81e674b06f86032eda79130065b5d424505` 與核准 HEAD 一致。Hosted 12/12、Secret Scan、正式審查、未解決討論 0，合併後離線 49 項通過。#869 回執 8237834325，187 個鍵、9 個樣板名稱及實機讀回待辦保留。
-
-## #290 程式更新與回退
-
-- 重用 Git 發行清冊與既有傳輸。程式 ZIP 含差異、雙向清冊、獨立可信 SHA 與相依差異。預檢唯讀，僅準備停止且相容的核心副本；保留現場資料，回退從目前資料建立原程式副本。無 SQL／ES／LLM 連線。不替代正式 provenance、完整相依封裝或 OFF-5。
-- 179 項離線回歸通過，含更新後無 SQL launcher。#878 的精確兩版另完成更新與回退。詳 `docs/operations/sraf_offline_code_update.md`。維持 #614 HOLD、#853／#856 限制和 #872 試行預設關閉。原記憶位元組保存並比對於 `.codex/archive/memory.md-20261231-001500.md`。
-- Owner 核准 `113983392d72b3a62cb18f96b7f1c85bc0340568` 合併為 main `cd148ea95ab01e6f79c90993c669da084af42423`，核准與合併樹一致 `f63d33a36b4fff0230d5860ab085cee7b4f11f74`。16/16 Hosted、Secret Scan、正式審查、零未解決討論及合併後 37 項離線回歸；#849 回執 8203293526。原版、重生成和候選版本照常維護。
-- #869 第三階段保留 227 個固定鍵，按五類查閱，標明已核對入口及待查鍵。ES 逾時與搜尋診斷共用讀取，報告模型／逾時顯示匯入時來源。五項寫入契約與既有重啟順序照舊。獨立 Worker 狀態和有效值分開，驗收仍依單一實機清單。
-- 變更前記憶已按原始位元比對並歸檔 `.codex/archive/memory.md-20261229-233500.md`。維持 #614 HOLD、#853／#856 限制及 #872 試行預設關閉。後續的離線打包、更新、保留設定及回退另案。
-- #878 的設定 API、程序讀回及 Chromium 回歸見 PR 回執。
-
+- #877 精確合併與驗證見 #849 回執 8203293526。#878 已合併，49 項合併後回歸與 #869 實機待辦見回執 8237834325。設定 API、實際程序讀回、參數來源與既有重啟順序的完整紀錄見本次歸檔。
+- #290 沿用 Git 發行清冊、唯讀預檢及隔離副本，驗證更新與回退後的資料保留及無 SQL 啟動。正式 provenance、完整相依封裝、物理隔離與 OFF-5 等待實機。見 `docs/operations/sraf_offline_code_update.md`。
 
 ## 2026-12-31 #881 實機缺陷
 
 - Owner 回報四個關鍵檔經 CRLF 校正與 #878 合併版一致，/healthz 200，GUI 設定預覽、保存、重啟及同程序 API／Report Job Worker 300→250→300 通過。建立報告無新 Job。單一清單保留已驗證證據，報告生成及兩種比較仍待實機。
 - 真實非 loopback HTTP Chromium 觀測舊版無 randomUUID、可用 getRandomValues、POST 0 次。共用安全亂數備援和按鈕旁回饋。本機結果須在現場複驗。#614 HOLD、#853／#856 限制及 #872 試行預設關閉維持。濃縮前記憶存 `.codex/archive/memory.md-20261231-881.md`，已與 main 比對。
+
+## #882 合併與 #880 診斷
+
+- Owner 核准 #882 HEAD `b890eb3e5e659cbabef93427e04a440ffc6f95e3`。main 合併 `47fc5af017e1dfc62afb741f7f16cfa62181080b` 與核准樹一致，7 個 Hosted workflow、Secret Scan、正式審查完成，無未解決討論。合併樹 Chromium 非本機 HTTP 及三項 Node UI 回歸通過。#881 實機 Word 與兩種重生成仍待驗。
+- #880 沿用單筆 Report Job L3 級診斷。只判讀同一次 Ollama CodeAgent 探索的模型回應、解析與工具步驟；逾時與資料服務故障分開。維護者需核對 L2 與任務實際模型一致。12/31 重建模型標籤後成功 3/3，根因未確認。續依單一實機清單。
+- 本機 343 項離線回歸與 Node Report Job UI 通過；更新參數來源行號索引，未改參數契約。
+- 濃縮前記憶、已知問題與 backlog 以 `.codex/archive/*-20270101-880.md` 逐位元核對歸檔。
+
+## 2027-01-01 — 主 LLM E2E 觀測
+
+- 五份 12/31 報告的階段耗時、證據與內容抽查已整理成同目錄 Word；ARC 開發參考：`docs/operations/sraf_arc_main_llm_e2e_observation_20270101.md`。不同詞群與檢索結果有實際差異；LLM 變異和規則放大屬待驗證假說，固定輸入／重複配對測試待辦。五份來源、表格數值與五頁 Word 已核對，未改程式或執行私有實機。
+
+
+## #883 合併回執
+
+- 核准 HEAD `c71c56010d7d6a7272b59fe53b322990d536f08f` 合併至 `d90482d6b6b991170fef73e8f3078fabdd0e7ae0`，檔案樹一致。14 個 Hosted jobs、Secret Scan、正式審查通過，未解決討論 0；合併後 169 項離線回歸通過。#880 回執 8280693172。#880／#881 實機與 #290 發行待辦保留。
+- 同步前未濃縮的合併記憶逐位元保存於 `.codex/archive/memory.md-20270101-883-879-sync.md`。維持 #614 HOLD、#853／#856 限制及 #872 試行預設關閉。

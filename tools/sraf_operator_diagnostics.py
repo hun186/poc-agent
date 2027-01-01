@@ -256,7 +256,15 @@ def _live_status(args: argparse.Namespace, launcher_port: str | None) -> tuple[s
     lines = captured.getvalue().splitlines()
     if code == 0 and "SRAF_REPORT_JOBS_ACCEPTANCE=PASS_PARTIAL" in lines:
         return "PASS_PARTIAL", "one_report_job_docx_observed_only"
-    if any(line == "SRAF_REPORT_JOBS_ACCEPTANCE=FAIL" for line in lines):
+    if code == 1 and "SRAF_REPORT_JOBS_ACCEPTANCE=FAIL" in lines:
+        reasons = [reason for category, reason in (
+            ("timeout", "report_job_communication_timeout"),
+            ("rate_limited", "report_job_rate_limited"),
+            ("provider_unavailable", "report_job_provider_unavailable"),
+            ("ollama_code_output_stalled", "ollama_code_output_stalled"),
+        ) if f"REPORT_JOB_FAILURE_CATEGORY={category}" in lines]
+        if len(reasons) == 1:
+            return "FAIL", reasons[0]
         return "FAIL", "report_job_acceptance_failed"
     return "SKIP", "report_job_acceptance_incomplete"
 

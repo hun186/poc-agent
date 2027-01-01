@@ -64,7 +64,8 @@ PROMPT = (
 PHASES = frozenset(("queued", "unobserved", "agent_execution", "docx_export",
                     "finalizing", "completed", "failed", "interrupted", "cancelled"))
 STATES = frozenset(("queued", "running", "completed", "failed", "interrupted", "cancelled"))
-FAILURES = frozenset(("timeout", "rate_limited", "provider_unavailable", "execution_error"))
+FAILURES = frozenset(("timeout", "rate_limited", "provider_unavailable", "execution_error",
+                      "ollama_code_output_stalled"))
 STATIC = (
     ("ui_page", "/report-jobs", b'report_jobs_ui.js'),
     ("ui_javascript", "/static/report_jobs_ui.js", b'/v1/report/jobs'),
@@ -425,12 +426,13 @@ def _live(port: int, proof, args, rows: list, result_fd: int):
         rows.append(_row("report_progress", "SKIP", "observation_budget_exceeded",
                          phases=phases, duration_seconds=round(time.monotonic() - start)))
         return 2
+    failure = progress.get("failure_category")
     rows.append(_row("report_progress", "PASS" if state == "completed" else "FAIL",
                      "job_completed" if state == "completed" else "job_terminal_failure",
                      phases=phases, duration_seconds=round(time.monotonic() - start),
                      failure_category=(
-                         progress.get("failure_category")
-                         if progress.get("failure_category") in FAILURES else None
+                         failure if state == "failed" and isinstance(failure, str)
+                         and failure in FAILURES else None
                      )))
     if state != "completed":
         return 1
@@ -550,6 +552,9 @@ def main(argv=None):
         print("SRAF_REPORT_JOBS_ACCEPTANCE=" + report["result"])
         for r in rows:
             print(r["check"] + "=" + r["status"] + " reason=" + r["reason"])
+            failure = r.get("failure_category")
+            if r["check"] == "report_progress" and r["status"] == "FAIL" and failure in FAILURES:
+                print("REPORT_JOB_FAILURE_CATEGORY=" + failure)
         print("EVIDENCE_FILE=" + str(args.output_dir / name))
     except (OSError, ObservationError):
         print("SRAF_REPORT_JOBS_ACCEPTANCE=INCOMPLETE reason=evidence_write_unavailable")

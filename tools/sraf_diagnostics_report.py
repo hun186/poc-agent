@@ -61,6 +61,10 @@ EXPLANATION = {
     "llm_inference_cloud_disable_unverified": "未能證實受控本機 Ollama／停用雲端條件",
     "prerequisites_not_verified": "更高層測試的必要前置條件未通過，未啟動此測試",
     "report_job_acceptance_incomplete": "Report Job 驗收證據不足，不能認定成功或失敗",
+    "report_job_communication_timeout": "這筆報告任務的呼叫逾時，請核對服務負載與連線。",
+    "report_job_rate_limited": "這筆報告任務的呼叫受到流量限制。",
+    "report_job_provider_unavailable": "這筆報告任務的模型服務暫時不可用。",
+    "ollama_code_output_stalled": "這筆任務的資料代理人反覆收到空白或無法解析的程式碼，沒有進入工具執行。根因待查。",
     "requirement_e2e_harness_failed": "完整 E2E Harness 回報失敗，請在機器內檢查私有測試證據",
     "e2e_private_environment_unverified": "E2E 私有設定檔不存在、權限或所有者不符合要求",
     "probe_unavailable": "元件探針未能提供可信結果",
@@ -158,7 +162,30 @@ def render_report(report: dict[str, object]) -> str:
             label = LABELS[row["id"]][0]
             lines.append(f"  {index}. [{STATUS[row['status']]}] {label}")
             lines.append(f"     觀察：{EXPLANATION.get(row.get('reason'), '現有證據不足，無法驗證此項功能。')}")
-            lines.append(f"     建議：{REMEDIATION[row['id']]}")
+            if row["id"] == "L3.report_job_docx" and row.get("reason") == "ollama_code_output_stalled":
+                lines.append("     建議：請維護者核對執行該任務的 Ollama 端點、模型標籤與實際上下文設定。")
+                component_fail = any(
+                    check["status"] == "FAIL" for check in rows
+                    if check["id"] in ("L2.llm_inference", "L2.es_tls_mapping", "L2.sql_constant_read")
+                )
+                basic_observed = any(
+                    check["id"] == "L2.llm_inference" and check["status"] == "PASS"
+                    and check.get("reason") == "llm_inference_generation_observed"
+                    for check in rows
+                )
+                if component_fail:
+                    lines.append("     請先排查已觀察到的元件故障，再核對同一模型的基本推論。")
+                elif basic_observed:
+                    lines.append(
+                        "     受控基本推論有輸出。請核對該探測與任務使用同一端點、同一模型標籤，"
+                        "並排除連線或資料服務故障。若條件相符且問題持續，可依維護流程嘗試重新載入；"
+                        "仍異常時，可按原部署方式重建該模型標籤並重跑同一任務。"
+                    )
+                    lines.append("     2026-12-31 實機曾在重建後連續成功三次；原始根因仍未確認。")
+                else:
+                    lines.append("     同一模型的基本推論尚待核對；本次證據不足以建議模型處置。")
+            else:
+                lines.append(f"     建議：{REMEDIATION[row['id']]}")
     else:
         lines.append("  本次已執行的檢查沒有失敗／警告／未核實項目；仍須留意各項驗證範圍。")
     lines += [

@@ -183,3 +183,5 @@
 - 管理員系統設定與既有預覽回傳 `report_counts.deep`（本 API 程序的配置目標），`report_counts.restricted` 保留 A9 重播上限。試行設定唯讀，原五項寫入白名單與配置優先序照舊。
 - 既有 owner-scoped Report Job 可回傳失敗分類 `report_capacity`，限可信多輪 Worker 在全部核准片段皆無法送入時使用。原權限、Job 狀態與 Word 下載條件照舊。部分納入時使用既有 evidence usage 附上安全計數 `deep_report_capacity.{count_omitted,budget_omitted}`。
 - 完整歷史契約逐位元保存在 `.codex/archive/api_contract-20261228-872.md`。歷史私有 planner、日期語法與權限邊界仍適用。
+
+- #880 adds `progress.failure_category=ollama_code_output_stalled` to failed, owner-scoped Report Jobs when the Ollama CodeAgent's observed run reached its step limit without executable code. The status remains `failed`; raw model output and connection details are excluded. Layered L3 Report Job diagnostics relay only the fixed reason and keep L2 inference independent.
