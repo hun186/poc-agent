@@ -177,3 +177,7 @@ The archive-first pass preserved memory, architecture, API, known issues and bac
 
 - Owner 回報四個關鍵檔經 CRLF 校正與 #878 合併版一致，/healthz 200，GUI 設定預覽、保存、重啟及同程序 API／Report Job Worker 300→250→300 通過。建立報告無新 Job。單一清單保留已驗證證據，報告生成及兩種比較仍待實機。
 - 真實非 loopback HTTP Chromium 觀測舊版無 randomUUID、可用 getRandomValues、POST 0 次。共用安全亂數備援和按鈕旁回饋。本機結果須在現場複驗。#614 HOLD、#853／#856 限制及 #872 試行預設關閉維持。濃縮前記憶存 `.codex/archive/memory.md-20261231-881.md`，已與 main 比對。
+
+## 2027-01-01 — 主 LLM E2E 觀測
+
+- 五份 12/31 報告的階段耗時、證據與內容抽查已整理成同目錄 Word；ARC 開發參考：`docs/operations/sraf_arc_main_llm_e2e_observation_20270101.md`。不同詞群與檢索結果有實際差異；LLM 變異和規則放大屬待驗證假說，固定輸入／重複配對測試待辦。五份來源、表格數值與五頁 Word 已核對，未改程式或執行私有實機。

@@ -187,3 +187,5 @@ Exact pre-update active file: `.codex/archive/backlog.md-20261218-075246.md`.
 
 - [ ] #881 優先修正可信區網 HTTP 建立報告，現場仍需驗證送出與兩種重生成。#869 已通過設定與同程序重啟，獨立程序及未確認參數待查。
 - 通用競技場、Benchmark 打包與跨模型評分移由 GLM；SRAF 維護既有 #849 版本。
+
+- [ ] ARC E2E：repeat paired runs, freeze terms/DSL/Evidence, verify low-nonzero recall and factuality; reuse ARC/#849/GLM boundaries. See `docs/operations/sraf_arc_main_llm_e2e_observation_20270101.md`.
