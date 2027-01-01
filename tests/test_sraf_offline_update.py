@@ -143,6 +143,7 @@ def test_delta_stages_update_and_rollback_while_preserving_current_data(package,
     ("digest", "package_digest_or_size"),
     ("mixed", "installed_program_drift"),
     ("extra", "installed_program_drift"),
+    ("extra_root_program", "installed_program_drift"),
     ("schema", "report_schema_migration_or_incompatible"),
     ("wal", "sqlite_journal_unverified"),
     ("active", "report_jobs_active"),
@@ -162,6 +163,8 @@ def test_preflight_and_staging_fail_closed_with_source_intact(package, tmp_path,
         (root / STATIC).write_text("const fixture = 2;\n")
     if problem == "extra":
         (root / ADDED).write_text(".stale {}")
+    if problem == "extra_root_program":
+        (root / "requests.py").write_text("# unmanaged fixture file\n")
     if problem == "schema":
         with closing(sqlite3.connect(db)) as con, con:
             con.execute("PRAGMA user_version=3")

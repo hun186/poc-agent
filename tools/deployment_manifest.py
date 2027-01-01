@@ -267,6 +267,15 @@ def require_mode_semantics(git_mode: str, stat_mode: int) -> None:
         raise ManifestError("managed_file_mode_mismatch")
 
 
+def require_known_root_program_files(root: Path, expected: set[str], policy: dict[str, object]) -> None:
+    guarded = tuple(policy["guarded_root_extensions"])
+    for candidate in root.iterdir():
+        if (candidate.suffix in guarded and candidate.name not in expected
+                and candidate.name != "DEPLOYMENT_MANIFEST.json"):
+            if candidate.is_file() or candidate.is_symlink():
+                raise ManifestError("unexpected_managed_file")
+
+
 def validate_package_root(package_root: Path, expected_files: dict[str, GitFile], policy: dict[str, object]) -> list[dict[str, object]]:
     if not package_root.is_dir() or package_root.is_symlink():
         raise ManifestError("package_root_invalid")
@@ -293,10 +302,7 @@ def validate_package_root(package_root: Path, expected_files: dict[str, GitFile]
                     raise ManifestError("unexpected_managed_file")
                 if candidate.is_file() and rel not in expected and not _allowed_extra(rel, policy):
                     raise ManifestError("unexpected_managed_file")
-    guarded = tuple(policy["guarded_root_extensions"])
-    for candidate in package_root.iterdir():
-        if candidate.is_file() and candidate.name not in expected and candidate.name != "DEPLOYMENT_MANIFEST.json" and candidate.suffix in guarded:
-            raise ManifestError("unexpected_managed_file")
+    require_known_root_program_files(package_root, expected, policy)
     return entries
 
 
@@ -421,10 +427,7 @@ def _verify_files(root: Path, manifest: dict[str, object]) -> int:
                     raise ManifestError("unexpected_managed_file")
                 if candidate.is_file() and rel not in expected and not _allowed_extra(rel, policy):
                     raise ManifestError("unexpected_managed_file")
-    guarded = tuple(policy["guarded_root_extensions"])
-    for candidate in root.iterdir():
-        if (candidate.is_file() or candidate.is_symlink()) and candidate.name not in expected and candidate.name != "DEPLOYMENT_MANIFEST.json" and candidate.suffix in guarded:
-            raise ManifestError("unexpected_managed_file")
+    require_known_root_program_files(root, set(expected), policy)
     return len(entries)
 
 

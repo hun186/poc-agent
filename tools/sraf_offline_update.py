@@ -18,6 +18,7 @@ import zipfile
 from tools.deployment_manifest import (
     ManifestError, canonical_json_bytes, git_file_map, load_policy,
     normalize_manifest_path, read_regular_beneath_root, require_ancestor, require_mode_semantics,
+    require_known_root_program_files,
     resolve_commit, sha256_bytes, source_tree_sha, validate_unique_paths,
 )
 from tools.sraf_airgap_off2_requirements_audit import _LITERAL_REQUIREMENT
@@ -262,6 +263,13 @@ def _verify_program(root, expected):
     for path in policy["managed_files"]:
         if _program_path(path, policy) and path not in expected and os.path.lexists(root / path):
             return False
+    # Admin tools listed by the release policy are preserved outside the
+    # program delta. Unknown root programs must not cross into a staged copy.
+    preserved = {path for path in policy["managed_files"] if not _program_path(path, policy)}
+    try:
+        require_known_root_program_files(root, set(expected) | preserved, policy)
+    except (ManifestError, OSError):
+        return False
     return True
 
 
