@@ -148,6 +148,9 @@ def test_delta_stages_update_and_rollback_while_preserving_current_data(package,
     ("wal", "sqlite_journal_unverified"),
     ("active", "report_jobs_active"),
     ("sql", "optional_worker_state_unverified"),
+    ("home_state_path", "external_state_path"),
+    ("absolute_original_state_path", "external_state_path"),
+    ("symlink_state_path", "external_state_path"),
     ("lock", "runtime_lock_busy"),
     ("process", "runtime_process_active"),
     ("symlink", "deployment_copy_unsafe"),
@@ -177,6 +180,13 @@ def test_preflight_and_staging_fail_closed_with_source_intact(package, tmp_path,
                 VALUES ('fixture','queued','fixture','fixture','fixture','fixture','{}','{}','fixture','0','0')""")
     if problem == "sql":
         (root / ".env.local").write_text("REQUIREMENT_SCHEDULER_ENABLED=true\n")
+    if problem == "home_state_path":
+        (root / ".env.local").write_text("SRA_AUTH_USERS_FILE='  ~/.sra_users.json  '\n")
+    if problem == "absolute_original_state_path":
+        (root / ".env.local").write_text(f"SRA_AUTH_USERS_FILE={root / '.sra_users.json'}\n")
+    if problem == "symlink_state_path":
+        (root / "external-state").symlink_to(tmp_path, target_is_directory=True)
+        (root / ".env.local").write_text("SRA_AUTH_USERS_FILE=external-state/users.json\n")
     if problem == "lock":
         import fcntl
 

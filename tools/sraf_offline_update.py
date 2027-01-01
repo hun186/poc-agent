@@ -291,6 +291,25 @@ def _local_environment(root):
     return {**values, **os.environ}
 
 
+def _external_state_path(root, env):
+    for key in STATE_KEYS:
+        raw = env.get(key, "")
+        # Some consumers strip and expand an account-home prefix, while
+        # others use the configured spelling literally. Check both views.
+        for value in {raw, raw.strip()}:
+            try:
+                path = Path(value).expanduser()
+                # Even absolute paths inside the current root would still
+                # point at that original deployment after staging a copy.
+                if path.is_absolute() or ".." in path.parts:
+                    return True
+                if not (root / path).resolve().is_relative_to(root):
+                    return True
+            except (RuntimeError, ValueError, OSError):
+                return True
+    return False
+
+
 def _database(root, env):
     name = env.get("REPORT_JOBS_DB_PATH", ".api_jobs/jobs.sqlite3")
     relative = Path(name)
@@ -437,12 +456,12 @@ def _plan(root, manifest, roll_back, result):
         if any(env.get(key, "").strip().lower() not in {"", "0", "false", "off", "no"}
                for key in OPTIONAL_SERVICES):
             blockers.append("optional_worker_state_unverified")
-        if any(Path(env.get(key) or ".").is_absolute() or ".." in Path(env.get(key) or ".").parts
-               for key in STATE_KEYS):
+        if _external_state_path(root, env):
             blockers.append("external_state_path")
-        db_status = _database(root, env)
-        if db_status:
-            blockers.append(db_status)
+        else:
+            db_status = _database(root, env)
+            if db_status:
+                blockers.append(db_status)
     except (OSError, ManifestError, UnicodeError, ImportError, sqlite3.Error):
         blockers.append("configuration_or_sqlite_unverified")
     if _runtime_in_use(root):
