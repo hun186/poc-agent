@@ -185,6 +185,28 @@ def test_worker_real_nested_read_timeout_is_failure_not_waiting(tmp_path, monkey
     assert "PRIVATE-TOKEN" not in str(result)
 
 
+def test_ollama_code_output_failure_reaches_owned_job_progress(tmp_path, monkeypatch):
+    from agent.data_agent.diagnostics import OllamaCodeOutputStalled
+
+    store = new_store(tmp_path)
+    job = store.claim_next()
+
+    def failed_turn(**kwargs):
+        try:
+            raise OllamaCodeOutputStalled()
+        except OllamaCodeOutputStalled as exc:
+            raise RuntimeError("PRIVATE-DETAIL") from exc
+
+    monkeypatch.setattr(report_job_worker, "execute_agent_turn", failed_turn)
+    ReportJobWorker(store, tmp_path / "reports").execute(job)
+    persisted = store.get(job.job_id)
+    progress = _view(persisted)["progress"]
+    assert persisted.status == "failed"
+    assert progress["phase"] == "failed"
+    assert progress["failure_category"] == "ollama_code_output_stalled"
+    assert "PRIVATE-DETAIL" not in str(_view(persisted))
+
+
 def test_wrapped_urllib3_response_body_timeout_marks_real_timeout(tmp_path, monkeypatch):
     """The common Requests response consumption path wraps urllib3 ReadTimeout."""
     from urllib3.exceptions import ProtocolError, ReadTimeoutError

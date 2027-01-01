@@ -182,3 +182,5 @@ A new private offline comparator composes the actual legacy fallback worker and 
 - #849 original short-word-report incident has no per-call trace; report cap and output-budget observability are independently reproduced offline. Actual fixed-evidence model comparison and on-prem Word reading remain pending. Managed deep reports, private handoff and existing schedules use the shared default writing prompt and do not import individual Profile choices.
 
 - #869 API cannot attest other Worker processes. Real-host readback still pending.
+
+- #880 的 12/31 Ollama 模型標籤重建後同題 3/3 成功。原始回應、停止原因與根因未確認；新診斷的同端點與同標籤對照需實機驗證。

@@ -10,6 +10,10 @@ import logging
 from typing import Any, Dict, Optional, List, Tuple
 
 from .builder import build_agent, normalize_model_id
+from .diagnostics import (
+    DataAgentProviderFailure, OllamaCodeOutputStalled, observe_code_agent_run,
+    ollama_code_output_stalled,
+)
 from .types import ENV
 from agent.es.arc_request_budget import data_agent_arc_budget
 from agent.es.arc_ordinary_review_execution import ordinary_review_execution
@@ -291,10 +295,20 @@ def run_data_agent(
             deadline=_arc_review_deadline_monotonic if report_mode else None,
         ):
             code_agent = build_agent(mode=mode)
-            result = code_agent.run(question_for_agent)
+            with observe_code_agent_run(code_agent) as observation:
+                result = code_agent.run(question_for_agent)
     elapsed = time.time() - t0
 
-    payload = _extract_payload(result)
+    try:
+        payload = _extract_payload(result)
+    except ValueError as exc:
+        if observation.failure is not None:
+            # smolagents can swallow a generation error during its max-step
+            # fallback and return a diagnostic string as the final answer.
+            raise DataAgentProviderFailure(observation.failure) from exc
+        if ollama_code_output_stalled(code_agent):
+            raise OllamaCodeOutputStalled() from exc
+        raise
     if report_mode:
         # Derive independently of what the Data Agent LLM chose to copy.
         # Counts are not the same as full retrieval recall.

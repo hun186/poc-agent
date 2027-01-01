@@ -712,3 +712,62 @@ def test_old_report_job_acceptance_reuses_same_trusted_store():
     assert jobs.ObservationError is store.ObservationError
     assert jobs._secure_output_dir is store._secure_output_dir
     assert jobs._secure_write is store._secure_write
+
+
+@pytest.mark.parametrize(("category", "child_status", "exit_code", "expected"), [
+    ("ollama_code_output_stalled", "FAIL", 1, ("FAIL", "ollama_code_output_stalled")),
+    ("timeout", "FAIL", 1, ("FAIL", "report_job_communication_timeout")),
+    ("provider_unavailable", "FAIL", 1, ("FAIL", "report_job_provider_unavailable")),
+    ("PRIVATE arbitrary output", "FAIL", 1, ("FAIL", "report_job_acceptance_failed")),
+    (None, "FAIL", 1, ("FAIL", "report_job_acceptance_failed")),
+    ("ollama_code_output_stalled", "INCOMPLETE", 2, ("SKIP", "report_job_acceptance_incomplete")),
+])
+def test_layered_report_job_acceptance_relays_only_safe_terminal_reason(
+    monkeypatch, category, child_status, exit_code, expected,
+):
+    from tools import sraf_airgap_report_jobs_acceptance as jobs
+
+    monkeypatch.setenv("SRAF_TEST_BEARER", "private-token")
+
+    def one_existing_runner(argv):
+        assert argv.count("--live-report") == 1
+        print(f"SRAF_REPORT_JOBS_ACCEPTANCE={child_status}")
+        if category is not None:
+            print(f"REPORT_JOB_FAILURE_CATEGORY={category}")
+        print("EVIDENCE_FILE=/private/path")
+        return exit_code
+
+    monkeypatch.setattr(jobs, "main", one_existing_runner)
+    assert target._live_status(args("L3", token_env="SRAF_TEST_BEARER", output_dir="/private"), None) == expected
+
+
+@pytest.mark.parametrize(("job_reason", "basic", "component", "suggest_rebuild"), [
+    ("ollama_code_output_stalled", True, None, True),
+    ("ollama_code_output_stalled", False, None, False),
+    ("ollama_code_output_stalled", True, "es_tls_mapping", False),
+    ("ollama_code_output_stalled", True, "sql_constant_read", False),
+    ("report_job_communication_timeout", True, None, False),
+    ("report_job_acceptance_failed", True, None, False),
+])
+def test_chinese_model_guidance_uses_probe_and_failure_boundaries(
+    probes, job_reason, basic, component, suggest_rebuild,
+):
+    probes.setattr(target, "_live_status", lambda *_args: ("FAIL", job_reason))
+    probes.setattr(target, "_llm_status",
+                   lambda *_args: ("PASS", "llm_inference_generation_observed"))
+    probes.setattr(target, "_es_status", lambda *_args: ("FAIL", "es_tls_identity_failed"))
+    probes.setattr(target, "_sql_status", lambda: ("FAIL", "sql_read_connection_unverified"))
+    result = target.run(args(
+        "L3", live_report=True, probe_llm_inference=basic, ollama_server_pid=42,
+        probe_es_tls_mapping=component == "es_tls_mapping",
+        probe_sql_read=component == "sql_constant_read",
+    ))
+    assert result["status"] == "FAIL"
+    report = target.render_report(result)
+    assert ("重建該模型標籤" in report) is suggest_rebuild
+    assert ("重建後連續成功三次" in report) is suggest_rebuild
+    if suggest_rebuild:
+        assert "同一端點、同一模型標籤" in report
+        assert "根因待查" in report
+    if job_reason == "report_job_communication_timeout":
+        assert "呼叫逾時" in report

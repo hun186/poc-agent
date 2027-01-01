@@ -16,6 +16,9 @@ from agent.report_agent import replay_candidate_report, replay_ordinary_report
 from agent.report_candidate_replay import CANDIDATE_MODE, CandidateModelCapacityError
 from api.services.sraf_nround_local_models import discover_candidate_model_budget
 from agent.report_replay import capture_report_input
+from agent.data_agent.diagnostics import (
+    DataAgentProviderFailure, OLLAMA_CODE_OUTPUT_STALLED, OllamaCodeOutputStalled,
+)
 from .report_job_store import ADAPTIVE_JOB_OPTION, ReportJobStore, WRITING_JOB_OPTION
 from agent.report_preferences import ReportWritingPreferences
 from agent.utils.report_evidence_selection import DeepReportCapacityError
@@ -33,6 +36,15 @@ def _failure_category(exc: Exception) -> str:
         if id(item) in seen:
             continue
         seen.add(id(item))
+        if isinstance(item, OllamaCodeOutputStalled):
+            return OLLAMA_CODE_OUTPUT_STALLED
+        if isinstance(item, DataAgentProviderFailure):
+            return {
+                "provider_timeout": "timeout", "read_timeout": "timeout",
+                "connect_timeout": "timeout", "transport_timeout": "timeout",
+                "provider_rate_limited": "rate_limited", "http_429": "rate_limited",
+                "provider_unavailable": "provider_unavailable", "http_503": "provider_unavailable",
+            }.get(item.category, "execution_error")
         if isinstance(item, CandidateModelCapacityError):
             return ("report_capacity" if item.args == ("candidate_model_capacity_insufficient",)
                     else "report_capacity_unverified")
