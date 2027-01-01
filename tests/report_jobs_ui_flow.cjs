@@ -6,7 +6,7 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'sra_api', 'static', 'report_jobs_ui.js'), 'utf8');
 const ids = ['authToken','prompt','filename','jobId','watchBtn','stopBtn','submitBtn','downloadBtn',
-  'progressCard','message','phaseTitle','jobStatus','phaseElapsed','observation','lastChecked','failureMessage',
+  'progressCard','message','createMessage','phaseTitle','jobStatus','phaseElapsed','observation','lastChecked','failureMessage',
   'jobTiming','nroundProgress','initialReportStatus','initialDownloadBtn','retrySubmitBtn','discardSubmitBtn','listJobsBtn','jobListMessage','jobRows','jobPrev','jobNext','jobPage','jobStatusFilter','historyKind','historyKeyword'];
 const elements = Object.fromEntries(ids.map(id => [id, {
   value: '', hidden: false, disabled: false, textContent: '', className: '', handlers: {}, children: [],
@@ -43,6 +43,7 @@ const document = {
 let uuidCounter = 0;
 const window = {
   addEventListener: (kind, fn) => { events[kind] = fn; },
+  location: {protocol:'https:',hostname:'fixture.test'},
   crypto: {randomUUID() {uuidCounter++; return '00000000-0000-4000-8000-' + String(uuidCounter).padStart(12,'0');}}
 };
 const sandbox = {
@@ -60,7 +61,10 @@ const sandbox = {
   clearTimeout: (key) => { timers.delete(key); },
   URL: {createObjectURL() { return 'blob:test'; }, revokeObjectURL() {}}
 };
-vm.runInNewContext(source, sandbox, {filename: 'report_jobs_ui.js'});
+const sessionSource = fs.readFileSync(path.join(__dirname, '..', 'sra_api', 'static', 'sraf_web_session.js'), 'utf8');
+const context = vm.createContext(sandbox);
+vm.runInContext(sessionSource, context, {filename:'sraf_web_session.js'});
+vm.runInContext(source, context, {filename:'report_jobs_ui.js'});
 const tick = async () => new Promise(resolve => setImmediate(resolve));
 function fire(id, kind='click') { return elements[id].handlers[kind](); }
 function progress(jobId, status, phase, long=false) {
@@ -72,6 +76,13 @@ function progress(jobId, status, phase, long=false) {
 }
 (async () => {
   elements.authToken.value = 'secret';
+  elements.prompt.value = 'fixture without entropy';
+  const standardCrypto = window.crypto;
+  window.crypto = {};
+  await fire('submitBtn');
+  assert.match(elements.createMessage.textContent, /無法安全產生/);
+  assert.equal(calls.length, 0);
+  window.crypto = standardCrypto;
   elements.jobId.value = 'job-A';
   const timed = progress('job-A','running','agent_execution',true);
   timed.progress.timing = {queue_elapsed_seconds: 12, execution_elapsed_seconds: 45, total_elapsed_seconds: 57};
@@ -210,7 +221,7 @@ function progress(jobId, status, phase, long=false) {
   const firstAttempt = calls.at(-1);
   const firstKey = firstAttempt.opts.headers['Idempotency-Key'];
   assert.ok(firstKey.startsWith('sraf-report-'));
-  assert.match(elements.message.textContent, /重試送出/);
+  assert.match(elements.createMessage.textContent, /重試送出/);
   await fire('submitBtn');
   assert.equal(calls.length, beforeUnknown + 1, 'new unkeyed POST must be blocked while unresolved');
   // Reuse the ORIGINAL body and key even if page data was programmatically modified.
@@ -234,8 +245,8 @@ function progress(jobId, status, phase, long=false) {
   planned.push(response(409,{detail:'never leak server error'}));
   await fire('submitBtn');
   assert.equal(elements.retrySubmitBtn.hidden, true);
-  assert.doesNotMatch(elements.message.textContent, /never leak/);
-  assert.match(elements.message.textContent, /識別碼衝突/);
+  assert.doesNotMatch(elements.createMessage.textContent, /never leak/);
+  assert.match(elements.createMessage.textContent, /識別碼衝突/);
 
   // Manual discard warns that the original request can still exist.
   elements.prompt.value = 'FOURTH PRIVATE PROMPT';
@@ -244,7 +255,7 @@ function progress(jobId, status, phase, long=false) {
   assert.equal(elements.retrySubmitBtn.hidden, false);
   fire('discardSubmitBtn');
   assert.equal(elements.retrySubmitBtn.hidden, true);
-  assert.match(elements.message.textContent, /可能產生重複/);
+  assert.match(elements.createMessage.textContent, /可能產生重複/);
 
   // Changing credentials invalidates any pending attempt and clear on pagehide.
   planned.push(Promise.reject(new Error('network uncertain')));

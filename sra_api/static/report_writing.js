@@ -251,9 +251,7 @@
   async function regenerate() {
     if (!selected || replayBusy || regenForm.hidden || !token.value) return;
     if (!replayAttempt) {
-      const nonce = window.crypto?.randomUUID?.() ||
-        (window.crypto?.getRandomValues && Array.from(window.crypto.getRandomValues(new Uint8Array(16)),
-          number => number.toString(16).padStart(2,'0')).join(''));
+      const nonce = window.SrafSession?.newRequestNonce?.();
       if (!nonce) {
         regen.status('此瀏覽器無法安全建立重新生成請求。');
         return;
