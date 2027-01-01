@@ -35,6 +35,7 @@ on:
       - 'sra_api/services/report_replay.py'
       - 'tests/test_sraf_report_writing_api.py'
       - 'tests/sraf_report_writing_chromium.cjs'
+      - 'tests/sraf_report_lan_http_chromium.cjs'
       - 'sra_api/static/editor.html'
       - 'sra_api/static/editor.css'
       - 'sra_api/static/editor_auth_nav.js'
@@ -219,6 +220,7 @@ jobs:
           "$RUNNER_TEMP/sraf-writing-browser/node_modules/.bin/playwright" install --with-deps chromium
           export NODE_PATH="$RUNNER_TEMP/sraf-writing-browser/node_modules"
           node tests/sraf_report_writing_chromium.cjs "$RUNNER_TEMP/sraf-writing-evidence"
+          node tests/sraf_report_lan_http_chromium.cjs "$RUNNER_TEMP/sraf-writing-evidence"
           if [ -d "$RUNNER_TEMP/sraf-ui-base/sra_api/static" ]; then
             node tests/sraf_system_settings_chromium.cjs "$RUNNER_TEMP/sraf-settings-evidence" "$RUNNER_TEMP/sraf-ui-base/sra_api/static"
           fi

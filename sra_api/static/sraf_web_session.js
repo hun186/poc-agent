@@ -48,6 +48,18 @@
     }
     return response;
   }
+  function newRequestNonce() {
+    // randomUUID requires a secure context; getRandomValues also works on
+    // trusted LAN HTTP. This helper does not grant permission to send.
+    try {
+      const uuid = window.crypto?.randomUUID?.();
+      if (uuid && /^[a-f0-9-]{36}$/i.test(uuid)) return uuid;
+    } catch (_) {}
+    try {
+      const bytes = window.crypto.getRandomValues(new Uint8Array(16));
+      return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+    } catch (_) { return null; }
+  }
   async function responseError(response) {
     const error = new Error('http_' + response.status);
     error.status = response.status;
@@ -66,5 +78,5 @@
     })[error.code] || '';
   }
   window.SrafSession = {key, plaintext, read, save, clear, canSend, acknowledge, forgetConsent, request,
-    responseError, requirementUnavailable};
+    newRequestNonce, responseError, requirementUnavailable};
 })();

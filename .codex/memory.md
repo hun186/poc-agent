@@ -146,13 +146,7 @@ The archive-first pass preserved memory, architecture, API, known issues and bac
 ## #868 merge and #869 system settings
 
 - Owner-authorized #868 exact HEAD `cd65c70959dadef058970d6d51b7d0f7450a3c6d` passed 15/15 jobs, Secret Scan 52057680327 and formal review 8112045041. Main `7e099cf699361b2704e840ab233179c0c2c03573` matched the approved tree; #849 receipt corrected. The 500-row fixture used the original 120 default.
-- #869 adds a read-only settings view and dry-run evidence limits; personal preferences use the existing editor. See `docs/operations/sraf_parameter_inventory.md`. #849 fixed-evidence regeneration and live comparison remain pending. #614 HOLD and #853/#856 fences remain.
-- Archive-first compaction verified exact main copies of memory and backlog in `.codex/archive/*-20261227-190358.md`.
-- Local #869 regression passed 525 tests (one root-only skip). Actual SQL-free startup, OS-env precedence and both Chromium settings flows passed.
-- Owner-authorized #870 HEAD `4562f546656df42c6fa6d89f89c6fb65946b0e42` passed 15 Hosted jobs, Secret Scan, formal review and zero unresolved threads. Main `c68deb893fc0145cf976487d8505512f523c1819` has the approved tree.
-- #869 stage 2 stores five evidence limits in the existing dotenv layer. Startup precedence and the restricted 120 cap stay in force. Per-process view separates shared Report Worker settings from unmanaged peers. Keep on-prem acceptance, #849 regeneration, #614 HOLD and #853/#856 fences.
-- Prior active memory archived as `.codex/archive/memory.md-20261228-stage2.md`, byte-checked against main.
-- Stage 2 temporary launcher and Chromium verified 120→250→500→120 restarts, OS overrides and preserved file bytes. Hosted and review receipts are on #871.
+- #870／#871 的唯讀目錄、五項欄位寫入、輸入驗證、啟動優先序及各程序讀回見 #869 回執。早期精確 HEAD 與本機測試紀錄見本節最新歸檔。保留實機驗收及既有閘門。
 
 ## #872 多輪報告證據容量
 
@@ -168,7 +162,7 @@ The archive-first pass preserved memory, architecture, API, known issues and bac
 
 - 既有 SQLite Report Job 快照保存單一可核對搜尋交付的有界候選投影。重生成以單次 1–500 段沿用原本選取與生成路徑。模型容量不足停止，各版本的 Word、引用與生成回執獨立保存。無 SQL、ES 重找或 Data Agent 重跑。
 - 沿用 #876 GUI、授權及歷史固定輸入。選取策略比較、實機容量與品質仍待驗。見 `docs/operations/sraf_fixed_report_replay.md` 與單一實機清單第 5 項。維持 #614 HOLD、#853／#856 限制及 #872 試行預設關閉。
-- 本機 214 項 fixture 回歸通過，含實際搜尋工具的日期邊界、無 SQL launcher、舊 SQLite Job、120／300／500 實際模型替身輸入、引用／Word 及原版保留。Chromium 驗證候選限制、缺快照、差額顯示、收合的進階資訊與下載。模型替身不構成實機品質驗收。
+- #877 的候選比較、引用、Word、無 SQL 和 Chromium 離線回歸見其 PR 與 #849 回執。真實模型品質與容量留待實機。
 
 
 ## #877 合併與 #869 第三階段
@@ -176,4 +170,10 @@ The archive-first pass preserved memory, architecture, API, known issues and bac
 - Owner 核准 `113983392d72b3a62cb18f96b7f1c85bc0340568` 合併為 main `cd148ea95ab01e6f79c90993c669da084af42423`，核准與合併樹一致 `f63d33a36b4fff0230d5860ab085cee7b4f11f74`。16/16 Hosted、Secret Scan、正式審查、零未解決討論及合併後 37 項離線回歸；#849 回執 8203293526。原版、重生成和候選版本照常維護。
 - #869 第三階段保留 227 個固定鍵，按五類查閱，標明已核對入口及待查鍵。ES 逾時與搜尋診斷共用讀取，報告模型／逾時顯示匯入時來源。五項寫入契約與既有重啟順序照舊。獨立 Worker 狀態和有效值分開，驗收仍依單一實機清單。
 - 變更前記憶已按原始位元比對並歸檔 `.codex/archive/memory.md-20261229-233500.md`。維持 #614 HOLD、#853／#856 限制及 #872 試行預設關閉。後續的離線打包、更新、保留設定及回退另案。
-- 本機設定 API 16 項通過。同一 fixture 的 Chromium 前後畫面驗證分類、搜尋、程序讀回、預覽、保存、重讀及恢復預設。
+- #878 的設定 API、程序讀回及 Chromium 回歸見 PR 回執。
+
+
+## 2026-12-31 #881 實機缺陷
+
+- Owner 回報四個關鍵檔經 CRLF 校正與 #878 合併版一致，/healthz 200，GUI 設定預覽、保存、重啟及同程序 API／Report Job Worker 300→250→300 通過。建立報告無新 Job。單一清單保留已驗證證據，報告生成及兩種比較仍待實機。
+- 真實非 loopback HTTP Chromium 觀測舊版無 randomUUID、可用 getRandomValues、POST 0 次。共用安全亂數備援和按鈕旁回饋。本機結果須在現場複驗。#614 HOLD、#853／#856 限制及 #872 試行預設關閉維持。濃縮前記憶存 `.codex/archive/memory.md-20261231-881.md`，已與 main 比對。

@@ -84,7 +84,9 @@ def test_report_job_ui_real_status_contract_and_no_token_persistence():
     assert 'id="retrySubmitBtn"' in html
     assert 'id="discardSubmitBtn"' in html
     assert "'Idempotency-Key': attempt.key" in js
-    assert "window.crypto.randomUUID()" in js
+    assert 'id="createMessage" class="message" role="status"' in html
+    assert "window.SrafSession?.newRequestNonce?.()" in js
+    assert "window.crypto.getRandomValues(new Uint8Array(16))" in transport
     assert "pendingSubmission = attempt" in js
     assert "pendingSubmission = null" in js
     assert "await sendCreate(pendingSubmission)" in js
