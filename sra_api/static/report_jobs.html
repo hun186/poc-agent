@@ -8,8 +8,8 @@
   <title>SRAF 報告任務進度</title>
   <link rel="stylesheet" href="/static/report_jobs_ui.css">
   <link rel="stylesheet" href="/static/excel_global_nav.css?v=shared-navigation">
-  <script src="/static/report_jobs_ui.js" defer></script>
   <script src="/static/sraf_web_session.js" defer></script>
+  <script src="/static/report_jobs_ui.js" defer></script>
   <script src="/static/report_writing.js" defer></script>
   <script src="/static/report_jobs_auth.js" defer></script>
   <script src="/static/excel_global_nav.js?v=shared-navigation" defer></script>
@@ -36,6 +36,7 @@
         <div class="writing-result hint" role="status" hidden></div>
       </details>
       <div class="actions"><div class="grow"><label for="filename">Word 檔名（選填）</label><input id="filename" maxlength="180" placeholder="例如：分析報告.docx"></div><button type="button" id="submitBtn">建立並追蹤</button><button type="button" id="retrySubmitBtn" class="secondary" hidden>重試送出</button><button type="button" id="discardSubmitBtn" class="secondary" hidden>放棄本頁重試資料</button></div>
+      <p id="createMessage" class="message" role="status" aria-live="polite" aria-atomic="true"></p>
       <p class="hint">送出結果不明時，可重試原請求。若放棄重試，重新建立前請先確認報告是否已在清單中。</p>
       <details class="writing-settings hint">
         <summary>進階設定與重試說明</summary>

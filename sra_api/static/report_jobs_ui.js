@@ -247,6 +247,16 @@
     $('message').textContent = value;
     $('message').className = 'message' + (tone ? ' ' + tone : '');
   }
+  function createMessage(value, tone) {
+    $('createMessage').textContent = value;
+    $('createMessage').className = 'message' + (tone ? ' ' + tone : '');
+  }
+  const createFailures = {
+    401: '登入已失效，請重新登入（HTTP 401）。',
+    403: '目前帳號沒有建立報告的權限（HTTP 403）。',
+    409: '建立識別碼衝突（HTTP 409）。重新送出前，請先確認任務清單。',
+    422: '請檢查報告需求與檔名格式（HTTP 422），修正後再送出。'
+  };
   function token() { return $('authToken').value.trim(); }
   function safeId(value) { return validId.test(value) ? value : null; }
   function controls() {
@@ -563,7 +573,7 @@
     stop();
     busySubmit = true;
     controls();
-    message('正在確認報告建立結果；不會自動重送請求。');
+    createMessage('正在送出報告需求…');
     try {
       const response = await (window.SrafSession?.request ?? fetch)('/v1/report/jobs', {
         method: 'POST',
@@ -576,21 +586,23 @@
         cache: 'no-store', credentials: 'omit', redirect: 'error'
       });
       // A token change might invalidate ownership while the request is in flight.
-      if (authVersion !== attempt.authVersion) return;
+      if (authVersion !== attempt.authVersion) {
+        // The shared session clears an expired bearer before returning 401.
+        if (response.status === 401 && authVersion === attempt.authVersion + 1 && !token()) {
+          createMessage(createFailures[401], 'error');
+        }
+        return;
+      }
       if (!response.ok) {
         if (response.status === 408 || response.status === 429 || response.status >= 500) {
           pendingSubmission = attempt;
-          message('伺服器回應異常（HTTP ' + response.status +
+          createMessage('伺服器回應異常（HTTP ' + response.status +
             '），結果尚未確認。請使用「重試送出」，或先確認任務清單。', 'warning');
           return;
         }
         pendingSubmission = null;
-        message(response.status === 401 || response.status === 403
-          ? '登入已失效或沒有 Report Job 建立權限。'
-          : response.status === 409
-            ? '建立識別碼衝突；請先由已授權管道查驗，未自動重送。'
-            : '建立失敗（HTTP ' + response.status + '）；請檢查輸入及權限。',
-          'error');
+        createMessage(createFailures[response.status] ||
+          '建立失敗（HTTP ' + response.status + '）。請檢查後再試。', 'error');
         return;
       }
       if (response.status !== 202) throw new Error('unexpected_status');
@@ -601,12 +613,12 @@
       $('prompt').value = '';
       window.SrafReportWriting?.clearOverride(attempt.body);
       $('jobId').value = data.job_id;
-      message('已取得任務 ID；開始讀取實際進度。');
+      createMessage('已建立報告任務，開始追蹤進度。', 'success');
       watch(data.job_id);
     } catch (_) {
       if (authVersion !== attempt.authVersion) return;
       pendingSubmission = attempt;
-      message('無法確認伺服器是否已接收此報告。請使用「重試送出」，或先確認任務清單。', 'warning');
+      createMessage('網路中斷或回應異常，尚未確認報告是否已建立。請使用「重試送出」，或先確認任務清單。', 'warning');
     } finally {
       busySubmit = false;
       controls();
@@ -617,13 +629,11 @@
     const access = token();
     const prompt = $('prompt').value.trim();
     const filename = $('filename').value.trim();
-    if (!access) { message('請先使用 SRAF 帳號登入，並確認具有建立報告權限。', 'error'); return; }
-    if (!prompt) { message('請先輸入報告需求。', 'error'); return; }
-    // Fail closed without a cryptographically random request identity.
-    const nonce = window.crypto && typeof window.crypto.randomUUID === 'function'
-      ? window.crypto.randomUUID() : null;
-    if (!nonce || !/^[a-f0-9-]{36}$/i.test(nonce)) {
-      message('瀏覽器沒有安全的隨機識別碼功能；請使用可信任 HTTPS 或本機連線建立報告。', 'error');
+    if (!access) { createMessage('請先使用 SRAF 帳號登入，並確認具有建立報告權限。', 'error'); return; }
+    if (!prompt) { createMessage('請先輸入報告需求。', 'error'); return; }
+    const nonce = window.SrafSession?.newRequestNonce?.();
+    if (!nonce) {
+      createMessage('瀏覽器無法安全產生請求識別碼，請更換瀏覽器或改用 HTTPS。', 'error');
       return;
     }
     const payload = {prompt: prompt};
@@ -641,7 +651,7 @@
     if (busySubmit || !pendingSubmission) return;
     pendingSubmission = null;
     controls();
-    message('已放棄本頁的待確認重試資料。原請求仍可能已建立報告；重新送出前請先核對，否則可能產生重複任務。', 'warning');
+    createMessage('已放棄本頁的待確認重試資料。原請求仍可能已建立報告；重新送出前請先核對，否則可能產生重複任務。', 'warning');
   }
   function authorizedDocxFilename(disposition, fallback) {
     if (typeof disposition !== 'string') return fallback;
@@ -768,6 +778,7 @@
   $('authToken').addEventListener('input', function () {
     ++authVersion;
     pendingSubmission = null;
+    createMessage('');
     if ($('historyKeyword')) $('historyKeyword').value = '';
     clearHistory();
     $('jobListMessage').textContent = '身分已變更；請重新讀取自己的清單。';
@@ -792,6 +803,7 @@
   window.addEventListener('pagehide', function () {
     ++authVersion;
     pendingSubmission = null;
+    createMessage('');
     $('authToken').value = '';
     if ($('historyKeyword')) $('historyKeyword').value = '';
     clearHistory();
