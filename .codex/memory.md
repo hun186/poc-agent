@@ -182,3 +182,6 @@ The archive-first pass preserved memory, architecture, API, known issues and bac
 - #880 沿用單筆 Report Job L3 級診斷。只判讀同一次 Ollama CodeAgent 探索的模型回應、解析與工具步驟；逾時與資料服務故障分開。維護者需核對 L2 與任務實際模型一致。12/31 重建模型標籤後成功 3/3，根因未確認。續依單一實機清單。
 - 本機 343 項離線回歸與 Node Report Job UI 通過；更新參數來源行號索引，未改參數契約。
 - 濃縮前記憶、已知問題與 backlog 以 `.codex/archive/*-20270101-880.md` 逐位元核對歸檔。
+## 2027-01-01 — 主 LLM E2E 觀測
+
+- 五份 12/31 報告的階段耗時、證據與內容抽查已整理成同目錄 Word；ARC 開發參考：`docs/operations/sraf_arc_main_llm_e2e_observation_20270101.md`。不同詞群與檢索結果有實際差異；LLM 變異和規則放大屬待驗證假說，固定輸入／重複配對測試待辦。五份來源、表格數值與五頁 Word 已核對，未改程式或執行私有實機。
