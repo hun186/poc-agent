@@ -180,4 +180,5 @@ The archive-first pass preserved memory, architecture, API, known issues and bac
 
 - Owner 核准 #882 HEAD `b890eb3e5e659cbabef93427e04a440ffc6f95e3`。main 合併 `47fc5af017e1dfc62afb741f7f16cfa62181080b` 與核准樹一致，7 個 Hosted workflow、Secret Scan、正式審查完成，無未解決討論。合併樹 Chromium 非本機 HTTP 及三項 Node UI 回歸通過。#881 實機 Word 與兩種重生成仍待驗。
 - #880 沿用單筆 Report Job L3 級診斷。只判讀同一次 Ollama CodeAgent 探索的模型回應、解析與工具步驟；逾時與資料服務故障分開。維護者需核對 L2 與任務實際模型一致。12/31 重建模型標籤後成功 3/3，根因未確認。續依單一實機清單。
+- 本機 343 項離線回歸與 Node Report Job UI 通過；更新參數來源行號索引，未改參數契約。
 - 濃縮前記憶、已知問題與 backlog 以 `.codex/archive/*-20270101-880.md` 逐位元核對歸檔。
