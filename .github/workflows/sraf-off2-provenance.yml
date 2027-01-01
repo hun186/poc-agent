@@ -27,6 +27,8 @@ jobs:
           python -m compileall -q tools/sraf_airgap_off2_manifest_check.py tests/test_sraf_airgap_off2_manifest_check.py tools/sraf_airgap_off2_requirements_audit.py tests/test_sraf_airgap_off2_requirements_audit.py tools/sraf_airgap_off2_wheel_files.py tests/test_sraf_airgap_off2_wheel_files.py tools/sraf_airgap_off2_linux_target.py tools/sraf_airgap_off2_elf_needed.py tools/sraf_airgap_off2_runtime_deps.py tools/sraf_airgap_off2_user_site.py tools/sraf_airgap_off2_runtime_launchers.py tools/sraf_local_deploy_quickcheck.py tests/test_sraf_local_deploy_quickcheck.py tests/test_sraf_airgap_off2_user_site.py tests/test_sraf_airgap_off2_runtime_launchers.py tests/test_sraf_airgap_off2_linux_target.py tests/test_sraf_airgap_off2_runtime_deps.py tools/sraf_operator_diagnostics.py tools/sraf_diagnostics_report.py tests/test_sraf_operator_diagnostics.py
           python tools/sraf_airgap_off2_manifest_check.py --help
           bash -n scripts/diagnostics/run_sraf_airgap_off2_verify.sh
+      - name: Verify code update and rollback in an isolated fixture
+        run: python -m pytest -q tests/test_sraf_offline_update.py
       - name: Validate OFF-0 baseline (schema-only)
         run: python tools/validate_sraf_airgap_off0_contract.py
       - name: Verify synthetic pinned-file cases (not a live package or airgap)
@@ -55,4 +57,4 @@ jobs:
       - name: Python 3.10 syntax and OFF-2 operator target regressions
         run: |
           /usr/bin/python3.10 -m compileall -q tools/sraf_airgap_off2_linux_target.py tools/sraf_airgap_off2_elf_needed.py tools/sraf_airgap_off2_runtime_deps.py tools/sraf_airgap_off2_user_site.py tools/sraf_airgap_off2_runtime_launchers.py tools/sraf_local_deploy_quickcheck.py tests/test_sraf_local_deploy_quickcheck.py tests/test_sraf_airgap_off2_user_site.py tests/test_sraf_airgap_off2_runtime_launchers.py tests/test_sraf_airgap_off2_linux_target.py tests/test_sraf_airgap_off2_runtime_deps.py tools/sraf_operator_diagnostics.py tools/sraf_diagnostics_report.py tests/test_sraf_operator_diagnostics.py
-          /usr/bin/python3.10 -m pytest -q tests/test_sraf_airgap_off2_linux_target.py tests/test_sraf_airgap_off2_runtime_deps.py tests/test_sraf_airgap_off2_user_site.py tests/test_sraf_airgap_off2_runtime_launchers.py tests/test_sraf_local_deploy_quickcheck.py tests/test_sraf_airgap_off3_dispatch.py tests/test_sraf_airgap_off0_contract.py tests/test_sraf_operator_diagnostics.py
+          /usr/bin/python3.10 -m pytest -q tests/test_sraf_airgap_off2_linux_target.py tests/test_sraf_airgap_off2_runtime_deps.py tests/test_sraf_airgap_off2_user_site.py tests/test_sraf_airgap_off2_runtime_launchers.py tests/test_sraf_local_deploy_quickcheck.py tests/test_sraf_airgap_off3_dispatch.py tests/test_sraf_airgap_off0_contract.py tests/test_sraf_operator_diagnostics.py tests/test_sraf_offline_update.py

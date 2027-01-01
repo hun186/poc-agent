@@ -219,7 +219,7 @@ def _allowed_extra(path: str, policy: dict[str, object]) -> bool:
 
 
 def read_regular_beneath_root(
-    root: Path, relative_path: str, *, reason: str
+    root: Path, relative_path: str, *, reason: str, max_bytes: int | None = None
 ) -> tuple[bytes, os.stat_result]:
     """Read a regular file through a descriptor-anchored, no-follow path walk."""
     path = normalize_manifest_path(relative_path)
@@ -237,13 +237,18 @@ def read_regular_beneath_root(
                 component, os.O_RDONLY | directory | nofollow, dir_fd=current
             )
             descriptors.append(current)
-        file_fd = os.open(parts[-1], os.O_RDONLY | nofollow, dir_fd=current)
+        flags = os.O_RDONLY | nofollow | getattr(os, "O_NONBLOCK", 0)
+        file_fd = os.open(parts[-1], flags, dir_fd=current)
         descriptors.append(file_fd)
         info = os.fstat(file_fd)
-        if not stat.S_ISREG(info.st_mode):
+        if not stat.S_ISREG(info.st_mode) or (max_bytes is not None and info.st_size > max_bytes):
             raise ManifestError(reason)
         chunks: list[bytes] = []
+        size = 0
         while chunk := os.read(file_fd, 1024 * 1024):
+            size += len(chunk)
+            if max_bytes is not None and size > max_bytes:
+                raise ManifestError(reason)
             chunks.append(chunk)
         return b"".join(chunks), info
     except ManifestError:
@@ -260,6 +265,15 @@ def require_mode_semantics(git_mode: str, stat_mode: int) -> None:
     if ((git_mode == "100755" and not executable) or
             (git_mode == "100644" and executable)):
         raise ManifestError("managed_file_mode_mismatch")
+
+
+def require_known_root_program_files(root: Path, expected: set[str], policy: dict[str, object]) -> None:
+    guarded = tuple(policy["guarded_root_extensions"])
+    for candidate in root.iterdir():
+        if (candidate.suffix in guarded and candidate.name not in expected
+                and candidate.name != "DEPLOYMENT_MANIFEST.json"):
+            if candidate.is_file() or candidate.is_symlink():
+                raise ManifestError("unexpected_managed_file")
 
 
 def validate_package_root(package_root: Path, expected_files: dict[str, GitFile], policy: dict[str, object]) -> list[dict[str, object]]:
@@ -288,10 +302,7 @@ def validate_package_root(package_root: Path, expected_files: dict[str, GitFile]
                     raise ManifestError("unexpected_managed_file")
                 if candidate.is_file() and rel not in expected and not _allowed_extra(rel, policy):
                     raise ManifestError("unexpected_managed_file")
-    guarded = tuple(policy["guarded_root_extensions"])
-    for candidate in package_root.iterdir():
-        if candidate.is_file() and candidate.name not in expected and candidate.name != "DEPLOYMENT_MANIFEST.json" and candidate.suffix in guarded:
-            raise ManifestError("unexpected_managed_file")
+    require_known_root_program_files(package_root, expected, policy)
     return entries
 
 
@@ -416,10 +427,7 @@ def _verify_files(root: Path, manifest: dict[str, object]) -> int:
                     raise ManifestError("unexpected_managed_file")
                 if candidate.is_file() and rel not in expected and not _allowed_extra(rel, policy):
                     raise ManifestError("unexpected_managed_file")
-    guarded = tuple(policy["guarded_root_extensions"])
-    for candidate in root.iterdir():
-        if (candidate.is_file() or candidate.is_symlink()) and candidate.name not in expected and candidate.name != "DEPLOYMENT_MANIFEST.json" and candidate.suffix in guarded:
-            raise ManifestError("unexpected_managed_file")
+    require_known_root_program_files(root, set(expected), policy)
     return len(entries)
 
 
