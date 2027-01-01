@@ -145,3 +145,58 @@ def test_e2e_semantic_mock_keeps_existing_model_boundary(monkeypatch):
     obj = builder.build_model()
     assert type(obj).__name__ == "DeterministicE2ECodeModel"
     assert not getattr(obj.generate, "_sraf_data_agent_observed", False)
+
+
+@pytest.mark.parametrize(("provider", "replies", "expected"), [
+    ("ollama_chat", ["", "</code>", "unparseable text", "fallback"], "ollama_code_output_stalled"),
+    ("ollama", ["garbled", "garbled", "garbled", "fallback"], "ollama_code_output_stalled"),
+    ("openai", ["", "</code>", "unparseable text", "fallback"], "execution_error"),
+    ("ollama_chat", ["", "garbled", "fallback"], "execution_error"),
+    ("ollama_chat", ["", "</code>", "bad output", requests.exceptions.ReadTimeout("PRIVATE")], "timeout"),
+    ("ollama_chat", ["", "</code>", requests.exceptions.ReadTimeout("PRIVATE")], "timeout"),
+    ("ollama_chat", ["", "<code>search()</code>", "garbled", "fallback"], "execution_error"),
+    ("ollama_chat", ["", "<code>final_answer({'stats': {'doc_count': 0}})</code>"], "success"),
+    ("ollama_chat", ["<code>final_answer({'stats': {}})</code>"], "success"),
+])
+def test_actual_code_agent_parser_classifies_only_stalled_ollama_run(
+    provider, replies, expected, monkeypatch,
+):
+    from smolagents import ChatMessage, CodeAgent, tool
+    from agent.data_agent import runtime
+    from sra_api.services.report_job_worker import _failure_category
+
+    observed = []
+
+    @tool
+    def search() -> dict:
+        """Return an empty synthetic result."""
+        observed.append("search")
+        return {"hits": []}
+
+    def generate(self, *args, **kwargs):
+        reply = next(responses)
+        observed.append("generate")
+        if isinstance(reply, Exception):
+            raise reply
+        return ChatMessage(role="assistant", content=reply)
+
+    responses = iter(replies)
+    monkeypatch.setattr(builder.LiteLLMModel, "create_client", lambda self: object())
+    monkeypatch.setattr(builder.LiteLLMModel, "generate", generate)
+    model = diagnostics.observe_data_agent_model(builder.LiteLLMModel(model_id=f"{provider}/fixture"))
+    max_steps = min(3, len(replies) - 1) if len(replies) >= 3 else len(replies)
+    # The short negative control has two failures before its fallback. All
+    # tools are local fixtures and generation is replaced before construction.
+    agent = CodeAgent(tools=[search], model=model, max_steps=max_steps,
+                      code_block_tags=("<code>", "</code>"))
+    monkeypatch.setattr(runtime, "build_agent", lambda **kwargs: agent)
+    if expected == "success":
+        assert isinstance(runtime.run_data_agent("synthetic"), dict)
+    else:
+        with pytest.raises(Exception) as exc:
+            runtime.run_data_agent("synthetic")
+        assert _failure_category(exc.value) == expected
+        if expected == "ollama_code_output_stalled":
+            assert isinstance(exc.value, diagnostics.OllamaCodeOutputStalled)
+    assert observed.count("generate") == len(replies)
+    assert observed.count("search") == int("<code>search()</code>" in replies)

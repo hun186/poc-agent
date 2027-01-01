@@ -62,6 +62,14 @@ bash 1_完整診斷驗收_SRAF.sh --level L3 --live-report \
 
 L3 要求 L0 六項可觀察、L1 匿名 API 健康與 ES／LLM TCP 成功，並使用**現有** OFF-1 Report Job 驗收程式。後者先嚴格驗證 API9002 所屬程序／獨占 Socket，再用測試 Token 建立**一筆真實** Report Job、輪詢並校驗 DOCX；原有防護包含不盲目重送 POST、有限等待、可信輸出路徑與 0600 證據檔。L3 可能消耗模型資源並寫入 Report Job 及 DOCX；需事先授權、使用隔離資料，**不可視為唯讀**。
 
+### Report Job 反覆收到無法執行的 Ollama 程式碼（#880）
+
+若同一次 Ollama CodeAgent 執行的每個動作都在解析階段失敗，至少觀察三次、有模型回應、未進入工具，最後達步數上限且沒有可用資料結果，既有 Report Job 頁面與 L3 會指出這類失敗。任務仍為失敗。已觀察到的模型通訊逾時分開呈現，ES TLS／Mapping、SQL 唯讀檢查各自保留結果。正常查無資料、單次解析後恢復、其他模型供應商或舊版無分類的任務維持原狀。
+
+既有 L3 `--live-report` 可搭配 L2 `--probe-llm-inference --ollama-server-pid <PID>`。兩者各自遵守原本的授權與範圍。維護者須核對基本推論與任務使用的實際端點、模型標籤及上下文設定。若前者有輸出、後者仍反覆失敗且已排查連線與資料服務，先確認無進行中工作，再依既有流程嘗試重新載入。若問題持續，可保留原設定與可恢復基準，使用已核對的 Modelfile 按部署方式重建**該模型標籤**，再重跑同題並核對工具、報告與 Word。診斷程式僅輸出提示，沒有模型維護操作或額外推論。
+
+2026-12-31 實機回報重建標籤後同題連續成功三次，原始根因尚未確認。排程完整 E2E 若只收到通用遠端失敗，仍保留原判定，詳細診斷可查該任務的原始 Report Job 證據。見 [#880](https://github.com/hun186/poc-agent/issues/880)。
+
 
 ### 真實 Requirement → Schedule → Handoff → Report Job → DOCX
 

@@ -1178,6 +1178,7 @@ class ReportJobStore:
         if failure_category not in (
             "timeout", "rate_limited", "provider_unavailable", "execution_error",
             "report_capacity", "report_capacity_unverified",
+            "ollama_code_output_stalled",
         ):
             raise ValueError("unsupported_report_failure_category")
         self._finish(job_id, "failed", error_type=error_type, message=message,

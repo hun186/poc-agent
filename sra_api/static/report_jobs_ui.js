@@ -26,6 +26,7 @@
     timeout: '實際呼叫逾時',
     rate_limited: '服務請求受到流量限制',
     provider_unavailable: '模型／服務暫時不可用',
+    ollama_code_output_stalled: '資料代理人反覆收到空白或無法解析的程式碼，未能執行工具。請維護者核對 Ollama 模型；若同一模型的基本推論正常而問題持續，可依維護流程重新載入，必要時重建該模型標籤。根因待查。',
     report_capacity: '模型輸入或內容預算容不下有效證據，已停止生成',
     report_capacity_unverified: '無法確認模型容量或實際用量，未發布比較版本',
     execution_error: '報告執行發生錯誤'
