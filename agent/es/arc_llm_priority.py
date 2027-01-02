@@ -19,6 +19,7 @@ from .arc_bilingual_proposal import build_proposal_input
 from .arc_request_budget import current_arc_budget
 from .evidence_core.arc_tighten_shadow import CandidatePressure
 from .ordinary_scope_receipt import current_ordinary_scope_capture
+from .evidence_core.trace import trace_correlation
 
 _LOG = logging.getLogger("sraf.arc.llm_priority")
 
@@ -111,4 +112,4 @@ def observe_allocated_llm(*, pressure, diagnostics, final_count, strong_count, r
         record["status"] = "unavailable"
     finally:
         _LOG.warning("SRAF_ARC_LLM_PRIORITY=%s",
-                     json.dumps(record, sort_keys=True, separators=(",", ":")))
+                     json.dumps({**record, **trace_correlation()}, sort_keys=True, separators=(",", ":")))

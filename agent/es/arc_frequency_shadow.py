@@ -20,6 +20,7 @@ from .arc_frequency_plan import build_frequency_plan, parse_frequency_response
 from .arc_request_budget import ArcUnits, current_arc_budget
 from .arc_native_rank_receipt import NativeRankFrequency
 from .ordinary_scope_receipt import current_ordinary_scope_capture
+from .evidence_core.trace import trace_correlation
 
 _LOG = logging.getLogger("sraf.arc.es_frequency")
 _INDEX = re.compile(r"[a-z0-9][a-z0-9_.-]{0,127}\Z")
@@ -129,7 +130,7 @@ def observe_native_frequency(
         status = "unavailable"
         observation = None
     finally:
-        record = {"schema": "sraf_arc_es_frequency_shadow_v1", "status": status}
+        record = {"schema": "sraf_arc_es_frequency_shadow_v1", "status": status, **trace_correlation()}
         if observation is not None:
             record["observation"] = observation
         _LOG.warning("SRAF_ARC_ES_FREQUENCY=%s",

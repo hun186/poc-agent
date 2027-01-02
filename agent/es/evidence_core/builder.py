@@ -78,6 +78,8 @@ def collect_snippets(
                 ev.text, h.subject, h.article_title, term_groups,
                 min_groups_required=min_groups_required
             )
+            if trace is not None and stage == "strict":
+                trace.strict_group_hits(gh)
             if not ok:
                 if arc_counts is not None:
                     arc_counts.topic_rejected += 1
@@ -221,8 +223,9 @@ def build_hits_and_evidence(
             _offline_a6_status["status"] = "not_prepared" if pilot else "incompatible_scope_or_rescue"
     pilot_candidates = ()
     # 1) strict
+    relax_requested = pilot or arc_shadow_enabled("SRAF_ARC_RELAX")
     arc_counts = StrictSliceCounts() if (
-        (pilot or arc_shadow_enabled("SRAF_ARC_RELAX"))
+        relax_requested
         and type(arc_candidate_pressure) is CandidatePressure
         and current_arc_budget() is not None
     ) else None
@@ -236,6 +239,15 @@ def build_hits_and_evidence(
         arc_counts=arc_counts,
     )
     strict_evidence_count = len(evidence)
+    if evidence_trace is not None:
+        if not relax_requested:
+            evidence_trace.stage_count("arc_relax.not_enabled", 1)
+        elif type(arc_candidate_pressure) is not CandidatePressure:
+            evidence_trace.stage_count("arc_relax.missing_primary_pressure", 1)
+        elif arc_counts is None:
+            evidence_trace.stage_count("arc_relax.missing_request_budget", 1)
+        else:
+            evidence_trace.stage_count("arc_relax.evaluated", 1)
     if arc_counts is not None:
         try:
             if pilot:
@@ -266,7 +278,7 @@ def build_hits_and_evidence(
                     pressure=arc_candidate_pressure, original_question=shadow_question,
                     date_from=date_from, date_to=date_to, allowed_years=allowed_years,
                 )
-            log_low_volume(low_observation)
+            log_low_volume(low_observation, trace=evidence_trace)
             if (type(arc_strategy_diagnostics) is dict
                     and not (deep_pilot and len(_arc_deep_a6_scope) == 3
                              and (not _arc_deep_a6_scope[2].initial_zero_only
@@ -276,16 +288,18 @@ def build_hits_and_evidence(
             pilot_candidates = ()
             if pilot and type(_offline_a6_status) is dict:
                 _offline_a6_status["status"] = "unavailable"
-            log_low_volume({"schema": "sraf_arc_relax_shadow_v1", "status": "unavailable"})
+            log_low_volume({"schema": "sraf_arc_relax_shadow_v1", "status": "unavailable"}, trace=evidence_trace)
     # ARC A3: observation only, no ES/LLM calls or Evidence changes.
     observation = native_observation = None
     rank_order, rank_basis = [], ()
     if arc_shadow_enabled("SRAF_ARC_GROUP_FREQUENCY"):
+        if evidence_trace is not None:
+            evidence_trace.stage_count("group_frequency.enabled", 1)
         observation = observe_group_frequency(
             out_hits, term_groups, date_from=date_from, date_to=date_to,
             allowed_years=allowed_years,
         )
-        log_group_frequency(observation)
+        log_group_frequency(observation, trace=evidence_trace)
         if type(_arc_deep_local_diagnostics) is dict:
             _arc_deep_local_diagnostics["frequency"] = observation
         if arc_shadow_enabled("SRAF_ARC_RANK"):
@@ -388,6 +402,11 @@ def build_hits_and_evidence(
     source_weak_candidates = []
     source_strong = []
     source_strong_added = 0
+    if evidence_trace is not None:
+        evidence_trace.stage_count("source_refill.enabled", int(source_enabled))
+        evidence_trace.stage_count("source_refill.skipped_no_evidence", int(source_enabled and not evidence))
+        evidence_trace.stage_count("bounded_rescue.enabled", int(rescue_enabled))
+        evidence_trace.stage_count("bounded_rescue.skipped_no_evidence", int(rescue_enabled and not evidence))
     if source_enabled and evidence:
         # Source-only candidates are from already strong-anchored ES hits,
         # revalidated against their own structured Event/Timeline dates.
@@ -467,6 +486,8 @@ def build_hits_and_evidence(
     # two TEXT axes, a verified explicit original-question subject, and the
     # canonical per-citation Event/Timeline date guard. No ES or LLM call.
     adaptive_mode = os.getenv("SRAF_TOPIC_MATCH_ADAPTIVE", "off")
+    if evidence_trace is not None and adaptive_mode not in ("shadow", "on"):
+        evidence_trace.stage_count("adaptive_3to2.status.disabled", 1)
     if adaptive_mode in ("shadow", "on"):
         anchor = derive_explicit_question_anchor(original_question, term_groups)
         anchor_source = "explicit" if anchor is not None else "none"
@@ -495,6 +516,7 @@ def build_hits_and_evidence(
             )},
         )
         if evidence_trace is not None:
+            evidence_trace.stage_count("adaptive_3to2.status." + adaptive.status, 1)
             for key in (
                 "inspected", "date_eligible", "two_text_axes",
                 "direct_subject", "same_event_context",
@@ -525,6 +547,9 @@ def build_hits_and_evidence(
     legacy_relax_attempts = []
     legacy_relax_threshold = None
     legacy_relax_count = 0
+    if evidence_trace is not None:
+        evidence_trace.stage_count("legacy.skipped_existing_evidence", int(bool(evidence)))
+        evidence_trace.stage_count("legacy.skipped_no_parsed_hits", int(not out_hits))
     # 2) relax
     if not evidence and out_hits and term_groups:
         n = len(term_groups)
@@ -552,6 +577,8 @@ def build_hits_and_evidence(
 
     # 3) fallback：無主題詞 → 每篇取第一段
     if not evidence and out_hits and not effective_terms:
+        if evidence_trace is not None:
+            evidence_trace.stage_count("legacy.fallback_no_terms_attempted", 1)
         logger.warning("build_hits_and_evidence: evidence=0 and no effective_terms -> fallback pick first citation")
         for h in out_hits[:config.max_docs_for_fallback]:
             if not h.citations:
@@ -573,6 +600,8 @@ def build_hits_and_evidence(
 
     # 4) fallback：有主題詞但都 0 → any effective_term
     if not evidence and out_hits and effective_terms:
+        if evidence_trace is not None:
+            evidence_trace.stage_count("legacy.fallback_any_term_attempted", 1)
         logger.warning("build_hits_and_evidence: evidence=0 with effective_terms -> fallback contains-any-effective-term")
         eff_norm = [(normalize_for_match(t), t) for t in effective_terms if t]
 
@@ -734,6 +763,8 @@ def build_hits_and_evidence(
         health = assess_retrieval_slice(
             evidence_trace.counts, strict_accepted=strict_evidence_count,
         )
+        evidence_trace.stage_count("legacy.relax_attempts", len(legacy_relax_attempts))
+        evidence_trace.stage_count("legacy.relaxed_selected", legacy_relax_count)
         evidence_trace.stage_count("health.date_eligible", health.date_eligible)
         evidence_trace.stage_count("health.known_uninspected", health.known_uninspected)
         evidence_trace.stage_count("health.known_capped", health.known_capped)

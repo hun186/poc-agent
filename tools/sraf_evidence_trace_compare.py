@@ -34,6 +34,7 @@ _OUTER_FIELDS = {
     "schema", "scope", "trace_id",
     "report_llm_skipped_incomplete_search", "counters",
 }
+_OPTIONAL_CORRELATION_IDS = {"task_trace_id", "search_trace_id"}
 
 
 def _read_limited_regular_file(path: str) -> str:
@@ -73,15 +74,17 @@ def read_count_trace(path: str) -> dict[str, Any]:
     if len(matches) != 1:
         raise ValueError("ambiguous_trace")
     payload = json.loads(matches[0])
-    if not isinstance(payload, dict) or set(payload) != _OUTER_FIELDS:
+    if (not isinstance(payload, dict) or not _OUTER_FIELDS <= payload.keys()
+            or payload.keys() - _OUTER_FIELDS - _OPTIONAL_CORRELATION_IDS):
         raise ValueError("invalid_trace")
     if payload["schema"] != _SCHEMA or payload["scope"] != _SCOPE:
         raise ValueError("invalid_trace")
     if not isinstance(payload["report_llm_skipped_incomplete_search"], bool):
         raise ValueError("invalid_trace")
-    trace_id = payload["trace_id"]
-    if not isinstance(trace_id, str) or not re.fullmatch(r"[0-9a-f]{16}", trace_id):
-        raise ValueError("invalid_trace")
+    for key in {"trace_id"} | (_OPTIONAL_CORRELATION_IDS & payload.keys()):
+        value = payload[key]
+        if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{16}", value):
+            raise ValueError("invalid_trace")
     counters = payload["counters"]
     if not isinstance(counters, dict) or set(counters) != _COUNTER_FIELDS:
         raise ValueError("invalid_trace")
@@ -99,7 +102,7 @@ def read_count_trace(path: str) -> dict[str, Any]:
     ):
         raise ValueError("invalid_trace")
     return {
-        "trace_id": trace_id,
+        "trace_id": payload["trace_id"],
         "skipped": payload["report_llm_skipped_incomplete_search"],
         "counts": {name: counters[name] for name in _COMPARE_FIELDS},
     }

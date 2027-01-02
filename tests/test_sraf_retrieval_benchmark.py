@@ -1072,3 +1072,105 @@ def test_bound_facet_review_evaluate_rebinds_and_emits_only_aggregates(tmp_path,
         out = capsys.readouterr()
         assert not out.out and json.loads(out.err) == {"status": "INVALID_OR_UNREADABLE_REVIEW_INPUT"}
         assert "private-fixture" not in out.err
+
+
+def test_fixed_candidate_trace_pinpoints_core_synonym_and_admin_axis_differences(monkeypatch, caplog):
+    """Freeze candidates and truth while varying only the query-side terms."""
+    import json
+
+    from agent.es import query_terms
+    from agent.tools_es import search_news
+    from tools.sraf_retrieval_benchmark import metrics
+
+    def hit(identity, text, date="2026-08-04"):
+        return {
+            "_index": "fixture-index", "_id": identity,
+            "_source": {
+                "uuid": identity, "communication": {"subject": "fixture heading"},
+                "multidim_event_json": [{
+                    "article_date_iso": "2026-08-04",
+                    "Event": [{"event_id": "fixture-event", "time_iso": date, "time_precision": "day"}],
+                    "Event_Timeline": [],
+                    "evidence_snippets": [{"text": text, "event_ids": ["fixture-event"]}],
+                }],
+            },
+        }
+
+    rows = [
+        hit("fixture-good", "AZ17 dock calibration reviewdesk"),
+        hit("fixture-alias", "AZ17 wharf calibration"),
+        hit("fixture-admin", "AZ17 dock reviewdesk"),
+        hit("fixture-other", "BZ29 dock calibration"),
+        hit("fixture-wrong-date", "AZ17 dock calibration reviewdesk", date="2026-08-05"),
+    ]
+    sent = []
+
+    def search(body, **_):
+        sent.append(body)
+        return {"hits": {"total": {"value": len(rows), "relation": "eq"}, "hits": rows},
+                "timed_out": False}
+
+    for member in ("SRAF_EVIDENCE_RESCUE", "SRAF_EVIDENCE_SOURCE_REFILL",
+                   "SRAF_ARC_ES_FREQUENCY", "SRAF_ARC_STRATEGY", "SRAF_ARC_RELAX",
+                   "SRAF_ARC_LLM_PRIORITY"):
+        monkeypatch.delenv(member, raising=False)
+    monkeypatch.setenv("SRAF_EVIDENCE_TRACE", "1")
+    monkeypatch.setenv("SRAF_ARC_GROUP_FREQUENCY", "shadow")
+    monkeypatch.setenv("SRAF_TOPIC_MATCH_ADAPTIVE", "off")
+    monkeypatch.setattr(search_news, "_safe_es_search", search)
+    monkeypatch.setattr(search_news, "resolve_index", lambda _: "fixture-index")
+    monkeypatch.setattr(query_terms, "extract_manual_terms_from_query", lambda _: [])
+    monkeypatch.setattr(query_terms, "expand_manual_terms", lambda _: [])
+    aliases = {}
+    monkeypatch.setattr(query_terms, "expand_synonyms_grouped_llm", lambda *_: aliases)
+    truth = {"fixture-good", "fixture-alias"}
+
+    def run(core, expected):
+        caplog.clear()
+        result = search_news.ESSearchNews().forward(
+            query=f"核心關鍵詞組如下：{core}", size=5,
+            date_from="2026-08-04", date_to="2026-08-04",
+        )
+        selected = [row["uuid"] for row in result["evidence_snippets"]]
+        assert set(selected) == expected
+        stages = {
+            row["stage"]: row for record in caplog.records
+            if record.message.startswith("SRAF_EVIDENCE_STAGE_TRACE=")
+            for row in [json.loads(record.message.split("=", 1)[1])]
+        }
+        builder, = [json.loads(r.message.split("=", 1)[1]) for r in caplog.records
+                    if r.message.startswith("SRAF_EVIDENCE_TRACE=")]
+        frequency, = [json.loads(r.message.split("=", 1)[1]) for r in caplog.records
+                      if r.message.startswith("SRAF_ARC_GROUP_FREQUENCY=")]
+        assert stages["primary_es"]["counts"]["returned_hits"] == len(rows)
+        assert stages["search_result"]["counts"]["output_evidence"] == len(selected)
+        assert stages["search_plan"]["flags"]["explicit_date"] is True
+        assert stages["term_preparation"]["reason"] == "explicit_core"
+        assert builder["counters"]["strict.date_unmatched"] == 1
+        assert builder["counters"]["adaptive_3to2.status.disabled"] == 1
+        assert builder["counters"]["legacy.skipped_existing_evidence"] == 1
+        assert builder["counters"]["legacy.relax_attempts"] == 0
+        assert frequency["builder_trace_id"] == builder["trace_id"]
+        assert frequency["search_trace_id"] == stages["primary_es"]["search_trace_id"]
+        assert frequency["eligible_hits"] == len(rows) - 1
+        records = json.dumps([*stages.values(), builder, frequency])
+        assert all(value not in records for value in
+                   ("AZ17", "BZ29", "reviewdesk", "fixture-index", "fixture-event", "2026-08-04"))
+        return metrics(selected, truth), frequency
+
+    baseline, frequency = run("AZ17、dock、calibration", {"fixture-good"})
+    assert baseline["recall"] == 0.5  # one valid result doesn't invoke legacy zero-only fallback
+    assert len(frequency["groups"]) == 3
+    aliases = {"dock": ["wharf"]}
+    exact_alias, _ = run("AZ17、dock、calibration", truth)
+    assert exact_alias["recall"] == 1.0
+    aliases = {}
+    wrong_entity, _ = run("BZ29、dock、calibration", {"fixture-other"})
+    assert wrong_entity["relevant_returned"] == 0
+    administrative, frequency = run("AZ17、dock、reviewdesk", {"fixture-good", "fixture-admin"})
+    assert administrative["precision"] == 0.5
+    assert [g["sample_hit_frequency"] for g in frequency["groups"]] == [3, 3, 2]
+    assert len(sent) == 4  # Trace and local frequency never add an ES request.
+    assert all("2026-08-04" in json.dumps(body) for body in sent)
+    assert "wharf" not in json.dumps(sent[0]) and "wharf" in json.dumps(sent[1])
+    assert "BZ29" in json.dumps(sent[2]) and "reviewdesk" in json.dumps(sent[3])

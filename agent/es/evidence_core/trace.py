@@ -7,6 +7,9 @@ query terms, text, dates, event IDs or host paths to this trace.
 from __future__ import annotations
 
 from collections import Counter
+from contextlib import contextmanager
+from contextvars import ContextVar
+from functools import wraps
 import json
 import logging
 import os
@@ -17,12 +20,133 @@ _LOG = logging.getLogger("sraf.evidence_trace")
 _MAX_HIT_RECORDS = 64
 _MAX_CITATION_RECORDS = 256
 
+_task_id: ContextVar[str | None] = ContextVar("evidence_task_id", default=None)
+_search_id: ContextVar[str | None] = ContextVar("evidence_search_id", default=None)
+
+
+def trace_enabled() -> bool:
+    return os.environ.get("SRAF_EVIDENCE_TRACE") == "1"
+
+
+def current_task_trace() -> str | None:
+    return _task_id.get()
+
+
+@contextmanager
+def bind_task_trace(task_id: str | None):
+    token = _task_id.set(task_id)
+    try:
+        yield
+    finally:
+        _task_id.reset(token)
+
+
+def trace_correlation() -> dict[str, str]:
+    return {key: value for key, value in (
+        ("task_trace_id", _task_id.get()), ("search_trace_id", _search_id.get()),
+    ) if type(value) is str and len(value) == 16 and all(c in "0123456789abcdef" for c in value)}
+
+
+# Each added stage has a fixed set of numbers, flags and reason codes. No
+# arbitrary strings, payload fields, exception messages or DSL enter the log.
+_STAGES = {
+    "refiner": (
+        (), ("changed",),
+        ("disabled", "parsed", "fallback", "error", "not_observed"),
+    ),
+    "search_plan": (
+        ("core_terms", "synonyms", "effective_terms", "groups", "group_memberships", "requested_hits"),
+        ("explicit_date", "year_constraint", "manual_entity", "high_value_required", "selected_required"),
+        (),
+    ),
+    "term_preparation": (
+        ("extracted", "manual_matches", "manual_family_terms", "core_candidates", "returned_synonym_groups"),
+        ("synonym_model_configured",), ("explicit_core", "extractor"),
+    ),
+    "primary_es": (("returned_hits", "total_hits"), ("timed_out",), ("eq", "gte", "unknown")),
+    "search_result": (
+        ("raw_scanned", "unique_candidates", "pages", "output_hits", "output_evidence", "strong", "weak"), (),
+        ("primary_only", "zero_date_scoped", "script_free_fallback", "candidate_scan_limit_reached",
+         "requested_size_satisfied", "es_candidates_exhausted", "additional_page_admission_denied",
+         "missing_query", "failed", "unknown"),
+    ),
+    "report_projection": (
+        ("rows", "rows_after_packing", "rows_after_review", "ref_no", "note", "note_chars", "d", "tp", "times", "title", "title_chars",
+         "s", "id", "weak", "scope", "group_hits"), (),
+        ("rules", "llm", "hybrid", "fallback", "unknown"),
+    ),
+    "generation": (
+        ("input_tokens", "output_tokens", "requested_output_tokens"), ("nonempty_output",),
+        ("stopped", "truncated", "unknown", "empty", "error"),
+    ),
+    "task_end": ((), (), ("returned", "failed")),
+}
+
+
+def emit_stage(stage: str, *, counts=None, flags=None, reason: str | None = None) -> None:
+    if not trace_enabled() or stage not in _STAGES:
+        return
+    correlation = trace_correlation()
+    if not correlation:
+        return
+    count_fields, flag_fields, reasons = _STAGES[stage]
+    counts, flags = counts or {}, flags or {}
+    safe_counts = {}
+    for key in count_fields:
+        if key in counts:
+            value = counts[key]
+            safe_counts[key] = value if type(value) is int and 0 <= value <= 1_000_000_000 else None
+    payload = {
+        "schema": "sraf_evidence_stage_trace_v1", "stage": stage, **correlation,
+        "counts": safe_counts,
+        "flags": {key: flags[key] for key in flag_fields if type(flags.get(key)) is bool},
+    }
+    if reasons:
+        payload["reason"] = reason if type(reason) is str and reason in reasons else "unknown"
+    _LOG.warning("SRAF_EVIDENCE_STAGE_TRACE=%s", json.dumps(
+        payload, ensure_ascii=True, separators=(",", ":"), sort_keys=True,
+    ))
+
+
+def trace_report_task(func):
+    @wraps(func)
+    def wrapped(*args, **kwargs):
+        if not trace_enabled():
+            return func(*args, **kwargs)
+        with bind_task_trace(secrets.token_hex(8)):
+            success = False
+            try:
+                result = func(*args, **kwargs)
+                success = True
+                return result
+            finally:
+                emit_stage("task_end", reason="returned" if success else "failed")
+    return wrapped
+
+
+def trace_search(func):
+    @wraps(func)
+    def wrapped(*args, **kwargs):
+        if not trace_enabled():
+            return func(*args, **kwargs)
+        token = _search_id.set(secrets.token_hex(8))
+        try:
+            return func(*args, **kwargs)
+        except Exception:
+            emit_stage("search_result", reason="failed")
+            raise
+        finally:
+            _search_id.reset(token)
+    return wrapped
+
 # Fixed internal-only stage count identifiers for #404/#405 opt-in rescue.
 # Never accept caller-provided strings or event/document values as keys.
 _STAGE_COUNTS = frozenset({
     "source_refill.strict_candidates", "source_refill.weak_candidates",
     "source_refill.strict_selected", "source_refill.weak_selected",
     "source_refill.unselected_by_target", "bounded_rescue.selected",
+    "source_refill.enabled", "source_refill.skipped_no_evidence", "bounded_rescue.enabled",
+    "bounded_rescue.skipped_no_evidence",
     "valid_budget.eligible", "valid_budget.selected", "valid_budget.not_selected",
     # #406: count-only hypothetical two-group candidates. No trust anchor
     # or report selection is implied by these counters.
@@ -56,6 +180,14 @@ _STAGE_COUNTS = frozenset({
     "adaptive_3to2.blocked_meta_only", "adaptive_3to2.blocked_unanchored",
     "adaptive_3to2.uninspected_by_cap", "adaptive_3to2.proposed",
     "adaptive_3to2.selected",
+    "legacy.relax_attempts", "legacy.relaxed_selected",
+    "legacy.fallback_no_terms_attempted", "legacy.fallback_any_term_attempted",
+    "legacy.skipped_existing_evidence", "legacy.skipped_no_parsed_hits",
+    "arc_relax.not_enabled", "arc_relax.missing_primary_pressure", "arc_relax.missing_request_budget",
+    "arc_relax.evaluated", "group_frequency.enabled",
+    "adaptive_3to2.status.disabled", "adaptive_3to2.status.insufficient_groups",
+    "adaptive_3to2.status.strict_not_low", "adaptive_3to2.status.no_trusted_anchor",
+    "adaptive_3to2.status.shadow", "adaptive_3to2.status.applied",
     # Diagnostic only: one parser slice is never a re-query permission.
     "health.date_eligible", "health.known_uninspected", "health.known_capped",
     "health.reason.SEARCH_INCOMPLETE",
@@ -88,7 +220,7 @@ class EvidenceTrace:
     @classmethod
     def from_env(cls) -> "EvidenceTrace | None":
         # Other values, including accidental non-boolean settings, remain OFF.
-        return cls() if os.environ.get("SRAF_EVIDENCE_TRACE") == "1" else None
+        return cls() if trace_enabled() else None
 
     def parsed_hit(
         self, *, ordinal: int, source_count: int, inner_count: int,
@@ -138,12 +270,22 @@ class EvidenceTrace:
         if key in _STAGE_COUNTS and type(count) is int and 0 <= count <= 1_000_000:
             self.counts[key] += count
 
+    def sibling_correlation(self) -> dict[str, str]:
+        return {"builder_trace_id": self.trace_id, **trace_correlation()}
+
+    def strict_group_hits(self, count: int) -> None:
+        # Observed on date-valid citations only. Use bounded buckets, not
+        # terms, per-document strings or an unbounded count dimension.
+        bucket = ("0", "1", "2", "3_plus")[min(count, 3)]
+        self.counts["strict.group_hits." + bucket] += 1
+
     def emit(self, *, output_hits: int, output_evidence: int,
              strict_count: int, relaxed_used: bool) -> None:
         payload = {
             "schema": "sraf_evidence_retrieval_trace_v1",
             "scope": "single_builder_evaluation_not_final_report",
             "trace_id": self.trace_id,
+            **trace_correlation(),
             "limits": {
                 "document_records": _MAX_HIT_RECORDS,
                 "citation_records": _MAX_CITATION_RECORDS,

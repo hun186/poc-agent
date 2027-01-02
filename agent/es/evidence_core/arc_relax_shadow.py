@@ -18,6 +18,7 @@ from .cross_language_alias import alias_matches, _collision_key
 from .question_anchor import derive_explicit_question_anchor
 from .snippet import build_evidence_snippet
 from .models import EvidenceSnippet
+from .trace import trace_correlation
 
 _LOG = logging.getLogger("sraf.arc.relax_shadow")
 TARGET_STRICT = 3
@@ -468,6 +469,8 @@ def prepare_low_volume_pilot(hits, strict, groups, *, counts, pressure,
         "zero_strict_pilot_candidate_prepared" if zero_takeover else "pilot_candidate_prepared")
 
 
-def log_low_volume(result):
+def log_low_volume(result, *, trace=None):
+    correlation = trace.sibling_correlation() if trace is not None else trace_correlation()
+    record = {**result, **correlation}
     _LOG.warning("SRAF_ARC_RELAX_SHADOW=%s",
-                 json.dumps(result, sort_keys=True, separators=(",", ":")))
+                 json.dumps(record, sort_keys=True, separators=(",", ":")))

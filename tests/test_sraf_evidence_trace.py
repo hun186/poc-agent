@@ -331,3 +331,49 @@ def test_shared_budget_combined_inner_source_trace_is_not_reported_as_none(
     for secret in ("金磚", "峰會", "SENSITIVE-UUID", "SENSITIVE-TITLE",
                    "2023-08-24"):
         assert secret not in encoded
+
+
+def test_date_refill_trace_counts_accumulated_candidates_once(monkeypatch, caplog):
+    from agent.tools_es import search_news
+
+    monkeypatch.setenv("SRAF_EVIDENCE_TRACE", "1")
+    monkeypatch.setattr(search_news, "resolve_index", lambda _: "fixture-index")
+    monkeypatch.setattr(
+        search_news, "compute_effective_terms",
+        lambda _: (["金磚", "峰會"], {}, False, [], ["金磚", "峰會"], [{"金磚"}, {"峰會"}]),
+    )
+    wrong = [_hit(["金磚 峰會"], event_dates={"E1": "2023-08-25"}) for _ in range(2)]
+    right = _hit(["金磚 峰會"])
+    for i, row in enumerate([*wrong, right]):
+        row["_id"] = f"fixture-{i}"
+        row["_source"]["uuid"] = f"fixture-uuid-{i}"
+    calls = []
+
+    def search(body, **_):
+        calls.append(body.get("from", 0))
+        rows = wrong if len(calls) == 1 else [right]
+        return {"hits": {"total": {"value": 3, "relation": "eq"}, "hits": rows},
+                "timed_out": False}
+
+    monkeypatch.setattr(search_news, "_safe_es_search", search)
+    result = search_news.ESSearchNews().forward(
+        "fixture", size=2, date_from="2023-08-24", date_to="2023-08-24",
+    )
+    assert calls == [0, 2]
+    assert len(result["evidence_snippets"]) == 1
+    first, final = _traces(caplog)
+    assert first["search_trace_id"] == final["search_trace_id"]
+    assert first["trace_id"] != final["trace_id"]
+    assert first["counters"]["parser.hits"] == 2
+    assert final["counters"]["parser.hits"] == 3
+    assert final["counters"]["strict.group_hits.2"] == 1
+    summary, = [stage for record in caplog.records
+                if record.message.startswith("SRAF_EVIDENCE_STAGE_TRACE=")
+                for stage in [json.loads(record.message.split("=", 1)[1])]
+                if stage["stage"] == "search_result"]
+    assert summary["reason"] == "es_candidates_exhausted"
+    assert summary["search_trace_id"] == first["search_trace_id"]
+    assert summary["counts"] == {
+        "raw_scanned": 3, "unique_candidates": 3, "pages": 2,
+        "output_hits": 1, "output_evidence": 1, "strong": 1, "weak": 0,
+    }

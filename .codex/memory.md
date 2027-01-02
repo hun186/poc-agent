@@ -85,9 +85,7 @@
 
 ## #852 shared sign-in and Requirement inventory
 
-- Main baseline `64430eada74f43d0f980b1127128717c8de694cb`. Archive-first compaction saved the exact prior active memory in `.codex/archive/memory-20261217-100358.md`; readback matched the baseline bytes. Earlier SQL/Product receipts are summarized above.
-- /editor is the shared interactive sign-in for Report Jobs and Requirement Product. Verified identity gates their initial scoped reads; a tab must explicitly acknowledge non-loopback HTTP transport. Wizard resumes by persisted source/Profile association, renders the reviewed mapping and actual content, and exposes navigation after confirmed snapshot readback. Read-only inventory labels use deployment-owner evidence for exact source definitions and exact active snapshot identities.
-- #852 local Product regression passed 517 cases and the Chromium consent, session and reviewed-import fixture. Live SQL/ES/H100, provenance, managed Worker and DOCX acceptance require separate evidence. Archive and #853 remain separate. Keep #614 HOLD.
+- Editor is the shared sign-in for report and Requirement features. Read-only inventory and the resume path use the persisted source, profile and exact snapshot readback. Offline Product and Chromium regressions passed. Live SQL/ES/H100, provenance, Worker and Word remain separate. Historic transport observations and the #852 archive link are retained in the memory archive.
 
 ## #853 schedule common instruction
 
@@ -98,7 +96,7 @@
 
 - Baseline main `13cd89bfbacf4af12926271bd90382247184ca81` includes #854 and #855. The wizard resumes the actual source, Set, snapshot and schedule, and uses separate create, save, approve and enable confirmations. It re-reads persisted configuration and shows current active and draft versions with a text-only composition preview. Source/snapshot drift, stale version and duplicate name checks fail closed.
 - The same-host SQL refresh predicate remains part of reviewed schema 1 enablement. Schema 2 remains draft-only because current managed launch records and leases cannot disqualify old or external control DB/Job access or unsafe rollback. Concrete minimum deployment/restart/rollback conditions are documented. #614 HOLD and separate SQL/ES/H100/DOCX operator acceptance still apply.
-- Reproduced the expired-only Product test failure without deselection. Its fixture profile omitted expires_at, so the submitted expiry was ignored during normalization. Mapping the optional field restores the existing expiry rejection test and meaningful original-request-time coverage. Local expanded regression passed 627 cases. The six Product CI pytest commands passed 667 cases (135 + 75 + 172 + 189 + 76 + 20). Real Chromium passed with an offline API fixture and produced nine screenshots. CI and independent review are tracked on the candidate PR's exact HEAD.
+- Product 627/667 suites and the Chromium fixture passed. The expired-only test now supplies the actual expiry field; historic evidence is retained in the memory archive.
 
 ## #858 SQL Demo v2 and recurring deadline safety
 
@@ -189,3 +187,10 @@ The archive-first pass preserved memory, architecture, API, known issues and bac
 
 - 核准 HEAD `c71c56010d7d6a7272b59fe53b322990d536f08f` 合併至 `d90482d6b6b991170fef73e8f3078fabdd0e7ae0`，檔案樹一致。14 個 Hosted jobs、Secret Scan、正式審查通過，未解決討論 0；合併後 169 項離線回歸通過。#880 回執 8280693172。#880／#881 實機與 #290 發行待辦保留。
 - 同步前未濃縮的合併記憶逐位元保存於 `.codex/archive/memory.md-20270101-883-879-sync.md`。維持 #614 HOLD、#853／#856 限制及 #872 試行預設關閉。
+
+
+## #879 合併與 #397 ARC 診斷
+
+- #879 核准 HEAD `904742e50ccba1f96db7e11258a2e699fe790767` 合併至 `541fd5d4a2bbe2bb8daca6181f6ebc64ebb3aeb6`，檔案樹一致；合併後 306 項離線回歸通過。#290 回執 8295686123。
+- #397 沿用 Evidence Trace，連接普通報告的精煉、詞群、ES／補頁、日期和主題篩選、欄位與模型輸入。固定候選對比顯示少量非零、同義詞、必要實體與行政詞混入的差異。真實模型、ARC 增益及效能仍待私有配對驗收，通用 Benchmark Arena 仍由 GLM 負責。
+- 濃縮前記憶逐位元保存於 `.codex/archive/memory.md-20270102-879-arc397.md`。#614 HOLD、#853／#856 限制、#872 試行預設關閉維持。
