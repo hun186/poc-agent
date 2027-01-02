@@ -1,8 +1,20 @@
 """No-network benchmark corpus and metrics regression."""
+from types import SimpleNamespace
+
 import pytest
 
 from tools.sraf_benchmark_corpus import generate_corpus
 from tools.sraf_retrieval_benchmark import metrics
+
+
+@pytest.fixture
+def isolated_cli(monkeypatch):
+    from tools import sraf_retrieval_benchmark as benchmark
+
+    # The real CLI owns its process environment. Keep its cleanup from
+    # disabling ARC observations in later in-process regression tests.
+    monkeypatch.setattr(benchmark, "os", SimpleNamespace(environ=dict(benchmark.os.environ)))
+    return benchmark
 
 
 def test_corpus_is_deterministic_and_truth_is_separate():
@@ -198,9 +210,11 @@ def test_challenge_truth_rejects_single_concept_and_hypothetical_distractors():
     ("private_directory_required", "private_directory_required"),
     ("PRIVATE_UNTRUSTED_MESSAGE", "see_isolated_test_contract"),
 ])
-def test_isolated_failure_diagnostic_only_discloses_fixed_reason_and_repo_locations(monkeypatch, capsys, reason, expected):
+def test_isolated_failure_diagnostic_only_discloses_fixed_reason_and_repo_locations(
+    monkeypatch, capsys, isolated_cli, reason, expected,
+):
     import json
-    from tools import sraf_retrieval_benchmark as benchmark
+    benchmark = isolated_cli
     def fail(*args, **kwargs):
         raise ValueError(reason)
     monkeypatch.setattr(benchmark, "run", fail)
@@ -661,8 +675,8 @@ def test_initial_gap_real_es_callback_uses_only_query_vocabulary_and_current_def
         assert receipts[1][0]["ordering_changed"] is False
 
 
-def test_initial_gap_pair_cli_is_explicit(monkeypatch, capsys):
-    from tools import sraf_retrieval_benchmark as benchmark
+def test_initial_gap_pair_cli_is_explicit(monkeypatch, capsys, isolated_cli):
+    benchmark = isolated_cli
     observed = []
     def run(*args, **kwargs):
         observed.append(kwargs)
@@ -718,8 +732,8 @@ def test_cooperative_gap_prior_preserves_concept_groups_and_cumulative_vocabular
     assert execute(False) == execute(True)
 
 
-def test_cooperative_gap_pair_cli_is_explicit(monkeypatch, capsys):
-    from tools import sraf_retrieval_benchmark as benchmark
+def test_cooperative_gap_pair_cli_is_explicit(monkeypatch, capsys, isolated_cli):
+    benchmark = isolated_cli
     observed = []
     def run(*args, **kwargs):
         observed.append(kwargs)
@@ -1115,6 +1129,7 @@ def test_fixed_candidate_trace_pinpoints_core_synonym_and_admin_axis_differences
                    "SRAF_ARC_LLM_PRIORITY"):
         monkeypatch.delenv(member, raising=False)
     monkeypatch.setenv("SRAF_EVIDENCE_TRACE", "1")
+    monkeypatch.delenv("SRAF_ARC_MODE", raising=False)
     monkeypatch.setenv("SRAF_ARC_GROUP_FREQUENCY", "shadow")
     monkeypatch.setenv("SRAF_TOPIC_MATCH_ADAPTIVE", "off")
     monkeypatch.setattr(search_news, "_safe_es_search", search)
