@@ -16,6 +16,7 @@ from agent.es.arc_frequency_shadow import native_frequency_enabled
 from agent.es.arc_bilingual_shadow import observe_bilingual_proposal
 from agent.es.evidence_core.arc_tighten_shadow import CandidatePressure
 from agent.es.evidence_core.arc_relax_shadow import StrictSliceCounts, observe_low_volume, log_low_volume
+from agent.es.evidence_core.trace import emit_stage, trace_enabled, trace_search
 from agent.es.arc_request_budget import current_arc_budget, bind_arc_budget
 from agent.es.arc_strategy_shadow import observe_strategy, strategy_enabled
 from agent.es.arc_llm_priority import llm_priority_enabled, observe_allocated_llm
@@ -116,6 +117,7 @@ class ESSearchNews(Tool):
     output_type = "any"
 
     @propagate_requirement_acceptance
+    @trace_search
     def forward(
         self,
         query: Optional[str] = None,
@@ -135,6 +137,7 @@ class ESSearchNews(Tool):
         size = normalize_size(size)
 
         if not query:
+            emit_stage("search_result", reason="missing_query")
             return {"hits": [], "evidence_snippets": [], "error": "query is required"}
 
         raw_query = (query or "").strip()
@@ -203,6 +206,25 @@ class ESSearchNews(Tool):
             if not requirement_acceptance_active():
                 review_kwargs = {"arc_review_receipts": review_receipts}
 
+        # Query-body years also constrain time: align Evidence-stage refill.
+        allowed_years = (
+            set(int(y) for y in re.findall(r"(?:19|20)\d{2}", es_query))
+            if not (date_from or date_to) else None
+        )
+        date_scoped = bool(date_from or date_to or allowed_years)
+        date_refill_meta: Optional[Dict[str, Any]] = None
+
+        if trace_enabled():
+            emit_stage("search_plan", counts={
+                "core_terms": len(core_terms or ()), "synonyms": len(syn_terms_flat),
+                "effective_terms": len(all_terms), "groups": len(term_groups or ()),
+                "group_memberships": sum(map(len, term_groups or ())), "requested_hits": size,
+            }, flags={
+                "explicit_date": bool(date_from or date_to), "year_constraint": bool(allowed_years),
+                "manual_entity": bool(is_manual_entity_query),
+                "high_value_required": bool(must_high_value), "selected_required": bool(must_selected),
+            })
+
         # === T3: ES 查詢 ===
         try:
             with log_duration("[es_search_news][T3] _safe_es_search", extra={"size": size}):
@@ -241,13 +263,14 @@ class ESSearchNews(Tool):
                 groups=term_groups, manual=is_manual_entity_query,
             )
         hits = ((res.get("hits") or {}).get("hits") or []) if isinstance(res, dict) else []
-        # Query-body years also constrain time: align Evidence-stage refill.
-        allowed_years = (
-            set(int(y) for y in re.findall(r"(?:19|20)\d{2}", es_query))
-            if not (date_from or date_to) else None
-        )
-        date_scoped = bool(date_from or date_to or allowed_years)
-        date_refill_meta: Optional[Dict[str, Any]] = None
+        if trace_enabled():
+            total = (res.get("hits") or {}).get("total") if isinstance(res, dict) else None
+            emit_stage("primary_es", counts={
+                "returned_hits": len(hits), "total_hits": total.get("value") if isinstance(total, dict) else total,
+            }, flags={"timed_out": res.get("timed_out") if isinstance(res, dict) else None},
+                reason=total.get("relation") if isinstance(total, dict) else "eq" if type(total) is int else "unknown")
+
+        search_reason = "primary_only"
 
         # A truly empty ES date query does not call the script-free fallback.
         if not hits:
@@ -262,6 +285,10 @@ class ESSearchNews(Tool):
                 except Exception:
                     log_low_volume({"schema": "sraf_arc_relax_shadow_v1", "status": "unavailable"})
             if date_scoped:
+                emit_stage("search_result", reason="zero_date_scoped", counts={
+                    "raw_scanned": 0, "unique_candidates": 0, "pages": 1,
+                    "output_hits": 0, "output_evidence": 0, "strong": 0, "weak": 0,
+                })
                 if strategy_pressure is not None and not a6_selected:
                     observer = observe_allocated_llm if priority_mode else observe_strategy
                     observer(pressure=strategy_pressure, diagnostics=strategy_diagnostics,
@@ -284,6 +311,7 @@ class ESSearchNews(Tool):
                 return {"hits": [], "evidence_snippets": [], "query_meta": query_meta}
 
             pressure = None  # fallback is not the primary query scope
+            search_reason = "script_free_fallback"
             strategy_pressure = None
             dbg(">>>>>>>> [FALLBACK] using NON-SCRIPT query")
             body = build_fallback_query_body(es_query, must_high_value, must_selected, size)
@@ -359,6 +387,16 @@ class ESSearchNews(Tool):
 
         strong_snippets = [ev for ev in evidence_snippets if not ev.get("weak_evidence")]
         weak_snippets = [ev for ev in evidence_snippets if ev.get("weak_evidence")]
+
+        if trace_enabled():
+            scan = date_refill_meta or {}
+            emit_stage("search_result", reason=scan.get("note", search_reason), counts={
+                "raw_scanned": scan.get("candidates_scanned", len(hits)),
+                "unique_candidates": scan.get("candidates_unique"),
+                "pages": scan.get("pages_fetched", 2 if search_reason == "script_free_fallback" else 1), "output_hits": len(filtered_hits),
+                "output_evidence": len(evidence_snippets),
+                "strong": len(strong_snippets), "weak": len(weak_snippets),
+            })
 
         if strategy_pressure is not None and not a6_selected:
             observer = observe_allocated_llm if priority_mode else observe_strategy

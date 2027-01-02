@@ -7,6 +7,7 @@ from .data_agent import run_data_agent
 from agent.arc_ordinary_resource_metrics import measure_ordinary_report
 from agent.es.ordinary_scope_receipt import current_ordinary_scope_capture
 from agent.es.event_time import observe_report_window_relation
+from agent.es.evidence_core.trace import emit_stage, trace_report_task
 #from .tools_es import ESSearchNews, ESTimeline, ESFetchDocById
 #from .tools_stats import AggregateMonthQuarter
 from agent.llm_utils.ollama_client import call_llm  # 你既有的封裝
@@ -17,7 +18,9 @@ from agent.utils.citations import deduplicate_evidence
 from agent.utils.evidence_pack import pack_ev_for_llm
 from agent.utils.evidence_pack import filter_ev_fields
 from agent.utils.evidence_pack import guess_report_need_fields
-from agent.utils.report_evidence_trace import emit_report_evidence_trace, count_identified_sources
+from agent.utils.report_evidence_trace import (
+    emit_report_evidence_trace, count_identified_sources, observe_report_projection,
+)
 from agent.utils.report_evidence_selection import (
     DeepReportCapacityError, fit_deep_report_rows, select_source_diverse_evidence, select_strong_first_evidence,
 )
@@ -105,6 +108,7 @@ class ReportAgent:
         return result.get("answer", "").strip() or "[系統沒有產生任何文字答案]"
     
 @measure_ordinary_report
+@trace_report_task
 def ask_with_report(
     question: str,
     trace: Optional[Dict[str, Any]] = None,
@@ -176,22 +180,28 @@ def _write_report(payload, user_prompt, *, system_prompt, model, timeout, report
     completion = {"status": "unknown", "requested_output_tokens": None,
                   "input_tokens": None, "output_tokens": None}
     started = time.perf_counter()
-    with log_duration("[report] call_llm(report)",
-        extra={"model_id": model, "timeout_sec": timeout},
-    ):
-        report_text = report_call(
-            user_prompt,
-            system_prompt=system_prompt,
-            extra_params={"options": model_options or {}},
-            # 可用 REPORT_LLM_TIMEOUT（或舊名 REPORT_TIMEOUT）延長大型報告生成等待秒數
-            timeout=timeout,
-            model=model,
-            stage="report",
-            **({"completion_observation": completion} if not restricted else {}),
-            **({"direct": True} if model_options is not None else {}),
-        )
+    try:
+        with log_duration("[report] call_llm(report)",
+            extra={"model_id": model, "timeout_sec": timeout},
+        ):
+            report_text = report_call(
+                user_prompt,
+                system_prompt=system_prompt,
+                extra_params={"options": model_options or {}},
+                # 可用 REPORT_LLM_TIMEOUT（或舊名 REPORT_TIMEOUT）延長大型報告生成等待秒數
+                timeout=timeout,
+                model=model,
+                stage="report",
+                **({"completion_observation": completion} if not restricted else {}),
+                **({"direct": True} if model_options is not None else {}),
+            )
+    except Exception:
+        emit_stage("generation", reason="error")
+        raise
     elapsed = time.perf_counter() - started
     wrote_report = isinstance(report_text, str) and bool(report_text.strip())
+    emit_stage("generation", counts=completion, flags={"nonempty_output": wrote_report},
+               reason=completion["status"] if wrote_report else "empty")
     # Post-generation checks use exactly the ref_no/note projection actually
     # sent to this report LLM. They do not alter retrieval or add model calls.
     # Source-number matching is only syntactic, NOT factual verification.
@@ -630,6 +640,7 @@ def _generate_report_from_payload(
             }
         }
     compressed_for_llm["ev"] = packed["ev_slim"]
+    packed_count = len(compressed_for_llm["ev"])
     if capture is not None:
         capture.observe_packed_prompt_rows(compressed_for_llm["ev"])
 
@@ -721,6 +732,7 @@ def _generate_report_from_payload(
         ev_compact = [row for row in ev_compact if row["ref_no"] in allowed_refs]
         compressed_for_llm["ev"] = reviewed_rows
         payload["ev"] = ev_compact
+    reviewed_count = len(compressed_for_llm["ev"])
     if isinstance(em, dict):
         em["llm_ev_returned"] = len(compressed_for_llm["ev"])
         em["evidence_review"] = {
@@ -915,6 +927,10 @@ def _generate_report_from_payload(
         incoming_identified_sources=evidence_usage["incoming_identified_sources"],
         picked_identified_sources=evidence_usage["picked_identified_sources"],
         llm_input_identified_sources=evidence_usage["llm_input_identified_sources"],
+    )
+    observe_report_projection(
+        ev_for_llm, packed=packed_count, reviewed=reviewed_count, mode=selector_mode,
+        fallback=bool(packed["meta"].get("fallback_used")),
     )
     if candidate_replay:
         validate_candidate_submission()

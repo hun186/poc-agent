@@ -16,6 +16,7 @@ from agent.llm_utils.ollama_client import call_llm
 from .arc_request_budget import ArcUnits, current_arc_budget
 from .arc_bilingual_proposal import build_proposal_input
 from .ordinary_scope_receipt import current_ordinary_scope_capture
+from .evidence_core.trace import trace_correlation
 
 _LOG = logging.getLogger("sraf.arc.strategy")
 MAX_COUNT = 2**63 - 1
@@ -210,4 +211,4 @@ def observe_strategy(*, pressure, diagnostics, final_count, strong_count, refill
         result["status"] = "unavailable"
     finally:
         _LOG.warning("SRAF_ARC_STRATEGY=%s",
-                     json.dumps(result, sort_keys=True, separators=(",", ":")))
+                     json.dumps({**result, **trace_correlation()}, sort_keys=True, separators=(",", ":")))

@@ -126,3 +126,15 @@ def test_fifo_without_writer_rejected_without_waiting(tmp_path, capsys):
     safe = capsys.readouterr().out
     assert '"status": "INCOMPLETE"' in safe
     assert str(pipe) not in safe
+
+
+def test_count_comparator_accepts_bounded_task_correlation_without_exporting_it(tmp_path, capsys):
+    before = _trace("a" * 16)
+    before["task_trace_id"] = "c" * 16
+    path = _write(tmp_path, "before.txt", before)
+    after = _write(tmp_path, "after.txt", _trace("b" * 16))
+    assert main(["--baseline", path, "--candidate", after]) == 0
+    assert "c" * 16 not in capsys.readouterr().out
+    before["task_trace_id"] = "PRIVATE-PROMPT"
+    with pytest.raises(ValueError):
+        read_count_trace(_write(tmp_path, "invalid.txt", before))

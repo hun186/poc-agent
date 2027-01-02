@@ -32,8 +32,7 @@ trace does not add or force any such calls.
 
 The logger accepts fixed count integers/booleans only. It never writes
 the question, prompt, note, UUID, article title/date, host path, credential
-or raw Data Agent payload. Each report call gets its own random log ID;
-**this does not correlate** with #401's retrieval-stage trace IDs. No
+or raw Data Agent payload. Each report record has its own random log ID. An ordinary report can also join its search records by task ID, as described below. No
 added API response keys or persistent traces.
 
 ## Privacy change
@@ -81,7 +80,7 @@ The opt-in `SRAF_EVIDENCE_TRACE=1` enables observation for both stages
 independently of `SRAF_EVIDENCE_RESCUE` and
 `SRAF_EVIDENCE_SOURCE_REFILL`; all features default OFF.
 
-**Important:** the random retrieval and report trace IDs are not correlated.
+**Historical scope in 2026-11:** the original retrieval and report trace IDs were independent.
 No individual citation is joined across these two logs, and date-refill may
 invoke the retrieval builder repeatedly. Counts cannot yet prove which
 specific Evidence survived report de-duplication or reconstruct a unique
@@ -116,3 +115,10 @@ Data Agent、已展開的來源與引用附錄各有其呈現計數，不宜代�
 固定 fixture 驗證 Prompt、序列化、Markdown／DOCX 及引用映射，無法評估真實模型能否遵循。
 實機比對時，使用同一份凍結證據及原問句、同一模型和配置，保存新舊正文與停止原因。
 核對不同主題／事件是否有充分分析、引用是否支持事實、時間精度、重複及 Word 表格。
+
+
+## #397｜普通報告的階段串接
+
+以 `task_trace_id` 對照 [Evidence Trace](sraf_evidence_trace.md#arc-分階段診斷397)。原始報告 count trace 的 `removed_after_field_selection` 是總段數差額，可能還包括關聯覆核或容量篩選。若報告執行到送入模型的邊界，`report_projection` 分別紀錄選欄位後、覆核後和發送前的段數，以及實際 payload 固定欄位的出現次數、note／title 字元總數。後續 `generation` 觀測服務已回報的輸入／輸出 Token 與停止類型。未回報填 null，正常停止不能用來證明服務端沒有輸入裁切。既有失敗與早停路徑保留，仍只從各階段發出的紀錄判讀。
+
+固定證據與深度生成若未進入一般報告的 task scope，續讀各自的原有回執。比較 CLI 接受原版與帶有固定格式 task ID 的報告計數，輸出僅保留安全差額。診斷 ID 不識別來源，不替代引用與事實支持驗收。

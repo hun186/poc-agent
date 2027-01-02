@@ -64,3 +64,8 @@ CI 輸出 aggregate JSON，無索引內容或 provider 傳輸。此階段未使�
 | 合計 | 14 | 10 | 14 | 1/3→2/3 |
 
 兩臂 committed semantic false-positive sources 均為 0，已找回非相關文件各 328，ES SDK 35/35、Planner callbacks 4/4、semantic callbacks 350/414、elapsed 357/387 ms、輪數 7/7，實驗臂實際完成協同輪次 4。獨立概念群組由受控查詢側預先宣告，oracle 為 exact-text/date，不能推論真實 LLM 自行辨別群組或無誤判；callback 次數不等於 provider calls，成本未測。稀疏案例為正確停損，不是失敗實驗或充分報告。保留所有結果，不要求正收益。尚需實際前置準備、Worker、完整報告／Word、真實 LLM 及正式資料驗收。
+
+
+## #397｜固定候選的詞彙差異 fixture
+
+`pytest -q tests/test_sraf_retrieval_benchmark.py -k fixed_candidate_trace` 使用同一批 5 筆合成 ES 回應，以既有 DSL、Evidence Builder 與 benchmark truth 指標，比對基線、只替換同義詞、改必要實體及讓行政分工取代必要檢索軸。基線 1/2 的有效來源不觸發傳統零量回退；同義詞補到 2/2、錯實體 0/2、行政軸留下 1 筆有效及 1 筆無關。全部保留 Event 日期硬條件，逐次驗證 ES 查詢內容差異與同一候選的 Evidence 變化。fixture 固定 ES 回應以隔離下游因素，不能據此量測 ES 真實召回、正式 ARC 增益或模型品質。

@@ -665,3 +665,82 @@ def test_confirmed_no_support_stop_only_for_fully_represented_authorized_rows(mo
             assert len(confirmations) == (1 if scenario in ("shadow", "disagree", "revoked") else 0)
             assert not event.get("report_llm_skipped_confirmed_no_support")
         assert "SENSITIVE-" not in json.dumps(event)
+
+
+def test_report_stage_trace_keeps_searches_separate_across_tool_threads(monkeypatch, caplog):
+    from collections import Counter
+    from concurrent.futures import ThreadPoolExecutor
+    from agent.refiners import query_refiner
+    from agent.tools_es import search_news
+    from agent.tools_es.common import bind_requirement_acceptance
+
+    monkeypatch.setenv("SRAF_EVIDENCE_TRACE", "1")
+    mod, calls = _stub_report(monkeypatch, [_snippet(1)])
+    fixture_payload = mod.run_data_agent
+    monkeypatch.setattr(mod, "refine_question_for_data_agent", query_refiner.refine_question_for_data_agent)
+    monkeypatch.setattr(query_refiner, "REFINER_REPORT_ENABLED", True)
+    monkeypatch.setattr(query_refiner, "call_llm", lambda *a, **kw:
+                        '{"refined_question":"fixture PRIVATE-REFINED question"}')
+    monkeypatch.setattr(search_news, "resolve_index", lambda _: "PRIVATE-INDEX")
+    monkeypatch.setattr(search_news, "compute_effective_terms",
+                        lambda _: (["PRIVATE-TERM"], {}, False, [], ["PRIVATE-TERM"], [{"PRIVATE-TERM"}]))
+    monkeypatch.setattr(search_news, "_safe_es_search", lambda *a, **kw:
+                        {"hits": {"total": {"value": 0, "relation": "eq"}, "hits": []}})
+
+    def run_data_agent(*args, **kwargs):
+        tool = bind_requirement_acceptance(search_news.ESSearchNews())
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(tool.forward, query="fixture PRIVATE-QUERY",
+                                       date_from="2023-08-24", date_to="2023-08-24")
+                       for _ in range(2)]
+            assert all(not future.result()["hits"] for future in futures)
+        return fixture_payload(*args, **kwargs)
+
+    monkeypatch.setattr(mod, "run_data_agent", run_data_agent)
+    for _ in range(2):
+        mod.ask_with_report("fixture PRIVATE-ORIGINAL question")
+    report_rows = _logs(caplog)
+    assert len(report_rows) == len(calls) == 2
+    task_ids = {row["task_trace_id"] for row in report_rows}
+    assert len(task_ids) == 2
+    decoded = [json.loads(r.message.split("=", 1)[1]) for r in caplog.records
+               if r.message.startswith("SRAF_EVIDENCE_STAGE_TRACE=")]
+    assert {row["task_trace_id"] for row in decoded} == task_ids
+    for task in task_ids:
+        stages = [row for row in decoded if row["task_trace_id"] == task]
+        plan = [row for row in stages if row["stage"] == "search_plan"]
+        assert len({row["search_trace_id"] for row in plan}) == 2
+        assert Counter(row["stage"] for row in stages) == {
+            "refiner": 1, "search_plan": 2, "primary_es": 2, "search_result": 2,
+            "report_projection": 1, "generation": 1, "task_end": 1,
+        }
+        assert all(row["reason"] == "zero_date_scoped" for row in stages if row["stage"] == "search_result")
+        refine, = [row for row in stages if row["stage"] == "refiner"]
+        assert refine["flags"]["changed"] and refine["reason"] == "parsed"
+        projection, = [row for row in stages if row["stage"] == "report_projection"]
+        actual_rows = calls[0]["ev"]
+        assert projection["counts"]["rows"] == projection["counts"]["rows_after_review"] == len(actual_rows)
+        assert projection["counts"]["note_chars"] == sum(len(row["note"]) for row in actual_rows)
+        assert projection["counts"]["id"] == sum("id" in row for row in actual_rows)
+    for secret in ("PRIVATE", "SENSITIVE", "2023-08-24"):
+        assert secret not in json.dumps([*report_rows, *decoded])
+
+
+def test_report_stage_retains_failed_generation_without_private_error(monkeypatch, caplog):
+    import pytest
+
+    monkeypatch.setenv("SRAF_EVIDENCE_TRACE", "1")
+    mod, _ = _stub_report(monkeypatch, [_snippet(1)])
+
+    def fail_model(*args, **kwargs):
+        raise RuntimeError("PRIVATE-ENDPOINT-DETAIL")
+
+    monkeypatch.setattr(mod, "call_llm", fail_model)
+    with pytest.raises(RuntimeError):
+        mod.ask_with_report("PRIVATE-QUESTION")
+    stages = [json.loads(r.message.split("=", 1)[1]) for r in caplog.records
+              if r.message.startswith("SRAF_EVIDENCE_STAGE_TRACE=")]
+    assert [r["reason"] for r in stages if r["stage"] == "generation"] == ["error"]
+    assert [r["reason"] for r in stages if r["stage"] == "task_end"] == ["failed"]
+    assert len({r["task_trace_id"] for r in stages}) == 1
+    assert "PRIVATE" not in json.dumps(stages)

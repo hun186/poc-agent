@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import secrets
 from typing import Any, Iterable
 
 from shared.citations.citation_id import pick_doc_id
+from agent.es.evidence_core.trace import emit_stage, trace_correlation, trace_enabled
+from agent.utils.evidence_pack import FIELD_ORDER
 
 
 def count_identified_sources(snippets: Iterable[dict[str, Any]]) -> int:
@@ -47,7 +48,7 @@ def emit_report_evidence_trace(
     Counts are measured by caller from the actual lists after each stage.
     Character counts are NOT token counts; this does not audit LLM completion.
     """
-    if os.environ.get("SRAF_EVIDENCE_TRACE") != "1":
+    if not trace_enabled():
         return
     raw_counts = {
         "incoming": incoming,
@@ -76,6 +77,7 @@ def emit_report_evidence_trace(
         "schema": "sraf_report_evidence_counts_v1",
         "scope": "single_report_pre_llm_not_final_report_or_token_count",
         "trace_id": secrets.token_hex(8),
+        **trace_correlation(),
         "report_llm_skipped_incomplete_search": bool(skipped_incomplete),
         **({"report_llm_skipped_confirmed_no_support": True}
            if skipped_confirmed_no_support else {}),
@@ -84,3 +86,23 @@ def emit_report_evidence_trace(
     _LOG.warning("SRAF_REPORT_EVIDENCE_TRACE=%s", json.dumps(
         payload, ensure_ascii=True, sort_keys=True, separators=(",", ":")
     ))
+
+
+def observe_report_projection(rows: list[dict], *, packed: int, reviewed: int,
+                              mode: str | None, fallback: bool) -> None:
+    if not trace_enabled() or not trace_correlation():
+        return
+    counts = dict.fromkeys(FIELD_ORDER, 0)
+    counts.update(rows=len(rows), rows_after_packing=packed, rows_after_review=reviewed,
+                  note_chars=0, title_chars=0)
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        for field in FIELD_ORDER:
+            if field in row:
+                counts[field] += 1
+        for field in ("note", "title"):
+            value = row.get(field)
+            if isinstance(value, str):
+                counts[field + "_chars"] += len(value)
+    emit_stage("report_projection", counts=counts, reason="fallback" if fallback else mode)

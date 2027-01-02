@@ -1,6 +1,8 @@
 # agent/refiners/query_refiner.py
 from __future__ import annotations
 
+from agent.es.evidence_core.trace import emit_stage
+
 import os
 import json
 import time
@@ -119,6 +121,7 @@ def refine_question_for_data_agent(
     """
     q0 = (user_question or "").strip()
     if not q0:
+        emit_stage("refiner", reason="not_observed", flags={"changed": False})
         return q0
 
     # ✅ 別用 trace = trace or {}（外面傳 {} 進來會被你換掉）
@@ -143,6 +146,7 @@ def refine_question_for_data_agent(
             "changed": False,
             "note": "disabled",
         })
+        emit_stage("refiner", reason="disabled", flags={"changed": False})
         return q0
 
     user_prompt = (
@@ -199,6 +203,9 @@ def refine_question_for_data_agent(
             "changed": changed,
             "note": f"parse={parse_note}",
         })
+        emit_stage("refiner", flags={"changed": changed}, reason=(
+            "parsed" if parse_note in ("json_ok", "json_extracted_ok") else "fallback"
+        ))
 
         return refined
 
@@ -208,6 +215,7 @@ def refine_question_for_data_agent(
             "changed": False,
             "note": f"error={type(e).__name__}: {e}",
         })
+        emit_stage("refiner", reason="error", flags={"changed": False})
         return q0
 
     finally:

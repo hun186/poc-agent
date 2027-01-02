@@ -11,6 +11,7 @@ from agent.es.synonyms import (
     extract_manual_terms_from_query,
 )
 from agent.es.zh_variants import expand_zh_script_variants
+from agent.es.evidence_core.trace import emit_stage, trace_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -449,12 +450,24 @@ def compute_effective_terms(q: str, *, model_call: Callable[..., str] | None = N
                 ordered_core_candidates.append(t)
 
     if not ordered_core_candidates:
+        if trace_enabled():
+            emit_stage("term_preparation", counts={
+                "extracted": 0, "manual_matches": 0, "manual_family_terms": 0,
+                "core_candidates": 0, "returned_synonym_groups": 0,
+            }, reason="explicit_core" if explicit_core_terms is not None else "extractor")
         return [], {}, is_manual_entity_query, manual_terms_in_q, [], []
 
     # 5) LLM 做 group 同義詞
     raw_grouped = (expand_synonyms_grouped_llm(q, ordered_core_candidates)
                    if model_call is None else
                    expand_synonyms_grouped_llm(q, ordered_core_candidates, model_call=model_call)) or {}
+    if trace_enabled():
+        emit_stage("term_preparation", counts={
+            "extracted": len(llm_terms), "manual_matches": len(manual_terms_in_q),
+            "manual_family_terms": len(manual_family_terms), "core_candidates": len(ordered_core_candidates),
+            "returned_synonym_groups": len(raw_grouped),
+        }, flags={"synonym_model_configured": model_call is not None or bool(os.getenv("TOPIC_LLM_URL"))},
+            reason="explicit_core" if explicit_core_terms is not None else "extractor")
 
     grouped_synonyms: Dict[str, List[str]] = {}
     for k, syns in raw_grouped.items():

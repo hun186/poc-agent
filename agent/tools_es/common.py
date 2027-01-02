@@ -12,6 +12,7 @@ from agent.es.arc_request_budget import current_arc_budget, bind_arc_budget
 from agent.es.arc_ordinary_review_execution import current_review_execution, bind_review_execution
 from agent.arc_ordinary_resource_metrics import current_measurement, bind_measurement
 from agent.es.evidence_core.topic_audit import current_sink, bind_sink
+from agent.es.evidence_core.trace import bind_task_trace, current_task_trace
 from agent.es.ordinary_scope_receipt import current_ordinary_scope_capture, bind_ordinary_scope_capture
 from agent.report_replay import candidate_tool_capture, observe_candidate_search
 from .question_scope import (
@@ -33,6 +34,7 @@ _ARC_REVIEW_TOOL_ATTR = "_sraf_arc_review_execution_for_tool"
 _RESOURCE_TOOL_ATTR = "_sraf_ordinary_resource_for_tool"
 _CANDIDATE_TOOL_ATTR = "_sraf_report_candidate_capture_for_tool"
 _ORDINARY_SCOPE_TOOL_ATTR = "_sraf_ordinary_scope_capture_for_tool"
+_EVIDENCE_TRACE_TOOL_ATTR = "_sraf_evidence_task_trace_for_tool"
 
 
 def bind_requirement_acceptance(tool: Any) -> Any:
@@ -56,6 +58,7 @@ def bind_requirement_acceptance(tool: Any) -> Any:
     setattr(tool, _RESOURCE_TOOL_ATTR, current_measurement())
     setattr(tool, _CANDIDATE_TOOL_ATTR, candidate_tool_capture())
     setattr(tool, _ORDINARY_SCOPE_TOOL_ATTR, current_ordinary_scope_capture())
+    setattr(tool, _EVIDENCE_TRACE_TOOL_ATTR, current_task_trace())
     setattr(tool, _REQUIREMENT_E2E_TOOL_SCOPE_ATTR, active)
     # smolagents worker threads do not automatically inherit ContextVars.
     # Bind only the immutable plan from this verified job; production binds None.
@@ -86,7 +89,7 @@ def propagate_requirement_acceptance(func):
             ), bind_arc_user_question(getattr(self, _ARC_USER_QUESTION_TOOL_ATTR, None)):
                 with bind_arc_budget(getattr(self, _ARC_BUDGET_TOOL_ATTR, None)), bind_sink(getattr(self, _REPORT_AUDIT_TOOL_ATTR, None)), bind_measurement(getattr(self, _RESOURCE_TOOL_ATTR, None)):
                     capture = getattr(self, _ORDINARY_SCOPE_TOOL_ATTR, None)
-                    with bind_ordinary_scope_capture(capture), bind_review_execution(
+                    with bind_task_trace(getattr(self, _EVIDENCE_TRACE_TOOL_ATTR, None)), bind_ordinary_scope_capture(capture), bind_review_execution(
                         getattr(self, _ARC_REVIEW_TOOL_ATTR, None)
                     ):
                         candidate = getattr(self, _CANDIDATE_TOOL_ATTR, None)

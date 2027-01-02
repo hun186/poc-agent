@@ -149,8 +149,9 @@ def observe_group_frequency(
     return result
 
 
-def log_group_frequency(observation: dict) -> None:
+def log_group_frequency(observation: dict, *, trace=None) -> None:
     # Only the internal producer above calls this logger; no user/model terms,
     # document identifiers, raw text, query, date or source names in output.
+    record = {**observation, **trace.sibling_correlation()} if trace is not None else observation
     _LOG.warning("SRAF_ARC_GROUP_FREQUENCY=%s",
-                 json.dumps(observation, sort_keys=True, separators=(",", ":")))
+                 json.dumps(record, sort_keys=True, separators=(",", ":")))
